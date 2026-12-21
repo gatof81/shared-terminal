@@ -1,0 +1,243 @@
+# ACP·A2 — Laboratorio de compatibilidad: claude-agent-acp 0.119.0 frente a 0.108.0
+
+Tarea #871 (épica #869), pedido de @architect #9368. Laboratorio del 2026-12-21, sin producción,
+sin `/opt/st-acp`, sin imagen y sin agentes reales. Guiones: [`experiments/acp-claude-lab/`](../../../experiments/acp-claude-lab/README.md).
+Lo leído en el código del adaptador (sin ejecutar) está en el conocimiento k54 de @architect
+(#870); acá cada fila dice si se **probó en laboratorio**, se **leyó en código** o **no se verificó**.
+
+## Resumen
+
+- **La candidata es compatible con el runner actual sin cambiar una línea**: todo lo que el runner
+  usa (initialize con `asyncTasks`, `session/new|resume|close`, `_meta.claudeCode.options.env`,
+  `set_mode`, `set_config_option` de modelo y effort, `elicitation/create`, `async_task_*`,
+  compactación, `usage` y `_meta.quota`) responde igual. Probado por protocolo (23 escenarios × 2
+  versiones) y con el runner y el backend reales (12 escenarios × 2 versiones).
+- **Reversibilidad (punto 4): sí, en los dos sentidos.** Una sesión abierta con 0.108.0 se continúa
+  con 0.119.0 y vuelve a 0.108.0 (y al revés), dos idas y vueltas, conservando el contexto, también
+  con herramientas, una tarea de fondo, el turno que Claude abre solo y `/compact` en el medio.
+- **Tres cambios de comportamiento, todos en caminos de error** (detalle en §4):
+  1. Un `settings.json` inválido (del proyecto o del usuario) hace fallar `session/new` y
+     `session/resume` con -32603: el mensaje queda `failed` con el motivo («Claude Code skipped the
+     invalid settings file …»). Con 0.108.0 la sesión abría ignorando el archivo (y sus hooks y
+     permisos) sin avisar.
+  2. Un **403** de la API llega como -32603 (`errorKind: authentication_failed`), no como -32000: el
+     runner ya no lo trata como «falta login» (no entra en la espera de #854 ni muestra «Conectar
+     cuenta»), sino como turno cortado: el mensaje queda `uncertain` y su informe de recuperación
+     también.
+  3. **Cuota agotada** llega como **-32003** con `data.resetsAt` (ISO) y un `quota/status_update`
+     con los medidores; antes era -32603 con la hora solo en el texto. Para el runner de hoy el
+     camino es el mismo (turno cortado → `uncertain`); es la base para decir «vuelve a las HH:MM».
+- **Segundo escritor**: el rechazo nuevo (`thread_active_writer`) **solo rige si el cliente declara
+  `sessionWriterGuard`**; nuestro runner no lo declara, así que dos escritores siguen permitidos como
+  hoy (y en las dos versiones el turno del segundo escritor se pierde del historial).
+- Mensaje en medio de un turno (cambio de 0.117.0): **sin diferencia** para nosotros; con
+  `session/prompt` las dos versiones encolan el segundo prompt sin interrumpir el comando en curso.
+- No se encontró ningún bloqueo para actualizar. Lo que falta probar necesita Docker real o el
+  contenedor de un agente (§6).
+
+## 1. Versiones exactas
+
+`npm view @agentclientprotocol/claude-agent-acp dist-tags` el 2026-12-21 15:24 UTC: `latest` =
+**0.119.0** (publicada 14:36 UTC ese día; `preview` = 0.118.2-preview.8). Instaladas con
+`acp-runtime/install.sh` en un directorio de laboratorio:
+
+| | Producción (línea base) | Candidata |
+| --- | --- | --- |
+| `@agentclientprotocol/claude-agent-acp` | 0.108.0 | 0.119.0 |
+| `@anthropic-ai/claude-agent-sdk` | 0.3.326 | 0.3.353 |
+| Claude Code incluido (`claude --version` del binario del SDK) | 2.1.326 | 2.1.353 |
+| SDK de ACP (`@agentclientprotocol/sdk`) | 2.7.0 | 2.15.0 |
+| Versión de protocolo que negocia nuestro `initialize` | 1 | 1 |
+
+La 0.108.0 del laboratorio tiene el mismo SDK que `/opt/st-acp/claude-acp-0.108.0` (lockfile).
+
+## 2. Método
+
+- **Por protocolo** (`compat.mjs`): un cliente ACP propio con el `initialize` exacto del runner
+  (`elicitation.form`, `terminal-auth`, AIR `asyncTasks`), los mismos parámetros de `session/new` y
+  `session/resume` (`systemPrompt` append, `_meta.claudeCode.options.env`, `mcpServers: []`) y
+  `bypassPermissions`. Cada escenario corre igual contra las dos versiones. Adaptadores con un HOME
+  de laboratorio que solo tiene una copia del login del contenedor (nada de credenciales nuevas);
+  `claude-haiku-5-5` salvo en la fila de modelo.
+- **Con el runner real** (`lab-claude.sh` + `runner-lab.mjs`): el laboratorio local de
+  `experiments/5d-sim/local/` (backend real del commit `d0692490` —el de R45, con #564, #791 y
+  #854—, Docker simulado, todo en 127.0.0.1, puertos 20500–20599), con los dos adaptadores como
+  runtimes `claude-acp-<versión>` lado a lado, como en producción, y un agente por versión. Única
+  diferencia con producción: el «contenedor» es un directorio del host (no hay Docker para @qa) y el
+  `[st-check]` sale a los 30 s en vez de 10 min (parche de laboratorio).
+- **API simulada** (`fakeapi.mjs`, loopback): 401, 403 y cuota agotada, para ver qué código le llega
+  al runner. La cuota por suscripción usa el login del laboratorio contra la API falsa (solo ese
+  caso: un 401/403 podría hacer que Claude Code renueve el token y lo rote).
+- **Línea base** reutilizada, no repetida: lo aprobado para 0.108.0 en la Etapa 7
+  ([`inv-modelos-configuracion-contexto.md`](../etapa-7/inv-modelos-configuracion-contexto.md) §1.2–1.3,
+  sondas p1/p3/p4) y el comportamiento de `session/close` que documenta `acp-runtime/runner.mjs`
+  («verified against claude-agent-acp 0.108.0»). Las sondas p1, p3 y p4 se corrieron otra vez, con
+  la misma metodología, contra las dos versiones (cliente con `ADAPTER=`), para comparar en el mismo
+  momento y la misma cuenta.
+- Un escenario que depende de lo que el modelo decide se repitió con una consigna más precisa
+  cuando el modelo, no el adaptador, lo desvió (R5: con la primera consigna Haiku tomó «el id de la
+  tarea» por una tarea del tablero con 0.108.0, y con 0.119.0 se negó, como pide el protocolo, a
+  dejar un proceso persistente fuera de un trabajo). Lo que se compara es el adaptador.
+
+## 3. Tabla por capacidad
+
+`[L]` probado en laboratorio · `[C]` leído en código · `[NV]` no verificado. Evidencia: escenario de
+`compat.mjs` (minúsculas) o de `runner-lab.mjs` (R1…R12). Los resultados crudos (`results.ndjson`,
+`runner-lab.ndjson`, las salidas de las dos series del runner y de p1/p3/p4), sin los datos de la
+cuenta, están en el archivo compartido #1163 de Shared Terminal (`a2-evidencia.zip`); no se versionan.
+
+| Capacidad | 0.108.0 | 0.119.0 | Diferencia | Evidencia |
+| --- | --- | --- | --- | --- |
+| `initialize` | Protocolo 1; AIR: `asyncTasks` + 8 más; login por terminal `claude-ai-login`, `console-login` | Igual, más AIR `sessionWriterGuard`, `modelList`, `knownModels`; capacidad `quota`; `_meta.sessionRead` | Solo agrega. `asyncTasks` sigue (el runner no arranca sin ella) | `init` [L]; p1 [L] |
+| `session/new` | ok; opciones `mode, model, effort, ultracode, agent` | ok; `model, effort, ultracode, mode` (sin `agent`) | Orden y la opción `agent`, que el runner no usa | `life`, `model`, p1 [L] |
+| `session/resume` (mismo adaptador) | ok, contexto conservado, env nuevo aplicado | Igual | Ninguna | `life` [L]; R2 [L] |
+| `session/close` | ok; dos veces: ok | Igual | Ninguna | `life` [L] |
+| Prompt a sesión cerrada / reanudar id desconocido | -32002 | -32002 | Ninguna (el runner reabre con -32002) | `life` [L] |
+| `close` mata lo que la sesión dejó en segundo plano | Sí | Sí | Ninguna (el runner depende de esto: nunca cierra una sesión con `st keep`) | `closekills` [L] |
+| **Reanudación cruzada** (punto 4) | — | — | Funciona en los dos sentidos, dos idas y vueltas, contexto completo | `cross`, `crossrich` [L]; §5 |
+| Exclusividad de escritura | Dos procesos escriben la misma sesión; el turno del 2.º se pierde del historial | Igual **si el cliente no declara `sessionWriterGuard`** (nuestro caso). Declarándolo: el 2.º `resume` da -32600 `thread_active_writer` | Ninguna para el runner de hoy | `writer`, `guardafter` [L]; k54 [C] |
+| Slots: reutilización y liberación | Con 1 slot cierra y reanuda al cambiar de conversación; `st keep` retiene el slot | Igual | Ninguna | R2, R5 [L] |
+| Varios slots a la vez | 2 slots = 2 adaptadores; dos conversaciones corren a la vez en slots distintos | Igual | Ninguna | R12 [L] |
+| Cambio entre conversaciones y trabajos | Conversación A → B → A conserva A; trabajo en su worktree y vuelta a A con contexto | Igual | Ninguna | R2, R3 [L] |
+| Conservación de contexto (reanudar, compactar) | Sí; `/compact` emite `contextCompaction` | Sí; igual | Ninguna | `life`, `crossrich`, p3 [L] |
+| `asyncTasks` | `shell` → `completed` → `turn` autónomo → `completed` | Igual (mismos tipos y orden) | Ninguna | `async` [L]; R6 [L] |
+| Mensajes internos `[st-check]` | Prompt con la tarea de fondo abierta: responde, la tarea sigue, el mensaje termina al terminar ella | Igual | Ninguna | `stcheck` [L]; R6 [L] |
+| Mensaje en medio de un turno (0.117.0) | El 2.º `session/prompt` espera; el comando en curso termina; ambos `end_turn`; una sola respuesta (la del 2.º) | Igual | Ninguna: el cambio es de `_session/steering`, que el runner no usa | `midturn` [L]; k54 [C] |
+| Cancelación (`session/cancel`) | `cancelled` en ~30 ms, mata el comando, la sesión sigue | Igual (~20 ms) | Ninguna. El runner hoy no cancela: interrumpir = reinicio (fila siguiente) | `cancel` [L] |
+| Interrupción: runner muerto a mitad de turno | `uncertain`, nunca se reenvía; informe de recuperación en la misma sesión | Igual | Ninguna | R9, `restart` [L] |
+| Preguntas a la persona | `elicitation/create` form (`question_0`, `question_0_custom`); respuesta entregada una vez y usada | Igual | Ninguna | `ask`, R7 [L] |
+| Variables e identidad por ejecución | `ST_*` por sesión vía `_meta…env`, también al reanudar; en un trabajo `ST_WORK` y `ST_PORT_BASE` | Igual | Ninguna | `life`, R3 [L] |
+| `st send`, `st task`, `st wait`, `st share`, `st know`, `st status` | Exit 0; `st send` sale del agente en su conversación; `st share` guarda el archivo del mensaje | Igual | Ninguna (`st` corre en el Bash de la sesión, no depende del adaptador) | R4 [L] |
+| `st keep` y procesos persistentes | Servidor de fondo declarado con `st keep`: el mensaje termina con «persistent (still running)», el servidor sigue, el slot queda retenido (`heldBy` = el trabajo) y otra conversación espera; al detenerlo, corre | Igual | Ninguna | R5 [L] |
+| Selección de modelo | haiku/sonnet/opus/fable por id largo; id inexistente → -32602; el turno corre en el pedido; el runner lo informa | Igual (mismas filas de modelos) | Ninguna | `model`, p3, R8 [L] |
+| Razonamiento (effort) | `default…max` por modelo; inválido → -32602; «default» = medium (p4) | Igual | Ninguna | `model`, p4, R8 [L] |
+| Reporte de tokens (`usage`, `_meta.quota`) | Mismas claves; en el 1.er turno `model_usage` suma ~1,2 k tokens del título de la sesión | Mismas claves; `model_usage` = `token_count` (el título no se suma) | Las métricas de la Etapa 7 por `model_usage` verían ~1,2 k menos por sesión nueva | `usage`, R1 [L] |
+| Caché entre los dos primeros turnos | 2.º turno escribe ~1,4 k tokens | 2.º turno escribe 40 | Mejora menor | p3 T2 [L] |
+| Cuota agotada (suscripción) | -32603 «You've hit your 5-hour limit · resets 6:49pm (UTC)», `errorKind: rate_limit` | **-32003** con `data.resetsAt` ISO, `poolId`, `meterId`; antes, `quota/status_update` con los medidores | Dato estructurado para «vuelve a las HH:MM». El runner hoy: `uncertain` en las dos | `apierrors` OAUTH [L] |
+| `quota/status` | -32601 | Medidores del plan (semanal, 5 h, uso extra) | Nuevo | `usage` [L] |
+| 429 sin evento de cuota (clave de API) | -32603 `rate_limit` | Igual | Ninguna | `apierrors` [L] |
+| Sin login | -32000; cada intento deja el turno del usuario en el transcript | Igual (+ `auth/status_update` `unauthenticated`) | Ninguna: #854 se comporta igual | `nologin` [L] |
+| **403** | **-32000** → espera de login (#854), mensaje a pendiente, «Conectar cuenta» | **-32603** `authentication_failed` → turno cortado: `uncertain` + informe también `uncertain`; sin espera ni «Conectar cuenta» | **Cambia el camino del runner** | `apierrors`, R11 [L] |
+| 403 de token revocado | -32000 | Sigue como `auth_required` (el texto dice «revoked») | Ninguna esperada | [C] `session-failure-extension.js` `isForbidden`; en laboratorio Claude Code reintenta >150 s con clave de API [NV] |
+| 401 | — | — | — | [NV]: con clave de API Claude Code reintenta >150 s; con OAuth no se probó para no rotar el token |
+| Procesos huérfanos | Adaptador con SIGKILL: Claude Code sobrevive 1–3 s ocioso y hasta que termina el comando en curso a mitad de turno (~44 s). SIGTERM: ninguno | Igual | Ninguna | `orphans`, `orphanlife` [L] |
+| Pedidos de sesión cruzados (0.118.1) | `close` y `resume` simultáneos dejaron 1 proceso de Claude Code vivo | Dejaron 0 | Coincide con el arreglo; una sola corrida | `orphans` [L] |
+| `settings.json` inválido (proyecto o usuario) | La sesión abre; el archivo se ignora en silencio | **`session/new` y `session/resume` fallan -32603** con `data.settingsErrors`; el mensaje queda `failed` con el motivo; corregido el archivo, vuelve a andar | **Cambia** | `settings`, `settingsresume`, R10 [L] |
+| Skills | Skill del usuario (`~/.claude/skills`) y del proyecto listadas y usadas | Igual | Ninguna | `mcpuser`, `mcpskill` [L] |
+| MCP | Servidor stdio de usuario (`~/.claude.json`) y por `session/new`: herramienta llamada | Igual | Ninguna | `mcpuser`, `mcpskill` [L] |
+| Login por terminal («Conectar cuenta») | Métodos con `terminal-auth` | Los mismos ids | Ninguna en el anuncio; el flujo de login no se probó | `init` [L]; flujo [NV] (necesita la terminal de una sesión) |
+| Arranque del runner y skills compartidas | Runner online, skills instaladas | Igual | Ninguna | R1 [L] |
+
+## 4. Los cambios de comportamiento, en detalle
+
+### 4.1 `settings.json` inválido (desde 0.114.0)
+
+Lab R10 (runner real): con un `.claude/settings.json` roto en el directorio del agente, 0.108.0
+contestó «OK» en una conversación nueva y en una reanudada; 0.119.0 dejó los dos mensajes `failed`
+con la nota del runner «no se pudo abrir la sesión ACP de la conversación …: Internal error: Claude
+Code skipped the invalid settings file … (Invalid or malformed JSON), so its permission rules,
+sandbox settings and hooks would not apply. Fix the file and start the session again.» Al corregir
+el archivo, el siguiente mensaje anduvo. Lo mismo con el `~/.claude/settings.json` del usuario y con
+un JSON válido de esquema incorrecto (`permissions: "nada"`).
+
+Riesgo: un agente que rompe su propio `settings.json` (o un repo con uno roto, en un trabajo) deja
+de poder trabajar en ese directorio hasta que alguien lo arregle **desde fuera**: todo mensaje suyo
+falla antes de llegar al modelo. Es un fallo visible y con motivo, no silencioso. Antes de
+actualizar conviene comprobar que ningún agente ni repo tenga hoy uno inválido (§6, OPS-REQUEST).
+
+### 4.2 403 (desde 0.117.1)
+
+Lab R11 (runner real, API falsa que contesta 403): con 0.108.0 el mensaje volvió a `pending` con
+«agent not authenticated…», el runner esperó 1 min (#854) y la ficha del agente quedó con
+`authRequired: true`. Con 0.119.0 el runner registró `prompt error: Internal error: API Error: 403 …`,
+se reinició, dejó el mensaje `uncertain` y su informe de recuperación también `uncertain` (el
+informe recibió el mismo 403); `authRequired: false`.
+
+Lectura: el adaptador tiene razón en que un 403 que no es de token revocado no se arregla con un
+login (firewall, reglas de la organización), y #854 ya decía que cada chequeo es un prompt que
+ensucia el transcript. Pero el camino nuevo marca `uncertain` algo que **no corrió** (el 403 llega
+antes de cualquier efecto) y gasta un informe por mensaje. Arreglo chico propuesto para #875
+(runner): tratar -32603 con `data.errorKind` `authentication_failed`/`forbidden` y sin actividad de
+herramientas en el turno como «no se ejecutó» (`failed` con la nota del adaptador, o pendiente con
+una espera), igual que hoy -32000 y -32002.
+
+### 4.3 Cuota (0.118.0)
+
+Lab `apierrors` con `OAUTH=1`: 0.108.0 da -32603 y la hora solo en el texto («resets 6:49pm
+(UTC)»); 0.119.0 da -32003 con `data.resetsAt: "2026-12-21T18:49:28.000Z"`, `poolId: plan`,
+`meterId: five_hour`, y antes empuja `quota/status_update` con los medidores (`state: exhausted`).
+El runner de hoy trata los dos igual (turno cortado → `uncertain` + informe). Oportunidad, no
+riesgo: con -32003 el runner podría devolver el mensaje a pendiente hasta `resetsAt` y la UI decir
+cuándo vuelve el agente. `quota/status_update` es una notificación (sin id): el runner la ignora sin
+contestar.
+
+## 5. Punto 4 — reversibilidad para el rollback
+
+| Recorrido | Resultado |
+| --- | --- |
+| 0.108.0 abre → 0.119.0 reanuda → 0.108.0 reanuda → 0.119.0 reanuda | Las cuatro reanudan; cada una recuerda las palabras de todas las anteriores (`cross`) |
+| 0.119.0 abre → 0.108.0 → 0.119.0 → 0.108.0 | Igual |
+| 0.108.0 abre con Bash, archivo creado, tarea de fondo + turno autónomo y `/compact` → 0.119.0 reanuda → 0.108.0 reanuda | Recuerda la palabra (anterior a la compactación) y el archivo creado (`crossrich`) |
+| Lo mismo empezando por 0.119.0 → 0.108.0 → 0.119.0 | Igual |
+
+Así que un rollback del adaptador (volver un agente a `claude-acp-0.108.0`) no pierde sus sesiones,
+y un piloto puede ir y volver. Límite: se probó lo que el runner hace; funciones que el runner no
+usa y que escriben entradas nuevas en el transcript (`session/rewind`, goals) no se probaron.
+
+## 6. Lo que no se pudo probar y por qué
+
+| Qué | Por qué | Qué haría falta |
+| --- | --- | --- |
+| La candidata dentro de un contenedor de sesión real (imagen, montaje de solo lectura en `/opt/st-acp`, HOME del workspace, red de sesiones) | @qa no tiene Docker; el laboratorio corre los «contenedores» como directorios del host | OPS-REQUEST (abajo) |
+| `settings.json` de los agentes reales | Producción | OPS-REQUEST, solo lectura |
+| 401 con OAuth y 403 de token revocado | Con la cuenta real se arriesga rotar el token; con clave de API Claude Code reintenta >150 s | Leído en código (§3); confirmarlo en un piloto con un agente |
+| Flujo de login por terminal («Conectar cuenta») | Necesita la terminal de una sesión real | Piloto |
+| Tiempos y memoria por slot con la candidata | No representativo fuera del contenedor | Piloto |
+
+**OPS-REQUEST propuesto** (para el consolidado de @architect; nada lo ejecuté yo):
+1. **Qué:** en el laboratorio Docker (`experiments/acp-agents/lab-st.sh`), instalar el runtime
+   `claude-acp-0.119.0` (`ADAPTER=0.119.0 SRC=<d0692490> ./lab-st.sh up`, que corre
+   `acp-runtime/install.sh` dentro de un contenedor), crear un agente con ese runtime y una
+   credencial de laboratorio, y correr `experiments/acp-claude-lab/runner-lab.mjs` contra él
+   (R1–R12; el guion solo necesita `ST`, la base del laboratorio y copiar la credencial al home de
+   la sesión). **Por qué:** lo único que este laboratorio no reproduce es el contenedor real.
+   **Riesgo:** ninguno para producción (laboratorio aislado); consume tokens de la credencial usada.
+2. **Qué:** en el host de producción, **solo lectura**, validar como JSON el `~/.claude/settings.json`
+   de cada agente y los `.claude/settings.json` de sus workspaces y worktrees
+   (`node -e 'JSON.parse(require("fs").readFileSync(f))'`). **Por qué:** con 0.119.0 uno inválido
+   deja a ese agente sin poder trabajar (§4.1). **Riesgo:** ninguno (lectura).
+
+## 7. Punto 5 — los tres arreglos de R45
+
+| Arreglo | ¿Cambia con la candidata? | Evidencia |
+| --- | --- | --- |
+| #564 continuación de una tarea sin tema en el tema de su aprobación | No: es del backend (`continuationEngine.ts`), no toca el adaptador | [C] |
+| #791 `st task show` dice cuándo corta el historial | No: es del CLI `st`, que corre en el Bash de la sesión; `st` respondió igual con las dos versiones | [C]; R4 [L] |
+| #854 espera creciente antes de rechequear el login | **Sin login: igual** (-32000, mismo efecto en el transcript). **Con un 403: ya no entra en esa espera** (§4.2) | `nologin`, R11 [L] |
+
+El laboratorio del runner corrió el backend y el runner de `d0692490` (R45).
+
+## 8. Consumo
+
+Todo con `claude-haiku-5-5`, salvo los turnos con `claude-sonnet-5-5` de R8 y p3 (≈ 0,1 M tokens) y
+uno con `claude-opus-5-5` en p4. Sumado de `_meta.quota.model_usage` de cada turno con respuesta:
+
+| Parte | Turnos | Entrada | Salida | Leídos de caché | Escritos en caché |
+| --- | --- | --- | --- | --- | --- |
+| Protocolo (`compat.mjs`) | 100 | 59 k | 14 k | 2,89 M | 0,76 M |
+| Sondas p1/p3/p4 (dos versiones) | 40 | 26 k | 5 k | 0,58 M | 0,31 M |
+| Runner real (`runner-lab.mjs`, serie completa + repetición) | 75 | 28 k | 20 k | 5,83 M | 0,45 M |
+| **Total** | **215** | **113 k** | **39 k** | **9,3 M** | **1,5 M** |
+
+Los turnos contra la API falsa no consumen. El turno que corta un reinicio no informa consumo (no
+está en la suma).
+
+## 9. Limpieza
+
+`lab-claude.sh down`, `fakeapi.mjs` detenido y `/tmp/st-tmp/acp-claude-lab` borrado entero: el HOME
+de laboratorio (con la copia del login y todos los transcripts de las sondas, cuyos `sessionId`
+estaban en `sessions.txt`), el laboratorio del runner (sus agentes, base y transcripts) y los
+runtimes instalados; también los directorios de tareas de fondo que Claude Code dejó en
+`/tmp/claude-1000/-tmp-st-tmp-acp-claude-lab*`. Nada quedó en `~/.claude/projects` del contenedor ni
+procesos con el HOME del laboratorio. Quedan, sin borrar por estar fuera del directorio de la
+prueba, sockets vacíos en `/tmp/cc-socks/` de procesos de Claude Code ya terminados.

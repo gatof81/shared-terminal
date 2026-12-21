@@ -7,7 +7,8 @@ export const OUT = process.env.OUT ?? "/tmp/st-tmp/e7-context";
 mkdirSync(`${OUT}/empty`, { recursive: true });
 export function start(logFile, extraEnv = {}) {
 	const env = { HOME: process.env.HOME, PATH: process.env.PATH, LANG: "C.UTF-8", DISABLE_AUTOUPDATER: "1", ...extraEnv };
-	const p = spawn("/opt/st-acp/claude-acp-0.108.0/agent", [], { stdio: ["pipe", "pipe", "pipe"], env });
+	// ADAPTER: another installed version (A2 lab, #871); by default the production one.
+	const p = spawn(process.env.ADAPTER ?? "/opt/st-acp/claude-acp-0.108.0/agent", [], { stdio: ["pipe", "pipe", "pipe"], env });
 	p.stderr.on("data", (d) => appendFileSync(logFile, `#stderr ${d}`));
 	let id = 0;
 	const pending = new Map();
