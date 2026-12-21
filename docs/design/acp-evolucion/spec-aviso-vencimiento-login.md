@@ -20,8 +20,12 @@ Fuera de alcance: renovar solo, el token de un año, avisos por correo, otros ru
 ## 2. De dónde sale la fecha
 
 - `claude auth status --json`, campo **`loginExpiresAt`** (ISO, UTC), con el binario de Claude Code que
-  trae el adaptador del agente: `<runtime>/node_modules/@anthropic-ai/claude-agent-sdk-*/claude` [M].
-  No el `claude` de la terminal, que es otra versión.
+  trae el adaptador del agente. No el `claude` de la terminal, que es otra versión.
+- La ruta se resuelve sin adivinar: el paquete de la plataforma del propio proceso,
+  `<runtime>/node_modules/@anthropic-ai/claude-agent-sdk-<plataforma>-<arquitectura>/claude`; en la
+  imagen, con 0.108.0, es `claude-agent-sdk-linux-x64` [M]. Si ese archivo no existe, o si hay más de un
+  paquete que podría servir (por ejemplo la variante `-musl` al lado), se trata como «no se encuentra»:
+  no se elige uno al azar.
 - Medido con el binario de 0.108.0 (Claude Code 2.1.326) [M]: tarda 0,2 s, no gasta turnos, no escribe en
   el transcript y no modificó `.credentials.json`. El campo también está en 0.119.0 [L].
 - La salida trae además correo y organización. El runner **lee solo** `loggedIn`, `authMethod` y
@@ -46,12 +50,25 @@ nombra la documentación. Una muestra sugiere la primera (27 días tras el login
 
 En el runner, **solo el slot 1** (los slots comparten HOME, como con las skills) [C]:
 
-- al arrancar;
-- después, como mucho una vez por hora, en el bucle principal y sin mensaje en curso;
-- en el acto cuando cambia la fecha de modificación de `.credentials.json`, que el runner ya vigila [C:
-  `runner.mjs:107`]: así la renovación se refleja sin esperar.
+Con un **temporizador propio**, independiente del bucle principal. No puede ir en el bucle: ese bucle
+queda detenido mientras corre un mensaje (`await run(...)`) y hasta 20 s en cada reclamo (`CLAIM_WAIT_MS`,
+`routes/acp.ts:103`) [C], y un agente ocupado es justo el que no debe quedar sin aviso.
 
-Solo para runtimes de Claude. Es un proceso hijo corto; no pasa por el adaptador ni por la sesión ACP.
+- Al arrancar: una lectura.
+- Cada 15 s: un `stat` de `.credentials.json`. Si su fecha de modificación cambió desde la última
+  lectura, se lee en el acto. Así una renovación se refleja en segundos, también con el slot ocupado.
+- Sin cambios en el archivo: como mucho una lectura por hora.
+- Nunca dos a la vez: si una lectura o su informe al backend siguen en curso, el tic no hace nada.
+
+El runner **no** vigila hoy ese archivo en general: `credentialsMtime()` (`runner.mjs:107`) solo se
+compara durante la espera de login (`:1366`) [C]. El temporizador es nuevo y no toca esa espera.
+
+Por qué es seguro con un mensaje en curso: la lectura es un proceso hijo aparte, de 0,2 s [M], que no
+habla con el adaptador, no usa la sesión ACP y no escribe en el transcript ni en las credenciales [M]. El
+runner ya hace trabajo por temporizador en medio de un turno: así manda la actividad al backend [C:
+`runner.mjs:335`]. El temporizador no mantiene vivo al proceso (`unref`), como ese.
+
+Solo para runtimes de Claude.
 
 ## 4. Cómo llega al backend
 
@@ -60,8 +77,12 @@ Solo para runtimes de Claude. Es un proceso hijo corto; no pasa por el adaptador
 - Método nuevo en `AcpAgents` que valida (fecha ISO o `null`), guarda **en memoria** por agente con la
   hora de lectura, y publica el evento `agents` que ya refresca la interfaz. Toda escritura ACP pasa por
   `AcpAgents`.
-- Sin columna ni migración. Tras un reinicio del backend el dato vuelve en la siguiente lectura (menos de
-  una hora). Mientras falta, no se muestra nada: no se inventa un estado.
+- El mapa sigue el precedente de `loginMethods` (`agents.ts:2405`) y, como él, se borra al borrar el
+  agente (`:2117`) [C].
+- Sin columna ni migración. Tras un reinicio del backend el dato vuelve pronto: al arrancar, el backend
+  reescribe el runner, y un runner en reposo se reinicia con el archivo nuevo y lee al arrancar [C:
+  `runner.mjs:1374`]. Uno que está trabajando no se reinicia hasta quedar libre; para ese, el dato vuelve
+  con la lectura horaria. Mientras falta, no se muestra nada: no se inventa un estado.
 - `GET /agents` agrega `loginExpiresAt` a cada agente. La cuenta de días se hace al mostrar, no se guarda.
 
 ## 5. Qué muestra la interfaz
@@ -96,10 +117,10 @@ depende de actualizar el adaptador y puede salir antes o después.
 
 | Archivo | Cambio |
 |---|---|
-| `acp-runtime/runner.mjs` | La lectura (§2–§3) y el informe; unas 35 líneas |
-| `backend/src/routes/acp.ts` | La ruta del runner y el campo en `GET /agents` |
-| `backend/src/acp/agents.ts` | El método y el mapa en memoria |
-| `backend/src/routes/acp.ts` (`/inbox`) | La lista de agentes con 5 días o menos, sumada al contador |
+| `acp-runtime/runner.mjs` | La lectura, el temporizador (§2–§3) y el informe; unas 45 líneas |
+| `backend/src/routes/acp.ts` | La ruta del runner y el campo en `GET /agents`; sumar al contador de `/inbox` |
+| `backend/src/acp/agents.ts` | El método y el mapa en memoria, borrado al borrar el agente |
+| `backend/src/acp/conversations.ts` (`inbox`, :685) | La lista de agentes con 5 días o menos: de ahí sale Pendientes [C] |
 | `frontend/src/acpSettings.ts`, `acpInbox.ts`, `api.ts` | La línea, la fila y el tipo |
 | `docs/ACP_AGENTS.md`, `docs/API.md` | El comportamiento y la ruta |
 
@@ -112,7 +133,7 @@ la persona.
    de arrancar su runner.
 2. A 5 días o menos aparece una fila en Pendientes para ese agente y suma al contador; a más de 5 no.
 3. Tras renovar con «Conectar cuenta», la fecha nueva aparece y la fila desaparece sin reiniciar nada, en
-   menos de un minuto.
+   menos de un minuto, **también con el slot 1 ocupado en un mensaje largo**.
 4. La lectura no agrega nada al transcript de ninguna sesión, no gasta turnos y no modifica
    `.credentials.json`.
 5. Ni el log del runner, ni el backend, ni la respuesta de la API contienen correo, organización ni
@@ -125,7 +146,10 @@ la persona.
 
 - **Runner** (vitest, con un binario falso que imprime JSON, como las pruebas que ya simulan el
   adaptador): los cuatro casos de §2; que no se informe más de una vez por hora; que un cambio de
-  `.credentials.json` dispare la lectura; que la salida completa no llegue al log.
+  `.credentials.json` dispare la lectura **mientras un mensaje está en curso** (turno abierto en el
+  adaptador simulado: la fecha nueva llega al backend antes de que el turno termine); que dos tics
+  seguidos no lancen dos lecturas; que más de un binario candidato se trate como «no se encuentra»; que
+  la salida completa no llegue al log.
 - **Backend:** la ruta rechaza lo que no es fecha o `null` y solo acepta al runner; `/inbox` incluye al
   agente a 5 días y no a 6; el contador lo suma.
 - **Frontend** (unitaria del modelo): el texto y el tono por tramo de días, con una fecha fija.

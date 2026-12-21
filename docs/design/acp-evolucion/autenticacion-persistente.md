@@ -128,7 +128,7 @@ Lectura, separando lo dicho de lo que no:
 | Pieza | Hoy (archivo) | Con la variable |
 |---|---|---|
 | «Conectar cuenta» (`terminal-auth`, `runner.mjs:602–610`) | Corre `claude auth login` en una terminal y escribe el archivo | Sigue escribiendo el archivo, pero **no tiene efecto**: la variable gana (precedencia 5 sobre 7) [D]. La persona se loguea y el agente sigue caído |
-| Detección de login nuevo (`runner.mjs:107–113`, `:1365–1372`) | Mira la fecha de `.credentials.json` cada segundo y reinicia el adaptador al cambiar | Un token nuevo no toca ese archivo: el runner solo vuelve a probar por la espera creciente, hasta 60 minutos [C] |
+| Detección de login nuevo (`runner.mjs:107–113`, `:1365–1372`) | Solo durante la espera de login: mira la fecha de `.credentials.json` cada segundo y reinicia el adaptador al cambiar. Fuera de esa espera no vigila el archivo | Un token nuevo no toca ese archivo: el runner solo vuelve a probar por la espera creciente, hasta 60 minutos [C] |
 | «Falta login» (`-32000`, `runner.mjs:1174`) | Devuelve el mensaje y espera | Un valor inválido da `-32000` con `data: {}`, exactamente igual que sin login, en las dos versiones [L: `envtoken`]: el runner no puede distinguirlos. `claude auth status` tampoco valida el valor (`loggedIn: true`, `loginExpiresAt: null`) [L]. Lo que hay que hacer ya no es loguearse, es cambiar un secreto y reiniciar los runners |
 | Estado «necesita iniciar sesión» (`agents.ts:2685`) | Sale del último evento del runner | Igual; el texto de ayuda («iniciá sesión con `claude`») pasaría a ser falso |
 | Espera creciente de R45 (#854, `authWait.mjs`) | Reduce las copias del mensaje | Sigue sirviendo; no depende del origen de la credencial [C] |
