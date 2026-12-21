@@ -231,11 +231,11 @@ function managerAgent(): AcpAgentInfo | null {
 
 /**
  * One box per live project of the person (never the space, never another
- * person's: `projects()` is the backend's list). An authorised project
- * that is no longer in it was archived: its row has no box — a cleared box
- * would read «not authorised», and an archived one cannot be authorised —
- * and says it stops being read (ux-manager §11.4). Its id is not sent back:
- * the list may only name live projects (spec-8b-ajustes §9.3).
+ * person's: `projects()` is the backend's list) — and nothing else. An
+ * archived project is not shown, authorised or not: archiving takes the
+ * authorisation away and unarchiving gives nothing back (@architect,
+ * #10419), so an authorised id the read still names that is not live is
+ * left out here and never sent back (§9.3 accepts live projects only).
  */
 function projectsSection(
 	authorised: ReadonlyArray<{ projectId: string; name: string }>,
@@ -259,13 +259,6 @@ function projectsSection(
 	}
 	if (live.length === 0)
 		list.append(el("p", "pset-note", "Todavía no tenés proyectos para que lea."));
-	const liveIds = new Set(live.map((p) => p.projectId));
-	for (const p of authorised) {
-		if (liveIds.has(p.projectId)) continue;
-		const row = el("div", "mgr-project-archived");
-		row.append(el("span", "mgr-project-gap"), `${p.name} · Archivado · deja de leerse`);
-		list.append(row);
-	}
 	const error = el("p", "acp-set-error", projectsError);
 	error.hidden = projectsError === "";
 	if (projectsError) error.setAttribute("role", "alert");

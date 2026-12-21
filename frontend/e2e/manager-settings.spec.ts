@@ -21,7 +21,7 @@ async function openPage(page: Page, name: "Memoria" | "Ajustes"): Promise<void> 
 test.describe("Manager · Ajustes", () => {
 	test.beforeEach(({ backend }) => {
 		backend.enableManager();
-		// A second project of alice's, not authorised; the archived one is authorised.
+		// A second project of alice's, not authorised; an archived one the read still names.
 		backend.projects.push({
 			projectId: B,
 			ownerUserId: "u-alice",
@@ -31,7 +31,7 @@ test.describe("Manager · Ajustes", () => {
 		backend.managerProjects = [PROJECT_IDS.hz, MANAGER_IDS.archived];
 	});
 
-	test("I-17 · its strip has Memoria and Ajustes only; a box per live project, the archived as text", async ({
+	test("I-17 · its strip has Memoria and Ajustes only; a box per live project, no archived row", async ({
 		app,
 		page,
 	}) => {
@@ -48,10 +48,9 @@ test.describe("Manager · Ajustes", () => {
 		await expect(page.getByRole("checkbox", { name: "Proyecto B" })).not.toBeChecked();
 		// Never the space, nor its own name as a project.
 		await expect(page.locator(PAGE)).not.toContainText("Espacio personal");
-		// The archived: no control, after the boxes, saying it stops being read.
-		const archived = page.locator(`${PAGE} .mgr-project-archived`);
-		await expect(archived).toHaveText("Proyecto viejo · Archivado · deja de leerse");
-		await expect(archived.locator("input, button, a")).toHaveCount(0);
+		// An archived project is not shown, even if the read still names it (@architect, #10419).
+		await expect(page.locator(PAGE)).not.toContainText("Proyecto viejo");
+		await expect(page.locator(PAGE)).not.toContainText("Archivado");
 		// Modelo y Esfuerzo (the rows of an agent's settings), its session, the start screen.
 		await expect(page.locator(`${PAGE} .acp-chat-model select`)).toHaveValue("claude-sonnet-5-5");
 		await expect(page.locator(`${PAGE} .acp-chat-effort select`)).toBeVisible();

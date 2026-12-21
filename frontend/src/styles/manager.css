@@ -280,22 +280,8 @@
   margin: 0;
   accent-color: var(--c-accent);
 }
-/* An archived project: text, no control, aligned with the names above. */
-.mgr-project-archived {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-height: 40px;
-  font-size: var(--fs-m);
-  color: var(--c-muted);
-}
-.mgr-project-gap {
-  flex: none;
-  width: 1.1rem;
-}
 @media (pointer: coarse) {
-  .mgr-project,
-  .mgr-project-archived {
+  .mgr-project {
     min-height: 44px;
   }
 }
