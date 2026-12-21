@@ -2,6 +2,8 @@
 
 This folder holds the generic, tested building blocks of the host's deploy and activation scripts.
 
+Un laboratorio armado en el host para un ensayo se cierra con el pedido que lo creó, y su resultado lista lo que quedó con su tamaño (skill `coordinar` → Operación). En diciembre de 2026 quedaron ≈ 270 GiB de laboratorios sin cerrar.
+
 `lib/checks.sh` contains the checks those scripts depend on. Each one is a function with tests
 (`test/checks.test.sh`), and CI runs the tests and `shellcheck` on every PR that touches `ops/`.
 Every function exists because an inline version of it was wrong during the project-conversation rollout (2026-11-12):
