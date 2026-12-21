@@ -512,6 +512,9 @@ export class AcpThread {
 	 */
 	readonly composerNote = el("div", "acp-composer-note");
 
+	/** The page says a failed first read itself (a topic's status line): the composer does not repeat it. */
+	readErrorShown = false;
+
 	/** A suggestion into the field, not sent (ux-manager §8: «completan el campo»). */
 	fillDraft(text: string): void {
 		this.input.value = text;
@@ -2383,7 +2386,11 @@ export class AcpThread {
 			h.append(
 				el("span", "acp-nested-mark", "↳"),
 				marked
-					? forYouWho(agentId(m.to_id), el("span", "acp-msg-to", "respondió"))
+					? forYouWho(
+							this.fixedRecipient !== null,
+							agentId(m.to_id),
+							el("span", "acp-msg-to", "respondió"),
+						)
 					: agentId(m.to_id),
 			);
 			if (!marked) h.append(el("span", "acp-msg-to", "respondió"));
@@ -2619,7 +2626,9 @@ export class AcpThread {
 		agentVoice(said, m.to_id);
 		said.dataset.mid = String(m.id);
 		const head = el("div", "acp-msg-head");
-		head.append(forYou ? forYouWho(agentId(m.to_id)) : agentId(m.to_id));
+		head.append(
+			forYou ? forYouWho(this.fixedRecipient !== null, agentId(m.to_id)) : agentId(m.to_id),
+		);
 		if (m.recovery_of) head.append(el("span", "acp-tag", "informe de interrupción"));
 		head.append(...this.placeChips(m));
 		head.append(
@@ -3555,7 +3564,10 @@ export class AcpThread {
 
 	private renderComposer(): void {
 		const u = this.source ? this.unsent.get(sourceKey(this.source)) : undefined;
-		const shown = [this.error, u?.error ?? "", this.notice].filter(Boolean).join(" ");
+		// A first read that failed is the page's to say when it says it (a
+		// topic's status line, with Reintentar): not a second red line here.
+		const readError = this.feed === "error" && this.readErrorShown ? "" : this.error;
+		const shown = [readError, u?.error ?? "", this.notice].filter(Boolean).join(" ");
 		this.errorEl.textContent = shown;
 		this.errorEl.hidden = shown === "";
 		this.recoverBtn.hidden = !u || u.restored || this.composerMode !== "on";
@@ -4798,9 +4810,9 @@ const FOR_YOU_LAND = 24;
  * wraps inside itself: on a narrow header the label goes under the name and
  * the time and the ⋯ keep their place (acp-chat.css).
  */
-function forYouWho(...parts: HTMLElement[]): HTMLElement {
+function forYouWho(plain: boolean, ...parts: HTMLElement[]): HTMLElement {
 	const who = el("span", "acp-for-you-who");
-	who.append(...parts, forYouTag());
+	who.append(...parts, forYouTag(plain));
 	return who;
 }
 

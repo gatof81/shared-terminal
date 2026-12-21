@@ -861,7 +861,11 @@ function buildManagerRow(spaceId: string): HTMLElement {
 	// phone's home shows it (manager.css); never its last line in 8B.
 	const sub = document.createElement("span");
 	sub.className = "manager-row-sub";
-	a.append(icon, label, sub);
+	// Name and line in one column: the line starts where the name does.
+	const text = document.createElement("span");
+	text.className = "manager-row-text";
+	text.append(label, sub);
+	a.append(icon, text);
 	a.addEventListener("click", (e) => {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();

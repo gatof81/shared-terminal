@@ -37,7 +37,7 @@ import { openActionMenu } from "./components/actionMenu.js";
 import { fileIcon } from "./fileIcons.js";
 import { libraryDate, listTime } from "./format.js";
 import { sessions } from "./main.js";
-import { isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
+import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, projectSignals } from "./projectSignals.js";
@@ -1245,7 +1245,7 @@ export function convStatus(c: AcpConversation): { label: string; tone: string } 
 			.flatMap((a) => a.runningIn ?? [])
 			.find((r) => r.conversationId === c.id && r.work)?.work;
 		return {
-			label: `${working.map((a) => `@${a.name}`).join(", ")} trabajando…${inWork ? ` · trabajo ${inWork}` : ""}`,
+			label: `${working.map((a) => (isManagerAgent(a.name) ? MANAGER_LABEL : `@${a.name}`)).join(", ")} trabajando…${inWork ? ` · trabajo ${inWork}` : ""}`,
 			tone: "busy",
 		};
 	}

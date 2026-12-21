@@ -48,8 +48,17 @@ export function namesOwner(text: string): boolean {
  * the message) beside an accent stripe (acp-chat.css). «· nuevo» when it is
  * past «Nuevos desde tu última visita» (forYouNew).
  */
-export function forYouTag(): HTMLElement {
-	return el("span", "acp-for-you-tag", FOR_YOU);
+/**
+ * `plain`: only «nuevo», and nothing when not new — in the Manager's topics,
+ * where every answer is for the person, «Para vos» would say nothing.
+ */
+export function forYouTag(plain = false): HTMLElement {
+	const tag = el("span", "acp-for-you-tag", plain ? "" : FOR_YOU);
+	if (plain) {
+		tag.dataset.plain = "1";
+		tag.hidden = true;
+	}
+	return tag;
 }
 
 const FOR_YOU = "Para vos";
@@ -57,8 +66,11 @@ const FOR_YOU = "Para vos";
 /** Each «Para vos» in `row` says «· nuevo» when the row is past the news line. */
 export function forYouNew(row: HTMLElement, isNew: boolean): void {
 	const text = isNew ? `${FOR_YOU} · nuevo` : FOR_YOU;
-	for (const tag of row.querySelectorAll<HTMLElement>(".acp-for-you-tag"))
-		if (tag.textContent !== text) tag.textContent = text;
+	for (const tag of row.querySelectorAll<HTMLElement>(".acp-for-you-tag")) {
+		const t = tag.dataset.plain ? (isNew ? "nuevo" : "") : text;
+		if (tag.textContent !== t) tag.textContent = t;
+		if (tag.dataset.plain) tag.hidden = t === "";
+	}
 }
 
 /**

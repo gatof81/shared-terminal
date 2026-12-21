@@ -40,8 +40,19 @@ test.describe("Manager", () => {
 		await expect(rows.nth(1)).toHaveText("Resumen");
 		// On the phone's home: its word and the time of its last activity — never its last line.
 		const sub = page.locator(`${ROW} .manager-row-sub`);
-		if (app.mobile) await expect(sub).toHaveText("disponible · 10:21");
-		else await expect(sub).toBeHidden();
+		if (app.mobile) {
+			await expect(sub).toHaveText("disponible · 10:21");
+			// The line starts where the name does.
+			const name = await rows.first().locator(".project-row-name").boundingBox();
+			const line = await sub.boundingBox();
+			expect(Math.abs((line?.x ?? 0) - (name?.x ?? 99))).toBeLessThan(1);
+		} else await expect(sub).toBeHidden();
+		// «Cómo prefiero…» has an answer not seen: the bold is its one signal,
+		// heavier than «Resumen»'s name (STA-11; the weight, since the e2e
+		// fonts draw 600 and 700 with the same face).
+		await expect(rows.first()).toHaveClass(/\bpsig-news\b/);
+		await expect(rows.first().locator(".project-row-name")).toHaveCSS("font-weight", "700");
+		await expect(rows.nth(1).locator(".project-row-name")).toHaveCSS("font-weight", "600");
 		// Proyectos lists the projects only: not its space (nor the archived one).
 		await expect(page.locator(".sgroup-projects a.project-row")).toHaveText(["Educación HZ"]);
 		// Its session is under no section: not Agentes sin proyecto, not Sesiones.
@@ -92,6 +103,8 @@ test.describe("Manager", () => {
 		const thread = page.locator(THREAD);
 		await expect(thread.locator(".acp-post .acp-msg-who")).toHaveText("Vos → Manager");
 		await expect(thread.locator(".acp-result .acp-agent-id")).toHaveText("MManager");
+		// Everything here is for you: no «Para vos» on its answers.
+		await expect(thread).not.toContainText("Para vos");
 		await expect(page.locator(".acp-to-row")).toBeHidden();
 		await expect(page.locator(".acp-pick-btn")).toBeHidden();
 		await expect(page.locator(".ps-topic textarea")).toHaveAttribute(
@@ -286,6 +299,18 @@ test.describe("Manager · estados", () => {
 		backend.session(MANAGER_IDS.session)!.status = "stopped";
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.prefs}`);
 		await expect(page.locator(".ps-topic-sub")).toHaveText("Manager · detenido");
+		// A message waiting for it says the same, by its name — never «@manager».
+		const waiting = backend.addAcpMessage({
+			to_id: "manager",
+			body: "¿Qué quedó trabado?",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.prefs,
+		});
+		backend.queueWait("manager", waiting.id, { reason: "runner-down" });
+		backend.pushAcp({ type: "message", message: waiting });
+		await expect(
+			page.locator(`${THREAD} .acp-post`, { hasText: "¿Qué quedó trabado?" }).locator(".acp-rs"),
+		).toContainText("en cola — el Manager está detenido");
 		const note = page.locator(".mgr-note-stopped");
 		await expect(note).toContainText("El Manager está detenido: tu mensaje queda en cola.");
 		await expect(page.locator(".ps-topic textarea")).toBeEnabled();
@@ -305,6 +330,10 @@ test.describe("Manager · estados", () => {
 		await expect(page.locator(".ps-topic-sub")).toHaveText(
 			"Manager · ocupado en «Qué cambió en Educación HZ»",
 		);
+		// Its row in the list says it by its name.
+		await expect(
+			page.locator(".rail-convs a.rail-conv", { hasText: "Qué cambió" }).locator(".rail-row-sub"),
+		).toHaveText("Manager trabajando…");
 		await expect(page.locator(".ps-topic textarea")).toBeEnabled();
 	});
 
@@ -318,6 +347,8 @@ test.describe("Manager · estados", () => {
 			"No se pudo leer la conversación. Lo que escribiste no se perdió.",
 		);
 		await expect(note.getByRole("button", { name: "Reintentar" })).toBeVisible();
+		// One error, not two: nothing red repeats it under the composer.
+		await expect(page.locator(".ps-topic .acp-chat-error")).toBeHidden();
 	});
 
 	test("F7 · a send that fails keeps the draft: «No se envió al Manager.»", async ({
