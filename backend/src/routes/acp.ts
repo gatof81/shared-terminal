@@ -93,6 +93,8 @@ import {
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
+import type { BrowserManager } from "../browser/manager.js";
+import { registerBrowserRoutes } from "../browser/routes.js";
 import { logger } from "../logger.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
@@ -185,6 +187,7 @@ export function buildAcpRouter(
 	shared?: SharedStore,
 	disk?: AgentDisk,
 	skills?: AgentSkills,
+	browsers?: BrowserManager,
 ): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
@@ -228,6 +231,8 @@ export function buildAcpRouter(
 		});
 	};
 	router.use(identify);
+	// The isolated browsers (#576 phase 1): its own module, after identify.
+	if (browsers) registerBrowserRoutes(router, acp, works, browsers);
 
 	const caller = (res: Response) => res.locals.acpCaller as Caller;
 	const ownerOf = (c: Caller) => (c.kind === "owner" ? c.userId : c.agent.owner_user_id);
