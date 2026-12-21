@@ -24,15 +24,20 @@ dentro de un contenedor de sesión, en la misma pasada. Las respuestas publicada
   `images:pins -- prune` ni `st-backup-nas.sh status` (este toma el lock del nightly). Lo único que escribe son sus dos
   archivos de resultado.
 - **Nada de nombres ni rutas en la respuesta.** El guion ya agrega por rol y por tipo de contenido: los cuatro agentes de
-  Shared-Terminal por su nombre, la app y el resto de sesiones en una fila. Lo que está bajo `/var/tmp`, `/srv`,
-  `/root`, `/home`, `/opt`, `/mnt`, `/data` o `/tmp` del host sale como `#n`; qué es cada `#n` queda en
+  Shared-Terminal por su nombre, la app y el resto de sesiones en una fila. Con nombre salen solo los directorios de
+  sistema conocidos (`/usr`, `/etc`, `/var/log`, `/var/lib/apt`…), los de Docker y containerd y los ocultos de
+  `WORKSPACE_ROOT` (`.backups`, `.shared`…, del producto, cada uno en su grupo); todo lo demás sale como `#n`
+  (cualquier otro directorio de `/`, de `/var` o de `/var/lib`, y cada entrada de `/var/tmp`, `/srv`, `/root`, `/home`,
+  `/opt`, `/mnt`, `/media` o `/tmp`); qué es cada `#n` queda en
   `/root/e7r2-nombres.txt` (0600, **no se publica**). Con ese archivo, poné a mano el **rol** de cada `#n` de más de
   1 GiB: laboratorio (cuál), copia de backup, backup, kit de deploy, otro proyecto, otro.
 - **Un solo recorrido de `/`**, en el paso 2: reparte todo el uso por grupo y, en esa misma lectura, separa lo
   creado o cambiado desde la línea base. Ningún otro paso recorre `/` (los `du` del paso 6 son del `/tmp` de cada
   contenedor). Tarda lo que tarde el paso 2 (recorrer ≈ 7 M de inodos con `nice`/`ionice` de baja prioridad: entre
   1 y 10 min según la caché; tope de 20 min, y si lo alcanza lo dice y lo recorrido vale). El resto, segundos.
-- Si algo no se puede, el guion sigue; marcá el apartado como PARTIAL y por qué.
+- Si algo no se puede, el guion sigue; marcá el apartado como PARTIAL y por qué. Un contenedor que para durante la
+  pasada, o un archivo de cgroup que falta, saltea solo ese contenedor: el paso 4 dice cuántos se saltearon y de qué
+  grupo. A las sesiones de otros proyectos no se entra: su capa escribible sale agregada en el paso 3.
 
 **Cómo correrlo** (como root, en el host):
 
@@ -71,7 +76,7 @@ semana quedarían afuera con `-newermt`; el ctime no se puede conservar), cuánt
 | 3 | Imágenes (app, sesión, pins, laboratorio, Playwright, sin etiqueta, otras), capas escribibles de contenedores por grupo, volúmenes y caché de build, con cuántos son posteriores a la línea base |
 | 4 | Memoria por grupo: lo que muestra Admin (`usage − stats.cache`, `containerStats.ts:239-243`), si `stats.cache` viene en cgroup v2, lo que mostraría el CLI de Docker (`usage − inactive_file`), `memory.current`, anon, file, shmem, el pico (`memory.peak`) contra el tope y los eventos `oom`/`oom_kill`/`max`/`high`; suma de topes contra la RAM |
 | 5 | CPU por grupo: núcleos promedio desde el arranque, % de períodos con throttling, segundos throttled y `cpu.pressure`; del host: carga, `/proc/pressure/*`, memoria y OOM del kernel por día |
-| 6 | `/tmp` y `~/.npm` de cada agente (y cuántas entradas de `/tmp` tienen más de 7 días); `/tmp` del resto de sesiones sumado |
+| 6 | `/tmp` y `~/.npm` de cada uno de los cuatro agentes (y cuántas entradas de `/tmp` tienen más de 7 días) |
 | 7 | Backups en `WORKSPACE_ROOT/.backups` (tipo, fecha, tamaño); archivos borrados que siguen abiertos; journald y `/var/log`; pins (a mano) |
 | 8 | Si hay `sysstat`, una línea por día con carga, memoria y uso de `/` (si recolecta `XDISK`): la serie histórica que hoy no tenemos |
 
@@ -84,7 +89,12 @@ imprime los nombres de las imágenes, contenedores y volúmenes de otros proyect
 **Utilización de slots:** sale de la base y la pide la parte de base (tarea #857), sobre la misma copia: tiempo con
 k corridas simultáneas por agente contra su `max_concurrency`.
 
-<details><summary><code>e7r2.sh</code> (240 líneas, solo lectura)</summary>
+Probado fuera del host: `bash -n`; el `awk` del paso 2 contra un árbol real y contra rutas de ejemplo (nombres de
+sistema, de producto y ajenos, hardlinks, backups por nombre); el bloque de Python de los pasos 3–5 contra un Docker y
+un árbol de cgroup falsos, con un contenedor sano, uno sin `memory.peak` ni `memory_stats`, uno que paró y uno cuya
+consulta falla, y con `/system/df` y la lista de contenedores caídos. No corrió contra un Docker real.
+
+<details><summary><code>e7r2.sh</code> (261 líneas, solo lectura)</summary>
 
 ```bash
 #!/usr/bin/env bash
@@ -143,10 +153,14 @@ BEGIN { n = split(wsmap, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="
 	wrl = length(wr) + 1; d0 = since - 10 * 86400 }
 function anon(top, e,   k) { k = top "/" e; if (!(k in idx)) { idx[k] = "#" (++cnt[top]); print top " " idx[k] " = " e > names }
 	return top " " idx[k] }
-function cls(p,   r, ws, t, q) {
+# Nombre visible solo para directorios de sistema conocidos y los propios del producto; todo lo demás sale como #n
+# (su nombre real va al archivo 0600, que no se publica).
+function cls(p,   r, ws, t, q, s) {
+	if (p == "/") return "/"
+	if (p == wr) return "WORKSPACE_ROOT"
 	if (index(p, wr "/") == 1) {
 		r = substr(p, wrl + 1); ws = r; sub(/\/.*/, "", ws)
-		if (ws == ".backups") return "WORKSPACE_ROOT/.backups"
+		if (ws ~ /^\./) return "WORKSPACE_ROOT · " ws
 		if (!(ws in role)) { rest[ws] = 1; ws = "resto de sesiones" } else ws = "@" role[ws]
 		if (r ~ /\/node_modules(\/|$)/) t = "node_modules"
 		else if (r ~ /\/\.st\/ctx\//) t = "worktrees sin node_modules"
@@ -154,12 +168,20 @@ function cls(p,   r, ws, t, q) {
 		else if (r ~ /\/\.st\/acp\//) t = ".st/acp"
 		else t = "resto"
 		return "ws " ws " · " t }
-	if (p ~ /^\/var\/lib\/docker\/containers\/.*-json\.log/) return "docker · logs de contenedores"
-	if (p ~ /^\/var\/lib\/(docker|containerd)\//) { q = p; sub(/^\/var\/lib\//, "", q); split(q, s, "/"); return s[1] " · " s[2] }
-	if (p ~ /^\/var\/log\/journal\//) return "/var/log/journal"
-	if (p ~ /^\/(var\/tmp|tmp|srv|root|home|opt|mnt|data)\/[^\/]+/) { q = p; sub(/^\//, "", q)
-		split(q, s, "/"); if (s[1] == "var") return anon("/var/" s[2], s[3]); return anon("/" s[1], s[2]) }
-	q = p; sub(/^\//, "", q); split(q, s, "/"); if (s[1] == "var") return "/var/" s[2]; return "/" s[1] }
+	q = p; sub(/^\//, "", q); split(q, s, "/")
+	if (s[1] == "var") {
+		if (s[2] == "lib" && s[3] ~ /^(docker|containerd)$/) {
+			if (s[3] == "docker" && s[4] == "containers" && p ~ /-json\.log/) return "docker · logs de contenedores"
+			return s[3] " · " (s[4] ~ /^[a-z0-9._-]+$/ ? s[4] : anon("/var/lib/" s[3], s[4])) }
+		if (s[2] == "lib" && s[3] ~ /^(apt|dpkg|snapd|systemd|ucf|PackageKit|polkit-1)$/) return "/var/lib/" s[3]
+		if (s[2] == "lib") return anon("/var/lib", s[3])
+		if (s[2] == "log" && s[3] == "journal") return "/var/log/journal"
+		if (s[2] ~ /^(log|cache|backups|spool|mail|crash|snap)$/) return "/var/" s[2]
+		if (s[2] == "tmp") return anon("/var/tmp", s[3])
+		return anon("/var", s[2]) }
+	if (s[1] ~ /^(usr|etc|boot|bin|sbin|lib|lib32|lib64|libx32|snap|lost\+found|swap\.img)$/) return "/" s[1]
+	if (s[1] ~ /^(tmp|srv|root|home|opt|mnt|media)$/ && s[2] != "") return anon("/" s[1], s[2])
+	return anon("/", s[1]) }
 { nl = $1; ino = $2; bl = $3; ct = $4; p = substr($0, length($1 $2 $3 $4) + 5)
 	if (nl > 1) { if (ino in seen) next; seen[ino] = 1 }
 	b = bl * 512; c = cls(p); B[c] += b; I[c]++; TB += b; TI++
@@ -203,7 +225,9 @@ def api(path):
 roles = {v: k for k, v in (x.split("=", 1) for x in os.environ["ST_AGENTS"].split())}
 app, since = os.environ["ST_APP"], int(os.environ["SINCE_S"])
 G = lambda b: f"{b / 2**30:.2f} GiB"
-t = time.time(); df = api("/system/df"); print(f"/system/df tardó {time.time() - t:.0f} s")
+t = time.time()
+try: df = api("/system/df"); print(f"/system/df tardó {time.time() - t:.0f} s")
+except Exception as e: df = {}; print(f"PARTIAL: /system/df falló ({type(e).__name__}); los pasos 4 y 5 siguen")
 def iclass(i):
     tags = i.get("RepoTags") or []
     s = " ".join(tags)
@@ -241,26 +265,38 @@ print(f"\n## 4 · Memoria por contenedor (cgroup v2) y lo que muestra Admin · {
 def cg(pid):
     for l in open(f"/proc/{pid}/cgroup"):
         if l.startswith("0::"): return "/sys/fs/cgroup" + l[3:].strip()
+    return None
 def kv(path):
     try: return {l.split()[0]: int(l.split()[1]) for l in open(path) if len(l.split()) == 2}
     except OSError: return {}
 def one(path):
     try: return open(path).read().strip()
-    except OSError: return "?"
-rows, now = [], time.time()
-for c in api("/containers/json"):
+    except OSError: return ""
+def num(path):
+    try: return int(open(path).read().split()[0])
+    except (OSError, ValueError, IndexError): return 0
+rows, now, skipped = [], time.time(), {}
+try: running = api("/containers/json")
+except Exception as e: running = []; print(f"PARTIAL: no se pudo listar los contenedores ({type(e).__name__})")
+for c in running:
+  # Un contenedor que para durante la pasada, o un archivo de cgroup que falta, saltea ese contenedor y no los pasos.
+  try:
     ins = api(f"/containers/{c['Id']}/json"); hc = ins["HostConfig"]; p = cg(ins["State"]["Pid"])
-    st = api(f"/containers/{c['Id']}/stats?stream=false&one-shot=true").get("memory_stats", {})
+    if not p: raise LookupError("sin cgroup")
+    st = api(f"/containers/{c['Id']}/stats?stream=false&one-shot=true").get("memory_stats") or {}
     ms, ev, cs = kv(p + "/memory.stat"), kv(p + "/memory.events"), kv(p + "/cpu.stat")
     started = calendar.timegm(time.strptime(ins["State"]["StartedAt"][:19], "%Y-%m-%dT%H:%M:%S"))
     pr = one(p + "/cpu.pressure").split("\n")[0]
     rows.append(dict(k=cclass(c), mem=hc.get("Memory", 0), cpu=hc.get("NanoCpus", 0) / 1e9, usage=st.get("usage", 0),
         cache=(st.get("stats") or {}).get("cache"), sinact=(st.get("stats") or {}).get("inactive_file"),
-        cur=int(one(p + "/memory.current")), peak=int(one(p + "/memory.peak") if one(p + "/memory.peak").isdigit() else 0),
+        cur=num(p + "/memory.current"), peak=num(p + "/memory.peak"),
         anon=ms.get("anon", 0), file=ms.get("file", 0), inact=ms.get("inactive_file", 0), shmem=ms.get("shmem", 0),
         oom=ev.get("oom", 0), kill=ev.get("oom_kill", 0), emax=ev.get("max", 0), ehigh=ev.get("high", 0),
         us=cs.get("usage_usec", 0), per=cs.get("nr_periods", 0), thr=cs.get("nr_throttled", 0), tus=cs.get("throttled_usec", 0),
         days=(now - started) / 86400, psi=pr))
+  except Exception as e:
+    k = f"{cclass(c)} ({type(e).__name__})"; skipped[k] = skipped.get(k, 0) + 1
+print(f"contenedores leídos: {len(rows)} · salteados: {sum(skipped.values())}" + "".join(f" · {k}: {n}" for k, n in sorted(skipped.items())))
 print("grupo | n | tope GiB | Admin hoy (usage−stats.cache) | stats.cache presente | usage−inactive_file (docker CLI) | memory.current | anon | file | shmem | pico (memory.peak) máx · % del tope | oom · oom_kill · max · high")
 by = {}
 for r in rows: by.setdefault(r["k"], []).append(r)
@@ -268,13 +304,13 @@ for k, rs in sorted(by.items()):
     S = lambda f: sum(r[f] for r in rs)
     admin = sum(max(0, r["usage"] - (r["cache"] or 0)) for r in rs)
     cli = sum(max(0, r["usage"] - (r["sinact"] or 0)) for r in rs)
-    pk = max(rs, key=lambda r: r["peak"])
+    pk = max(rs, key=lambda r: r["peak"] / r["mem"] if r["mem"] else 0)
     print(f"{k} | {len(rs)} | {S('mem')/2**30:.1f} | {G(admin)} | {sum(r['cache'] is not None for r in rs)}/{len(rs)} | {G(cli)} | {G(S('cur'))} | {G(S('anon'))} | {G(S('file'))} | {G(S('shmem'))} | "
           f"{G(pk['peak'])} · {100 * pk['peak'] / pk['mem'] if pk['mem'] else 0:.0f} % | {S('oom')} · {S('kill')} · {S('emax')} · {S('ehigh')}")
 tm = sum(r["mem"] for r in rows if r["k"] not in ("app", "otros contenedores", "laboratorio"))
 tc = sum(r["cpu"] for r in rows if r["k"] not in ("app", "otros contenedores", "laboratorio"))
 mt = int([l.split()[1] for l in open("/proc/meminfo") if l.startswith("MemTotal:")][0]) * 1024
-print(f"suma de topes de las sesiones: memoria {G(tm)} contra {G(mt)} de RAM ({tm / mt:.2f}×) · CPU {tc:.1f} contra {os.cpu_count()} núcleos")
+print(f"suma de topes de las sesiones: memoria {G(tm)} contra {G(mt)} de RAM ({tm / mt if mt else 0:.2f}×) · CPU {tc:.1f} contra {os.cpu_count()} núcleos")
 print(f"\n## 5 · CPU por contenedor · {time.strftime('%H:%M:%S', time.gmtime())}Z")
 print("grupo | n | núcleos promedio desde el arranque (suma) | períodos con throttling % (máx del grupo) | s throttled (suma) | cpu.pressure some avg300 (máx)")
 for k, rs in sorted(by.items()):
@@ -291,16 +327,11 @@ awk '/^(MemTotal|MemAvailable|Cached|Shmem|AnonPages):/{printf "%s %.2f GiB · "
 echo "OOM del kernel desde el 12-01: $(journalctl -k --since 2026-12-01 --no-pager 2>/dev/null | grep -ciE 'out of memory|oom-kill|invoked oom-killer')"
 journalctl -k --since 2026-12-01 --no-pager -o short-iso 2>/dev/null | grep -iE 'oom-kill|out of memory' | cut -c1-10 | sort | uniq -c | sed 's/^/  por día: /'
 
-sec "6 · /tmp y ~/.npm de cada contenedor de agente; resto de sesiones agregado"
+sec "6 · /tmp y ~/.npm de cada contenedor de agente"
 for kv in $ST_AGENTS; do
 	echo "@${kv%%=*}: $(docker exec "${kv#*=}" sh -c 'for d in /tmp /home/developer/.npm; do printf "%s %s · " $d $(du -sxb $d 2>/dev/null | cut -f1); done; printf "entradas en /tmp %s, de más de 7 días %s" $(ls -A /tmp | wc -l) $(find /tmp -mindepth 1 -maxdepth 1 -mtime +7 | wc -l)')"
 done
-n=0; t=0; m=0
-for c in $(docker ps --format '{{.Names}}' | grep -E '^st-[0-9a-f]{8}-[0-9a-f]{3}$'); do
-	case " $ST_AGENTS " in *"=$c "*) continue ;; esac
-	b=$(docker exec "$c" du -sxb /tmp 2>/dev/null | cut -f1); n=$((n + 1)); t=$((t + ${b:-0})); [ "${b:-0}" -gt "$m" ] && m=$b
-done
-echo "resto de sesiones: $n contenedores · /tmp suma $(gib $t) · máx $(gib $m)"
+echo "resto de sesiones: no se entra a sus contenedores; su capa escribible agregada está en el paso 3"
 
 sec "7 · Backups locales, logs y pins"
 for d in "$WORKSPACE_ROOT/.backups"; do
