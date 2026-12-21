@@ -206,47 +206,66 @@ fuentes ▾** al pie de la respuesta, y volvé a tocarlo para cerrarlo.
 
 Captura (cerrado y abierto):
 
-### Paso 12 · Ajustes del Manager
+### Paso 12 · Una conversación natural, sin nada interno
+
+**Qué hacer:** recorré de arriba abajo las conversaciones que usaste (la del paso 5 y la del paso 11),
+incluida una respuesta en la que el Manager haya tenido que consultar algo.
+
+**Qué tiene que pasar:** se lee como un chat entre vos y el Manager, y nada más.
+- No aparece «Para:» ni chips o nombres de destinatarios para elegir: le escribís siempre al Manager.
+- No aparecen mensajes entre agentes ni tarjetas de consultas a otros agentes.
+- No aparecen líneas de herramientas («leyendo…», comandos, archivos), de tareas en segundo plano ni de
+  estado interno. Mientras piensa, alcanza con la palabra de estado de arriba.
+- Lo único extra es «Procedencia y fuentes ▾» al pie de una respuesta, cerrado hasta que lo abrís.
+
+☐ OK · ☐ Falla — nota (qué apareció y en qué mensaje):
+
+Captura:
+
+### Paso 13 · Ajustes del Manager
 
 **Qué hacer:** volvé con ‹ a la pantalla del Manager y entrá en **Ajustes**. Destildá un proyecto de
-**Proyectos que puede leer** y después tocá **Deshacer**. Abrí el selector de **Modelo** y cerralo sin
-cambiar nada.
+**Proyectos que puede leer** y después tocá **Deshacer**. Recorré la página hasta el final.
 
 **Qué tiene que pasar:**
 - Cada casilla se toca cómoda con el dedo, sin tocar la de al lado.
 - Al destildar aparece debajo un mensaje que empieza con «Quitaste…», con **Deshacer** e **Ir a Memoria ›**.
   Deshacer vuelve a tildarlo.
-- El selector de Modelo se abre como una hoja a lo ancho y se cierra sin cambiar el valor.
-- «Su sesión» dice si la cuenta del modelo está conectada y si la sesión está en marcha.
+- La página es corta y en palabras simples: qué proyectos puede leer, si está en marcha y si su cuenta
+  está conectada, y la línea de «Pantalla inicial».
+- **No** muestra modelo, esfuerzo, slots, paneles ni opciones técnicas o avanzadas.
 
 ☐ OK · ☐ Falla — nota:
 
 Captura:
 
-### Paso 13 · Memoria y sus dos reinicios
+### Paso 14 · Memoria y sus dos reinicios
 
 **Qué hacer:** volvé con ‹ y entrá en **Memoria**. Mirá los bloques. En una línea de preferencias, tocá
 **Corregir…** y volvé sin enviar. Después:
-- **Reiniciar contexto:** ejecutalo (conserva la memoria; solo hace que el Manager empiece de cero en sus
-  próximas respuestas).
+- **Reiniciar contexto:** ejecutalo. El Manager empieza de cero en sus próximas respuestas, pero **conserva
+  su memoria y lo que anotó**, y las conversaciones quedan.
 - **Reiniciar memoria completa:** abrí la confirmación, tocá el campo donde se escribe «reiniciar» y
-  **cancelá**. Ejecutalo solo si el equipo te confirmó que ese Manager es de laboratorio y no tiene nada
-  que quieras conservar.
+  **cancelá**. Este hace lo mismo que reiniciar contexto y además **borra su memoria** (tus preferencias y
+  datos) y **archiva lo que anotó**, que deja de usar; las conversaciones quedan. Ejecutalo solo si el
+  equipo te confirmó que ese Manager es de laboratorio y no tiene nada que quieras conservar.
 
 **Qué tiene que pasar:**
 - Se ven «Preferencias y datos tuyos», «Lo que anotó» y los reinicios, en ese orden, legibles sin zoom.
 - «Corregir…» abre una conversación con el pedido ya escrito en el campo, sin enviarlo, y el campo queda a
   la vista con el teclado abierto.
-- Cada reinicio explica antes qué se borra y qué se conserva (las conversaciones se conservan).
-- En la confirmación del reinicio completo, con el teclado abierto, se ven el campo, el texto de qué se
-  borra y los botones para confirmar y cancelar. Sin zoom al tocar el campo.
-- Si ejecutaste un reinicio, las conversaciones siguen ahí.
+- Reiniciar contexto dice, antes de ejecutarlo, que conserva la memoria, lo que anotó y las conversaciones.
+- La confirmación de reiniciar memoria completa dice claramente qué borra (la memoria), qué archiva (lo
+  que anotó, que deja de usar) y qué conserva (las conversaciones), y pide escribir «reiniciar».
+- En esa confirmación, con el teclado abierto, se ven el campo, ese texto y los botones para confirmar y
+  cancelar. Sin zoom al tocar el campo.
+- Después de reiniciar contexto, Memoria sigue mostrando lo mismo que antes y las conversaciones siguen ahí.
 
 ☐ OK · ☐ Falla — nota:
 
 Captura (la confirmación con el teclado abierto):
 
-### Paso 14 · Pantalla inicial (y otro dispositivo)
+### Paso 15 · Pantalla inicial (y otro dispositivo)
 
 **Qué hacer:** abrí el menú **Cuenta** y buscá **Pantalla inicial**. Elegí **Manager**. Cerrá la app (o
 la pestaña) y volvé a abrirla. Después abrí la app en otro dispositivo (la computadora) con la misma
@@ -264,7 +283,7 @@ cuenta. Al terminar, volvé a elegir **Resumen**.
 
 Captura:
 
-### Paso 15 · Estados visibles
+### Paso 16 · Estados visibles
 
 **Qué hacer:** el equipo te deja el Manager de laboratorio en cada uno de estos estados (o te dice cómo
 llegar). Para cada uno, abrí una conversación, mirá la parte de arriba y escribí un mensaje corto con el
@@ -283,7 +302,7 @@ Enviar, sin que el aviso tape el último mensaje.
 
 Captura de cada uno:
 
-### Paso 16 · Volver: ‹ y el gesto atrás
+### Paso 17 · Volver: ‹ y el gesto atrás
 
 **Qué hacer:** desde una conversación, volvé con ‹ hasta la lista de inicio. Entrá de nuevo y volvé, esta
 vez deslizando el dedo desde el borde izquierdo de la pantalla hacia la derecha.
@@ -299,7 +318,7 @@ vez deslizando el dedo desde el borde izquierdo de la pantalla hacia la derecha.
 
 Grabación de pantalla:
 
-### Paso 17 · Botones bajo el dedo
+### Paso 18 · Botones bajo el dedo
 
 **Qué hacer:** nada nuevo: pensá en toda la recorrida.
 
@@ -317,7 +336,7 @@ Mandá un solo mensaje al **Project Chat de Etapa 8** con:
 2. **Una línea por falla**, empezando por el número de paso. Ejemplo:
    «Paso 5 — al enviar, el último mensaje queda detrás del campo hasta que cierro el teclado.»
 3. La captura o grabación de cada falla, adjunta en el mismo mensaje.
-4. Los pasos que dieron OK, en una sola línea («OK: 1–4, 6–17»), y los que quedaron «no probado».
+4. Los pasos que dieron OK, en una sola línea («OK: 1–4, 6–18»), y los que quedaron «no probado».
 
 Si algo te molestó aunque no figure en esta guía, agregalo al final: también sirve.
 
@@ -327,14 +346,16 @@ Si algo te molestó aunque no figure en esta guía, agregalo al final: también 
 
 - Origen de cada paso: criterios funcionales F1–F7 (alta, conversar, procedencia, pantalla inicial,
   memoria, estados) y aceptación del piloto de la especificación de 8B; adenda 8B de la experiencia del
-  Manager (fila, lista, hilo, procedencia, Ajustes, Memoria, estados, pantalla inicial en Cuenta); y los
-  criterios móviles del sistema de diseño: teclado abierto (`MOB-2`, pasos 4–9, 13 y 15), sin zoom en
-  campos y áreas táctiles (`MOB-4`, pasos 4 y 17), base nativa (`MOB-5`, paso 2), scroll estable
-  (`MOB-6`, pasos 6 y 11), gesto atrás (`MOB-7`, paso 16), áreas seguras (`MOB-8`), menús y diálogos
-  (`MOB-9`, pasos 10 y 12).
+  Manager (fila, lista, hilo, procedencia, Ajustes, Memoria, estados, pantalla inicial en Cuenta); el
+  pedido de la persona de una interfaz de chat natural, sin destinatarios, mensajes internos, herramientas
+  ni configuración avanzada (#10010, pasos 3, 12 y 13); los dos reinicios del GO #9993 (paso 14); y los
+  criterios móviles del sistema de diseño: teclado abierto (`MOB-2`, pasos 4–9, 14 y 16), sin zoom en
+  campos y áreas táctiles (`MOB-4`, pasos 4 y 18), base nativa (`MOB-5`, paso 2), scroll estable
+  (`MOB-6`, pasos 6 y 11), gesto atrás (`MOB-7`, paso 17), áreas seguras (`MOB-8`), menús y diálogos
+  (`MOB-9`, pasos 10 y 13).
 - Antes de pasársela a la persona: dejar el Manager de laboratorio con una conversación que tenga una
   respuesta en lista con las cuatro marcas, al menos un proyecto autorizado ficticio, preferencias en
-  Memoria, y los tres estados del paso 15 preparables. Revisar que los nombres de botones coincidan con la
+  Memoria, y los tres estados del paso 16 preparables, y una respuesta que haya pasado por una consulta (paso 12). Revisar que los nombres de botones coincidan con la
   interfaz final y agregar las capturas de escritorio y teléfono de cada paso.
 - Lo que no valida esta guía: Android, iPad y otros navegadores del iPhone.
 
