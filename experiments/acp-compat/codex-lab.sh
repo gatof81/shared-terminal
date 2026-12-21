@@ -4,7 +4,8 @@
 # the link, the code, nor the account.
 #   codex-lab.sh login    sign in by device code (link + one-time code, in your browser)
 #   codex-lab.sh status   is the lab logged in? (prints only the login method)
-#   codex-lab.sh logout   sign out (Codex revokes the tokens) and delete the lab HOME
+#   codex-lab.sh logout   sign out (`codex logout` clears the credentials; whether it
+#                         also revokes them at OpenAI is not verified) and delete the lab HOME
 # Everything lives under $LAB: never in the repo, a backup, /opt/st-acp, or ~/.codex.
 set -eu
 LAB=/tmp/st-tmp/acp-sonda

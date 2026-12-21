@@ -41,8 +41,10 @@ agentes nunca ven tu usuario, tu contraseña, el enlace ni el código. Nada de e
 
 ## Dónde queda tu login
 
-- En un solo archivo, `/tmp/st-tmp/acp-sonda/codex-home/.codex/auth.json`, con permisos solo para el
-  usuario del contenedor y en texto plano. OpenAI pide tratarlo como una contraseña.
+- En un solo archivo, `/tmp/st-tmp/acp-sonda/codex-home/.codex/auth.json`, en texto plano y con
+  permisos solo para el usuario del contenedor. OpenAI pide tratarlo como una contraseña.
+- **Ese archivo lo puede leer el agente @developer**: es quien corre la sonda en ese contenedor y el
+  usuario del contenedor es el suyo. No lo abre ni lo copia; la sonda solo se lo pasa a Codex.
 - **No** va al repositorio, a un respaldo, a un mensaje ni a un compartido. **No** lo usa ningún
   agente de los proyectos ni el Codex que pudiera instalarse en `/opt/st-acp`. Está en `/tmp` del
   contenedor: si el contenedor se recrea, desaparece.
