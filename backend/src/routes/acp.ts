@@ -586,7 +586,9 @@ export function buildAcpRouter(
 			}
 			if (c.kind === "owner") {
 				if (!conv && projectId !== undefined && projectId !== null) {
-					if (typeof projectId !== "string" || !(await acp.ownsProject(owner, projectId)))
+					// The space opens here only towards the Manager: the next line wants the
+					// recipient IN the project, and only the Manager can be in a space (v59 trigger).
+					if (typeof projectId !== "string" || !(await acp.ownsProjectOrSpace(owner, projectId)))
 						return void res.status(404).json({ error: "project-not-found" });
 					if (target.project_id !== projectId)
 						return void res.status(400).json({ error: "not-in-project", agent: target.name });
@@ -1898,7 +1900,7 @@ export function buildAcpRouter(
 	router.get(
 		"/projects/:pid/conversations",
 		conversationRoute(async (owner, req, res) => {
-			if (!(await acp.ownsProject(owner, req.params.pid)))
+			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
 			const rows = await conversations.list(owner, req.params.pid, req.query.archived === "1");
 			res.json(rows.map(conversationView));
@@ -1944,7 +1946,7 @@ export function buildAcpRouter(
 			}
 			const projectId = body.projectId;
 			if (projectId !== undefined && projectId !== null) {
-				if (typeof projectId !== "string" || !(await acp.ownsProject(owner, projectId)))
+				if (typeof projectId !== "string" || !(await acp.ownsProjectOrSpace(owner, projectId)))
 					return void res.status(404).json({ error: "project-not-found" });
 				return void res.json(await conversations.readAll(owner, projectId));
 			}
@@ -1987,7 +1989,7 @@ export function buildAcpRouter(
 	router.delete(
 		"/projects/:pid/archive",
 		conversationRoute(async (owner, req, res) => {
-			if (!(await acp.ownsProject(owner, req.params.pid)))
+			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
 			res.json(await conversations.emptyArchive(owner, { projectId: req.params.pid }));
 		}),
@@ -2102,7 +2104,7 @@ export function buildAcpRouter(
 			const project = req.query.project;
 			if (project !== undefined && (typeof project !== "string" || project.length > 64))
 				return void res.status(400).json({ error: "invalid-project" });
-			if (project && !(await acp.ownsProject(owner, project)))
+			if (project && !(await acp.ownsProjectOrSpace(owner, project)))
 				return void res.status(404).json({ error: "project-not-found" });
 			const tzRaw = req.query.tz;
 			const tz = tzRaw === undefined ? 0 : Number(tzRaw);
@@ -2439,7 +2441,10 @@ export function buildAcpRouter(
 						projectId = conv.project_id;
 						conversationId = conv.id;
 					} else if (q.projectId !== undefined) {
-						if (typeof q.projectId !== "string" || !(await acp.ownsProject(c.userId, q.projectId)))
+						if (
+							typeof q.projectId !== "string" ||
+							!(await acp.ownsProjectOrSpace(c.userId, q.projectId))
+						)
 							return void res.status(404).json({ error: "project-not-found" });
 						projectId = q.projectId;
 					}
@@ -2549,7 +2554,7 @@ export function buildAcpRouter(
 		const libraryOwner = async (req: Request, res: Response): Promise<string | null> => {
 			const owner = ownerOnly(res);
 			if (!owner) return null;
-			if (!(await acp.ownsProject(owner, req.params.pid as string))) {
+			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid as string))) {
 				res.status(404).json({ error: "project-not-found" });
 				return null;
 			}

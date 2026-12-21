@@ -91,12 +91,15 @@ function cleanBody(v: unknown): string {
 	return v;
 }
 
-/** `null`/absent = global; a string must be one of the owner's live projects. */
+/**
+ * `null`/absent = global; a string must be one of the owner's live COMMON
+ * projects: the personal space is not a template scope (8B, AD §2.3).
+ */
 async function cleanProject(owner: string, v: unknown): Promise<string | null> {
 	if (v === null || v === undefined) return null;
 	if (typeof v !== "string" || !v || v.length > 64) throw new TemplateError(400, "invalid-project");
 	const r = await dbQuery(
-		"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL",
+		"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'",
 		[v, owner],
 	);
 	if (!r.results.length) throw new TemplateError(404, "project-not-found");

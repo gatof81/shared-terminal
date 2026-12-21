@@ -690,9 +690,12 @@ export class ExternalWaits {
 		return { ...untested(projectId), testing: start };
 	}
 
+	// `kind = 'project'` here, in `project()` and in setAutomation's UPDATE: the
+	// personal space has no automation (8B, AD §2.2 row 3), so its read, change
+	// and probe answer the 404 of a project that does not exist.
 	private async ownedProject(ownerUserId: string, projectId: string): Promise<ProjectRow | null> {
 		const r = await dbQuery<ProjectRow>(
-			`SELECT ${PROJECT_COLS} FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL`,
+			`SELECT ${PROJECT_COLS} FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'`,
 			[projectId, ownerUserId],
 		);
 		return r.results[0] ?? null;
@@ -905,7 +908,7 @@ export class ExternalWaits {
 	private async project(ownerUserId: string, projectId: string): Promise<ProjectRow> {
 		const r = await dbQuery<ProjectRow>(
 			`SELECT ${PROJECT_COLS} FROM projects
-			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL`,
+			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'`,
 			[projectId, ownerUserId],
 		);
 		if (!r.results[0]) throw new WaitError(404, "project-not-found");
@@ -1009,7 +1012,7 @@ export class ExternalWaits {
 		// source or environment its open deploy waits (v49): say so.
 		const write = () =>
 			dbQuery<ProjectRow>(
-				`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
+				`UPDATE projects SET ${sets.join(", ")} WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'
 				 RETURNING ${PROJECT_COLS}`,
 				[...params, projectId, ownerUserId],
 			);

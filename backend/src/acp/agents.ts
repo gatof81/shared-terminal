@@ -1512,8 +1512,28 @@ export class AcpAgents {
 		};
 	}
 
-	/** Live (not archived) project of this owner. */
+	/**
+	 * Live (not archived) COMMON project of this owner. Deny by default (8B,
+	 * AD §2.3): the personal space is not a project here, so every route that
+	 * checks with this answers it the same 404 as a project that does not exist.
+	 * A route that has to accept the space says so with `ownsProjectOrSpace`.
+	 */
 	async ownsProject(ownerUserId: string, projectId: string): Promise<boolean> {
+		const r = await dbQuery(
+			"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'",
+			[projectId, ownerUserId],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * A live common project of this owner, or their personal space: the explicit
+	 * second control of the routes AD §2.3 opens to the space (the Manager's
+	 * conversations, their attachments, Metrics' filter, search). Every caller is
+	 * a person-only route; the route-decision test in manager8b.sqlite.test.ts
+	 * lists them.
+	 */
+	async ownsProjectOrSpace(ownerUserId: string, projectId: string): Promise<boolean> {
 		const r = await dbQuery(
 			"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL",
 			[projectId, ownerUserId],
