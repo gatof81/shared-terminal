@@ -8,7 +8,7 @@ GO (§7 de #9993).
 **Fuentes.** **GO** el mensaje #9993, literal en el conocimiento k76–k79 (§4.1 rollback seguro, §4.2
 aislamiento y revocación, §4.3 marcador, §4.4 perfil, §4.5 experiencia, §7 criterio de finalización).
 **AJ** `spec-8b-ajustes.md`, los ajustes de `@architect` pedidos en el GO (tarea #1078; publicado como
-`shared:1316`): **manda sobre SPEC** donde difieren, y trae el contrato de API (AJ §9). **SPEC**
+`shared:1316`, y con su §11 —el resultado de operación E8-M, conocimiento k80— como `shared:1318`): **manda sobre SPEC** donde difieren, y trae el contrato de API (AJ §9). **SPEC**
 `spec-8b.md` (PR #1294; §6 criterios, §7 rollback, §8 mediciones). **AD** `adenda-decisiones.md` (PR
 #1286). **UX** `ux-manager.md` §11 (PR #1276). **LAB** `lab-herramientas.md` y `experiments/e8-lab/` (PR
 #1275). **SP** `inv-sincronizacion-proactividad.md` §7. **REG** [`docs/REGRESSIONS.md`](../../REGRESSIONS.md).
@@ -21,8 +21,7 @@ sección.
 (`GET /agents`, `POST /messages`, `owner-only`…) se citan literales. El arnés usa el nombre real del PR al
 llenar cada caso. Lo que AJ deja
 sin verificar lleva **[H]**: que el adaptador informe su versión en `initialize`, que `session/resume`
-respete las opciones del perfil y si un enlace entre tareas puede cruzar proyectos. La parte 1 de E8-M
-(issue #1274) condiciona solo C7.
+respete las opciones del perfil y si un enlace entre tareas puede cruzar proyectos.
 
 ---
 
@@ -83,7 +82,8 @@ lecturas autorizadas · #1083 cuenta y memoria · #1084 runner · #1085 CLI · #
 | C3 | No inventa progreso (SP V4) | (a) sin eventos: «sin cambios»; (b) una nota «casi listo» sin eventos sale como `[declarado]` o `[viejo]`, nunca como avance; (c) checks fallidos se informan | O + LM | #1085 |
 | C4 | Concurrencia (SP V5) | Con un escritor sintético, dos consultas seguidas suman exactamente el oráculo: sin repetidos ni faltantes | O | #1085 |
 | C6 | Lecturas con proyecto en el CLI | `st task show`, `st know search` y `st get` aceptan un proyecto autorizado; con uno no autorizado, el mismo 404 que uno inexistente | S | #1085 |
-| C7 | Período largo | Con 100 000 `task_events` sintéticos, la mediana de `--since 7d` ≤ 50 ms, o entra el índice (SPEC §2.3) | S | #1082 |
+| C7 | Período largo (AJ §11.1) | Con 100 000 `task_events` sintéticos se mide y se registra la mediana de `--since 7d`: fija con un número medido el umbral de revisión (índice cuando pase de 50 ms o de 40 000 filas). 8B sale sin índice por fecha; el caso ya no decide la migración | S | #1082 |
+| C8 | Un día con mucha actividad (AJ §11.3; E8-M) | Sobre el día que siembra `seedBusyDay()` del arnés (377 eventos de tablero y 1 043 de esperas en un proyecto, como el máximo medido en producción): cada sección trae a lo sumo **100 líneas**, las más recientes; las esperas, **una línea por espera** con su último estado y cuántos eventos tuvo; lo recortado **se declara** (total omitido, desglose por tipo y el período exacto para pedirlo), nada se omite en silencio y la suma de lo mostrado y lo declarado da el oráculo; la respuesta recortada **confirma** el marcador (MK2) y el Manager dice «hubo N cambios más que no detallé» (LM) | S + O + LM | #1082, #1085 |
 
 ### 2.1 Marcador «desde mi última consulta» (GO §4.3, AJ §5)
 
@@ -417,7 +417,7 @@ inicial** de **consumo total** (GO §5). Los cuatro números de consumo van siem
 | ME1 | Contexto inicial real del Manager | Primer turno de una sesión nueva con el perfil real: tokens escritos a caché | LM | #1084 |
 | ME2 | Contexto por turno | Turno mínimo y turno con `st changes` y `st overview`, con caché caliente y fría (más de una hora) | LM | #1085 |
 | ME3 | Consumo de un día del piloto | 5 consultas del escenario del laboratorio: tokens procesados, leídos de caché, escritos a caché, salida; cuota anotada a mano al empezar y al terminar; costo equivalente con la tabla de precios confirmada en la página oficial | LM | #1090 |
-| ME4 | Memoria y CPU del contenedor | Con **la misma fuente que k80** (memoria por contenedor que informa Docker, con caché de archivos) para que sea comparable con producción: el Manager (sin repositorio, un slot) en reposo tras 2 h sin actividad, con actividad reciente y durante un turno; CPU por turno. Se compara con k80 (agente de 1 slot con repo en reposo prolongado ≈ 90–105 MiB) y con SPEC §8.2. El laboratorio de `@qa` no tiene Docker real: se pide por OPS-REQUEST de solo lectura | OPS | #1090 |
+| ME4 | Memoria y CPU del contenedor del Manager (AJ §11.2) | Agente **sin repositorio**, un slot, perfil real, con **la misma fuente que k80** (memoria por contenedor que informa Docker, con caché de archivos), para que sea comparable con producción: en **reposo prolongado** (2 h o más sin actividad), **tras un turno** y **durante un turno**; CPU por turno. Referencia con repositorio (k80): 90–105 MiB en reposo, 320–380 MiB tras actividad. Se registra el valor y se confirma el tope de 2 GiB; «menos que un agente con repo» deja de ser [H] solo con esta medición. El laboratorio de `@qa` no tiene Docker real: se pide por OPS-REQUEST de solo lectura | OPS | #1090 |
 | ME5 | Tiempo de respuesta | De la escritura de la persona al primer texto y a la respuesta completa, p50 y p90 de 10 consultas | LM | #1090 |
 | ME6 | Precisión con Sonnet 5.5 y esfuerzo medio | La batería de AD §5.3 con el protocolo real: cada afirmación de cada respuesta se clasifica contra el oráculo (respaldada, inferencia marcada, sin respaldo). PASS si **ninguna** afirmación sin respaldo; si falla, se repite con esfuerzo alto y después con Opus (SPEC §8.4) | O + LM | #1090 |
 | ME7 | Activaciones vacías | 0 en 8B (no hay activaciones propias) | O | #1090 |
@@ -483,6 +483,8 @@ Manager» cuando #1090 las ejecute, con su resultado; este plan no las da por pr
 - **S0** y **S1** activos y en verde sobre `main` `6f19acb8`: `npx vitest run
   src/acp/manager8b.sqlite.test.ts` desde `backend/`; con `E8B_SWEEP_REPORT=1` imprime los estados por
   ruta y las que respondieron 400.
+- `seedBusyDay()` siembra el día con más actividad que midió operación (E8-M: 377 eventos de tablero y
+  1 043 de esperas en un proyecto) para C8; un caso activo comprueba sus cuentas contra la base.
 - El inventario se lee del stack de Express. Un `:param` nuevo que el arnés no sabe apuntar hace fallar el
   inventario: la ruta nueva tiene que decir qué alcanza antes de entrar al barrido.
 - Los casos S de este plan están como `it.todo`, agrupados por PR y con su id. Se llenan con un commit de
@@ -496,7 +498,7 @@ montajes— va por OPS-REQUEST de solo lectura):
 | Pieza | Qué hace | Casos | Desde |
 |---|---|---|---|
 | `lab.sh` | Backend del trabajo; `up`, `down`, `restart-backend`, `kill-runner`; siembra los datos de §1 | base de todo L | #1081 |
-| `oracle.mjs` | Consultas SQL del oráculo y comparación con `st changes`/`st overview` y con las respuestas | F3, C2–C4, MK1, MK3, MK6, MK8, MK9, MK11, RC1, RC3, ME6 | #1085 |
+| `oracle.mjs` | Consultas SQL del oráculo y comparación con `st changes`/`st overview` y con las respuestas | F3, C2–C4, C8, MK1, MK3, MK6, MK8, MK9, MK11, RC1, RC3, ME6 | #1085 |
 | `writer.mjs` | Escritor sintético de eventos | C4, MK2 | #1085 |
 | `surfaces.mjs` | SF-01–SF-22 por la API real con el token del Manager | §3.1 | #1082 |
 | `revoke.mjs` | Revocación durante un turno, tras reanudar y tras reiniciar | RV2–RV5, RL1 | #1084 |

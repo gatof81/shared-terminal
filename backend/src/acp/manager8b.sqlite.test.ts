@@ -362,6 +362,79 @@ describe("sweep self-check (plan S0)", () => {
 	});
 });
 
+// ── A busy day (plan C8) ────────────────────────────────────────────────────
+
+/**
+ * The busiest day operation measured in production (E8-M, k80; AJ §11.3): 377
+ * board events and 1 043 GitHub-wait events in one project, the waits' events
+ * being repeats of a few waits. Rows go straight into the tables `st changes`
+ * reads, spread over `day` (UTC), so the case can compare its output with an
+ * exact count. Fictitious: tasks titled «Tarea ficticia N», refs `PR #9NN`.
+ */
+async function seedBusyDay(
+	pid: string,
+	day: string,
+	{ board = 377, waitEvents = 1043, tasks = 25, waits = 12 } = {},
+): Promise<{ board: number; waitEvents: number; waits: number }> {
+	const at = (i: number, n: number) =>
+		new Date(Date.parse(`${day}T00:00:00Z`) + Math.floor((i * 86_400_000) / n)).toISOString();
+	// Tasks through the real route (it fills every column a direct INSERT would have to guess).
+	const taskIds: number[] = [];
+	for (let t = 0; t < tasks; t++) {
+		const task = await ownerCall("POST", "/api/acp/tasks", {
+			projectId: pid,
+			title: `Tarea ficticia ${t + 1}`,
+		});
+		taskIds.push(Number(task.id ?? task.task?.id));
+	}
+	const kinds = ["status", "note", "assign", "link"];
+	for (let i = 0; i < board; i++)
+		db.prepare(
+			"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at) VALUES (?, ?, 'arq-a', ?, '{}', ?)",
+		).run(OWNER, taskIds[i % tasks], kinds[i % kinds.length], at(i, board));
+	const waitIds: number[] = [];
+	for (let w = 0; w < waits; w++)
+		waitIds.push(
+			Number(
+				db
+					.prepare(
+						"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, state, expires_at, created_at) VALUES (?, ?, ?, 'arq-a', 'pr-checks', ?, 'met', ?, ?)",
+					)
+					.run(
+						OWNER,
+						pid,
+						agentId["arq-a"],
+						`PR #9${String(w).padStart(2, "0")}`,
+						at(1, 1),
+						at(0, 1),
+					).lastInsertRowid,
+			),
+		);
+	for (let i = 0; i < waitEvents; i++)
+		db.prepare(
+			"INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, data, created_at) VALUES (?, ?, ?, 'observed', '{}', ?)",
+		).run(OWNER, pid, waitIds[i % waits], at(i, waitEvents));
+	return { board, waitEvents, waits };
+}
+
+describe("busy-day generator (plan C8)", () => {
+	it("seeds exactly the E8-M busiest day in one project, inside the day", async () => {
+		const day = "2026-12-01";
+		const n = await seedBusyDay(PA, day);
+		const count = (sql: string) => (db.prepare(sql).get(OWNER, PA, `${day}T`) as { n: number }).n;
+		expect(
+			count(
+				"SELECT COUNT(*) AS n FROM task_events e JOIN tasks t ON t.id = e.task_id WHERE e.owner_user_id = ? AND t.project_id = ? AND substr(e.created_at, 1, 11) = ?",
+			),
+		).toBe(n.board);
+		expect(
+			count(
+				"SELECT COUNT(*) AS n FROM external_wait_events WHERE owner_user_id = ? AND project_id = ? AND kind = 'observed' AND substr(created_at, 1, 11) = ?",
+			),
+		).toBe(n.waitEvents);
+	});
+});
+
 // ── Pending: filled as each PR reaches integration/e8b ──────────────────────
 // Ids are the plan's (docs/design/etapa-8/plan-pruebas-8b.md). The task that
 // brings the code is in brackets.
@@ -437,7 +510,12 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 	it.todo("N7 the person's Manager routes (AJ §9.3) with any agent token → 403 owner-only");
 	it.todo("SF-01..SF-20 each surface of plan §3.1 in its three variants");
 	it.todo("C1 GET /changes: every oracle event once, labelled; AJ §9.5 errors; plans by index");
-	it.todo("C7 7-day period over 100 000 task_events: median ≤ 50 ms, or the index enters");
+	it.todo(
+		"C7 7-day period over 100 000 task_events: median measured and recorded (sets the 50 ms / 40 000-row threshold, AJ §11.1)",
+	);
+	it.todo(
+		"C8 st changes over seedBusyDay(): ≤ 100 lines per section, one line per wait, the cut declared with total, breakdown by kind and the exact period; the marker still confirms (AJ §11.3)",
+	);
 	it.todo("MK1 the marker never writes the person's read marks");
 	it.todo("MK2 the read leaves a pending bound; the marker moves only on done of that message");
 	it.todo(
