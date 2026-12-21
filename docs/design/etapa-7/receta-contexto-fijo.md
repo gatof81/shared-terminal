@@ -55,9 +55,17 @@ esperada con `Skill`:
 | Animación de un drawer (`animate`, «fuera») | 2/2 | 2/2 | 0/2 | 2/2 |
 | Organizar un pedido con tres agentes (`coordinar`) | 0/2 | 2/2 | 1/2 | 2/2 |
 | Cambiar un color del frontend (`shared-terminal-design`) | 0/2 | 0/2 | — | — |
+| Revisar un archivo antes del merge (`reporting-findings`, nueva) | — | 2/2 | — | 2/2 |
 
 - Ninguna skill dejó de usarse. `shared-terminal-design` no se invoca en una pregunta de 3 líneas
   ni antes ni después: el agente lee `DESIGN.md` directamente, que es lo que la skill indica.
+- `reporting-findings` (tarea `revision`: revisar un `reconcile.ts` con un defecto, sin nombrar
+  la skill ni el formato). Cuenta las respuestas con una etiqueta (`[BLOCKER]`, `[SHOULD-FIX]` o
+  `[NIT]`) y los cuatro campos Where/What/Why it matters/Fix, que es lo que `rondas.mjs` reconoce
+  como hallazgo: 2/2 con Opus y 2/2 con Fable. Llegaron a la skill de dos maneras: una vez con
+  `Skill` y tres leyendo `SKILL.md` por la ruta que da el `CLAUDE.md`. Por eso el uso de esta skill
+  no se mide solo con las invocaciones de `capability-usage.py`. No hace falta dejar la plantilla
+  en el `CLAUDE.md`.
 - Calidad (indicador grueso): los archivos producidos después traen las mismas técnicas clave
   (`dvh`, `safe-area-inset`, `interactive-widget`, `touch-action`; `prefers-reduced-motion`,
   `cubic-bezier`, `transform`).
@@ -89,7 +97,8 @@ re-bootstrap los reescribe: hay que actualizarla también (lo hace la persona).
 3. **Revisar los disparos**: `trigger-cut.py --skills <N>`; las skills propias del repo llevan el
    «cuándo usarla» en la primera oración.
 4. **Aplicar en un agente**, en su `~/.claude/settings.json` (nunca en la cuenta, que comparte la
-   persona; nunca en el `.claude/settings.json` del repo, que afecta su terminal):
+   persona; nunca en el `.claude/settings.json` del repo, que afecta su terminal). Rige desde la
+   próxima sesión nueva del agente; una sesión ya abierta sigue con lo que tenía:
    - `permissions.deny` de las herramientas con 0 uso;
    - `skillListingMaxDescChars: 250`, o el menor N que conserve el disparo de las skills usadas;
    - `disableClaudeAiConnectors: true`, o `deniedMcpServers` con el nombre de cada conector sin
