@@ -35,7 +35,7 @@ run() { "$LC" --conf "$T/conf" --public-keys "$T/public" "$@"; }
 # ── clean tree ──
 out=$(run tree "$T/kit"); rc=$?
 expect_eq "a clean tree is rc 0" "$rc" 0
-expect_true "the OK line counts values, keys and confs, and skips the public key" '[[ "$out" == "LEAK-CHECK OK values=10 keys=7 public-keys-skipped=1 confs=2 other-files-not-read=0 tree" ]]'
+expect_true "the OK line counts values, keys and confs, and skips the public key" '[[ "$out" == "LEAK-CHECK OK values=14 keys=7 public-keys-skipped=1 confs=2 other-files-not-read=0 tree" ]]'
 
 # ── each value form is found, by key, without the value ──
 printf 'url=https://nas-alpha.example.net/x\n' >"$T/kit/bin/02"
@@ -80,7 +80,7 @@ expect_eq "a diff with a value is rc 1" "$rc" 1
 expect_true "reported by diff line" '[[ "$out" == *"LEAK LOG_ROOT (diff):5"* ]]'
 printf -- '--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n' >"$T/ok.diff"
 sha=$(sha256sum "$T/ok.diff" | cut -d' ' -f1)
-expect_eq "a clean diff prints its sha256 (what the PR checks)" "$(run diff "$T/ok.diff")" "LEAK-CHECK OK values=10 keys=7 public-keys-skipped=1 confs=2 other-files-not-read=0 diff sha256=$sha"
+expect_eq "a clean diff prints its sha256 (what the PR checks)" "$(run diff "$T/ok.diff")" "LEAK-CHECK OK values=14 keys=7 public-keys-skipped=1 confs=2 other-files-not-read=0 diff sha256=$sha"
 : >"$T/empty.diff"
 run diff "$T/empty.diff" >/dev/null; expect_eq "an empty diff is rc 2 (nothing checked)" "$?" 2
 
@@ -103,16 +103,43 @@ if command -v git >/dev/null; then
 else
 	bad "git missing: the hook case could not run"
 fi
-# (2) a value the shell would expand is not the text that could leak: stop, never search it literally.
+# (2) a conf is read the kit's way (lib/conf.sh: the value is the rest of the line, never expanded),
+# so a $VAR is text: the literal is searched, and a host.conf line with one no longer stops the check.
 mkdir "$T/conf3"
-for line in 'BACKUP_DIR="$ROOT_DIR/backups"' 'BACKUP_DIR=${ROOT_DIR}/b' 'X=`hostname`' 'L=(a "$HOME/x")'; do
-	printf 'ROOT_DIR=/srv/zz\n%s\n' "$line" >"$T/conf3/host.conf"
-	out=$("$LC" --conf "$T/conf3" --public-keys "$T/public" tree "$T/kit"); rc=$?
-	expect_eq "[$line] is rc 2" "$rc" 2
-	expect_true "[$line] names line 2" '[[ "$out" == *"unparsable line 2 in host.conf"* ]]'
-done
-printf 'ROOT_DIR=/srv/zz\nPATTERN='"'"'$literal'"'"'\n' >"$T/conf3/host.conf"
-expect_true "a single-quoted \$ is literal in shell, and accepted" '"$LC" --conf "$T/conf3" --public-keys "$T/public" tree "$T/kit" >/dev/null'
+printf 'ROOT_DIR=/srv/zz\nBACKUP_DIR="$ROOT_DIR/bk-q7"\n' >"$T/conf3/host.conf"
+printf 'd=$ROOT_DIR/bk-q7\n' >"$T/kit/lit"
+out=$("$LC" --conf "$T/conf3" --public-keys "$T/public" tree "$T/kit"); rc=$?
+expect_eq "a \$VAR value is read, not refused" "$rc" 1
+expect_true "and its literal text is found" '[[ "$out" == *"LEAK BACKUP_DIR lit:1"* ]]'
+rm "$T/kit/lit"
+
+# ── #1210: release confs in the kit format (value = rest of the line: spaces, quotes) ──
+mkdir -p "$T/conf4/releases"
+printf 'HOST_NAME=nas-alpha.example.net\n' >"$T/conf4/host.conf"
+cat >"$T/conf4/releases/r42.conf" <<'CONF'
+# release conf (fixture)
+TARGET=0f1e2d3c
+BACKEND_TEXT=Release "R42" para zq-lab: backend listo
+PAGES_TEXT=  deploy 'pages' en zq-lab  
+EMPTY=
+CONF
+out=$("$LC" --conf "$T/conf4" --public-keys "$T/public" tree "$T/kit"); rc=$?
+expect_eq "a release conf with spaces and quotes in its values is read (no unparsable line)" "$rc" 0
+expect_true "every line counts as one value at least" '[[ "$out" == "LEAK-CHECK OK values="*" keys=4 "* ]]'
+printf 'msg=Release "R42" para zq-lab: backend listo\n' >"$T/kit/marker"
+out=$("$LC" --conf "$T/conf4" --public-keys "$T/public" tree "$T/kit"); rc=$?
+expect_eq "the whole value, quotes included, is found" "$rc" 1
+expect_true "by its key" '[[ "$out" == *"LEAK BACKEND_TEXT marker:1"* ]]'
+printf "x deploy 'pages' en zq-lab y\n" >"$T/kit/marker"
+expect_true "the value is trimmed at both ends" '[[ "$("$LC" --conf "$T/conf4" --public-keys "$T/public" tree "$T/kit")" == *"LEAK PAGES_TEXT marker:1"* ]]'
+printf 'Release para zq-lab\n' >"$T/kit/marker"
+expect_true "a part of a kit-format value is not a finding (the value is whole)" '"$LC" --conf "$T/conf4" --public-keys "$T/public" tree "$T/kit" >/dev/null'
+rm "$T/kit/marker"
+printf 'not an assignment\n' >>"$T/conf4/releases/r42.conf"
+out=$("$LC" --conf "$T/conf4" --public-keys "$T/public" tree "$T/kit"); rc=$?
+expect_eq "a line without KEY= still stops the check" "$rc" 2
+expect_true "naming its line" '[[ "$out" == *"unparsable line 6 in r42.conf"* ]]'
+
 # (3) a file it cannot read stops the check (as root this needs another failure; skip it then).
 if [ "$(id -u)" != 0 ]; then
 	printf 'opsuser7\n' >"$T/kit/unreadable"; chmod 000 "$T/kit/unreadable"

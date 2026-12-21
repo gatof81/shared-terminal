@@ -13,7 +13,10 @@
 #       --text matters: without it a binary file is only "Binary files … differ" and its bytes,
 #       which the commit does carry, would never be searched (diff mode refuses such a diff).
 #   (b) on a diff about to be published:  leak-check.sh --conf <config-dir> diff change.diff
-#   (c) in 01-preflight, on the installed kit:  leak-check.sh --conf <config-dir> tree <kit>
+#   (c) in 01-preflight, on the installed kit:  leak-check.sh --conf <config-dir>/host.conf tree <kit>
+#       host.conf ONLY: a release conf's data (commits, the product's markers and texts) may match the
+#       kit's own text legitimately, and a false positive there would block a deploy. Release confs
+#       are checked where they matter, in (a) and (b), with the whole <config-dir>.
 #
 # Usage: leak-check.sh --conf <file|dir> [--conf …] [--public-keys <file>] (tree <dir> | diff <file|->)
 #   --conf         host.conf, a release conf, or a directory (every *.conf under it). Repeatable.
@@ -83,46 +86,45 @@ done
 [ "${#conf_files[@]}" -gt 0 ] || die "no *.conf found under the given --conf paths"
 
 # The confs are read as text, never sourced: this must not run whatever a conf contains.
-# Accepted (the shell assignments the kit's confs use): KEY=value, KEY="value", KEY='value',
-# KEY=(a "b c" d), with an optional `export`, comments and blank lines. Anything else stops the check
-# (exit 2): a value it cannot parse is a value it cannot look for. That includes a value the shell
-# would expand ($VAR, ${VAR}, `cmd`) outside single quotes: the text after expansion is what could
-# leak, and searching the literal "$ROOT/backups" would be an OK on a value never looked for.
-# Lists are checked whole AND per element, so a single path or host out of a list is found too.
+# A line is KEY=<value> (optional `export`; blank lines and # comments skipped); anything else stops
+# the check (exit 2): a line it cannot read is a value it cannot look for. Each line gives:
+#   - the rest of the line after `=`, trimmed, as ONE value. That is how the kit reads its confs
+#     (lib/conf.sh: no quoting, no expansion), and a release conf's markers carry spaces and quotes
+#     (#1210): requiring shell syntax made the check stop on every real release conf;
+#   - when the line is also a plain shell assignment (KEY=v, KEY="v w", KEY='v', KEY=(a "b c")), its
+#     unquoted value and, for a list, each element, so a single path or host out of a list is found
+#     too. A $VAR there is not expanded: the kit never expands it either, so the text is the value.
 # Output: "KEY<TAB>value" lines, one per value to look for.
 parse_conf() {
-	awk -v file="$1" '
+	awk '
 		function emit(k, v) { if (v != "") print k "\t" v }
-		function expands(s) { return s !~ /^\x27/ && s ~ /[$`]/ }
 		function unquote(s) {
 			if (s ~ /^".*"$/ || s ~ /^\x27.*\x27$/) return substr(s, 2, length(s) - 2)
 			return s
 		}
 		{
 			line = $0
+			sub(/\r$/, "", line)
 			if (line ~ /^[ \t]*(#.*)?$/) next
 			sub(/^[ \t]*(export[ \t]+)?/, "", line)
 			if (!match(line, /^[A-Za-z_][A-Za-z0-9_]*=/)) { print "ERR\t" NR; next }
 			key = substr(line, 1, RLENGTH - 1); rest = substr(line, RLENGTH + 1)
+			whole = rest; gsub(/^[ \t]+|[ \t]+$/, "", whole)
+			emit(key, whole)
 			if (rest ~ /^\(/) {
-				if (!match(rest, /^\([^)]*\)[ \t]*(#.*)?$/)) { print "ERR\t" NR; next }
+				if (!match(rest, /^\([^)]*\)[ \t]*(#.*)?$/)) next
 				body = rest; sub(/^\(/, "", body); sub(/\)[ \t]*(#.*)?$/, "", body)
 				while (body != "") {
 					sub(/^[ \t]+/, "", body)
 					if (body == "") break
-					if (match(body, /^"[^"]*"/) || match(body, /^\x27[^\x27]*\x27/) || match(body, /^[^ \t"\x27]+/)) {
-						el = substr(body, 1, RLENGTH); body = substr(body, RLENGTH + 1)
-						if (expands(el)) { print "ERR\t" NR; next }
-						emit(key, unquote(el))
-					} else { print "ERR\t" NR; next }
+					if (!(match(body, /^"[^"]*"/) || match(body, /^\x27[^\x27]*\x27/) || match(body, /^[^ \t"\x27]+/))) break
+					emit(key, unquote(substr(body, 1, RLENGTH))); body = substr(body, RLENGTH + 1)
 				}
 				next
 			}
-			if (match(rest, /^"[^"]*"/) || match(rest, /^\x27[^\x27]*\x27/) || match(rest, /^[^ \t"\x27]*/)) {
-				raw = substr(rest, 1, RLENGTH); tail = substr(rest, RLENGTH + 1)
-			}
-			if (tail !~ /^[ \t]*(#.*)?$/ || expands(raw)) { print "ERR\t" NR; next }
-			val = unquote(raw)
+			if (!(match(rest, /^"[^"]*"/) || match(rest, /^\x27[^\x27]*\x27/) || match(rest, /^[^ \t"\x27]*/))) next
+			val = unquote(substr(rest, 1, RLENGTH)); tail = substr(rest, RLENGTH + 1)
+			if (tail !~ /^[ \t]*(#.*)?$/) next
 			emit(key, val)
 			# A quoted value with spaces or commas is a list: each element is a value of its own.
 			if (val ~ /[ \t,]/) {

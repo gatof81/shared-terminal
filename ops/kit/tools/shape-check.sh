@@ -17,7 +17,7 @@
 #   domain       a host name with a real TLD (or .lan/.local/.home/.internal) outside ALLOWED_DOMAINS
 #                → example.com / .example / .test / .invalid
 #   email        an address outside those domains → someone@example.com
-#   id           a 12- or 64-hex id (container, image, digest; UUIDs are not ids here) or a sha256:… → a fixture line that
+#   id           a 12- or 64-hex id (container, image, digest; UUIDs are not ids here) or sha256: + 12 hex or more → a fixture line that
 #                needs one ends in the marker `shape-ok` (the only class a marker can exempt)
 #   private-key  a PEM private key header
 #   token        a known credential prefix (GitHub, Anthropic, Slack, AWS, GitLab)
@@ -57,13 +57,14 @@ done
 
 allowed_re=$(printf '%s|' "${ALLOWED_DOMAINS[@]}")
 allowed_re=${allowed_re%|}
-allowed_re=${allowed_re//./\\.}
+# [.] rather than \.: awk processes escapes in -v values, and GNU awk warns on \. there.
+allowed_re=${allowed_re//./[.]}
 
 findings=0
 for f in "${files[@]}"; do
 	# One awk pass per file prints "class<TAB>line"; the patterns live in awk so the classes share
 	# the same reading of each line (and its marker).
-	out=$(awk -v allowed="^(.*\\.)?($allowed_re)\$" -v tlds="$TLDS" '
+	out=$(awk -v allowed="^(.*[.])?($allowed_re)\$" -v tlds="$TLDS" '
 		function rep(s, n,    r) { r = ""; while (n-- > 0) r = r s; return r }
 		# each: report the first match of re in line whose core (the token without the context
 		# characters the pattern needs around it) is not allowed.
@@ -99,6 +100,7 @@ for f in "${files[@]}"; do
 			id12 = "(^|[^0-9a-zA-Z])" rep("[0-9a-f]", 12) "([^0-9a-zA-Z]|$)"
 			h4 = rep("[0-9a-fA-F]", 4)
 			uuid = h4 h4 "-" h4 "-" h4 "-" h4 "-" h4 h4 h4
+			sha = "sha256:" rep("[0-9a-f]", 12)
 			akia = "AKIA" rep("[0-9A-Z]", 16)
 			token = "(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|sk-ant-[A-Za-z0-9_-]+|xox[abprs]-[A-Za-z0-9-]+|glpat-[A-Za-z0-9_-]+|" akia
 		}
@@ -112,7 +114,8 @@ for f in "${files[@]}"; do
 			if ($0 !~ /shape-ok/) {
 				# A UUID ends in 12 hex digits; it is an application id, not a container or image id.
 				line = $0; gsub(uuid, "-", line)
-				if (line ~ /sha256:[0-9a-f]/) print "id\t" NR
+				# 12+ hex after sha256: is a digest; "sha256:1" (a type name in the kit schema) is not.
+				if (line ~ sha) print "id\t" NR
 				else { each(line, id64, "id"); each(line, id12, "id") }
 			}
 		}' "$f")
