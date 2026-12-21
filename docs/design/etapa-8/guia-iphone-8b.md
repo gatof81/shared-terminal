@@ -58,7 +58,8 @@ Cada paso tiene una casilla. «OK» si pasa todo lo que dice; «Falla» si algo 
 **Qué hacer:** abrí la app. En la lista de inicio, tocá la fila **Manager** (es la primera).
 
 **Qué tiene que pasar:**
-- La fila muestra la última línea que escribió el Manager y su hora.
+- La fila muestra el estado del Manager en una palabra o dos («detenido», «esperando login», «trabajando
+  aquí»…) y la hora de su última actividad. No muestra el texto del último mensaje.
 - Se abre la pantalla del Manager: arriba ‹, el nombre y una palabra de estado; debajo **Memoria** y
   **Ajustes**; después la lista de conversaciones; y al pie **+ Conversación nueva**, al alcance del pulgar.
 - Nada queda cortado a los costados ni hace falta mover la pantalla de lado.
@@ -72,8 +73,8 @@ Captura:
 **Qué hacer:** deslizá la lista hacia arriba y hacia abajo.
 
 **Qué tiene que pasar:**
-- Cada conversación muestra su nombre y, debajo, la última línea del Manager. La que tiene algo sin ver
-  está en negrita.
+- Cada conversación muestra su nombre y la hora de su última actividad, sin el texto del último mensaje.
+  La que tiene algo sin ver está en negrita.
 - El scroll es suave; al llegar arriba o abajo no rebota toda la página ni se recarga.
 - **+ Conversación nueva** sigue visible al pie y no queda debajo de la barra de inicio del iPhone.
 
