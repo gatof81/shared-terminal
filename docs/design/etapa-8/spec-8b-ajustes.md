@@ -21,6 +21,7 @@ sobre `main` en `6f19acb8` (rutas relativas a `backend/src/` salvo `acp-runtime/
 | 5 | El marcador de cambios vive en la fila de `manager_projects`, no en un archivo del workspace; se confirma cuando la respuesta queda entregada | §5 |
 | 6 | Dos reinicios: «Reiniciar contexto» y «Reiniciar memoria completa», con un contador en el agente | §6 |
 | 7 | Las ideas y decisiones personales van al conocimiento del espacio, no a la memoria nativa | §6.4 |
+| 8 | E8-M: sin índice por fecha en `task_events`; memoria en reposo corregida; tope de 100 líneas por sección en `st changes` | §11 |
 
 Costo agregado [E]: +2 columnas y +3 triggers en la **misma** migración de SPEC §4.1, ≈ 40 líneas de
 runner y ≈ 150 de backend. Sin tabla nueva, sin PR nuevo, sin cambio de imagen ni de adaptador.
@@ -490,13 +491,14 @@ forma**: `GET /projects/:pid/conversations`, `POST /conversations`, `GET /conver
   ],
   "pending": { "questions": 1, "interrupted": 0, "held": 0 },
   "unseenTopics": 3,
-  "truncated": false
+  "truncated": null
 }
 ```
 
 - `since.kind`: `marker` · `period` · `none` (M6). `marker`: `ok` · `none` · `invalid` (M7).
 - `label`: `hecho` · `persona` · `declarado` · `viejo` (con `since` en la línea). `ref.kind`: `task` ·
   `message` · `pr` · `knowledge` · `shared` · `wait`.
+- `truncated`: `null`, o un objeto por sección cortada (§11.3). Tope: 100 líneas por sección.
 - Resumen (sin `project`): `{ "projects": [{ "id", "name", "pending": {…}, "unseenTopics", "lastEventAt" }] }`.
 - Errores: 404 `project-not-found` · 400 `bad-since` · 403 `manager-only`.
 - El texto de cada línea pasa por la redacción de secretos y, si viene de GitHub, por `externalText`, como
@@ -527,7 +529,72 @@ Registrada en el conocimiento del proyecto y enlazada desde #945 (Etapa 7) y #87
 > No se diseña un framework de perfiles ni se amplía 8B: 8B tiene exactamente dos perfiles, `developer` y
 > `manager`.
 
-## 11. Qué no se verificó
+## 11. Resultado de operación E8-M
+
+Llegó el 2026-12-21 (`OPS-RESULT E8-M`, parcial, issue #1274; conocimiento k80), medido sobre la copia del
+backup de producción de ese día, esquema v57. **Cambia SPEC §2.3, §4.1, §5 y §8.2.**
+
+### 11.1 Sin índice por fecha en `task_events`
+
+| Dato [M] | Valor |
+|---|---|
+| Filas de `task_events` | 3 685 en total (desde 2026-11-27); 2 037 en los últimos 7 días |
+| Recorrer 7 días sin índice por fecha | 3 a 4 ms (una corrida, archivo en caché) |
+
+**Decisión:** 8B sale **sin** el índice `task_events(owner_user_id, created_at)`. Se quita la fila
+condicional de la migración (SPEC §4.1) y la condición del PR 4 (SPEC §5): la medición con 100 000 filas
+sintéticas se conserva solo para fijar el umbral con un número medido, ya no decide la migración.
+
+**Umbral de revisión:** se agrega el índice (migración solo de índice) cuando la consulta por período pase
+de **50 ms de mediana**, o cuando `task_events` supere **40 000 filas**, lo que ocurra primero. Las
+40 000 salen de extrapolar en línea recta el dato de arriba [E]: ≈ 1 µs por fila da 50 ms cerca de 50 000
+filas. Al ritmo actual (≈ 290 filas por día) faltan unos cuatro meses. Es más prudente que el «≈ 100 veces»
+anotado en k80, que no descuenta el crecimiento lineal del recorrido; es una sola corrida, así que el
+número de filas es orientativo y el que manda es el tiempo. `--since last` no depende de esto: va por id.
+
+### 11.2 Memoria: corrige SPEC §8.2
+
+Memoria por contenedor de sesión, según Docker (incluye caché de archivos), agentes **con** repositorio [M]:
+
+| Estado | Medido | SPEC §8.2 decía |
+|---|---|---|
+| 1 slot, reposo prolongado | **≈ 90 a 105 MiB** (4 muestras) | ≈ 0,4 GB |
+| 1 slot, tras actividad reciente | **320 a 380 MiB** | — (es a lo que correspondía el ≈ 0,4 GB) |
+| 2 slots, reposo | ≈ 160 MiB (1 muestra) | — |
+| Agentes trabajando | 0,5 a 2,5 GiB | < 1 GB [E] para el Manager |
+
+- El ≈ 0,4 GB de SPEC es el piso **tras actividad**, no el reposo prolongado.
+- El reposo se infirió por la última escritura en disco, no por la base.
+- **El caso del Manager no está medido:** en producción no existe ninguna sesión de agente sin
+  repositorio. Lo mide QA en laboratorio (#1090): reposo prolongado, tras un turno y durante un turno, con
+  el perfil real. Hasta entonces, «menos que un agente con repo» sigue siendo [H].
+- El tope por defecto de 2 GiB (SPEC §8.2) se mantiene [R] y se confirma con esa medición: los 2,5 GiB son
+  de agentes que compilan y prueban.
+
+### 11.3 Tope de líneas de `st changes`
+
+Eventos por día [M]: el 96 % está en 3 proyectos. Proyecto más activo: tablero, mediana 68 y máximo 377;
+esperas de GitHub, mediana 85 y máximo 1 043. Segundo proyecto: tablero, mediana 265 y máximo 557 (3 días).
+
+| Regla | Valor | Por qué |
+|---|---|---|
+| Tope por sección (tablero, esperas, temas, conocimiento, compartidos) | **100 líneas** | Cubre entero un día mediano del proyecto más activo (68) y deja la salida completa en ≈ 10 k tokens [E] como máximo |
+| Esperas de GitHub | **Una línea por espera**, con su último estado y cuántos eventos tuvo; no una por evento | 1 043 eventos en un día son repeticiones de pocas esperas [H]: sin agrupar, la sección sería ruido |
+| Al pasar el tope | Quedan las 100 **más recientes**; antes de ellas, una línea con el total omitido y su desglose por tipo, y el período exacto para pedirlas (`--since <desde>..<hasta>`) | Nada se omite en silencio |
+| `st overview` | Sin líneas: solo cuentas por proyecto | — |
+
+**Con el marcador (§5):** una respuesta truncada **sí** confirma el marcador (M2), porque la salida dice
+cuánto quedó afuera y cómo leerlo. No confirmarlo dejaría al Manager repitiendo el mismo día sin alcanzar
+nunca el presente. El protocolo del Manager lo obliga a decirlo: «hubo N cambios más que no detallé».
+
+**En el contrato (§9.5):** `truncated` pasa a ser un objeto por sección, ausente si nada se cortó:
+`"truncated": { "tasks": { "omitted": 277, "from": "…", "to": "…", "byKind": { "status": 190, "note": 87 } } }`.
+Cada línea de espera agrega `"events": <n>`.
+
+Sin medir: cuántas esperas distintas hay detrás de los 1 043 eventos, y el tamaño real en tokens de 100
+líneas. Los fija el PR 4 con datos sintéticos de ese volumen (día de 377 y de 1 043).
+
+## 12. Qué no se verificó
 
 - Que el adaptador informe su versión en `initialize` (§2, paso 2), y que `session/resume` respete las
   opciones del perfil (sigue pendiente de LAB).
@@ -535,6 +602,8 @@ Registrada en el conocimiento del proyecto y enlazada desde #945 (Etapa 7) y #87
 - El contenido del kit del host: es privado. Cómo llama a la comprobación de §3.3 lo define operación.
 - Los nombres de columnas, triggers, rutas y códigos de error son propuestas: `@developer` puede
   ajustarlos en el PR si mantiene el comportamiento, avisando a quien escribe el backend simulado.
+- La memoria de un contenedor de agente sin repositorio y el tamaño real de la salida de `st changes`
+  (§11.2, §11.3).
 - Los costos son [E].
 
 — `@architect` (Shared Terminal)
