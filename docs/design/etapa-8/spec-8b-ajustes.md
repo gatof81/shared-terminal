@@ -76,7 +76,10 @@ desarrollo.
    el adaptador informe su versión en `initialize`: lo verifica el PR 6; si no la informa, se usa la del
    paquete instalado en el runtime y, si tampoco se puede leer, error.
 3. **La sesión guardada es del mismo perfil.** El archivo de sesión (`runner.mjs:844`) guarda `profile`.
-   Un archivo sin ese campo o con otro valor **no se reanuda**: se descarta y se abre una sesión nueva.
+   Un archivo **sin** ese campo es `developer`: hoy ninguno lo tiene (`runner.mjs:844`) **[C]**, y de otro
+   modo el deploy reiniciaría el contexto de todos los agentes de desarrollo. Se descarta, y se abre una
+   sesión nueva, solo si el perfil guardado difiere del perfil del claim; para `manager`, eso incluye el
+   archivo sin campo.
 4. **Las opciones viajan en las dos llamadas**, `session/new` y `session/resume`, en el mismo `_meta`
    (`runner.mjs:827`) **[C]** que hoy ya lleva `env` en ambas.
 
@@ -192,7 +195,11 @@ barrera; se agregan la guarda y la comprobación.
 El código anterior permite mover un agente a otro proyecto (`routes/acp.ts:1304-1307`) **[C]**. El trigger
 de SPEC §4.1 impide meter un agente común en el espacio, pero no sacar al Manager: al volver, el Manager
 tendría como «su proyecto» uno común. **Se agrega:** trigger que rechaza cambiar `project_id` en una fila
-con `profile = 'manager'`.
+con `profile = 'manager'`, comparando con `IS NOT` (`NEW.project_id IS NOT OLD.project_id`): archivar un
+proyecto pone `project_id = NULL` a sus agentes (`projects/directory.ts:298`) **[C]**, y `<>` contra NULL no
+es verdadero, así que lo dejaría pasar. Con `IS NOT`, archivar el espacio bajo el código anterior aborta
+entero, que es lo buscado. El código nuevo no llega al trigger: mover al Manager responde 409
+`manager-project-fixed` y archivar el espacio 404 `project-not-found` (E8 de SPEC §6.2); nunca un 500.
 
 ### 3.5 Qué ensaya QA (#1090)
 
@@ -205,7 +212,7 @@ misma base ya migrada** con un Manager creado y un proyecto autorizado.
 | RB2 | Rollback correcto (pasos 1–4) | El backend anterior arranca; los proyectos comunes funcionan; el Manager no ejecuta nada |
 | RB3 | **Reactivación accidental:** bajo el backend anterior, poner en marcha la sesión del Manager y escribirle | El mensaje queda en cola; ninguna llamada al modelo; el claim falla con `manager-profile-required` |
 | RB4 | Bajo el anterior, dejar un mensaje del Manager en `running` a propósito y arrancar su runner | El informe de interrupción no se crea como `running` (trigger de `INSERT`) |
-| RB5 | Bajo el anterior: mover al Manager de proyecto, crear un agente en el espacio, cambiarle el repo | Los tres abortan |
+| RB5 | Bajo el anterior: mover al Manager de proyecto, **archivar el espacio**, crear un agente en el espacio, cambiarle el repo | Los cuatro abortan; el Manager conserva su `project_id` |
 | RB6 | Recuperación completa | Las tres lecturas detectan lo sembrado en RB3; tras cancelar, el Manager responde con su perfil (B7); memoria, conversaciones y lista de proyectos intactas |
 | RB7 | Backup tomado con Manager → restaurado en la candidata | E10 de SPEC §6.2, más el marcador (§5) |
 
@@ -284,8 +291,10 @@ se restauran por separado, y de ahí salen los marcadores inválidos. En la base
 la misma sentencia que entrega la respuesta y se restaura junto con los datos que numera.
 
 **Dónde.** En la fila de `manager_projects` (la tabla de SPEC §4.1; sin tabla nueva): `cursor`,
-`cursor_at`, `cursor_conversation_id`, `pending_cursor`, `pending_message_id`. Quitar un proyecto borra la
-fila y con ella su marcador.
+`cursor_at`, `cursor_conversation_id`, `pending_cursor`, `pending_message_id`, `pending_attempt`. Quitar un
+proyecto borra la fila y con ella su marcador. Por eso reemplazar la lista (§9.3) es **por diferencia**, en
+una transacción: se borran los que salen y se insertan los que entran; la fila de un proyecto que sigue no
+se toca y conserva su marcador.
 
 **Definición [R]: un marcador por Manager y por proyecto, no por conversación.**
 
@@ -303,8 +312,8 @@ cuándo**: `desde 2026-12-20 18:04 (conversación «Lunes»)`. Quien quiera otra
 | # | Regla | Cómo |
 |---|---|---|
 | M1 | No toca las marcas de lectura de la persona | La consulta no escribe en `conversations` ni en `reviewed_at`; solo en su fila de `manager_projects`. Test: esas tablas no cambian (SP §2.1 explica por qué no usar `read_at`) |
-| M2 | Avanza solo con la respuesta entregada | `GET /changes?since=last` guarda la cota nueva en `pending_cursor` con el id del mensaje en curso. Un trigger, al pasar ese mensaje a `done`, copia `pending_cursor` a `cursor`. Es la misma sentencia que entrega el resultado (como la respuesta a un pedido, `acp/agents.ts:1824`) |
-| M3 | Una respuesta interrumpida no lo mueve | `failed`, `uncertain`, devuelto a la cola o cancelado no confirman. El informe de una interrupción es **otro** mensaje: su `done` no coincide con `pending_message_id` |
+| M2 | Avanza solo con la respuesta entregada | `GET /changes?since=last` guarda la cota nueva en `pending_cursor`, con el id **y el intento** (`attempts`) del mensaje en curso de esa sesión (`runningIn`, `acp/agents.ts:1525`); sin mensaje en curso no escribe nada. Un trigger, al pasar a `done` un mensaje con ese id **y ese mismo intento**, copia `pending_cursor` a `cursor`. Es la misma sentencia que entrega el resultado (como la respuesta a un pedido, `acp/agents.ts:1824`) |
+| M3 | Una respuesta interrumpida no lo mueve | `failed`, `uncertain`, devuelto a la cola o cancelado no confirman. Un mensaje interrumpido que vuelve a la cola (`release` y `requeue`, `acp/agents.ts:2141`, `:2160`) y termina `done` en **otro intento** tampoco: el intento no coincide (el mismo recurso que §3.2). El informe de una interrupción es **otro** mensaje: su `done` no coincide con `pending_message_id` |
 | M4 | Varias consultas en un turno | Todas leen desde `cursor`; queda la cota de la última |
 | M5 | Un período explícito (`ayer`, `7d`, un rango) | No lee ni mueve el marcador. `st overview` tampoco |
 | M6 | Sin marcador (primer uso, o recién autorizado) | Responde el estado actual y las últimas 24 h, y lo dice: `sin consulta anterior: últimas 24 h` |
@@ -327,8 +336,10 @@ hace falta la alternativa mínima.**
 `acp_agents.context_epoch INTEGER NOT NULL DEFAULT 0`. El claim lo manda con cada mensaje; el runner lo
 guarda en el archivo de la sesión (`runner.mjs:844`). Al abrir, si el guardado no coincide con el del
 mensaje, **descarta el archivo y abre una sesión nueva** en vez de reanudar (`runner.mjs:829-841`); la
-sesión que el slot tenga abierta con otro número se cierra antes (junto a la comparación de
-`runner.mjs:811`).
+sesión que el slot tenga abierta con otro número se cierra antes. Esa comparación va **antes** de la salida
+de `runner.mjs:811`, que conserva una sesión con una tarea abierta: un número distinto cierra la sesión
+siempre, a diferencia de un cambio de instrucciones. Un archivo sin el campo vale 0, igual que el valor
+inicial de la columna: el deploy no reinicia a nadie.
 
 Cubre **todas** las conversaciones, también las inactivas y las reanudables: cada una tiene su archivo
 (`runner.mjs:62-63`) **[C]** y ninguna puede reanudar con un número viejo. No hace falta recorrerlas ni
@@ -442,21 +453,21 @@ Para #1085 (CLI), #1086 y #1087 (frontend) y el backend simulado del e2e. Prefij
 
 | Ruta | Cambio |
 |---|---|
-| `POST /api/sessions` · `acpAgent: { "name", "profile": "manager", "model"?, "effort"? }` | Crea sesión, agente y espacio personal. 201 como hoy. Repetida: 200 con la sesión existente y `"replayed": true`. 400 `manager-no-project` si trae `projectId` · 409 `name-taken` |
+| `POST /api/sessions` · `acpAgent: { "name", "profile": "manager", "model"?, "effort"? }` | Crea sesión, agente y espacio personal. 201 como hoy. Si la persona **ya tiene un Manager** (con cualquier nombre): 200 con la sesión existente y `"replayed": true`; no se crea nada y `name`, `model` y `effort` del pedido se ignoran (F1). 400 `manager-no-project` si trae `projectId` · 409 `name-taken` |
 
 ### 9.3 Manager (solo la persona; un token de agente: 403 `owner-only`)
 
 | Ruta | Cuerpo | Respuesta | Errores |
 |---|---|---|---|
 | `GET /api/acp/manager` | — | 200 `{ "name", "sessionId", "spaceId", "projects": [{ "projectId", "name" }], "contextEpoch", "nativeMemory": true \| false }` | 404 `no-manager` |
-| `PUT /api/acp/manager/projects` | `{ "projectIds": [..] }` (reemplaza la lista) | 200 `{ "projects": [..] }` | 404 `project-not-found` si alguno no es un proyecto común vivo de la persona (no se escribe nada) · 404 `no-manager` · 400 `bad-projects` |
+| `PUT /api/acp/manager/projects` | `{ "projectIds": [..] }` (reemplaza la lista, por diferencia: §5) | 200 `{ "projects": [..] }` | 404 `project-not-found` si alguno no es un proyecto común vivo de la persona (no se escribe nada) · 404 `no-manager` · 400 `bad-projects` |
 | `POST /api/acp/manager/reset` | `{ "scope": "context" }` o `{ "scope": "memory", "confirm": "reiniciar" }` | 200 `{ "scope", "contextEpoch", "memoryFilesDeleted", "knowledgeArchived" }` | 409 `busy` (turno en curso) · 409 `session-stopped` (solo `memory`) · 400 `confirm-required` · 400 `bad-scope` · 404 `no-manager` |
 
 `spaceId` es el id del espacio personal. Con él, el frontend usa **las rutas de temas de hoy sin cambio de
 forma**: `GET /projects/:pid/conversations`, `POST /conversations`, `GET /conversations/:id/feed`,
 `…/read`, `…/archive`, `…/search`, `POST /messages` (`to`: el nombre del Manager), adjuntos y
 `GET /knowledge?projectId=`. Memoria nativa: `GET /agents/:name/memory`, la de hoy
-(`routes/acp.ts:1594`). Estado, modelo, esfuerzo y cuenta: `GET /agents` y `PUT /agents/:name`, los de hoy.
+(`routes/acp.ts:1594`). Estado, modelo, esfuerzo y cuenta: `GET /agents` y `PUT /agents/:name`, los de hoy; con `projectId` sobre el Manager, 409 `manager-project-fixed`.
 
 | Ruta existente | Cambio |
 |---|---|
