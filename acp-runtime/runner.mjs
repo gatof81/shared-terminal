@@ -1199,7 +1199,11 @@ async function run(sessionId, msg) {
 // What the adapter reported a prompt's turn spent (#142): its `usage` and
 // `_meta.quota`, as sent — the backend keeps only the known counters
 // (backend/src/acp/usage.ts). Nothing else of the answer: no cost, no limits.
-const turnUsage = (r) => ({ usage: r?.usage ?? null, quota: r?._meta?.quota ?? null });
+// Plus the effort the turn ran with (#984): the adapter's own current level,
+// not the one asked for (a level the model lacks is not applied). It cannot
+// change mid-message (applyEffort runs only while idle); null = the model
+// offers no effort.
+const turnUsage = (r) => ({ usage: r?.usage ?? null, quota: r?._meta?.quota ?? null, effort: currentOf(effortOption()) });
 
 // Tasks still open long after the turn: ask the agent ONCE, inside the same
 // message, whether they are processes it means to keep. The message is never

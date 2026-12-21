@@ -529,7 +529,11 @@ async function prompt(sessionId, text) {
 	} else {
 		await say(`Recibido por @${ME}: ${body.split("\n")[0].slice(0, 200)} ${ctx}`);
 	}
-	return { stopReason: "end_turn" };
+	// A minimal usage, shaped like claude-agent-acp's, so the runner's report reaches usage_json.
+	return {
+		stopReason: "end_turn",
+		_meta: { quota: { model_usage: [{ model: modelOf(s) ?? "default", token_count: { inputTokens: 1, outputTokens: 1 } }] } },
+	};
 }
 
 createInterface({ input: process.stdin }).on("close", quit).on("line", async (line) => {
