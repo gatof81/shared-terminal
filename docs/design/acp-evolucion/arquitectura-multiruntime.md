@@ -152,16 +152,36 @@ Opciones:
 
 | Opción | Evaluación |
 |---|---|
-| **A. Un adaptador por sesión abierta.** Al cambiar de sesión, el slot cierra la sesión, termina el adaptador y lanza otro con el entorno de la sesión nueva | **Recomendada.** Un slot ya tiene una sola sesión a la vez [C], y cambiar de sesión ya cierra y reanuda. Costo medido: 0,5 s de arranque [L]. Un slot retenido por `st keep` no cambia de sesión, así que no pierde su proceso |
+| **A. Un adaptador por sesión abierta.** Al cambiar de sesión, el slot cierra la sesión, termina el adaptador y lanza otro con el entorno de la sesión nueva | **Recomendada.** Un slot ya tiene una sola sesión a la vez [C], y cambiar de sesión ya cierra y reanuda. Lo medido son 0,5 s desde el arranque hasta `initialize`, sin login [L]. El costo real de cambiar de sesión (arranque, login, `session/resume` y la sincronización del catálogo de plugins, unos 120 MB la primera vez) **no está medido** (§9). Un slot retenido por `st keep` no cambia de sesión, así que no pierde su proceso |
 | B. `st` lee la credencial de un archivo según el directorio | Descartada: dos conversaciones comparten el checkout principal y serían indistinguibles. La atribución se degradaría en silencio |
 | C. La credencial en el texto del prompt | Descartada: queda en el transcript y a la vista del modelo |
 | D. Pedir al proyecto del adaptador un entorno por sesión | Vale como pedido aparte; no se puede depender de eso |
 
-Lo que A no resuelve y hay que ver con un turno real [H]:
+Cómo trata Codex el entorno de sus comandos [D: openai/codex, etiqueta `rust-v0.178.0`, la versión que
+trae el adaptador, `codex-rs/config/src/shell_environment_policy.rs:135–136`; lo cubre la prueba
+`test_core_inherit_defaults_keep_sensitive_vars`]:
 
-- Si Codex pasa `ST_TOKEN` al shell de sus comandos. Su política de entorno podría filtrar variables con
-  `TOKEN` en el nombre [D, señalado por @developer]. Si filtra, hay que configurarlo por `CODEX_CONFIG`.
+- Por defecto **hereda todo** el entorno (`inherit = all`) y **no aplica** las exclusiones de nombres con
+  `KEY`, `TOKEN` o `SECRET` (`ignore_default_excludes = true`).
+- Entonces `ST_TOKEN` llega al shell del agente sin configurar nada. Solo falta confirmarlo en el turno
+  real. Codex agrega además `CODEX_THREAD_ID`.
 - Para Claude no cambia nada: sigue con `_meta` y un adaptador por slot.
+
+**El mismo comportamiento expone la credencial del proveedor.** Detectado en la revisión de @developer
+(#1026):
+
+- Si la credencial de OpenAI va en el entorno del adaptador (`OPENAI_API_KEY`, `CODEX_API_KEY`), el
+  agente la lee con un `env`. Con Claude no pasa: Claude Code quita su token del entorno de los comandos
+  (`lab-claude-acp.md` §10).
+- Mitigaciones, y su límite:
+  - `[shell_environment_policy]` con `exclude` en la configuración que pone el runner (`CODEX_CONFIG`):
+    saca la variable del shell, pero sigue legible en `/proc/<pid>/environ` del adaptador y de Codex.
+  - Credencial por `authenticate`, que la guarda en `~/.codex/auth.json` (modo 600): no está en ningún
+    entorno, pero el agente puede leer el archivo.
+- **Ninguna la oculta del todo.** Es la misma clase de exposición que `~/.claude/.credentials.json` hoy:
+  un riesgo que se acepta a la vista, no un problema resuelto.
+- El caso principal es el segundo: la persona eligió el plan de ChatGPT, así que lo que queda en
+  `auth.json` es el token renovable de su cuenta (§4.3). Con plan no hay clave en el entorno.
 
 ### 4.2 La clave que Codex devuelve enmascarada
 
@@ -253,7 +273,7 @@ Lo que no se degrada, y quién lo garantiza:
 | Garantía | Dónde vive hoy | ¿Depende del runtime? |
 |---|---|---|
 | Identidad y atribución de mensajes | Credencial por sesión firmada por el backend | Solo en cómo llega al shell (§4.1). Sin eso, el runtime se descarta |
-| Seguridad de credenciales | Secretos cifrados, redacción | Parcial: §4.2 |
+| Seguridad de credenciales | Secretos cifrados, redacción | Sí. Codex hereda todo el entorno al shell (§4.1), guarda su credencial en un archivo que el agente puede leer (§4.3) y devuelve la clave enmascarada en errores (§4.2). Queda al nivel del login de Claude de hoy, no mejor |
 | Aislamiento | Contenedor por sesión, worktree por trabajo | No |
 | Integridad de resultados | Nunca reenviar; `uncertain` ante la duda | No: es del runner y el backend |
 | Exclusividad de sesiones | Marca `slot` en el archivo de sesión | No |
@@ -309,8 +329,8 @@ La Etapa 8 ya midió y diseñó esto (`lab-herramientas.md`, #928); acá solo va
 
 De la lista de @developer (`sondas-runtimes.md`), lo que decide esta arquitectura:
 
-1. Si el shell del agente recibe `ST_TOKEN` cuando va en el entorno del proceso, y si la política de
-   entorno de Codex lo filtra.
+1. Que el shell del agente recibe `ST_TOKEN` cuando va en el entorno del proceso. Por defecto Codex no
+   lo filtra [D: §4.1]; falta verlo.
 2. Qué notificaciones llegan con un comando que queda corriendo, y si los turnos que el agente abre solo
    aparecen como tarea.
 3. Si llegan actualizaciones después de la respuesta del prompt: cuándo terminó de verdad.
@@ -319,6 +339,11 @@ De la lista de @developer (`sondas-runtimes.md`), lo que decide esta arquitectur
 6. Si el `systemPrompt` se agrega o reemplaza, y si el protocolo de `st` se cumple.
 7. Si se descubren las skills y si `elicitation/create` llega.
 8. Forma real de `usage` y `_meta.quota`, y la compactación.
+9. Costo real de cambiar de sesión con un adaptador por sesión: arranque, login, `session/resume` y la
+   sincronización del catálogo de plugins.
+10. Permisos: que `agent-full-access` no mande `session/request_permission`, y cómo se comporta el
+    aislamiento propio de Codex (Landlock y seccomp) dentro del contenedor.
+11. Cancelación: `session/cancel` a mitad de un comando largo, `stopReason: cancelled` y qué queda vivo.
 
 Qué hace falta para verlo: una credencial de OpenAI. @developer recomendaba una clave de API con tope de
 gasto; la persona eligió usar su plan de ChatGPT, y la sonda con turno real es la tarea #999. Las
@@ -330,7 +355,7 @@ decisión tomada por la persona, no una conclusión de este documento.
 
 | Paso | Qué | Condición |
 |---|---|---|
-| 1 | Sonda con turno real de los ocho puntos de §9, en laboratorio (#999) | El login de ChatGPT en el laboratorio, hecho por la persona |
+| 1 | Sonda con turno real de los once puntos de §9, en laboratorio (#999) | El login de ChatGPT en el laboratorio, hecho por la persona |
 | 2 | Decisión: seguir o descartar | Los puntos 1 a 5 de §9 dan bien. Si la identidad o la finalización no se sostienen, se descarta |
 | 3 | Implementar §3 y §4 detrás del nombre del runtime; Claude no cambia de camino | Tu aprobación del alcance; release de backend |
 | 4 | Piloto: un agente nuevo con Codex en rol de revisor, sin `st keep`, en un proyecto real | Runtime instalado al lado; credencial definitiva y sus condiciones aceptadas |
