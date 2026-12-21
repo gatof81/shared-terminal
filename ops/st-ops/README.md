@@ -237,7 +237,8 @@ operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
   no se confunde con una aprobación de deploy (`owner-approval.sh` del kit tiene que admitir esta forma larga).
 - **La clasificación** (`classify_verify`, en `accept-request` y otra vez en `accept`): la última línea es
   `RESULT 05-verify FAIL rc=<n>` con `n` = el código registrado; hay al menos una línea `FAIL[<id>@<marca>]`; toda
-  línea de falla lleva id y ese id está en la lista; cada respaldo (`requires`) de cada falla está como
+  línea de falla lleva id y ese id está en la lista (es línea de falla toda línea anterior a `RESULT` que contenga
+  `FAIL` en cualquier lugar, como `  WS: FAIL` o `12:00 FAIL: …`, y una `ok[…]` con `FAIL` en el valor se rechaza); cada respaldo (`requires`) de cada falla está como
   `ok[<id>@<marca>]` en esa misma salida; cada id aparece exactamente una vez; toda línea con forma de id lleva la
   marca de esa corrida. Se rechaza (`ERROR not-acceptable: <id o motivo>: <línea>`, exit 2, sin tocar nada) una falla
   sin id, un id fuera de la lista, una falla no aceptable entre varias, un `STOP:`, ninguna línea de falla, un

@@ -730,6 +730,15 @@ vo "$(fl runner-log)" "$R"
 expect_cls 2 "the backup missing" 'su respaldo runner-hash no está en ok'
 vo "$(okl runner-hash)" "$(fl runner-log)" '  FAIL: sessions identical (got 2, want 3)' "$R"
 expect_cls 2 "a failure without id" "^ERROR not-acceptable: sin identificador: FAIL: sessions identical \(got 2, want 3\)$"
+# #1184: FAIL anywhere in a line is a failure, not only at its start (05's WebSockets block prints "  WS: FAIL").
+vo "$(okl runner-hash)" "$(fl runner-log)" '  WS: FAIL' "$R"
+expect_cls 2 "a failure that does not start with FAIL (WS)" '^ERROR not-acceptable: sin identificador: WS: FAIL$'
+vo "$(okl runner-hash)" "$(fl runner-log)" '12:00 FAIL: panes changed' "$R"
+expect_cls 2 "a failure after a timestamp" '^ERROR not-acceptable: sin identificador: 12:00 FAIL: panes changed$'
+vo "  ok[runner-hash@$M]: runner = image (FAIL: hash differs)" "$(fl runner-log)" "$R"
+expect_cls 2 "FAIL inside the value of an ok line" '^ERROR not-acceptable: runner-hash: FAIL dentro de una línea ok: ok\[runner-hash@'
+vo "$(okl runner-hash)" "  FAIL[runner-log@$M]: runner log line (got 'FAIL', want 'installed')" "$R"
+expect_cls 0 "FAIL in the value of a listed FAIL line is that same failure" '^runner-log requires=runner-hash$'
 vo "$(okl runner-hash)" "$(fl panes)" "$R"
 expect_cls 2 "an id not on the list" '^ERROR not-acceptable: panes: no está en la lista: FAIL\[panes@'
 vo "$(okl runner-hash)" "$(fl runner-log)" "$(fl panes)" "$R"
