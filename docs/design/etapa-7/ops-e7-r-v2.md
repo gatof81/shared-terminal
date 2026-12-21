@@ -1,16 +1,22 @@
-# OPS-REQUEST E7-DATOS · Parte R v2 — de dónde salen los ≈ 200 GiB de disco, y memoria, CPU y slots (solo lectura)
+# OPS-REQUEST E7-DATOS v2 · Parte R — de dónde salen los ≈ 200 GiB de disco, y memoria, CPU y slots (solo lectura)
 
-Texto listo para pegar en el pedido E7-DATOS (#1246); reemplaza la parte R de c.7854838752. Tarea #860
+Texto listo para pegar como **Parte R de E7-DATOS v2** (#1246); reemplaza la parte R de c.7854838752, que nunca se
+relevó. Va dentro del mismo pedido y con su única línea de resultado (`OPS-RESULT E7-DATOS …`), con la marca de la
+parte en su apartado. Tarea #860
 (historia #802). El plan de diagnóstico que estos números confirman o descartan está en
 [`inv-recursos.md` §8](./inv-recursos.md#8-plan-de-diagnóstico-del-disco-y-de-los-recursos-7a10).
 
 ---
 
-## Parte R v2 — recursos del host y de los contenedores (tarea #860)
+## Parte R — recursos del host y de los contenedores (tarea #860)
 
 **Lo primero:** de dónde salen los ≈ 200 GiB de disco usado que aparecieron después de la línea base E55-B2 en reposo
 (222,14 GiB y 3,52 M de inodos el 12-11 a las 22:51Z, sin laboratorio) y que hoy siguen ahí (421,14 GiB y 7,09 M de
-inodos el 12-21, medido desde un contenedor de sesión). Las respuestas publicadas después dan una pista de cuándo:
+inodos el 12-21 a las 15:02Z, **medido desde un contenedor de sesión**). La línea base salió de
+`/root/e55-baseline.sh` en el host (E55-B2), que midió `/`, `WORKSPACE_ROOT`, la raíz de Docker y la de containerd y
+las dio a las cuatro como el mismo filesystem (`fs#1`, 918,24 GiB, 124 256 256 inodos); desde el contenedor, el tamaño
+y los inodos totales son los mismos. El paso 1 lo cierra con el mismo `df` y el id del filesystem desde el host y desde
+dentro de un contenedor de sesión, en la misma pasada. Las respuestas publicadas después dan una pista de cuándo:
 581 libres el 12-15 a las 11:31Z (E6-R42) y 503 el 12-17 (CU1-BROWSER-1).
 
 **Reglas de esta parte** (además de las del pedido):
@@ -22,7 +28,9 @@ inodos el 12-21, medido desde un contenedor de sesión). Las respuestas publicad
   `/root`, `/home`, `/opt`, `/mnt`, `/data` o `/tmp` del host sale como `#n`; qué es cada `#n` queda en
   `/root/e7r2-nombres.txt` (0600, **no se publica**). Con ese archivo, poné a mano el **rol** de cada `#n` de más de
   1 GiB: laboratorio (cuál), copia de backup, backup, kit de deploy, otro proyecto, otro.
-- **Una pasada.** Tarda lo que tarde el paso 2 (recorrer ≈ 7 M de inodos con `nice`/`ionice` de baja prioridad: entre
+- **Un solo recorrido de `/`**, en el paso 2: reparte todo el uso por grupo y, en esa misma lectura, separa lo
+  creado o cambiado desde la línea base. Ningún otro paso recorre `/` (los `du` del paso 6 son del `/tmp` de cada
+  contenedor). Tarda lo que tarde el paso 2 (recorrer ≈ 7 M de inodos con `nice`/`ionice` de baja prioridad: entre
   1 y 10 min según la caché; tope de 20 min, y si lo alcanza lo dice y lo recorrido vale). El resto, segundos.
 - Si algo no se puede, el guion sigue; marcá el apartado como PARTIAL y por qué.
 
@@ -45,7 +53,9 @@ tiene algo, su cantidad de líneas y las primeras tres sin rutas.
    daemon corre), tamaño hoy y, si tiene un daemon propio, su `docker system df` (de adentro, solo los totales).
 4. **Backups de deploy y a pedido**: dónde los deja el kit (por rol, sin ruta), cuántos hay y cuánto ocupan; si alguno
    está también en el NAS.
-5. **Series:** el nightly de cada día desde el 12-05 (fecha, resultado, duración, tamaño) y, si el LOG de `01` de cada
+5. **Series:** el nightly de cada noche desde el 12-05, y sin falta del 12-11 al 12-21 (fecha, resultado, duración,
+   tamaño y, si el log lo tiene, espacio libre antes y después); cualquier otra lectura fechada de disco que ya exista
+   (líneas base anteriores a E55-B1, salidas guardadas del kit) y, si el LOG de `01` de cada
    deploy R41–R45 guarda el espacio libre, ese valor con su fecha. Si «memoria disponible de los últimos 7 días» de
    CU1-BROWSER-1 salió de una herramienta del host, cuál (el paso 8 ya prueba con `sysstat`).
 6. Para los «581 GB» del 12-15 y los «503 GB» del 12-17: si salieron de `df -h` (GiB) o de otra cosa.
@@ -55,7 +65,9 @@ tiene algo, su cantidad de líneas y las primeras tres sin rutas.
 | Paso | Responde |
 |---|---|
 | 1 | Si `/`, `WORKSPACE_ROOT`, `/var/lib/docker`, `/var/lib/containerd`, `/var/tmp`, `/srv` y `/root` son el mismo filesystem (`fs#n` por su id) y si el workspace que ve un contenedor de agente es ese mismo |
-| 2 | De dónde sale el uso, de mayor a menor: tamaño asignado e inodos por grupo (Docker/containerd por subdirectorio, workspaces por agente y tipo de contenido, `/var/tmp` y otros por entrada anónima, logs), cuánto se creó o cambió desde la línea base (por ctime: un restore conserva el mtime y escondería una copia), cuánto de eso son backups (por su nombre, estén donde estén), y la serie por día desde el 12-01 de lo que sigue existiendo |
+| 2 | De dónde sale el uso, de mayor a menor: tamaño asignado e inodos por grupo (Docker/containerd por subdirectorio, workspaces por agente y tipo de contenido, `/var/tmp` y otros por entrada anónima, logs), cuánto se creó o cambió desde la línea base (por ctime del inodo y no por mtime: `npm`, la extracción de capas de
+imágenes y un restore conservan el mtime original, así que un `node_modules`, un snapshot o una copia creados esa
+semana quedarían afuera con `-newermt`; el ctime no se puede conservar), cuánto de eso son backups (por su nombre, estén donde estén), y la serie por día desde el 12-01 de lo que sigue existiendo (los días 12-11 a 12-18 son la ventana del salto) |
 | 3 | Imágenes (app, sesión, pins, laboratorio, Playwright, sin etiqueta, otras), capas escribibles de contenedores por grupo, volúmenes y caché de build, con cuántos son posteriores a la línea base |
 | 4 | Memoria por grupo: lo que muestra Admin (`usage − stats.cache`, `containerStats.ts:239-243`), si `stats.cache` viene en cgroup v2, lo que mostraría el CLI de Docker (`usage − inactive_file`), `memory.current`, anon, file, shmem, el pico (`memory.peak`) contra el tope y los eventos `oom`/`oom_kill`/`max`/`high`; suma de topes contra la RAM |
 | 5 | CPU por grupo: núcleos promedio desde el arranque, % de períodos con throttling, segundos throttled y `cpu.pressure`; del host: carga, `/proc/pressure/*`, memoria y OOM del kernel por día |
@@ -63,7 +75,8 @@ tiene algo, su cantidad de líneas y las primeras tres sin rutas.
 | 7 | Backups en `WORKSPACE_ROOT/.backups` (tipo, fecha, tamaño); archivos borrados que siguen abiertos; journald y `/var/log`; pins (a mano) |
 | 8 | Si hay `sysstat`, una línea por día con carga, memoria y uso de `/` (si recolecta `XDISK`): la serie histórica que hoy no tenemos |
 
-**Por qué no `docker system df -v`:** el `-v` le pide al daemon lo mismo que sin él (según el CLI; no lo medí en ese
+**Por qué no `docker system df -v`** (se reemplaza por `/system/df` agregado y el recorrido del paso 2, que mide los
+directorios de datos de Docker y containerd): el `-v` le pide al daemon lo mismo que sin él (según el CLI; no lo medí en ese
 host) y el costo real, calcular el tamaño de cada contenedor y volumen, ya lo pagó E55-B2 en segundos. No se usa porque
 imprime los nombres de las imágenes, contenedores y volúmenes de otros proyectos: el paso 3 lee esa misma respuesta
 (`/system/df`) y la agrega.
