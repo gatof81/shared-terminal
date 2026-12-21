@@ -243,6 +243,18 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		expect(existsSync(path.join(stateOf("rc"), "session.json"))).toBe(false);
 	}, 60_000);
 
+	it("each turn's usage carries the effort the adapter ran it with (#984)", async () => {
+		const efforts = (m: Msg) =>
+			(JSON.parse(m.usage_json ?? "[]") as { effort?: string | null }[]).map((e) => e.effort);
+		const plain = await settled((await post("rc", "sin esfuerzo", A)).id);
+		expect(efforts(plain)).toEqual(["default"]);
+		await acp.setModelEffort(OWNER, "rc", { effort: "high" });
+		const pinned = await settled((await post("rc", "con esfuerzo", A)).id);
+		expect(efforts(pinned)).toEqual(["high"]);
+		await acp.setModelEffort(OWNER, "rc", { effort: null });
+		expect(efforts(await settled((await post("rc", "de vuelta", A)).id))).toEqual(["default"]);
+	}, 60_000);
+
 	it("a message to an agent busy in another conversation waits pending and runs after", async () => {
 		const busy = await post("rc", "esperá 3", A);
 		await until("busy running", () => msg(busy.id).state === "running");
