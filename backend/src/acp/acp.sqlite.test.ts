@@ -5850,10 +5850,33 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 			missing: 0,
 			truncated: false,
 		});
+		// An interrupted run is «sin dato», not absent: the one still
+		// `uncertain` (no usage) and each requeued attempt of one that finished.
+		db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, usage_json, requeues)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', ?, ?, ?, ?)`,
+		).run(OWNER, "uncertain", b.id, null, 0);
+		db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, usage_json, requeues)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', ?, ?, ?, ?)`,
+		).run(OWNER, "done", t.id, usage, 2);
+		// A pending one has not run: it is in no figure.
+		db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', 'pending', ?)`,
+		).run(OWNER, b.id);
+		expect((await get(s.id)).tokens).toEqual({
+			input: 30,
+			output: 15,
+			reported: 3,
+			missing: 3,
+			truncated: false,
+		});
 		const tree = (await call(owner, "GET", `/tasks/${s.id}/tree`)).body;
 		expect(tree.tasks.map((x: T) => x.id)).toEqual([s.id, t.id, b.id]);
 		expect(tree.ancestors.map((a: T) => a.id)).toEqual([e.id]);
-		expect(tree.tokens.input).toBe(20);
+		expect(tree.tokens.input).toBe(30);
+		expect(tree.tokens.missing).toBe(3);
 		expect((await call(as("hfar"), "GET", `/tasks/${s.id}/tree`)).status).toBe(404);
 	});
 

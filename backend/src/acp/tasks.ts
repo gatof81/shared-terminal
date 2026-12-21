@@ -1133,18 +1133,21 @@ export class AcpTasks {
 	 * element, so nothing counts twice.
 	 */
 	private async tokensOf(ownerUserId: string, id: number) {
-		const r = await dbQuery<{ usage_json: string }>(
+		// An interrupted run (`uncertain`, or each one the person requeued:
+		// a requeue clears its usage) spent tokens nobody reported: it is
+		// `missing`, «sin dato», never left out as if it cost nothing (#986).
+		// Its real usage cannot be recovered: the runner died mid-turn.
+		const r = await dbQuery<{ usage_json: string | null; state: string; requeues: number }>(
 			`WITH RECURSIVE sub(id) AS (SELECT ?2 UNION ALL
 				SELECT c.id FROM sub CROSS JOIN tasks c ON c.owner_user_id = ?1 AND c.parent_id = sub.id LIMIT ${SUBTREE_MAX})
-			 SELECT m.usage_json FROM sub CROSS JOIN agent_messages m ON m.owner_user_id = ?1 AND m.task_id = sub.id
-			 WHERE m.usage_json IS NOT NULL AND m.cancelled_at IS NULL LIMIT ?3`,
+			 SELECT m.usage_json, m.state, m.requeues FROM sub CROSS JOIN agent_messages m ON m.owner_user_id = ?1 AND m.task_id = sub.id
+			 WHERE (m.usage_json IS NOT NULL OR m.state = 'uncertain' OR m.requeues > 0) AND m.cancelled_at IS NULL LIMIT ?3`,
 			[ownerUserId, id, TOKEN_ROWS_MAX + 1],
 		);
 		const rows = r.results.slice(0, TOKEN_ROWS_MAX);
-		return {
-			...sumTokens(rows.map((x) => x.usage_json)),
-			truncated: r.results.length > TOKEN_ROWS_MAX,
-		};
+		const sum = sumTokens(rows.flatMap((x) => (x.usage_json === null ? [] : [x.usage_json])));
+		for (const x of rows) sum.missing += (x.state === "uncertain" ? 1 : 0) + x.requeues;
+		return { ...sum, truncated: r.results.length > TOKEN_ROWS_MAX };
 	}
 
 	/**
