@@ -16,6 +16,10 @@ const nf0 = new Intl.NumberFormat("es-AR", { maximumFractionDigits: 0 });
 /** A number never parts from its unit at a line break (U+00A0). */
 const NB = "\u00a0";
 
+/** What a token count is and is not: Métricas' note, and a goal's Balance's (I-16). */
+export const TOKENS_NOTE =
+	"Tokens procesados: lo que informó el adaptador de cada agente por turno. No es el límite de tu suscripción, ni un costo, ni la ocupación del contexto. «Sin dato» = el adaptador no lo informó; nunca se cuenta como 0.";
+
 /** «0,4 s», «12 s», «4 min», «1 h 52 min», «3 d 2 h» (each number bound to its unit). */
 export function duration(ms: number): string {
 	const s = ms / 1000;

@@ -855,6 +855,22 @@
   gap: 4px 8px;
   min-width: 0;
 }
+/* A goal's Balance (I-16): lines of text, the notes one step under. */
+.tb-balance {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  font-size: var(--fs-s);
+}
+/* Its label stays by the first line, not in the middle of the block. */
+.tb-fields dt:has(+ dd > .tb-balance) {
+  align-self: start;
+}
+.tb-balance-sub {
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
 .tb-fields .tb-open {
   color: var(--c-accent);
 }
