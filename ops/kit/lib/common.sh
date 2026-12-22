@@ -1,0 +1,847 @@
+# shellcheck shell=bash
+# lib/common.sh — what every step shares: the result protocol, the frozen data of a run, database reads through the
+# running backend, owner tokens, snapshots, the operations gate, image markers.
+# Sourced by bin/*.sh only (never by a data file). Requires lib/checks.sh and lib/conf.sh first.
+
+# ── Result protocol ──────────────────────────────────────────────────────────
+# Exit codes (README.md → "Exit codes"):
+#   0 OK       every check passed / the step did what it says
+#   1 FAIL     a check failed or a gate said STOP (nothing more is done; no automatic retry or rollback)
+#   2 USAGE    bad arguments, or a data file (host.conf, release, run.conf) is invalid
+#   3 BUSY     an incompatible operation is in flight (operations gate): nothing was changed; retry later
+# The LAST line a step prints is always:  RESULT <step> <OK|FAIL|USAGE|BUSY> rc=<n>
+# (07 prints it on stderr: its stdout is the token pipe). A detached step also writes <LOG>/<step>.result.
+KIT_STEP=""
+KIT_RESULT_FD=1
+KIT_RESULT_FILE=""
+
+usage() {
+	echo "USAGE: $*" >&2
+	exit 2
+}
+busy() {
+	echo "BUSY: $*"
+	exit 3
+}
+# stop() comes from lib/checks.sh: echo "STOP: …"; exit 1.
+
+_kit_exit() {
+	local rc=$? word
+	case $rc in
+	0) word=OK ;;
+	2) word=USAGE ;;
+	3) word=BUSY ;;
+	*) word=FAIL ;;
+	esac
+	# A FAIL always exits 1; the original status (e.g. 143 after SIGTERM) is kept in the line for the reader.
+	local line="RESULT $KIT_STEP $word rc=$rc"
+	[ "$word" = FAIL ] && rc=1
+	if [ -n "$KIT_RESULT_FILE" ]; then
+		local tmp="$KIT_RESULT_FILE.tmp.$$"
+		printf 'STEP=%s\nRESULT=%s\nRC=%s\nFINISHED=%s\nLAST=%s\n' "$KIT_STEP" "$word" "$rc" \
+			"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$line" >"$tmp" && mv -f "$tmp" "$KIT_RESULT_FILE"
+	fi
+	echo "$line" >&"$KIT_RESULT_FD"
+	exit "$rc"
+}
+
+# KIT_ETC — the host's data for the kit (host.conf, release files given relative, KEEP_ROLLBACK_TAGS): a
+# directory of root OUTSIDE the tree, so the tree carries no host value. ST_KIT_ETC points the tests and a
+# lab at theirs.
+# shellcheck disable=SC2034 # read by bin/*.sh and lib/retention.sh
+KIT_ETC=${ST_KIT_ETC:-/etc/st-deploy-kit}
+
+# kit_begin <step> — every bin/*.sh calls this first. Root on the host (never in a container), umask 077,
+# the result trap, and the kit itself verified: its two directories exactly as committed, no host data inside.
+kit_begin() {
+	KIT_STEP=$1
+	umask 077
+	trap _kit_exit EXIT
+	trap 'exit 143' TERM INT HUP
+	[ "$(id -u)" = 0 ] || stop "run as root"
+	[ -f /.dockerenv ] && stop "inside a container"
+	kit_integrity
+}
+
+# The kit is ops/kit of a clone; what it runs is ops/kit and ops/lib (checks.sh).
+kit_git() { git -c safe.directory="$(cd "$KIT/../.." && pwd)" -C "$KIT" "$@"; }
+
+# kit_integrity — the scripts that run are the committed ones and the tree holds no host data: ops/kit and
+# ops/lib exactly as the commit (nothing modified, untracked or ignored) and no conf by name, by the shared
+# kit_tree_clean (ops/lib/checks.sh). The rest of the clone is not the kit's business.
+kit_integrity() {
+	local top d out
+	KIT_HEAD=$(kit_git rev-parse HEAD 2>/dev/null) || stop "kit is not inside a git repository: $KIT"
+	top=$(cd "$KIT/../.." && pwd -P)
+	[ "$(cd "$KIT" && pwd -P)" = "$top/ops/kit" ] && [ -f "$top/ops/lib/checks.sh" ] || stop "kit is not ops/kit of a clone: $KIT"
+	for d in ops/kit ops/lib; do
+		out=$(kit_tree_clean "$top" "$d") || {
+			printf '%s\n' "$out"
+			stop "kit tree is not clean or holds host configuration ($d)"
+		}
+	done
+}
+
+# conf_into <assoc-array-name> — copy the last conf_load result (CONF) into another array.
+conf_into() {
+	local -n _dst=$1
+	local k
+	# shellcheck disable=SC2004 # an associative subscript, not arithmetic
+	for k in "${!CONF[@]}"; do _dst[$k]=${CONF[$k]}; done
+}
+# lst <assoc-array-name> <key> — a list value, one element per line.
+lst() {
+	local -n _src=$1
+	[ -n "${_src[$2]-}" ] && printf '%s\n' "${_src[$2]}"
+	return 0
+}
+
+# ── The data of a run ────────────────────────────────────────────────────────
+declare -gA H=() R=() RUN=()
+
+# load_host_release <host.conf> <release.conf> — parse + validate both (exit 2 on any problem).
+load_host_release() {
+	conf_file_safe "$1" || usage "$1 must be root's and not writable by group/others"
+	conf_file_safe "$2" || usage "$2 must be root's and not writable by group/others"
+	conf_load "$1" HOST_SCHEMA || usage "invalid $1"
+	conf_into H
+	conf_load "$2" RELEASE_SCHEMA || usage "invalid $2"
+	conf_into R
+	release_coherent
+}
+
+# release_coherent — rules across keys that a per-key type can't express.
+release_coherent() {
+	[ "${R[FROM]}" != "${R[TARGET]}" ] || usage "FROM and TARGET are the same commit"
+	if [ "${R[MIGRATION]}" != none ] && [ "${R[MIGRATION]}" -le "${R[LEDGER_VERSION]}" ]; then
+		usage "MIGRATION (${R[MIGRATION]}) must be above LEDGER_VERSION (${R[LEDGER_VERSION]})"
+	fi
+	if [ -n "$(lst R MIGRATION_DROPS)" ] && [ "${R[MIGRATION]}" = none ]; then
+		usage "MIGRATION_DROPS needs a MIGRATION"
+	fi
+	if [ -n "${H[WORKTREE_EXCEPTION_PATH]-}" ]; then
+		[ -n "${H[WORKTREE_EXCEPTION_SHA256]-}" ] && [ -n "${H[WORKTREE_EXCEPTION_DIFF_SHA256]-}" ] ||
+			usage "WORKTREE_EXCEPTION_PATH needs both WORKTREE_EXCEPTION_SHA256 and WORKTREE_EXCEPTION_DIFF_SHA256"
+	fi
+	[[ ${H[NIGHTLY_WINDOW_UTC]:0:4} < ${H[NIGHTLY_WINDOW_UTC]:5:4} ]] || usage "NIGHTLY_WINDOW_UTC must not wrap midnight"
+	if [ -n "${R[ACP_DEFAULT_RUNTIME]-}" ]; then
+		lst R ACP_RUNTIME | grep -qxF -- "${R[ACP_DEFAULT_RUNTIME]}" || usage "ACP_DEFAULT_RUNTIME is not in ACP_RUNTIME"
+	fi
+	local k
+	for k in BUILD_FILE_CHANGED COMPOSE_ENV_REMOVED COMPOSE_ENV_ADDED; do
+		[ -z "$(lst R "$k" | sort | uniq -d)" ] || usage "$k lists the same value twice"
+	done
+	[ -z "$(comm -12 <(lst R COMPOSE_ENV_REMOVED | sort) <(lst R COMPOSE_ENV_ADDED | sort))" ] ||
+		usage "a key cannot be both COMPOSE_ENV_REMOVED and COMPOSE_ENV_ADDED"
+	# The app's compose environment can only change through docker-compose.yml.
+	if [ -n "$(lst R COMPOSE_ENV_REMOVED)$(lst R COMPOSE_ENV_ADDED)" ]; then
+		lst R BUILD_FILE_CHANGED | grep -qx docker-compose.yml ||
+			usage "COMPOSE_ENV_REMOVED/ADDED need BUILD_FILE_CHANGED=docker-compose.yml"
+	fi
+	return 0
+}
+
+# Root's home, where every run's LOG lives (unchanged). Written with a tilde so the tree carries no literal path.
+LOG_ROOT=~root
+LOG_RE="^$LOG_ROOT/st-deploy-r[0-9]+-[0-9a-f]{7}-[0-9]{8}T[0-9]{6}Z\$"
+# child_result <step> <LOG> — a detached child writes <LOG>/<step>.result even when the LOG itself fails to load
+# (as long as the argument is a well-formed, existing LOG directory).
+child_result() {
+	[[ $2 =~ $LOG_RE ]] && [ -d "$2" ] && KIT_RESULT_FILE="$2/$1.result"
+	return 0
+}
+
+# load_run <LOG> — later steps: the run's frozen copies (written by 01) and the kit commit 01 ran with.
+load_run() {
+	local log=$1
+	[[ $log =~ $LOG_RE ]] ||
+		usage "LOG must be $LOG_ROOT/st-deploy-r<N>-<sha7>-<UTC stamp> (got [$log])"
+	[ -d "$log" ] || usage "no such LOG: $log"
+	conf_load "$log/run.conf" RUN_SCHEMA || usage "invalid $log/run.conf"
+	conf_into RUN
+	[ "${RUN[LOG]}" = "$log" ] || usage "run.conf belongs to ${RUN[LOG]}"
+	[ "$(sha256sum "$log/host.conf" | cut -d' ' -f1)" = "${RUN[HOST_CONF_SHA256]}" ] || stop "the run's host.conf changed since 01"
+	[ "$(sha256sum "$log/release.conf" | cut -d' ' -f1)" = "${RUN[RELEASE_CONF_SHA256]}" ] || stop "the run's release.conf changed since 01"
+	[ "$KIT_HEAD" = "${RUN[KIT_HEAD]}" ] || stop "the kit moved since 01 (01 ran ${RUN[KIT_HEAD]:0:12}, now ${KIT_HEAD:0:12}): start a new run"
+	load_host_release "$log/host.conf" "$log/release.conf"
+	LOG=$log
+	WR=${RUN[WR]}
+	# shellcheck disable=SC2034 # read by the sourcing step
+	API=http://localhost:${RUN[API_PORT]}
+	common_names
+}
+
+# common_names — derived names every step uses (from validated data only).
+# shellcheck disable=SC2034 # read by the sourcing step
+common_names() {
+	ST=${H[ST_DIR]}
+	REL=${R[RELEASE]}
+	FROM=${R[FROM]}
+	TARGET=${R[TARGET]}
+	RB_TAG=${H[APP_IMAGE_REPO]}:rollback-${FROM:0:7}
+	EXC=${H[WORKTREE_EXCEPTION_PATH]-}
+}
+
+# GIT_OPTIONAL_LOCKS=0: a git that only reads (status) never rewrites .git/index. As root with umask 077 that
+# rewrite leaves the index root's 0600, after gw gave .git back to its owner. gc.auto / maintenance.auto off:
+# a fetch may otherwise start a DETACHED gc that keeps writing packs as root after git_owner_back has run.
+g() { GIT_OPTIONAL_LOCKS=0 git -c safe.directory="$ST" -c gc.auto=0 -c maintenance.auto=false -C "$ST" "$@"; }
+
+# git_owner_back — everything under the checkout's .git belongs to the checkout's owner again. The kit is root
+# with umask 077 and the checkout is an unprivileged user's: what root's git creates there (objects, refs,
+# packed-refs, HEAD, index) that user cannot read, and `st-ops release-data`, which reads HEAD as the owner,
+# answers FROM=unknown (seen after R43 and R44). Owner only, never a mode; -h: a link is never followed.
+# A checkout directory that is root's has no owner to give anything back to: refused, or every file of the
+# real owner under .git would become root's. Every failure says so (WARN) and answers 1.
+git_owner_back() {
+	local o
+	o=$(stat -c '%u:%g' "$ST") || { echo "WARN: cannot read the owner of $ST: .git not given back" >&2; return 1; }
+	[ "${o%:*}" != 0 ] || { echo "WARN: $ST is root's: .git not given back to anyone" >&2; return 1; }
+	find "$ST/.git" -xdev ! -uid "${o%:*}" -exec chown -h "$o" {} + ||
+		{ echo "WARN: .git of $ST could not be given back to $o (release-data may answer FROM=unknown)" >&2; return 1; }
+}
+
+# gw <git arguments> — a git call that writes under .git (04's fetch and checkouts): `g`, then git_owner_back
+# whatever git answered, because a fetch that fails halfway has already written. Answers git's status and
+# nothing else: a .git that could not be given back is a WARN, never a reason to stop a deploy whose git
+# step worked (04 is past the point of return at its checkout).
+gw() {
+	local rc=0
+	g "$@" || rc=$?
+	git_owner_back || true
+	return "$rc"
+}
+dc() { (cd "$ST" && docker compose -p "${H[COMPOSE_PROJECT]}" "$@"); }
+app_id() { docker inspect "${H[APP_CONTAINER]}" --format '{{.Id}}' 2>/dev/null; }
+
+# image_build_sha <image> — the ST_BUILD_SHA baked into an image: its value (possibly empty), or "absent" when
+# the image declares no such variable. Returns 1 when the image cannot be inspected.
+image_build_sha() {
+	local env
+	env=$(docker image inspect "$1" --format '{{range .Config.Env}}{{println .}}{{end}}') || return 1
+	if grep -q '^ST_BUILD_SHA=' <<<"$env"; then sed -n 's/^ST_BUILD_SHA=//p' <<<"$env" | head -1; else echo absent; fi
+}
+
+# ── The database through the running backend (read-only SELECTs; parameters never spliced into SQL) ──
+# LOG_LEVEL=warn: a process of the SQLite build logs "[db] … open" on stdout before its answer, and every caller
+# compares the answer exactly. dbQuery || d1Query: R26 runs its preflight against the build that still exports
+# d1Query and its verify against the one that exports dbQuery; the release after R26 keeps dbQuery alone.
+# q <SQL> [param...] — JSON rows on stdout; "ERR …" on failure (callers compare exact strings, so an error
+# never passes as an expected answer).
+q() {
+	local sql=$1
+	shift
+	local params
+	params=$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@")
+	docker exec -e LOG_LEVEL=warn -e SQL="$sql" -e PARAMS="$params" "$(app_id)" node -e '
+const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query;
+(async()=>{const r=await query(process.env.SQL,JSON.parse(process.env.PARAMS));process.stdout.write(JSON.stringify(r.results))})()
+.catch(e=>{process.stdout.write("ERR "+e.message);})' 2>/dev/null </dev/null
+}
+
+# mint_token <seconds> — an owner token for TOKEN_OWNER_USER_ID, signed inside the backend with its own JWT
+# secret (same claims as the CLI token), on stdout. Never printed to a terminal by any step.
+mint_token() {
+	docker exec -e LOG_LEVEL=warn -e OWNER="${H[TOKEN_OWNER_USER_ID]}" -e TTL="$1" "$(app_id)" node -e '
+const jwt=require("jsonwebtoken"); const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query; const {validateJwtSecret}=require("./dist/auth.js"); validateJwtSecret();
+(async()=>{const u=await query("SELECT id, username FROM users WHERE id = ?",[process.env.OWNER]);
+if(u.results.length!==1) process.exit(1);
+process.stdout.write(jwt.sign({sub:u.results[0].id,username:u.results[0].username},process.env.JWT_SECRET,{expiresIn:Number(process.env.TTL)}));})()
+.catch(()=>process.exit(1));' 2>/dev/null </dev/null
+}
+
+# ── Session containers ───────────────────────────────────────────────────────
+# A session container is named st-<first 12 characters of its session id>: "st-", 8 hex, a dash, 3 hex — and
+# nothing else is one. Docker's own `--filter name=^/st-` is a prefix: on R42 it took a lab container named
+# st-c1-dind for a session, its nested runners were counted and 05 failed (#546). Every listing of session
+# containers goes through this one predicate.
+# session_lines — filter: keeps the lines whose first field is a session container's name.
+session_lines() { grep -E '^st-[0-9a-f]{8}-[0-9a-f]{3}( |$)' || true; }
+# session_containers [docker ps options] — the session containers' names, one per line. Fails when the listing
+# does, which only running_execs reads today (its gate must never take a failed listing for "nothing running");
+# the snapshots use it inside a pipe or $( … | sort), where that status is lost and a failed listing is an empty
+# snapshot — as before this function, and a comparison with the earlier snapshot shows it.
+session_containers() {
+	local out
+	out=$(docker ps "$@" --filter name=^/st- --format '{{.Names}}') || return 1
+	session_lines <<<"$out"
+}
+
+# ── Snapshots (compared before/after) ────────────────────────────────────────
+sessions_snapshot() {
+	session_containers -a | xargs -r docker inspect --format '{{.Name}} {{.Id}} {{.Image}} {{.State.Status}} {{.State.StartedAt}}' | sort
+}
+# sessions_changed <before file> [<after file>] — one line per session container that differs from the snapshot
+# (after = a fresh snapshot when not given): its name and WHAT changed, so a failed comparison says which session
+# was started, stopped or replaced (R16's first try: "differ", and the container had to be found by hand).
+sessions_changed() {
+	local after=${2-}
+	if [ -z "$after" ]; then after=$(mktemp) && sessions_snapshot >"$after"; fi
+	awk 'NR == FNR { b[$1] = $0; next }
+		{ a[$1] = 1
+		  if (!($1 in b)) { print "    changed: " $1 " is new (" $4 ")"; next }
+		  split(b[$1], o, " "); what = ""
+		  if (o[2] != $2) what = what " container-id"
+		  if (o[3] != $3) what = what " image"
+		  if (o[4] != $4) what = what " status " o[4] " -> " $4
+		  if (o[5] != $5) what = what " restarted"
+		  if (what != "") print "    changed: " $1 what }
+		END { for (k in b) if (!(k in a)) print "    changed: " k " is gone" }' "$1" "$after" | sort
+	[ -n "${2-}" ] || rm -f "$after"
+}
+# MAIN = the claude that is a pane's own process or a direct child of it (the conversation's CLI, what a deploy
+# must never touch). The CLI's process title can be its version, hence the /proc/<pid>/exe test.
+main_procs() {
+	local c
+	for c in $(session_containers | sort); do
+		docker exec "$c" bash -c '
+  for pp in $(tmux list-panes -a -F "#{pane_pid}" 2>/dev/null); do
+    for p in $pp $(pgrep -P "$pp"); do
+      [ "$(cat /proc/$p/comm 2>/dev/null)" = claude ] || [ "$(basename -- "$(tr "\0" "\n" </proc/$p/cmdline 2>/dev/null | head -n1)")" = claude ] || readlink /proc/$p/exe 2>/dev/null | grep -q "/claude/versions/" || continue
+      echo "$p:$(cut -d" " -f22 /proc/$p/stat)"
+    done
+  done | sort -u | tr "\n" " "' 2>/dev/null | sed "s/^/$c /"
+		echo
+	done | sed '/^$/d'
+}
+panes_snapshot() {
+	local c
+	for c in $(session_containers | sort); do
+		echo "$c $(docker exec "$c" tmux list-panes -a -F '#{session_name}:#{pane_id}=#{pane_pid}' 2>/dev/null | tr '\n' ' ')"
+	done
+}
+# panes_lost <before> <after> — "<container> <session:pane=pid>" of every pane of the first snapshot that the
+# second lacks (gone, or another pid), space-joined; nothing when all are there. A pane that only the second
+# has is NOT a loss: a person opening a terminal tab during the run adds one (R40, #428), and a deploy that
+# only adds panes touched nobody's work.
+panes_lost() {
+	python3 -I - "$1" "$2" <<'PY'
+import sys
+def load(p):
+    d = {}
+    for line in open(p):
+        f = line.split()
+        if f: d[f[0]] = set(f[1:])
+    return d
+b, a = load(sys.argv[1]), load(sys.argv[2])
+print(" ".join(f"{c}:{t}" for c in sorted(b) for t in sorted(b[c]) if t not in a.get(c, ())))
+PY
+}
+# panes_added <before> <after> — how many panes only the second snapshot has (information).
+panes_added() {
+	python3 -I - "$1" "$2" <<'PY'
+import sys
+def load(p):
+    d = {}
+    for line in open(p):
+        f = line.split()
+        if f: d[f[0]] = set(f[1:])
+    return d
+b, a = load(sys.argv[1]), load(sys.argv[2])
+print(sum(len(a[c] - b.get(c, set())) for c in a))
+PY
+}
+# ── ACP runners, per slot ────────────────────────────────────────────────────
+# An agent's container runs one restart loop per slot it may use (slot 1 always; slot k only with
+# max_concurrency >= k), each with its own lock and runner process:
+#   loop    sh -c while true; do node --no-warnings /opt/st-acp/st/runner.mjs [<k>] >> …; done st-acp-runner-loop[-<k>]
+#   runner  node --no-warnings /opt/st-acp/st/runner.mjs [<k>]
+# The patterns are anchored on the whole command line: the `flock` parent of a loop and the adapter / claude
+# children of a runner never match. A line per PROCESS, not per slot: two loops of one slot are two lines, and a
+# comparison with what is expected then fails, as it must.
+# acp_runners_snapshot — "<container> slot <k>" per restart loop.
+acp_runners_snapshot() { _acp_procs slot '^sh -c while true; do node --no-warnings /opt/st-acp/st/runner\.mjs( [0-9]+)? >> .*; done st-acp-runner-loop(-[0-9]+)?$' 's/.* st-acp-runner-loop(-([0-9]+))?$/\2/p'; }
+# acp_runner_procs — "<container> runner <k>" per runner process.
+acp_runner_procs() { _acp_procs runner '^node --no-warnings /opt/st-acp/st/runner\.mjs( [0-9]+)?$' 's/.*runner\.mjs( ([0-9]+))?$/\2/p'; }
+_acp_procs() { # $1 = word, $2 = pgrep -f pattern, $3 = sed -nE script that prints the slot ('' = slot 1)
+	local c
+	session_containers | while read -r c; do
+		docker exec "$c" pgrep -af -- "$2" 2>/dev/null | sed -nE "$3" | sed -e 's/^$/1/' -e "s/^/$c $1 /"
+	done | sort
+}
+# runner_package_sums host <dir> <image> | image <image> — sha256 of what the backend installs as the runner,
+# one "<sha256>  <path>" per line in path order. The list of names comes from the IMAGE on both sides
+# (runner_package_names): bin/st, package.json, every first-level *.mjs except test-agent.mjs (a separate
+# runtime) and the skills tree — so a module a release adds (header.mjs in R42) is compared without a change
+# here, and a file only the host has (the newer release's module, left behind by a rollback) does not count.
+# "ERR <side>" when the image cannot be read or a listed file is missing on that side, so the two sides of the
+# comparison can never both be empty.
+# shellcheck disable=SC2016 # scripts for sh -c: $1 and $f are their own
+_RP_NAMES='cd "$1" || exit 1; for f in runner.mjs bin/st package.json; do [ -f "$f" ] || exit 1; done; [ -d skills ] || exit 1; { printf "%s\n" bin/st package.json; find . -maxdepth 1 -type f -name "*.mjs" ! -name test-agent.mjs | sed "s|^\./||"; find skills -type f; } | LC_ALL=C sort'
+# shellcheck disable=SC2016
+_RP_SUMS='cd "$1" || exit 1; while IFS= read -r f; do [ -f "$f" ] || exit 1; sha256sum -- "$f" || exit 1; done'
+runner_package_names() { # <image>
+	docker run --rm --pull never --network none --entrypoint sh "$1" -c "$_RP_NAMES" sh /acp-runtime 2>/dev/null </dev/null
+}
+runner_package_sums() {
+	local names out="" image
+	case $1 in host) image=${3:-} ;; image) image=${2:-} ;; *) image="" ;; esac
+	names=$([ -n "$image" ] && runner_package_names "$image") || names=""
+	if [ -n "$names" ]; then
+		case $1 in
+		host) out=$(sh -c "$_RP_SUMS" sh "$2" <<<"$names" 2>/dev/null) || out="" ;;
+		image) out=$(docker run --rm -i --pull never --network none --entrypoint sh "$image" -c "$_RP_SUMS" sh /acp-runtime <<<"$names" 2>/dev/null) || out="" ;;
+		esac
+	fi
+	if [ -n "$out" ] && [ "$(wc -l <<<"$out")" = "$(wc -l <<<"$names")" ]; then printf '%s\n' "$out"; else echo "ERR $1"; fi
+}
+# acp_slots_check <file with acp_runners_snapshot's lines> — the loops and the runner processes against the
+# database (acp_slots_expected), with chk: slot 1 for every agent, slot k only where max_concurrency >= k, and
+# nothing more (an agent capped at 1 must have no second loop and no `runner.mjs <k>` process). 01 runs it before
+# anything is written and 05 after the deploy, so the two can never compare different things.
+acp_slots_check() {
+	local got="" want _
+	chk "ACP runner loops: exactly one per slot each agent may use" "$(tr '\n' ';' <"$1")" "$(acp_slots_expected slot | tr '\n' ';')"
+	# A runner restarts itself into the new runner file while idle (its loop sleeps 3 s in between): a slot may be
+	# without its process for a moment, so this one waits, with a limit, for the exact set.
+	want=$(acp_slots_expected runner | tr '\n' ';')
+	for _ in $(seq 1 "${ACP_RUNNERS_TRIES:-15}"); do
+		got=$(acp_runner_procs | tr '\n' ';')
+		[ "$got" = "$want" ] && break
+		sleep 2
+	done
+	chk "ACP runners: one process alive per expected slot, none more" "$got" "$want"
+}
+# acp_slots_expected <word> — the lines the two above must give, from D1: every RUNNING session that is an agent's,
+# slots 1..max_concurrency. "ERR …" when the query fails, so it never equals a snapshot.
+acp_slots_expected() {
+	acp_slots_lines "$1" "$(q "SELECT a.session_id, a.max_concurrency FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE s.status = 'running'")"
+}
+# acp_slots_lines <word> <rows JSON> — pure: the container name is st-<first 12 characters of the session id>.
+acp_slots_lines() {
+	python3 -I -c '
+import json, sys
+try:
+    rows = json.loads(sys.argv[2]); out = []
+    for r in rows:
+        n = r["max_concurrency"]
+        if not isinstance(n, int) or isinstance(n, bool) or n < 1: raise ValueError(n)
+        out += ["st-%s %s %d" % (r["session_id"][:12], sys.argv[1], k) for k in range(1, n + 1)]
+    for l in sorted(out): print(l)
+except Exception as e:
+    print("ERR " + (repr(e) if sys.argv[2].startswith("[") else sys.argv[2][:80].removeprefix("ERR ")))' "$1" "$2"
+}
+# envsnap <container> <image> — the container's FULL Config.Env as KEY=sha256(value), never the values; lines
+# inherited verbatim from the image's own Config.Env are dropped. Empty output = a failed inspect.
+envsnap() {
+	python3 -I -c '
+import hashlib, json, subprocess, sys
+def env(*a): return json.loads(subprocess.run(["docker", *a, "--format", "{{json .Config.Env}}"], capture_output=True, check=True, text=True).stdout) or []
+img = set(env("image", "inspect", sys.argv[2]))
+for e in sorted(env("inspect", sys.argv[1])):
+    if e in img: continue
+    k, _, v = e.partition("=")
+    print(k + "=" + hashlib.sha256(v.encode()).hexdigest())
+' "$1" "$2" 2>/dev/null
+}
+# compose_env_snapshot — the app service environment as compose resolves it now, KEY=sha256(value).
+compose_env_snapshot() { _compose_env; }
+# compose_env_snapshot_of <compose file> — the same for another compose file (01: the TARGET's), resolved
+# against the deployed checkout's directory and .env: what the target's compose will see after 04's checkout.
+# --project-directory: otherwise compose takes the FILE's directory, and its .env, as the project's.
+compose_env_snapshot_of() { _compose_env -f "$1" --project-directory "$ST"; }
+_compose_env() {
+	dc "$@" config --format json 2>/dev/null | python3 -I -c '
+import hashlib, json, sys
+e = json.load(sys.stdin)["services"][sys.argv[1]].get("environment") or {}
+for k in sorted(e): print(k + "=" + hashlib.sha256(("" if e[k] is None else str(e[k])).encode()).hexdigest())
+' "${H[APP_SERVICE]}"
+}
+# ── Declared build/config changes (release.conf BUILD_FILE_CHANGED, COMPOSE_ENV_REMOVED/ADDED) ──────────
+# The files that decide how the app image is built and configured. A release that changes any of them must
+# declare exactly which (BUILD_FILE_CHANGED); an undeclared change, or a declared one that does not happen,
+# stops the run before anything moves.
+BUILD_FILES=(docker-compose.yml .env.example Dockerfile .dockerignore backend/Dockerfile)
+
+# build_files_check <git command...> — compares the BUILD_FILES that differ between FROM and TARGET (asked of
+# the given git, e.g. `g` or `git -C <bare repo>`) with the release's BUILD_FILE_CHANGED. Prints the outcome;
+# returns 1 on any difference or git error.
+build_files_check() {
+	local got want
+	got=$("$@" diff --name-only "$FROM" "$TARGET" -- "${BUILD_FILES[@]}") || { echo "  FAIL: git diff of the build files failed"; return 1; }
+	got=$(LC_ALL=C sort <<<"$got" | sed '/^$/d' | tr '\n' ' ')
+	want=$(lst R BUILD_FILE_CHANGED | LC_ALL=C sort | tr '\n' ' ')
+	if [ "$got" != "$want" ]; then
+		echo "  FAIL: build/config files changed between FROM and TARGET: [${got% }]; the release declares BUILD_FILE_CHANGED: [${want% }]"
+		return 1
+	fi
+	echo "  ok: build/config files changed between FROM and TARGET = the declared ones: [${got% }]"
+}
+
+# env_delta_check <label> <before file> <after file> — two KEY=sha256 snapshots differ EXACTLY by the release's
+# COMPOSE_ENV_REMOVED (in before, gone after) and COMPOSE_ENV_ADDED (absent before, present after); every
+# other key in both with the same hash. Prints one line per problem; returns 1 if any.
+env_delta_check() {
+	python3 -I - "$1" "$2" "$3" "$(lst R COMPOSE_ENV_REMOVED | tr '\n' ' ')" "$(lst R COMPOSE_ENV_ADDED | tr '\n' ' ')" <<'PY'
+import sys
+label, bf, af, removed, added = sys.argv[1:6]
+def snap(p):
+    d = {}
+    for l in open(p, encoding="ascii"):
+        l = l.rstrip("\n")
+        if not l: continue
+        k, sep, v = l.partition("=")
+        if not sep or k in d: print(f"  FAIL: {label}: malformed or duplicated line in {p}"); sys.exit(1)
+        d[k] = v
+    return d
+b, a = snap(bf), snap(af)
+if not b or not a: print(f"  FAIL: {label}: an empty snapshot (the comparison would be vacuous)"); sys.exit(1)
+rem, add = set(removed.split()), set(added.split())
+bad = []
+for k in sorted(rem):
+    if k not in b: bad.append(f"{k} declared removed but not there before")
+    if k in a: bad.append(f"{k} declared removed but still there")
+for k in sorted(add):
+    if k in b: bad.append(f"{k} declared added but already there before")
+    if k not in a: bad.append(f"{k} declared added but missing")
+for k in sorted((set(b) | set(a)) - rem - add):
+    if k not in a: bad.append(f"{k} disappeared (not declared)")
+    elif k not in b: bad.append(f"{k} appeared (not declared)")
+    elif a[k] != b[k]: bad.append(f"{k} changed value")
+for x in bad: print(f"  FAIL: {label}: {x}")
+if bad: sys.exit(1)
+d = f" (removed {len(rem)}, added {len(add)} as declared)" if rem or add else ""
+print(f"  ok: {label}: {len(a)} keys, identical to before{d}")
+PY
+}
+
+# schema_snapshot — every object of the schema, one per line: type, name, sql hashed, table it belongs to.
+# Identical before/after unless a migration.
+schema_snapshot() {
+	q "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name" |
+		python3 -I -c 'import hashlib,json,sys; r=json.load(sys.stdin); [print(x["type"], x["name"], hashlib.sha256((x["sql"] or "").encode()).hexdigest()[:16], x["tbl_name"]) for x in r]'
+}
+
+# ── A migration that DROPS (#429) ────────────────────────────────────────────
+# A release whose migration deletes tables or columns says so, one MIGRATION_DROPS line each (`table` or
+# `table.column`). 02 requires that list to be exactly what the target's pending migrations declare (`drops` in
+# dist/db.js), so data is never lost by a release that did not announce it; 05 requires exactly those to be
+# gone and every other object of the preflight to be still there.
+drops_tables() { lst R MIGRATION_DROPS | grep -vF . || true; }
+drops_columns() { lst R MIGRATION_DROPS | grep -F . || true; }
+# image_declared_drops <image> <ledger-version> [<highest migration expected>] — what the image's migrations ABOVE
+# that version declare they drop, one `table` / `table.column` per line, sorted. Nothing, with status 0, for an
+# image whose migrations declare none; status 1 (reason on stderr) whenever the list could not be READ, or the
+# image's highest migration is not the expected one. Callers must check the status: an unreadable list is not an
+# empty one.
+image_declared_drops() {
+	local out
+	# The answer ends with a sentinel line: an empty list is only believed when node itself said "nothing more"
+	# (a node that died, an image without /app/dist/db.js or an export that changed name all end here with rc 1,
+	# never as "the release drops nothing"). The reason goes to stderr.
+	out=$(docker run --rm --pull never --network none -e NODE_ENV=production -e LOG_LEVEL=warn -e LV="$2" -e WANT="${3-}" --entrypoint node "$1" --disable-warning=ExperimentalWarning -e '
+const die = (m) => { console.error("drops: " + m); process.exit(1); };
+let m;
+try { m = require("/app/dist/db.js").MIGRATIONS; } catch (e) { die("cannot load /app/dist/db.js (" + e.message + ")"); }
+if (!Array.isArray(m) || !m.length) die("/app/dist/db.js exports no MIGRATIONS list");
+const lv = Number(process.env.LV);
+if (!Number.isInteger(lv) || lv < 0) die("bad ledger version");
+const ident = /^[a-z_][a-z0-9_]{0,63}$/;
+const names = (v, what) => { if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !ident.test(x))) die(what + " is not a list of names"); return v; };
+const out = new Set();
+let max = 0;
+for (const x of m) {
+	if (!x || !Number.isInteger(x.version) || x.version < 1) die("a migration has no integer version");
+	if (x.version > max) max = x.version;
+	if (x.version <= lv || x.drops === undefined) continue;
+	const d = x.drops;
+	if (d === null || typeof d !== "object" || Array.isArray(d)) die("migration " + x.version + ": drops is not an object");
+	for (const k of Object.keys(d)) if (k !== "tables" && k !== "columns") die("migration " + x.version + ": unknown key drops." + k);
+	if (d.tables !== undefined) for (const t of names(d.tables, "drops.tables of migration " + x.version)) out.add(t);
+	if (d.columns !== undefined) {
+		if (d.columns === null || typeof d.columns !== "object" || Array.isArray(d.columns)) die("migration " + x.version + ": drops.columns is not an object");
+		for (const [t, cs] of Object.entries(d.columns)) {
+			if (!ident.test(t)) die("migration " + x.version + ": bad table name in drops.columns");
+			for (const c of names(cs, "drops.columns." + t + " of migration " + x.version)) out.add(t + "." + c);
+		}
+	}
+}
+if (max < lv) die("the image ends at migration " + max + ", below the ledger (" + lv + ")");
+if (process.env.WANT && max !== Number(process.env.WANT)) die("the image ends at migration " + max + ", the release expects " + process.env.WANT);
+for (const d of out) console.log(d);
+console.log("#end " + max);' </dev/null) || return 1
+	[[ ${out##*$'\n'} =~ ^'#end '[0-9]+$ ]] || {
+		echo "drops: the answer does not end with its sentinel" >&2
+		return 1
+	}
+	sed '$d' <<<"$out" | LC_ALL=C sort
+}
+# schema_missing <before> <after> <dropped tables, one per line> — "type:name" of every object of the first
+# snapshot that the second lacks and that does not belong to a declared dropped table; nothing when none.
+schema_missing() {
+	python3 -I - "$1" "$2" "$3" <<'PY'
+import sys
+def load(p): return [l.split() for l in open(p) if l.strip()]
+dropped = set(sys.argv[3].split())
+after = {(f[0], f[1]) for f in load(sys.argv[2])}
+# 4th field = the object's table; a snapshot line without it (never written by this kit) counts by its own name.
+print(" ".join(f"{f[0]}:{f[1]}" for f in load(sys.argv[1]) if (f[0], f[1]) not in after and (f[3] if len(f) > 3 else f[1]) not in dropped))
+PY
+}
+# schema_changed <before> <after> — "<type>:<name>(new)" for every object only the second snapshot has and
+# "<type>:<name>(sql)" for every object whose sql hash differs, space-joined; nothing when there is none.
+schema_changed() {
+	python3 -I - "$1" "$2" <<'PY'
+import sys
+def load(p): return {(f[0], f[1]): f[2] for f in (l.split() for l in open(p) if l.strip())}
+b, a = load(sys.argv[1]), load(sys.argv[2])
+print(" ".join(f"{k[0]}:{k[1]}({'new' if k not in b else 'sql'})" for k in sorted(a) if b.get(k) != a[k]))
+PY
+}
+# has_column <table> <column> — 0 iff the live schema has it.
+has_column() { [ "$(q 'SELECT COUNT(*) AS n FROM pragma_table_info(?) WHERE name = ?' "$1" "$2")" = '[{"n":1}]' ]; }
+# drops_left — every declared drop that is still in the live schema, space-joined; nothing when all are gone.
+drops_left() {
+	local d
+	while IFS= read -r d; do
+		[ -n "$d" ] || continue
+		[ "$(q "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?" "$d")" = '[{"n":0}]' ] || printf '%s ' "$d"
+	done < <(drops_tables)
+	while IFS= read -r d; do
+		[ -n "$d" ] || continue
+		[ "$(q 'SELECT COUNT(*) AS n FROM pragma_table_info(?) WHERE name = ?' "${d%%.*}" "${d#*.}")" = '[{"n":0}]' ] || printf '%s ' "$d"
+	done < <(drops_columns)
+}
+# fence_snapshot — sessions count and the sum of recreate_fence ("no recreation in a deploy"). The column is
+# retired data that a migration may drop (v51): without it the sum reads 0, and 05 compares the count.
+fence_snapshot() {
+	if has_column sessions recreate_fence; then
+		q 'SELECT COUNT(*) AS n, COALESCE(SUM(recreate_fence),0) AS s FROM sessions'
+	else
+		q 'SELECT COUNT(*) AS n, 0 AS s FROM sessions'
+	fi
+}
+# running_execs — "<container> <cmd>" of every RUNNING exec on a session container that is not a terminal attach
+# or an ACP runner loop (those are permanent and expected).
+# Fails (returns 1) if ANY probe fails — listing, inspect, an exec query or its parse — so the gate can never
+# read a failed probe as "nothing running". An exec Docker no longer knows (404: it ended and was collected
+# between the inspect and the query) is not running and not an error.
+running_execs() {
+	local c e cs ids body code rc=0
+	cs=$(session_containers) || return 1
+	for c in $cs; do
+		ids=$(docker inspect "$c" --format '{{range .ExecIDs}}{{.}} {{end}}') || {
+			rc=1
+			continue
+		}
+		for e in $ids; do
+			body=$(curl -s -w '\n%{http_code}' --unix-socket /var/run/docker.sock "http://x/exec/$e/json") || {
+				rc=1
+				continue
+			}
+			code=${body##*$'\n'}
+			body=${body%$'\n'*}
+			[ "$code" = 404 ] && continue
+			[ "$code" = 200 ] || {
+				rc=1
+				continue
+			}
+			python3 -I -c '
+import json, sys
+d = json.loads(sys.argv[2]); c = " ".join([d["ProcessConfig"]["entrypoint"]] + d["ProcessConfig"]["arguments"])
+if d.get("Running") and not any(k in c for k in ("tmux-attach", "tmux new-session", "tmux attach", "st-tmux", "TMUX_ATTACH", "st-acp-runner")):
+    print(sys.argv[1], c[:110])' "$c" "$body" || rc=1
+		done
+	done
+	return $rc
+}
+
+# ── Operations gate ──────────────────────────────────────────────────────────
+# ops_gate [message-id…] — is anything in flight that a backend restart would cut or race?
+#   recreation  any recreate-attempt.json not `resolved` (or unreadable)
+#   backup      a backup process running, or now inside NIGHTLY_WINDOW_UTC
+#   bootstrap   a session container younger than RECENT_SESSION_MINUTES, or a running session of that age whose
+#               bootstrap has not finished (session_configs.bootstrapped_at NULL)
+#   exec        a running exec on a session container other than a terminal attach / ACP runner loop
+#   acp         a message pending / running / uncertain addressed to an EXISTING agent, except the ids given
+#               (the operator's own message, when the operator is an agent). Messages to deleted agents are
+#               reported, never waited for: no runner will ever take them. An `uncertain` message the person
+#               REVIEWED (reviewed_at set) is reported and not waited for either: no runner takes an
+#               `uncertain` (only the owner's requeue moves it), so a restart can neither cut nor run it, and
+#               the review is the person closing the interruption. An unreviewed one still blocks.
+# Returns 0 clear, 3 busy (each reason printed), 1 could not decide (a probe failed: fail closed).
+ops_gate() {
+	local busy=0 f st rows out list
+	local -a excl=("$@")
+	# Recreation records: the control tree must be readable and the search must succeed — a find that fails
+	# (unreadable dir, I/O error) is "could not decide", never "no recreation".
+	if [ ! -d "$WR/.st-control" ] || [ ! -r "$WR/.st-control" ] || [ ! -x "$WR/.st-control" ]; then
+		echo "  undecided: $WR/.st-control is not a readable directory"
+		return 1
+	fi
+	list=$(mktemp) || return 1
+	if ! find "$WR/.st-control" -name recreate-attempt.json -print0 >"$list"; then
+		rm -f "$list"
+		echo "  undecided: the search for recreation records failed"
+		return 1
+	fi
+	while IFS= read -r -d '' f; do
+		st=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("state"))' "$f" 2>/dev/null) || st=unreadable
+		[ "$st" = resolved ] || {
+			echo "  busy: recreation ${f#"$WR"/.st-control/} state=$st"
+			busy=1
+		}
+	done <"$list"
+	rm -f "$list"
+	# The backend's own backup CLI, plus the host's backup scripts (host.conf BACKUP_SCRIPT), dots literal.
+	local bpat='dist/backup\.js backup' bs
+	while read -r bs; do [ -n "$bs" ] && bpat="${bs//./\\.}|$bpat"; done < <(lst H BACKUP_SCRIPT)
+	if pgrep -f "$bpat" >/dev/null; then
+		echo "  busy: a backup is running"
+		busy=1
+	fi
+	local now w
+	now=$(date -u +%H%M)
+	w=${H[NIGHTLY_WINDOW_UTC]}
+	if [[ ! $now < ${w:0:4} && ! $now > ${w:5:4} ]]; then
+		echo "  busy: inside the nightly backup window ${w} UTC"
+		busy=1
+	fi
+	out=$(docker ps -a --filter name=^/st- --format '{{.Names}} {{.CreatedAt}}' | session_lines | python3 -I -c '
+import sys, datetime
+lim = int(sys.argv[1]) * 60; n = datetime.datetime.now(datetime.timezone.utc)
+for l in sys.stdin:
+    p = l.split(); t = datetime.datetime.strptime(" ".join(p[1:3]), "%Y-%m-%d %H:%M:%S")
+    tz = p[3]; t = t.replace(tzinfo=datetime.timezone(datetime.timedelta(hours=int(tz[:3]), minutes=int(tz[0] + tz[3:]))))
+    if (n - t).total_seconds() < lim: print(p[0])' "${H[RECENT_SESSION_MINUTES]}") || return 1
+	[ -z "$out" ] || {
+		echo "  busy: session container(s) created < ${H[RECENT_SESSION_MINUTES]} min ago: $(echo "$out" | tr '\n' ' ')"
+		busy=1
+	}
+	rows=$(q "SELECT s.session_id FROM sessions s JOIN session_configs c ON c.session_id = s.session_id WHERE c.bootstrapped_at IS NULL AND s.status = 'running' AND s.created_at > datetime('now', ?)" "-${H[RECENT_SESSION_MINUTES]} minutes")
+	[[ $rows == \[* ]] || return 1
+	[ "$rows" = "[]" ] || {
+		echo "  busy: bootstrap not finished: $rows"
+		busy=1
+	}
+	out=$(running_execs) || {
+		echo "  undecided: a Docker exec probe failed"
+		return 1
+	}
+	[ -z "$out" ] || {
+		while IFS= read -r f; do echo "  busy: exec $f"; done <<<"$out"
+		busy=1
+	}
+	rows=$(q "SELECT m.id, a.name, m.state, (m.reviewed_at IS NOT NULL) AS reviewed FROM agent_messages m JOIN acp_agents a ON a.name = m.to_id AND a.owner_user_id = m.owner_user_id WHERE m.state IN ('pending','running','uncertain') ORDER BY m.id")
+	[[ $rows == \[* ]] || return 1
+	out=$(python3 -I -c '
+import json, sys
+excl = set(int(x) for x in sys.argv[2:])
+passed = 0
+for r in json.loads(sys.argv[1]):
+    if r["state"] == "uncertain" and r.get("reviewed") and r["id"] not in excl:
+        passed += 1
+        continue
+    tag = "excluded (operator)" if r["id"] in excl else "busy"
+    print("  %s: acp message #%s to @%s %s" % (tag, r["id"], r["name"], r["state"]))
+print("  info: uncertain messages already reviewed by the person (not waited for): %d" % passed)' "$rows" "${excl[@]}") || return 1
+	[ -z "$out" ] || echo "$out"
+	grep -q '^  busy: acp' <<<"$out" && busy=1
+	rows=$(q "SELECT COUNT(*) AS n FROM agent_messages m LEFT JOIN acp_agents a ON a.name = m.to_id AND a.owner_user_id = m.owner_user_id WHERE a.agent_id IS NULL AND m.state IN ('pending','running','uncertain')")
+	[[ $rows == \[* ]] && echo "  info: open messages addressed to deleted agents (not waited for): $(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])[0]["n"])' "$rows")"
+	[ $busy = 0 ] && echo "  ok: no incompatible operation in flight"
+	[ $busy = 0 ] || return 3
+	return 0
+}
+
+# gate_or_exit [ids…] — ops_gate, then exit 3 (busy) or 1 (undecidable) unless clear.
+gate_or_exit() {
+	local rc=0
+	ops_gate "$@" || rc=$?
+	case $rc in
+	0) return 0 ;;
+	3) busy "an incompatible operation is in flight (see above): nothing was changed; retry later" ;;
+	*) stop "the operations gate could not decide (a probe failed)" ;;
+	esac
+}
+
+# parse_exclude <args…> — the steps that gate accept `--exclude-message <id>` (repeatable); sets EXCLUDE=().
+EXCLUDE=()
+parse_exclude() {
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--exclude-message)
+			if [ $# -lt 2 ] || ! conf_check_value uint "$2"; then usage "--exclude-message <message id>"; fi
+			EXCLUDE+=("$2")
+			shift 2
+			;;
+		*) usage "unknown argument [$1]" ;;
+		esac
+	done
+}
+
+# ── Image markers (literal) ──────────────────────────────────────────────────
+# markers_check <image> — BACKEND_FILE (exists), BACKEND_ABSENT (does not), BACKEND_TEXT (path contains the
+# literal: grep -F). One throwaway container, no network; the list goes in on stdin as TAB-separated fields
+# (validated values contain no control characters, so a TAB cannot occur inside one).
+markers_check() {
+	local x
+	{
+		while IFS= read -r x; do [ -n "$x" ] && printf 'F\t%s\n' "$x"; done < <(lst R BACKEND_FILE)
+		while IFS= read -r x; do [ -n "$x" ] && printf 'A\t%s\n' "$x"; done < <(lst R BACKEND_ABSENT)
+		while IFS= read -r x; do [ -n "$x" ] && printf 'T\t%s\t%s\n' "${x%%|*}" "${x#*|}"; done < <(lst R BACKEND_TEXT)
+	} | docker run -i --rm --network none --entrypoint sh "$1" -c '
+fail=0; n=0; tab=$(printf "\t")
+while IFS="$tab" read -r kind path lit; do
+  n=$((n+1))
+  case $kind in
+    F) [ -e "$path" ] || { echo "  marker missing: $path"; fail=1; } ;;
+    A) [ ! -e "$path" ] || { echo "  marker present (must be absent): $path"; fail=1; } ;;
+    T) grep -qF -e "$lit" -- "$path" 2>/dev/null || { echo "  marker text not found in $path: $lit"; fail=1; } ;;
+    *) echo "  bad marker line"; fail=1 ;;
+  esac
+done
+echo "  markers checked: $n"; exit $fail'
+}
+
+# ledger_versions_in_image <image> — the migration versions the image's dist/db.js declares, sorted, one per line.
+ledger_versions_in_image() {
+	docker run --rm --network none --entrypoint cat "$1" /app/dist/db.js | grep -oE 'version: [0-9]+' | awk '{print $2}' | sort -n | uniq
+}
+expected_ledger() { if [ "${R[MIGRATION]}" = none ]; then echo "${R[LEDGER_VERSION]}"; else echo "${R[MIGRATION]}"; fi; }
+
+# pins_summary <json> — "gate protection excepted stale-ids" from images:pins status output.
+pins_summary() {
+	python3 -I -c 'import json,sys; g=json.loads(sys.argv[1]); s=sorted(e.get("containerId","")[:12] for e in g["staleExceptions"]); print(g["gate"], g["protection"], sum(1 for r in g["rows"] if r["result"]=="excepted"), ",".join(s) or "none")' "$1" 2>/dev/null
+}
+pins_expected() { echo "${R[PINS_GATE]} ${R[PINS_PROTECTION]} ${R[PINS_EXCEPTED]} ${R[PINS_STALE]}"; }
+
+# ── NAS ──────────────────────────────────────────────────────────────────────
+# nas_host — "<user>@<host>" from NAS_DEST in the nightly's own config (host.conf NAS_CONF), the single source
+# of where backups go. Only that key is read (conf_read_one: no sourcing); the form must be user@host with an
+# optional ":." / ":./" (the rrsync root). Anything else: return 1.
+nas_host() {
+	local v
+	v=$(conf_read_one "${H[NAS_CONF]}" NAS_DEST text) || return 1
+	[[ $v =~ ^([a-z_][a-z0-9_.-]{0,31}@[A-Za-z0-9.-]{1,253})(:\.?/?)?$ ]] || return 1
+	echo "${BASH_REMATCH[1]}"
+}
+# nas_ssh — the rsync -e value: the nightly's key and known_hosts (host.conf; validated absolute paths, so no
+# word in it can be split or expanded into something else).
+nas_ssh() {
+	echo "ssh -i ${H[NAS_SSH_KEY]} -o BatchMode=yes -o UserKnownHostsFile=${H[NAS_KNOWN_HOSTS]} -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
+}
+
+# ── Detached execution (02b, 04) ─────────────────────────────────────────────
+# detach <step> <max-seconds> <script> <args…> — run the step as a transient systemd unit that survives the
+# SSH session, with its output in <LOG>/<step>.out and its result in <LOG>/<step>.result (written by the
+# step's own EXIT trap; a unit killed with SIGKILL leaves none — `systemctl status <unit>` then says why).
+detach() {
+	local step=$1 max=$2 script=$3
+	shift 3
+	local unit="st-kit-r${REL}-${step}"
+	# A previous BUSY changed nothing (the gate refuses before any effect; 04 puts back what it moved): the
+	# step may be launched again. Its result is kept beside, never overwritten. Any other result stands.
+	if [ -e "$LOG/$step.result" ]; then
+		grep -qx 'RESULT=BUSY' "$LOG/$step.result" || stop "$step already ran for this LOG ($LOG/$step.result)"
+		mv -- "$LOG/$step.result" "$LOG/$step.result.busy-$(date -u +%Y%m%dT%H%M%SZ)" || stop "could not keep the previous BUSY result"
+		echo "  previous result was BUSY (kept as $step.result.busy-*): launching again"
+	fi
+	systemctl list-units --all --plain --no-legend "$unit.service" 2>/dev/null | grep -q . && stop "unit $unit already exists"
+	systemd-run --unit "$unit" --collect --quiet -p RuntimeMaxSec="$max" -p UMask=0077 \
+		-p StandardOutput=append:"$LOG/$step.out" -p StandardError=append:"$LOG/$step.out" \
+		/bin/bash "$KIT/bin/$script" --detached-child "$@" || stop "systemd-run failed"
+	echo "  started unit $unit"
+	echo "  follow: tail -f $LOG/$step.out"
+	echo "  result: $LOG/$step.result (RESULT=OK|FAIL|USAGE|BUSY, RC=…, LAST=…)"
+}

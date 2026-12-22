@@ -38,12 +38,14 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `approve <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <código>`, escrito después del `propose`, sin vencer, una sola vez | **es la aprobación** |
 | `step <id> <paso> [<mensaje>]` | el siguiente paso, en orden y una vez: `backup` (02), `offhost` (02b `--detach`), `rollback-proof` (03), `deploy` (04 `--detach`), `acceptance` (06) | tras `approve` |
 | `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible mientras el pedido siga abierto (vale el último), obligatorio antes de `acceptance`. Con el pedido cerrado (`closed …` o `cancelled`) no corre: `ERROR closed: pedido cerrado (…): … resultado registrado: …`, exit 2, sin tocar lo registrado (06 pudo quitar del host el backup que 05 compara) | no |
+| `accept-request <id> <bug>` (bug: 1 a 6 dígitos; stdin: motivo, ASCII, 30–4096 bytes) | ante un `verify` en `FAIL`: clasifica `steps/verify.out` contra la lista del kit (abajo); si todo lo que falló es aceptable, guarda la solicitud (`requests/<id>/accept-request/`: motivo, bug, sha256 de la salida, ids) e imprime las líneas en FAIL, el motivo y el código `r<NN>-<sha7>-verify-fail-<12 hex>-bug<N>`. No cambia nada del deploy; repetible hasta la firma (vale la última); un `verify` nuevo la descarta | tras `approve` |
+| `accept <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <ese código>`, posterior a la solicitud, nunca usado (ni por un `approve`); vuelve a clasificar y exige la misma salida, motivo y bug. Escribe una vez `requests/<id>/accepted/` y habilita `step <id> acceptance`. `verify` ya no corre en ese pedido | **es la aceptación** |
 | `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta, no cancela ni hace rollback. Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
-| `result <id> [<paso>]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena); con `verify` o `acceptance`, la salida que imprimió el kit (`steps/<paso>.out`, solo lectura); con un paso desacoplado, su `.result` | no |
+| `result <id> [<paso>\|accept]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena), y `accepted:` o `accept-request:` si los hay; con `verify` o `acceptance`, la salida que imprimió el kit (`steps/<paso>.out`, solo lectura); con un paso desacoplado, su `.result`; con `accept`, el registro de la aceptación (o la solicitud pendiente) | no |
 | `cancel <id>` | cierra un pedido activo, también después de pasos que escriben (no deshace nada; solo deja de aceptar pasos); se niega mientras un paso esté `RUNNING` | no |
 
 Un pedido activo a la vez. Termina con su primer paso fallido (`closed failed <paso>`), con `acceptance` OK
-(`closed done`), con `cancel` o cuando vence su aprobación (`expired (approval)`, salvo que un paso siga en `RUNNING`); un paso
+(`closed done`; `closed accepted-with-failure verify` si el owner aceptó el FAIL de `verify`: nunca `done`), con `cancel` o cuando vence su aprobación (`expired (approval)`, salvo que un paso siga en `RUNNING`); un paso
 desacoplado se juzga por su `<LOG>/<nombre>.result` (`RESULT=OK` y `RC=0`). **BUSY** (exit 3, `RESULT … BUSY`, o
 `RESULT=BUSY` en el `.result`) significa "el gate del kit no cambió nada": el paso no se consume y se puede volver a
 pedir (su salida queda en `steps/<paso>.busy-<epoch>.out`). Un resultado desconocido nunca se reintenta. La salida de
@@ -186,7 +188,7 @@ Flujo del owner desde 2026-11-23 (reemplaza al de R14 con firma). El operador es
 es el id del mensaje en el que el operador está trabajando **en ese momento**. Solo `preflight` y `deploy` aceptan
 `<msg>` (`STEP_EXCLUDABLE`: son los únicos pasos con gate de operaciones); con cualquier otro paso es `ERROR usage`
 sin consumir nada. Mientras el operador trabaja nadie le escribe: un mensaje nuevo para él es una operación abierta
-y el gate da BUSY.
+y el gate da BUSY. En el tablero hay una sola tarea de aprobación por release, que se reusa para cada pedido nuevo (skill `coordinar` → Operación).
 
 1. **Preparar** (el owner le pide el deploy al operador): el operador arma `rNN.conf`, corre `propose` y
    `preflight <id> <msg>`, y responde con un resumen corto — release, `compare`, commits, si trae migración, la
@@ -212,9 +214,72 @@ del backup nocturno, `<backup-window>`). El gate del deploy corre dentro de la u
 aparece recién en `result` (paso 4, `chain: stopped: deploy BUSY`): el operador relanza `step <id> deploy <msg del
 mensaje actual>`, que arranca otra cadena, y termina el turno. **FAIL** cierra el camino: el operador no sigue e informa con la
 salida. **Si el operador se interrumpe** a mitad de un mensaje, no se reenvía ese mensaje: se le pide `result <id>`
-en uno nuevo y se sigue desde el paso que falte (el despachador no deja repetir uno ya corrido). **Un pedido que
+en uno nuevo y se sigue desde el paso que falte (el despachador no deja repetir uno ya corrido). **Un `verify` en FAIL** tiene tres salidas y decide el owner: repetir `verify` (falla
+transitoria), rollback (manual, de root, como siempre) o aceptarlo (abajo). **Un pedido que
 quedó a medias** (por ejemplo deployado y con un verify que falló por un error del kit, ya juzgado por el owner) se
 cierra con `cancel <id>`: no deshace nada y deja proponer el siguiente.
+
+### Aceptar un `verify` en FAIL (7P·2, #1246)
+
+Solo si **todo** lo que falló está en una lista cerrada que el kit versiona junto a 05, y lo decide el código, no el
+motivo: el motivo explica, no habilita. Fuera de eso quedan repetir `verify`, rollback o un release nuevo.
+
+```
+operador: result <id> verify                         → lee la salida
+operador: accept-request <id> <bug> < motivo.txt     → código; le escribe al owner las líneas en FAIL, el motivo,
+                                                        el bug, el código y que el backup previo queda solo en el NAS
+owner:    en Chat, al operador, solo: OK r45-0a1b2c3-verify-fail-3f9a1c2d9e01-bug901
+operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
+```
+
+- **El código** ata release y commit (como el de `approve`) y 12 hex de sha256(`sha256 de verify.out`, bug, `sha256
+  del motivo`): si cambia la salida, el motivo o el bug, cambia el código. `verify-fail` y el bug quedan a la vista:
+  no se confunde con una aprobación de deploy (`owner-approval.sh` del kit tiene que admitir esta forma larga).
+- **La clasificación** (`classify_verify`, en `accept-request` y otra vez en `accept`): la última línea es
+  `RESULT 05-verify FAIL rc=<n>` con `n` = el código registrado; hay al menos una línea `FAIL[<id>@<marca>]`; toda
+  línea de falla lleva id y ese id está en la lista (es línea de falla toda línea anterior a `RESULT` que contenga
+  `FAIL` en cualquier lugar, como `  WS: FAIL` o `12:00 FAIL: …`, y una `ok[…]` con `FAIL` en el valor se rechaza); cada respaldo (`requires`) de cada falla está como
+  `ok[<id>@<marca>]` en esa misma salida; cada id aparece exactamente una vez; toda línea con forma de id lleva la
+  marca de esa corrida. Se rechaza (`ERROR not-acceptable: <id o motivo>: <línea>`, exit 2, sin tocar nada) una falla
+  sin id, un id fuera de la lista, una falla no aceptable entre varias, un `STOP:`, ninguna línea de falla, un
+  respaldo ausente o en FAIL, un id repetido, otra marca o ninguna, un `verify` corrido antes de la marca, y la lista
+  ausente, que no sea un archivo, con una línea mal formada (también un comentario no ASCII o un CRLF), un id
+  repetido o un respaldo que también es entrada.
+- **La marca de la corrida**: `verify` (a mano o en la cadena) sortea 32 hex por corrida, los pasa al kit como
+  `ST_CHECK_MARK` y los guarda en `steps/verify.mark`. `chk <etiqueta> <obtenido> <esperado> <id>`
+  (`ops/lib/checks.sh`) los imprime dentro del id y en ningún otro lado, y con id reemplaza todo byte de control de
+  la etiqueta y los valores por `?`: un valor (una línea de log, el nombre de un contenedor) no puede empezar una
+  línea propia con forma de `ok[<id>@<marca>]`. Los demás pasos reciben `ST_CHECK_MARK` vacío.
+- **La lista** es `bin/verify-acceptable.txt` del kit **en el commit del pedido** (`kit-head`, leída con
+  `git cat-file`; el árbol de trabajo no cuenta y nunca se ejecuta): una línea por comprobación aceptable,
+  `<id> requires=<id>[,<id>…]`; ids `[a-z0-9][a-z0-9._-]{0,63}`; se admiten líneas vacías y comentarios `#` ASCII.
+  Vacía (solo comentarios) no acepta nada. Qué puede entrar: #1246, agregado de clases aceptables (c.7924288794 y
+  su corrección c.7924469737).
+- **Congelado**: después de `accept`, `verify` se rechaza (`ERROR closed: aceptado por la persona: vale el resultado
+  registrado: FAIL rc=<n>`), y `chain` no lo repite: solo corre `acceptance`. `steps/verify` y `steps/verify.out`
+  no cambian nunca.
+- **Dónde se ve**: `result` (`accepted: verify FAIL rc=<n> · firmado por la persona (mensaje <m>) · <UTC> · bug
+  #<N>`), `result <id> accept` (el registro: código, ids aceptados y sus respaldos, líneas en FAIL, motivo, quién y
+  cuándo pidió y firmó, la nota del backup), `status` (`last-request: <id> closed accepted-with-failure verify (bug
+  #<N>)`), `release-data` (lo toma como origen de FROM y `P_DIST` con las mismas pruebas, y agrega
+  `# FROM_ACCEPTED=<id> verify-fail bug=<N>`) y el `propose` siguiente (`from-accepted: <id> verify FAIL, bug #<N>`
+  en el texto que el owner aprueba, solo si su `FROM` es el `TARGET` del pedido aceptado).
+- Con `acceptance` FAIL el pedido cierra `closed failed acceptance`; con `cancel` o la aprobación vencida, como
+  siempre. El registro `accepted/` se conserva y `release-data` no cuenta esos pedidos.
+
+**Lo que tiene que agregar el kit** (host, con su revisión y el OK de la persona, aparte de reinstalar st-ops; sin
+eso st-ops no acepta nada: falta la lista):
+1. `bin/verify-acceptable.txt` con las entradas aprobadas (la inicial, si el operador confirma que existe separada:
+   `<id de la línea informativa del log del runner> requires=<id de «runner del host = paquete de la imagen»>`; si
+   no, solo comentarios).
+2. En `05-verify.sh`, el id como cuarto argumento de `chk` en cada comprobación listada y en cada respaldo (hoy, 2
+   llamadas), con el `ops/lib/checks.sh` de este repo.
+3. En `owner-approval.sh`, admitir además la forma larga del código (`r<NN>-<7 hex>-verify-fail-<12 hex>-bug<N>`) y
+   nada más.
+4. Un test del kit: cada id de la lista aparece exactamente una vez en 05 (como cuarto argumento de `chk`); cada
+   respaldo existe; ids únicos; ningún respaldo es también entrada; la lista completa comparada contra una copia fija
+   en el test (agregar una entrada obliga a tocar el test); `owner-approval.sh` admite las dos formas del código y
+   rechaza cualquier otra.
 
 ## Instalación (owner, como root, en dos etapas)
 
@@ -248,7 +313,7 @@ Todo está en `lib/st-ops-lib.sh`, sección "The kit's interface". Los pasos cor
 | offhost | `02b-offhost.sh --detach <LOG>` | `<LOG>/02b-offhost.result` |
 | rollback-proof | `03-rollback-proof.sh <LOG>` | línea `RESULT` |
 | deploy | `04-deploy.sh --detach <LOG> [--exclude-message <id>]` | `<LOG>/04-deploy.result` |
-| verify | `05-verify.sh <LOG>` | línea `RESULT` |
+| verify | `05-verify.sh <LOG>`, con `ST_CHECK_MARK=<32 hex>` en el entorno | línea `RESULT`; `ok[<id>@<marca>]`/`FAIL[<id>@<marca>]` en las comprobaciones de `bin/verify-acceptable.txt` y sus respaldos |
 | acceptance | `06-acp-acceptance.sh <LOG>` | línea `RESULT` |
 
 Contrastado con el kit real (por quien lo mantiene):
@@ -319,6 +384,19 @@ aprobación por chat), orden y un solo uso, datos y kit cambiados después de ap
 el LOG), `--exclude-message` (ajeno, de otro agente, identidad sin agente, paso que no lo admite), 07 inalcanzable,
 código de salida del kit, cierre por fallo (también desacoplado y sin línea `RESULT`), `cancel` después de pasos
 que escriben y su rechazo con un paso `RUNNING`, `verify` sobre un pedido cerrado o cancelado, la clave vieja `SIGNED_VERBS` rechazada, e `install.sh` que no concede nada.
+La aceptación de un `verify` en FAIL: la clasificación contra listas commiteadas en el kit falso (una y dos fallas
+aceptables; respaldo en FAIL o ausente; falla sin id, fuera de la lista o mezclada con una aceptable; `STOP`; sin
+líneas de falla; última línea o rc distintos del registrado; sin marca, con otra marca o sin ella; línea falsificada
+junto a la real; id repetido; lista ausente, directorio, línea mal formada, CRLF, comentario no ASCII, id repetido,
+respaldo que es entrada, vacía; una entrada solo en el árbol de trabajo) y los verbos de punta a punta con el `chk`
+real en 05: la marca llega y un valor con salto de línea queda en su línea; rechazos sin rastro (etapa 1, identidad
+sin agente, bug, motivo ausente, corto, largo, con bytes de control o no ASCII; sin verify, verify OK; el mismo motivo
+con una falla no aceptable); el código; la firma (de un agente, a otro agente, sin `OK <código>`, anterior a la
+solicitud, el mensaje que aprobó el deploy, otra identidad, kit movido, salida cambiada, solicitud descartada por un
+`verify` nuevo); `accept` sin tocar `steps/`; congelado (verify, accept-request y accept rechazados, `chain` solo corre
+06); `closed accepted-with-failure verify` y nunca `done` ni `verify OK` en `result`, `status` y `request-text`;
+`release-data` con `FROM_ACCEPTED` (y no tras `acceptance` FAIL); `from-accepted` en el `propose` siguiente; un mensaje
+de una aceptación no aprueba otro pedido; `acceptance` FAIL y `cancel` después de `accept` conservan el registro.
 El token con un curl simulado: sin archivo (sin cabecera), con archivo (cabecera, fuera del argv, de la salida y de
 `set -x`), permisos abiertos, dos líneas o enlace (rechazo sin llamar a curl), token rechazado (un solo intento) y
 cuota pública agotada. `release-data` con un host simulado (docker falso, `/proc`, `host.conf`, checkout de git, base con la última

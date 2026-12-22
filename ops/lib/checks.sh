@@ -14,12 +14,27 @@
 
 # ── Reporting ────────────────────────────────────────────────────────────────
 
-# chk <label> <got> <want> — prints ok/FAIL and sets FAIL=1 on a mismatch (never exits).
+# chk <label> <got> <want> [<id>] — prints ok/FAIL and sets FAIL=1 on a mismatch (never exits).
+# With an <id> and the run's mark in ST_CHECK_MARK (st-ops sets it for 05-verify, 7P·2), the line is
+# `  ok[<id>@<mark>]: …` / `  FAIL[<id>@<mark>]: …`: st-ops' accept-request reads only those lines to decide
+# whether a failed verify may be accepted. Two things keep a value from forging one:
+#   - every control byte of the label and values (\r, \n, …) becomes `?`: the line stays ONE line, so a value
+#     (a log line, a container name) can never start a line of its own that looks like `  ok[<id>@…]`;
+#   - the mark is random per run and printed nowhere else: a line with another mark, or none, is refused.
+# Without a mark (or with an id or mark that is not plain), the line is printed as before, with no id: the check
+# still runs, it just can never be accepted.
 chk() {
+	local tag='' l=$1 g=$2 w=$3
+	if [ -n "${4:-}" ] && [[ $4 =~ ^[a-z0-9][a-z0-9._-]{0,63}$ && ${ST_CHECK_MARK:-} =~ ^[0-9a-f]{16,64}$ ]]; then
+		tag="[$4@$ST_CHECK_MARK]"
+		l=$(printf '%s' "$l" | LC_ALL=C tr '[:cntrl:]' '?')
+		g=$(printf '%s' "$g" | LC_ALL=C tr '[:cntrl:]' '?')
+		w=$(printf '%s' "$w" | LC_ALL=C tr '[:cntrl:]' '?')
+	fi
 	if [ "$2" = "$3" ]; then
-		echo "  ok: $1 ($2)"
+		echo "  ok$tag: $l ($g)"
 	else
-		echo "  FAIL: $1 (got '$2', want '$3')"
+		echo "  FAIL$tag: $l (got '$g', want '$w')"
 		# shellcheck disable=SC2034 # read by the sourcing script
 		FAIL=1
 	fi
@@ -106,6 +121,33 @@ flock_held() {
 	[ -n "$ino" ] || { echo "no-file"; return 0; }
 	id=$(printf '%02x:%02x:%s' "$(((dev >> 8) & 0xfff))" "$(((dev & 0xff) | ((dev >> 12) & 0xfff00)))" "$ino")
 	awk -v id="$id" '$2 == "FLOCK" && $6 == id { c++ } END { print (c > 0) ? "held" : "not-held" }' "${2:-/proc/locks}"
+}
+
+# ── Kit tree ─────────────────────────────────────────────────────────────────
+
+# kit_tree_clean <repo> <subdir> — succeed iff <subdir> of the git clone <repo> is exactly a commit:
+# nothing modified, staged, untracked or IGNORED under it, and no host configuration in it by name.
+# This is what lets the deploy kit drop SHA256SUMS (#1246, 7P·1): "a clean commit of main" says the
+# same, but only if ignored files count, since a .gitignore naming host.conf would otherwise hide the
+# one file that must never be there. Scoped to <subdir>: the clone's other files are not the kit's.
+# The name check also covers tracked files, so a conf committed by mistake fails too.
+# Prints what is wrong (paths only; contents are never read). Returns 1 when not clean, 2 when git
+# cannot answer: an unreadable clone is not a clean one.
+kit_tree_clean() {
+	local st bad
+	[ -d "$1/$2" ] || { echo "kit_tree_clean: no directory [$1/$2]"; return 2; }
+	st=$(git -C "$1" status --porcelain=v1 --ignored=matching --untracked-files=all -- "$2") || {
+		echo "kit_tree_clean: git status failed in [$1]"
+		return 2
+	}
+	# host.conf, rNN.conf, their editor/backup copies (host.conf.bak, r13.conf~), an .env, the
+	# rollback-tag list; *.example is the versioned template and the only exception. Not only regular
+	# files: a symlink named host.conf pointing at the real one would publish its target path.
+	bad=$(cd "$1/$2" && find . -name .git -prune -o ! -type d \( -name '*.conf' -o -name '*.conf.*' -o -name '*.conf~' -o -name '.env*' -o -name KEEP_ROLLBACK_TAGS \) ! -name '*.example' -print | sed 's|^\./||' | LC_ALL=C sort)
+	if [ -z "$st" ] && [ -z "$bad" ]; then return 0; fi
+	[ -n "$st" ] && printf '%s\n' "$st" | sed 's/^/  not clean: /'
+	[ -n "$bad" ] && printf '%s\n' "$bad" | sed 's/^/  host configuration by name: /'
+	return 1
 }
 
 # ── Docker ───────────────────────────────────────────────────────────────────

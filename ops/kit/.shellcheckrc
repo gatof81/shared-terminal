@@ -1,0 +1,4 @@
+# The kit is checked from the repository root (CI) and from its own directory (tests/run.sh).
+source-path=SCRIPTDIR/..
+# `test && test || stop` is the kit's guard idiom: the last command is always the stop.
+disable=SC2015

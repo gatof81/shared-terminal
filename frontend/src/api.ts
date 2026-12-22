@@ -2678,6 +2678,16 @@ export interface TaskEvent {
 	at: string;
 }
 
+/** GET /api/acp/tasks/:id/tree (acp/tasks.ts tree). */
+export interface AcpTaskTree {
+	rootId: number;
+	ancestors: Array<{ id: number; type: TaskType; title: string; status: TaskStatus }>;
+	tasks: AcpTask[];
+	/** More rows than a subtree read takes: what is counted is a floor. */
+	truncated: boolean;
+	tokens: TaskTokens;
+}
+
 /** GET /api/acp/tasks/:id: its path, its children, its relations both ways and its latest history. */
 export interface AcpTaskShow {
 	task: AcpTask;
@@ -3677,6 +3687,8 @@ export const acpTasks = (
 	return acpJson<AcpTaskPage>(`/tasks?${q}`);
 };
 export const acpTask = (id: number) => acpJson<AcpTaskShow>(`/tasks/${id}`);
+/** GET /api/acp/tasks/:id/tree: the element's subtree, root first, at most SUBTREE_MAX rows. */
+export const acpTaskTree = (id: number) => acpJson<AcpTaskTree>(`/tasks/${id}/tree`);
 export interface TaskChange {
 	status?: TaskStatus;
 	priority?: TaskPriority;

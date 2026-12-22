@@ -1,0 +1,195 @@
+# Kit de deploy del backend
+
+Kit estable desde R13. Los scripts no se copian ni se editan por release: cada release es **un archivo de datos**
+(`rNN.conf`) y lo que es propio del host vive en `host.conf`. Los dos son datos, nunca código, y **ninguno está
+en este árbol**: viven en el directorio de configuración del kit (`<kit-etc>`, de root, fuera del clon).
+
+- **Dónde vive:** `ops/kit/` de un clon de este repo, de root. Cada script comprueba al arrancar que `ops/kit` y `ops/lib` estén exactamente como en el commit (sin cambios, sin archivos sin versionar ni ignorados) y que no haya ningún `*.conf` dentro del árbol.
+- **Cómo se ejecuta:** como root en el host, desde la raíz del kit.
+- **Qué controla:** ni el CI ni la aprobación del pedido. Eso le corresponde al despachador.
+
+## Orden
+
+```
+bash bin/01-preflight.sh releases/rNN.conf [--exclude-message <id>]...     # relativo a <kit-etc>; imprime LOG=<log-root>/st-deploy-rNN-…
+bash bin/02-backup.sh <LOG>
+bash bin/02b-offhost.sh --detach <LOG>          # esperar <LOG>/02b-offhost.result con RESULT=OK
+bash bin/03-rollback-proof.sh <LOG>
+bash bin/04-deploy.sh --detach <LOG> [--exclude-message <id>]...           # esperar <LOG>/04-deploy.result
+bash bin/05-verify.sh <LOG> | tee <LOG>/verify.txt
+bash bin/06-acp-acceptance.sh <LOG>
+bash bin/07-mint-ui-token.sh <LOG> | node experiments/acp-agents/acp-ui-check.mjs <capturas>   # check de navegador
+```
+
+**Retention (end of 06, only when it passed).** No pre-deploy backup stays on the host and the NAS keeps the latest
+one: `lib/retention.sh` removes from the host every `pre-r<N>-<sha7>-<ts>` backup the NAS holds identical (checksums
+and file count, compared at that moment), then — only if this run's backup is on the NAS, identical and the newest —
+the older ones from the NAS's manual dir, and the rollback tags other than this release's. It touches only the kit's
+own names, never fails the release, and removes nothing it cannot verify. A data rollback after that downloads the
+backup from the NAS first (ROLLBACK.md says so).
+
+
+Dos consultas de solo lectura para el despachador (una SELECT por la app; nunca leen ni imprimen el texto de un
+mensaje): `message-info.sh <id> [<agente>]` (el mensaje del operador que se excluye del gate) y
+`owner-approval.sh <id> <agente> r<RELEASE>-<sha7>` (exit 0 solo si el mensaje lo escribió el owner desde su login,
+`from_id = owner`, va a ese agente y su texto es exactamente `ok r<RELEASE>-<sha7>`, o `@<agente> ok r<RELEASE>-<sha7>`
+como lo escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena).
+
+`02c-finish.sh <LOG>` es solo para recuperar: vuelve a correr el final de 02 cuando 02 se detuvo después de que su
+manifiesto ya había pasado.
+
+| Paso | Efecto | Qué hace |
+|---|---|---|
+| 01 | solo lectura (escribe el LOG) | Prueba que lo que corre es exactamente FROM y que el host está como dice `host.conf`. Toma las fotos que comparan 04 y 05. Corre el gate de operaciones. Congela `host.conf` y la release en el LOG. |
+| 02 | escribe un backup | Fetch del TARGET por sha, herramienta de backup construida desde ese árbol, backup de D1 y workspaces, manifiesto verificado, `M-dist-all.txt`, copia de `.st-control`. |
+| 02b | escribe en el NAS | Copia el backup a `<NAS>/manual/<backup>/`, compara checksums en el NAS, lo vuelve a descargar con sha256 de cada archivo y prueba restaurar `RESTORE_TEST_SESSION`. |
+| 03 | agrega una etiqueta | `rollback-<FROM7>` en la imagen que corre. Lo prueba en un proyecto compose aislado y escribe `<LOG>/ROLLBACK.md`. |
+| 04 | **cambia producción** | Gates, cambios de build/config = los declarados, checkout de TARGET, build con `ST_BUILD_SHA=<TARGET>` y verificación (dist = M, marcadores, migración, pins; si la imagen declara `ST_BUILD_SHA`, tiene que ser el TARGET, y 05 exige lo mismo de `GET /api/version`). Después, `up --no-deps --no-build` solo de la app. |
+| 05 | solo lectura | Compara con las fotos de 01 y con los datos de la release. |
+| 06 | datos de prueba | Aceptación ACP por la API con `st-test-agent`. Al final borra sus dos sesiones y archiva su proyecto. |
+| 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. |
+
+## Códigos de salida y última línea
+
+La **última línea** de todos los pasos es
+
+```
+RESULT <paso> <OK|FAIL|USAGE|BUSY> rc=<n>
+```
+
+| Código | Palabra | Significado |
+|---|---|---|
+| 0 | OK | Pasaron todos los checks. Con `--detach`, OK significa que la unidad arrancó. |
+| 1 | FAIL | Falló un check o un gate dijo STOP. El paso se detiene: no reintenta ni hace rollback automático. Si el estado original no era 1 (por ejemplo 143 tras una señal), ese número queda en `rc=` de la línea, pero el código de salida es 1. |
+| 2 | USAGE | Argumentos mal, o un archivo de datos inválido o con dueño o modo inseguro. No se hizo nada. |
+| 3 | BUSY | El gate de operaciones encontró algo en curso. **No cambió nada**: se reintenta más tarde. Solo lo devuelven 01 y 04. |
+
+Excepciones y casos particulares:
+
+- **07:** la línea RESULT y todo lo demás van a **stderr**. Por stdout sale solo el token.
+- **Modo desacoplado** (`02b --detach`, `04 --detach`): el paso corre como unidad transitoria de systemd (`st-kit-r<N>-<paso>`). Su salida va a `<LOG>/<paso>.out` y al terminar escribe `<LOG>/<paso>.result`:
+
+  ```
+  STEP=04-deploy
+  RESULT=OK            # OK | FAIL | USAGE | BUSY
+  RC=0
+  FINISHED=2026-11-20T10:31:02Z
+  LAST=RESULT 04-deploy OK rc=0
+  ```
+
+  Si el resultado anterior fue `RESULT=BUSY`, el paso se puede volver a lanzar con `--detach` sobre el mismo LOG: el resultado viejo queda como `<paso>.result.busy-<fecha>`. Con cualquier otro resultado, el paso se niega.
+
+  Si la unidad muere con SIGKILL no queda archivo de resultado; `systemctl status st-kit-r<N>-<paso>` dice por qué. Topes: 02b 3 h y 04 1 h (`RuntimeMaxSec`; el TERM pasa por el trap y deja un resultado FAIL).
+- **04:** si se niega **después** del checkout (también por BUSY o por una señal), deja el checkout de nuevo en FROM y `:latest` de nuevo en la imagen que corre. Un FAIL o un BUSY de 04 sin reinicio nunca deja un deploy a medio preparar. Después del `up` ya no deshace nada: el rollback es una decisión aparte y está escrito en `ROLLBACK.md`.
+
+## Gate de operaciones (01, 04)
+
+Reemplaza a `b_idle`: ya no mira ninguna sesión en particular. Lo ocupado es:
+
+- **Recreación:** algún `recreate-attempt.json` que no esté `resolved` o que no se pueda leer.
+- **Backup:** un proceso de backup corriendo, o la hora dentro de `NIGHTLY_WINDOW_UTC`.
+- **Bootstrap:** un contenedor de sesión con menos de `RECENT_SESSION_MINUTES`, o una sesión `running` de esa edad con `bootstrapped_at` NULL.
+- **Exec:** un exec corriendo en un contenedor de sesión que no sea un attach de terminal ni el loop de un runner ACP.
+- **ACP:** un mensaje `pending`, `running` o `uncertain` dirigido a un agente **existente**, salvo los ids de `--exclude-message`, que es el mensaje del propio operador cuando el operador es un agente. Un `uncertain` sigue ocupando hasta que el dueño lo resuelva. Los mensajes a agentes borrados se informan pero no se esperan, porque ningún runner los va a tomar. Un `uncertain` que la persona ya revisó (`reviewed_at` puesto) tampoco se espera: ningún runner toma un `uncertain`, y 01 informa cuántos dejó pasar.
+
+Si alguna sonda falla, el gate no decide y el paso devuelve FAIL (falla cerrado, nunca BUSY). 04 lo corre antes del
+checkout y otra vez justo antes del `up`.
+
+## Archivos de datos
+
+`host.conf`, `releases/rNN.conf` y `<LOG>/run.conf` (que escribe 01) los lee `lib/conf.sh`. **Nunca se usa `source`
+ni `eval`.**
+
+- **Líneas válidas:** vacías, comentarios que empiezan con `#`, y `CLAVE=valor`.
+- **Clave:** `^[A-Z][A-Z0-9_]*$`.
+- **Valor:** todo lo que sigue al primer `=`, tal cual. Sin comillas ni escapes ni expansión, sin blancos al principio o al final, sin caracteres de control.
+- **Repetición:** una clave aparece una vez, salvo las listas (`*` de 0 a n, `+` de 1 a n), que suman un elemento por línea.
+- **Errores:** una clave desconocida, repetida, faltante o con un valor que no cumple su tipo frena el paso con `archivo:línea` y USAGE (rc 2).
+- **Permisos:** el archivo tiene que ser de root y no escribible por grupo ni por otros.
+- **Marcadores:** se usan como texto literal. `grep -F`, pasados por stdin o por variable de entorno, nunca interpolados en un comando.
+
+Tipos, todos con regex anclada:
+
+| Tipo | Forma |
+|---|---|
+| `sha40` / `sha256` / `imageid` | 40 o 64 hex en minúscula / `sha256:` + 64 hex |
+| `uint` / `release` | entero sin ceros a la izquierda / 1–9999 |
+| `uuid` | uuid canónico en minúscula |
+| `name` / `envkey` / `user` | `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}` / nombre de variable / nombre de usuario Unix |
+| `abspath` / `relpath` | ruta sin segmentos `.` ni `..`, sin espacios |
+| `https` / `gitrepo` | `https://host[:puerto]` / `https://…/….git` |
+| `window` | `HHMM-HHMM` en UTC, sin cruzar medianoche |
+| `groupline` | línea de `getent group` (`nombre:x:gid:miembros`) |
+| `imagepath` | ruta dentro de la imagen, bajo `/app/dist`, `/acp-runtime` o `/usr/bin` |
+| `imagetext` | `<imagepath>\|<texto literal de 1 a 200 caracteres>` (se corta en el primer `\|`) |
+| `text` | texto literal de 1 a 200 caracteres sin caracteres de control |
+| `migration` | `none` o la versión destino |
+| `imagechange` | `must-differ` o `may-equal` |
+| `hex12list` | `none` o ids de 12 hex separados por comas |
+
+### `rNN.conf` (una por release; forma en `release.conf.example`)
+
+| Clave | Tipo | Qué es |
+|---|---|---|
+| `KIT_CONF_VERSION` | `1` | Versión del formato. |
+| `RELEASE` | release | Número de release. Tiene que coincidir con el nombre del archivo. |
+| `FROM`, `TARGET` | sha40 | Commit que corre y commit a desplegar (de `origin/main`). Tienen que ser distintos. |
+| `FROM_IMAGE` | imageid | Imagen que corre ahora. Es el `new-image.txt` de la release anterior. |
+| `NEW_IMAGE` | imagechange | `must-differ`, o `may-equal` si la release no cambia el backend. |
+| `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | abspath, uint, sha256 | El manifiesto del dist que corre (el `new-image-dist-all.txt` de la release anterior), con su cantidad de líneas y su sha256. |
+| `LEDGER_VERSION` | uint | Versión del ledger de D1 antes del deploy. |
+| `MIGRATION` | migration | `none`, o la versión que deja la release. Tiene que ser mayor que `LEDGER_VERSION`. |
+| `MIGRATION_DROPS` * | dropped | Lo que la migración **borra**: una línea por tabla (`tabla`) o columna (`tabla.columna`). 02 exige que sea exactamente lo que declaran las migraciones pendientes del TARGET (`drops` en `dist/db.js`): si la release no lo declara, o declara de más, no se despliega nada. 05 exige que eso ya no esté y que todo lo demás del esquema del preflight siga. Necesita `MIGRATION`. |
+| `BACKEND_FILE` * | imagepath | Archivos que la imagen nueva (y la herramienta de 02) tienen que tener. |
+| `BACKEND_ABSENT` * | imagepath | Archivos que no tienen que estar. |
+| `BACKEND_TEXT` * | imagetext | El archivo contiene el texto (`grep -F`). |
+| `PAGES_TEXT` * / `PAGES_ABSENT_TEXT` * | text | El bundle que sirve Pages para main contiene / no contiene el texto. |
+| `ACP_RUNTIME` *, `ACP_DEFAULT_RUNTIME` ? | name | Runtimes que el backend tiene que listar, y el default (que tiene que estar en la lista). |
+| `PINS_EXCEPTIONS_SHA256` | sha256 | sha256 de `<WR>/.st-image-pins/exceptions.json`. |
+| `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | gate, protection, uint, hex12list | Resultado esperado de `images:pins status`: el gate, la protección, las excepciones en uso y los ids de las obsoletas. |
+| `BUILD_FILE_CHANGED` * | buildfile | Cada archivo de build/config que cambia entre FROM y TARGET: `docker-compose.yml`, `.env.example`, `Dockerfile`, `.dockerignore`, `backend/Dockerfile`. El conjunto que cambia tiene que ser **exactamente** el declarado (01 lo comprueba antes del backup; 04 otra vez antes del checkout): sin declarar nada, cualquier cambio frena como antes. `session-image/` no es de este grupo (la imagen de sesión se construye aparte). |
+| `COMPOSE_ENV_REMOVED` *, `COMPOSE_ENV_ADDED` * | envkey | Nombres de variables que salen / entran del entorno de la app en compose. 01 resuelve el compose del TARGET contra el `.env` actual y exige que difiera del de ahora **solo** en esas claves (las demás, mismo hash); 04 lo repite tras el checkout, y 05 sobre el entorno del contenedor nuevo. Un valor distinto en una clave que queda frena siempre. Las variables que pone la imagen (`ENV` del Dockerfile) no entran en estas comparaciones: `envsnap` descarta las líneas heredadas tal cual de la imagen, antes y después; lo que no se puede declarar es una clave que pase de la imagen a compose o al revés, que frena en 05. Requieren `BUILD_FILE_CHANGED=docker-compose.yml`; una clave no puede estar en las dos listas. `.env` no cambia nunca (el kit no lo toca). |
+
+### `host.conf` (en `<kit-etc>`; claves en `host.conf.example`)
+
+| Clave | Qué es |
+|---|---|
+| `HOST_CONF_VERSION` | Versión del formato (`1`). |
+| `ST_DIR`, `COMPOSE_PROJECT`, `APP_SERVICE`, `APP_CONTAINER`, `APP_IMAGE_REPO`, `SESSION_IMAGE` | El checkout desplegado y los nombres de compose y Docker. |
+| `REPO_URL` | Repo público del que 02 hace fetch por sha. |
+| `PUBLIC_API`, `PAGES_ORIGIN` | Hostname público del backend y origen de Pages. |
+| `TOKEN_OWNER_USER_ID` | `users.id` del dueño para los tokens de 05, 06 y 07, y dueño de las sesiones que se verifican. 01 exige que sea admin. |
+| `RESTORE_TEST_SESSION` | Workspace que 02b restaura desde la copia del NAS. Tiene que estar en el backup. |
+| `WS_TEST_SESSION` | Sesión `running` del dueño, para las pruebas de WebSocket de 05 (terminal; la ruta retirada de conversaciones tiene que dar 404). |
+| `WORKTREE_EXCEPTION_PATH` ?, `…_SHA256` ?, `…_DIFF_SHA256` ? | El único cambio local aprobado del checkout: el archivo y el sha256 de sus líneas `git diff -U0` +/-. Van los tres o ninguno. |
+| `ENV_KEY` + | El conjunto exacto de **nombres** de clave de `.env`. Nunca valores. |
+| `FEATURE_ON` * | Las features que `/api/auth/status` tiene que reportar en `true`, exactamente esas. |
+| `BACKUP_GROUP_LINE`, `BACKUP_GROUP_MEMBER` | Grupo de backups (G1) y el usuario que tiene que heredarlo. |
+| `NIGHTLY_WINDOW_UTC` | Franja del backup nocturno, en la que no se reinicia. |
+| `BACKUP_SCRIPT` * | Nombres de los scripts de backup del host: mientras uno corre, el gate de operaciones da BUSY. |
+| `NAS_CONF` | Configuración del nocturno. 02b lee de ahí **solo** `NAS_DEST`. |
+| `NAS_SSH_KEY`, `NAS_KNOWN_HOSTS`, `NAS_MANUAL_DIR` | Clave rrsync y known_hosts del nocturno, y el directorio del NAS para las copias de los deploys. |
+| `RECENT_SESSION_MINUTES`, `MIN_FREE_GIB` | Umbrales del gate de bootstrap y del disco. |
+
+## Cómo se prepara una release
+
+1. **Release nueva:** `rNN.conf` copiando la anterior (fuera del árbol). FROM pasa a ser el TARGET anterior, `FROM_IMAGE` sale del `new-image.txt` de su LOG, y `P_DIST_*` es su `new-image-dist-all.txt` (`wc -l` y `sha256sum`). TARGET, marcadores y migración son los de esta release.
+2. **Tests:** `bash tests/run.sh` tiene que dar `ALL: PASS`. Valida los datos, los scripts y shellcheck.
+3. **Cambios del kit:** por PR en este repo; el kit instalado es un commit de `main`.
+4. **Ejecutar:** los pasos en orden. Nada del kit se edita durante un run: los pasos 02 a 07 se niegan si el HEAD del kit cambió desde 01.
+
+Un cambio en `host.conf` (una clave nueva en `.env`, otra sesión de prueba) se hace en `<kit-etc>`, antes de la release.
+
+## Tests
+
+`bash tests/run.sh [ruta-a-shellcheck]` no necesita root ni Docker. Corre:
+
+- el parser y los tipos, y que ningún valor se ejecute;
+- el protocolo de resultado;
+- `--exclude-message`;
+- las reglas que cruzan claves;
+- el nombre del LOG;
+- `NAS_DEST`;
+- `bash -n` y shellcheck sobre todo el kit.
+
+Lo que necesita el host real (Docker, D1, NAS) se prueba en el primer run supervisado.

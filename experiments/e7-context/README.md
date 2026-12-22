@@ -14,6 +14,7 @@ y lectura en [`docs/design/etapa-7/inv-modelos-configuracion-contexto.md`](../..
 | `p4.mjs` | Qué effort usa el CLI con «default»; modelo tras reanudar sin `configOptions`. |
 | `p5.mjs` | Ahorro de sacar herramientas (`disallowedTools` y `permissions.deny`). |
 | `p7-agente-real.mjs <tarea> [rep] [modelo]` | Como p6, pero con la configuración real del agente (su `~/.claude`, sin ajustes inyectados): tokens del turno 1 y 2, tamaño de la lista de skills e invocaciones por tarea, para comparar un agente antes y después de un cambio (7I·3). `TAG` separa las corridas. |
+| `p7-sugerencias.mjs <sugg\|nosugg> [modelo] [turnos]` | E-2 (#959): llamadas extra de las sugerencias de prompt, con y sin `promptSuggestions: false`; `RESUME=<sessionId>` reanuda en vez de crear; necesita `$OUT/protocol.txt`, como `p2`. Hereda el entorno del proceso (sin `ST_TOKEN`), como el runner: con el entorno mínimo el CLI no hace la llamada. Resultado en [`medicion-e5-e2.md`](../../docs/design/etapa-7/medicion-e5-e2.md). |
 | `tokcount.mjs <archivos…>` | Tokens de cada texto de `$OUT/pieces/`, pegado en una sesión mínima (crecimiento del turno menos el de un turno vacío). |
 | `mine-logs.py` | Sobre los logs propios del agente (`.st/acp/log/m-*.ndjson` y `/tmp/st-acp-runner*.log`): contexto al empezar un mensaje en sesión nueva, reanudada o la misma, y compactaciones. |
 
