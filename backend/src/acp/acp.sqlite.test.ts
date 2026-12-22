@@ -4779,7 +4779,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 				data: { budget: "goal", limit: 3, used: 3, task: goal.id },
 			}),
 		]);
-		expect(shown.body.task.budget).toEqual({ limit: 3, used: 3, exhausted: true });
+		expect(shown.body.task.budget).toEqual({ limit: 3, used: 3, exhausted: true, warn: false });
 		// Only the person raises it.
 		expect((await call(as("ta"), "POST", `/tasks/${goal.id}/budget`, { add: 2 })).status).toBe(403);
 		const raised = await call(owner, "POST", `/tasks/${goal.id}/budget`, { add: 2 });
@@ -4830,7 +4830,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			).toBe(201);
 			expect(taskRow(goal.id)).toMatchObject({ requests_used: 1, budget_used: 3 });
 			const raised = await call(owner, "POST", `/tasks/${child.id}/budget`, { add: 1 });
-			expect(raised.body.taskBudget).toEqual({ limit: 3, used: 2, exhausted: false });
+			expect(raised.body.taskBudget).toEqual({ limit: 3, used: 2, exhausted: false, warn: false });
 			expect(
 				(await call(owner, "POST", `/tasks/${child.id}/budget`, { add: 1, scope: "goal" })).body
 					.error,
@@ -4881,6 +4881,330 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			cfg.taskBudget = before;
 		}
 		await drain();
+	});
+
+	// #964 (ux-e7-especificacion §4.1): the 80 % of a root, once per root and limit.
+	it("a root's 80 %: one notice per crossing and limit — not at 241, not after a refund, again with a new limit; its row until dismissed (#964)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", {
+				projectId: P3,
+				title: "Etapa 6",
+				coordinator: "ta",
+				budgetLimit: 300,
+			})
+		).body;
+		const warns: Array<{ id: number; used: number; limit: number }> = [];
+		const off = acp.onEvent((_o, ev) => {
+			if (ev.type === "budget-warn" && ev.task.id === goal.id) warns.push(ev.task);
+		});
+		const inboxRow = async () =>
+			(
+				(await call(owner, "GET", "/inbox")).body.budgets as Array<{
+					taskId: number;
+					state: string;
+				}>
+			).filter((b) => b.taskId === goal.id);
+		const shown = async () => (await call(owner, "GET", `/tasks/${goal.id}`)).body.task.budget;
+		try {
+			db.prepare("UPDATE tasks SET budget_used = 238 WHERE id = ?").run(goal.id);
+			await call(owner, "POST", "/messages", { to: "ta", body: "seguí", task: goal.id });
+			const run = await claim("ta");
+			const ask = async (body: string) =>
+				(await call(as("ta"), "POST", "/messages", { to: "tb", body })).body;
+			await ask("a 239");
+			expect(warns).toEqual([]);
+			expect(await shown()).toMatchObject({ used: 239, warn: false });
+			await ask("a 240");
+			expect(warns).toEqual([{ id: goal.id, title: "Etapa 6", used: 240, limit: 300 }]);
+			expect(await shown()).toMatchObject({ used: 240, limit: 300, warn: true });
+			expect(await inboxRow()).toEqual([
+				{
+					taskId: goal.id,
+					projectId: P3,
+					title: "Etapa 6",
+					scope: "goal",
+					state: "warn",
+					used: 240,
+					limit: 300,
+				},
+			]);
+			const last = await ask("a 241");
+			expect(warns).toHaveLength(1);
+			// A refunded cancel (241 → 239) and crossing again with the same limit: no new notice.
+			await call(as("ta"), "POST", `/messages/${last.id}/cancel`, {});
+			const prev = db
+				.prepare("SELECT id FROM agent_messages WHERE body = 'a 240' AND from_id = 'ta'")
+				.get() as { id: number };
+			await call(as("ta"), "POST", `/messages/${prev.id}/cancel`, {});
+			expect(taskRow(goal.id).budget_used).toBe(239);
+			await ask("otra vez 240");
+			expect(warns).toHaveLength(1);
+			// Persisted with its limit, so a restart (a new process, its push memory empty) tells nothing again.
+			expect(taskRow(goal.id).budget_warned_limit).toBe(300);
+			// «Está bien así»: the person only, idempotent, the root only; the row goes, the tone stays.
+			const dismiss = (who: ReturnType<typeof as>, id = goal.id) =>
+				call(who, "POST", `/tasks/${id}/budget-warning/dismiss`, {});
+			expect((await dismiss(as("ta"))).status).toBe(403);
+			const d1 = await dismiss(owner);
+			expect(d1.status).toBe(200);
+			expect(d1.body.budget).toMatchObject({ used: 240, limit: 300, warn: true });
+			expect((await dismiss(owner)).status).toBe(200);
+			expect(taskRow(goal.id).budget_warn_dismissed_limit).toBe(300);
+			expect(await inboxRow()).toEqual([]);
+			const child = (
+				await call(as("ta"), "POST", "/tasks", { parentId: goal.id, title: "Hija", assignee: "tb" })
+			).body;
+			expect((await dismiss(owner, child.id)).body.error).toBe("not-a-root");
+			// A new limit: 400. Under its 80 % nothing; at 320, a new notice and a new row.
+			await call(owner, "POST", `/tasks/${goal.id}/budget`, { add: 100 });
+			expect(await shown()).toMatchObject({ used: 240, limit: 400, warn: false });
+			db.prepare("UPDATE tasks SET budget_used = 318 WHERE id = ?").run(goal.id);
+			await ask("a 319");
+			expect(warns).toHaveLength(1);
+			await ask("a 320");
+			expect(warns.at(-1)).toEqual({ id: goal.id, title: "Etapa 6", used: 320, limit: 400 });
+			expect((await inboxRow()).map((b) => b.state)).toEqual(["warn"]);
+			// Spent: the spent row, not the 80 % one.
+			db.prepare("UPDATE tasks SET budget_used = 400 WHERE id = ?").run(goal.id);
+			expect((await inboxRow()).map((b) => b.state)).toEqual(["exhausted"]);
+			// Raised to a limit it is already at 80 % of: the person saw the number — told and
+			// dismissed for that limit, no row and no push (§4.1).
+			await call(owner, "POST", `/tasks/${goal.id}/budget`, { add: 50 });
+			expect(await shown()).toMatchObject({ used: 400, limit: 450, warn: true });
+			expect(await inboxRow()).toEqual([]);
+			await ask("a 401");
+			expect(warns).toHaveLength(2);
+			await settle("ta", run.id);
+		} finally {
+			off();
+		}
+		await drain();
+	});
+
+	it("several requests crossing 80 % at once: exactly one notice (#964)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", {
+				projectId: P3,
+				title: "A la vez",
+				coordinator: "ta",
+				budgetLimit: 100,
+			})
+		).body;
+		let n = 0;
+		const off = acp.onEvent((_o, ev) => {
+			if (ev.type === "budget-warn" && ev.task.id === goal.id) n++;
+		});
+		try {
+			db.prepare("UPDATE tasks SET budget_used = 77 WHERE id = ?").run(goal.id);
+			await call(owner, "POST", "/messages", { to: "ta", body: "en paralelo", task: goal.id });
+			const run = await claim("ta");
+			const sent = await Promise.all(
+				Array.from({ length: 6 }, (_, i) =>
+					call(as("ta"), "POST", "/messages", { to: "tb", body: `p${i}` }),
+				),
+			);
+			expect(sent.map((r) => r.status)).toEqual(Array(6).fill(201));
+			expect(taskRow(goal.id).budget_used).toBe(83);
+			expect(n).toBe(1);
+			await settle("ta", run.id);
+		} finally {
+			off();
+		}
+		await drain();
+	});
+
+	it("a task's own cap at 80 % has its tone, never a row nor a notice (#964)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", { projectId: P3, title: "Tono", coordinator: "ta" })
+		).body;
+		const child = (
+			await call(as("ta"), "POST", "/tasks", { parentId: goal.id, title: "Hija", assignee: "tb" })
+		).body;
+		db.prepare("UPDATE tasks SET requests_used = 32, requests_limit = 40 WHERE id = ?").run(
+			child.id,
+		);
+		expect((await call(owner, "GET", `/tasks/${child.id}`)).body.task.taskBudget).toEqual({
+			used: 32,
+			limit: 40,
+			exhausted: false,
+			warn: true,
+		});
+		const rows = (await call(owner, "GET", "/inbox")).body.budgets as Array<{ taskId: number }>;
+		expect(rows.filter((b) => b.taskId === child.id || b.taskId === goal.id)).toEqual([]);
+	});
+
+	it("spend: what a budget went on, each counted row in one category — as budget.cjs of 7A·9 classifies it (#964)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", { projectId: P3, title: "Desglose", coordinator: "ta" })
+		).body;
+		const a = (
+			await call(as("ta"), "POST", "/tasks", {
+				parentId: goal.id,
+				title: "Frontend",
+				assignee: "tb",
+			})
+		).body;
+		const b = (
+			await call(as("ta"), "POST", "/tasks", {
+				parentId: goal.id,
+				title: "Backend",
+				assignee: "tc",
+			})
+		).body;
+		const ins = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, task_id, notice, wait_id, attempts)
+			 VALUES (?, ?, ?, ?, 'x', 'done', ?, ?, ?, ?, ?)`,
+		);
+		const put = (
+			from: string,
+			task: number,
+			o: { notice?: 1; wait?: number; kind?: string } = {},
+		) =>
+			Number(
+				ins.run(OWNER, from, "tb", o.kind ?? "request", P3, task, o.notice ?? 0, o.wait ?? null, 1)
+					.lastInsertRowid,
+			);
+		// Work: requests between agents; coordination: notices; waits: deliveries and continuations.
+		for (let i = 0; i < 3; i++) put("ta", a.id);
+		put("tc", b.id);
+		put("ta", goal.id, { notice: 1 });
+		put("ta", a.id, { notice: 1 });
+		put("system", a.id, { wait: 9001 });
+		put("system", b.id, { wait: 9002 });
+		// Not counted: the person's request, Shared Terminal's without a wait, a reply.
+		put("owner", a.id);
+		put("system", a.id);
+		put("tb", a.id, { kind: "reply" });
+		// Cancelled with an attempt: it may have run, in its category (work).
+		const tried = put("ta", b.id);
+		db.prepare(
+			"UPDATE agent_messages SET cancelled_at = '2026-12-22T00:00:00.000Z' WHERE id = ?",
+		).run(tried);
+		// Cancelled before any attempt (after v58): given back, out of `used` and of the spend.
+		const never = put("ta", b.id);
+		db.prepare("UPDATE agent_messages SET attempts = 0, state = 'pending' WHERE id = ?").run(never);
+		db.prepare(
+			"UPDATE agent_messages SET cancelled_at = '2026-12-22T00:00:00.000Z' WHERE id = ?",
+		).run(never);
+		// A counted row deleted: still in `used`, `other` says it.
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(put("tc", b.id));
+		expect(taskRow(goal.id).budget_used).toBe(10);
+		// budget.cjs's rule, over the same rows (a cancelled one without attempt left out, as v58 refunds it).
+		const rows = db
+			.prepare(
+				`SELECT m.* FROM agent_messages m JOIN tasks t ON t.id = m.task_id
+				 WHERE COALESCE(t.root_id, t.id) = ? AND m.owner_user_id = ?`,
+			)
+			.all(goal.id, OWNER) as Array<{
+			from_id: string;
+			kind: string;
+			notice: number;
+			wait_id: number | null;
+			cancelled_at: string | null;
+			attempts: number;
+		}>;
+		const script = { work: 0, coordination: 0, waits: 0 };
+		for (const m of rows) {
+			const counted =
+				m.kind === "request" &&
+				(!["owner", "system"].includes(m.from_id) || (m.from_id === "system" && m.wait_id));
+			if (!counted || (m.cancelled_at && m.attempts === 0)) continue;
+			if (m.from_id === "system") script.waits++;
+			else if (m.notice) script.coordination++;
+			else script.work++;
+		}
+		const spend = (await call(owner, "GET", `/tasks/${goal.id}`)).body.spend;
+		expect(spend).toEqual({
+			work: 5,
+			coordination: 2,
+			waits: 2,
+			other: 1,
+			top: [
+				{ id: a.id, title: "Frontend", used: 5 },
+				{ id: b.id, title: "Backend", used: 4 },
+				{ id: goal.id, title: "Desglose", used: 1 },
+			],
+		});
+		expect({ work: spend.work, coordination: spend.coordination, waits: spend.waits }).toEqual(
+			script,
+		);
+		expect(spend.work + spend.coordination + spend.waits + spend.other).toBe(
+			taskRow(goal.id).budget_used,
+		);
+		// A task's own: its rows against its `requests_used`, no top.
+		expect((await call(owner, "GET", `/tasks/${a.id}`)).body.spend).toEqual({
+			work: 3,
+			coordination: 1,
+			waits: 1,
+			other: 0,
+		});
+	});
+
+	it("raising several caps in one decision: all or none, the same root only (#964)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", {
+				projectId: P3,
+				title: "Lote",
+				coordinator: "ta",
+				budgetLimit: 150,
+			})
+		).body;
+		const child = (
+			await call(as("ta"), "POST", "/tasks", {
+				parentId: goal.id,
+				title: "Agotada",
+				assignee: "tb",
+			})
+		).body;
+		const other = (
+			await call(owner, "POST", "/tasks", { projectId: P3, title: "Otra raíz", coordinator: "ta" })
+		).body;
+		db.prepare("UPDATE tasks SET budget_used = 150 WHERE id = ?").run(goal.id);
+		db.prepare("UPDATE tasks SET requests_used = 40, requests_limit = 40 WHERE id = ?").run(
+			child.id,
+		);
+		const limits = () => [taskRow(goal.id).budget_limit, taskRow(child.id).requests_limit];
+		const raise = (body: unknown) => call(owner, "POST", `/tasks/${goal.id}/budget`, body);
+		// One add out of range: nothing raised.
+		const bad = await raise({ add: 150, also: [{ id: child.id, add: 0 }] });
+		expect([bad.status, bad.body.error]).toEqual([400, "bad-add"]);
+		expect(limits()).toEqual([150, 40]);
+		expect((await raise({ add: 150, also: [{ id: other.id, add: 10 }] })).body.error).toBe(
+			"other-root",
+		);
+		expect(
+			(await raise({ add: 150, also: [{ id: goal.id, add: 10, scope: "goal" }] })).body.error,
+		).toBe("duplicate");
+		expect((await raise({ add: 150, also: "no" })).body.error).toBe("bad-also");
+		expect(
+			(await call(as("ta"), "POST", `/tasks/${goal.id}/budget`, { add: 1, also: [] })).status,
+		).toBe(403);
+		expect(limits()).toEqual([150, 40]);
+		// The root's ×2 and the task's ×2 in one send; the views of both back.
+		const ok = await raise({ add: 150, also: [{ id: child.id, add: 40 }] });
+		expect(ok.status).toBe(200);
+		expect(limits()).toEqual([300, 80]);
+		expect(ok.body.budget).toMatchObject({ used: 150, limit: 300, exhausted: false });
+		expect(ok.body.also).toHaveLength(1);
+		expect(ok.body.also[0]).toMatchObject({
+			id: child.id,
+			taskBudget: { used: 40, limit: 80, exhausted: false, warn: false },
+		});
+		const rows = (await call(owner, "GET", "/inbox")).body.budgets as Array<{ taskId: number }>;
+		expect(rows.filter((b) => b.taskId === goal.id || b.taskId === child.id)).toEqual([]);
+		// Each raise is in the history, by the person.
+		const lastBudget = (id: number) =>
+			db
+				.prepare(
+					"SELECT actor, data FROM task_events WHERE task_id = ? AND kind = 'budget' ORDER BY id DESC LIMIT 1",
+				)
+				.get(id) as { actor: string; data: string };
+		expect(lastBudget(goal.id)).toMatchObject({ actor: "owner" });
+		expect(JSON.parse(lastBudget(goal.id).data)).toMatchObject({ budgetLimit: [150, 300] });
+		expect(lastBudget(child.id)).toMatchObject({ actor: "owner" });
+		expect(JSON.parse(lastBudget(child.id).data)).toMatchObject({ requestsLimit: [40, 80] });
+		// Without `also`, the answer is the task's view as before.
+		expect((await raise({ add: 1 })).body.also).toBeUndefined();
 	});
 
 	it("a recipient outside the task's project gets no task: its request spends nothing", async () => {
@@ -5049,7 +5373,7 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 			{ taskId: t.id, title: "Hacer", status: "done", resolution: "done" },
 		]);
 		const root = board.open.find((x: { id: number }) => x.id === goal.id);
-		expect(root.budget).toEqual({ used: 0, limit: 150, exhausted: false });
+		expect(root.budget).toEqual({ used: 0, limit: 150, exhausted: false, warn: false });
 		expect(board.open.find((x: { id: number }) => x.id === other.id).budget).toBeNull();
 		await drain();
 	});
@@ -5224,6 +5548,27 @@ describe("indexed reads: the board goes by index (v29)", () => {
 			expect(bad).toEqual([]);
 			expect(ps.some((p) => p.plan.some((l) => /idx_tasks_parent/.test(l)))).toBe(true);
 			expect(ps.some((p) => p.plan.some((l) => /idx_task_events_task/.test(l)))).toBe(true);
+			// #964: what its budget went on, each task's counted rows by the task.
+			const spend = ps.find((p) => /AS coordination/.test(p.sql));
+			expect(spend?.plan.join("\n")).toMatch(
+				/idx_agent_messages_task \(owner_user_id=\? AND task_id=\?\)/,
+			);
+		});
+
+		it("the 80 % check after every counted request goes by key (#964)", async () => {
+			const { WARN_CROSSED_SQL } = await import("./budgets.js");
+			const child = (
+				db
+					.prepare("SELECT id FROM tasks WHERE project_id = ? AND parent_id IS NOT NULL LIMIT 1")
+					.get(PB) as { id: number }
+			).id;
+			const plan = (
+				db.prepare(`EXPLAIN QUERY PLAN ${WARN_CROSSED_SQL}`).all(OWNER, child, 150) as Array<{
+					detail: string;
+				}>
+			).map((r) => r.detail);
+			expect(plan.filter((l) => /^SCAN\b/.test(l))).toEqual([]);
+			expect(plan.join("\n")).toMatch(/USING INTEGER PRIMARY KEY \(rowid=\?\)/);
 		});
 
 		it("the request counter trigger updates tasks by key (trg_task_request_counted)", () => {

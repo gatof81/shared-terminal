@@ -41,6 +41,7 @@
 
 import { dbQuery, TASK_RANK_SQL } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
+import { budgetWarn, budgetWarnSql, spendOf } from "./budgets.js";
 import type { ContextFacts } from "./contextBlock.js";
 import {
 	actionability,
@@ -118,6 +119,10 @@ export interface TaskRow {
 	requests_used: number;
 	/** This task's own cap of agent requests; NULL = ACP_TASK_BUDGET. */
 	requests_limit: number | null;
+	/** A root's limit its 80 % push went out for (v59, acp/budgets.ts). */
+	budget_warned_limit?: number | null;
+	/** A root's limit the person said «Está bien así» to (v59). */
+	budget_warn_dismissed_limit?: number | null;
 	created_by: string;
 	updated_by: string;
 	created_at: string;
@@ -228,8 +233,9 @@ export interface Derived {
 		resolution: Resolution | null;
 	}>;
 	previousRunActive: Array<{ messageId: number; agent: string }>;
-	taskBudget: { used: number; limit: number; exhausted: boolean };
-	budget: { used: number; limit: number; exhausted: boolean } | null;
+	/** `warn`: at 80 % and not spent (acp/budgets.ts) — the client never computes it. */
+	taskBudget: { used: number; limit: number; exhausted: boolean; warn: boolean };
+	budget: { used: number; limit: number; exhausted: boolean; warn: boolean } | null;
 	/** Only on an element with children. */
 	progress?: Progress;
 	/**
@@ -1030,7 +1036,7 @@ export class AcpTasks {
 	 */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
 		const t = await this.mustSee(ownerUserId, actor, id);
-		const [links, children, ancestors, incoming, events, tokens, waits] = await Promise.all([
+		const [links, children, ancestors, incoming, events, tokens, waits, spend] = await Promise.all([
 			this.linksOf(ownerUserId, [t.id]),
 			dbQuery<TaskRow>(
 				"SELECT * FROM tasks WHERE owner_user_id = ? AND parent_id = ? ORDER BY id LIMIT ?",
@@ -1051,6 +1057,8 @@ export class AcpTasks {
 			this.tokensOf(ownerUserId, t.id),
 			// «Esperas» (Stage 5B): open and closed in the last 30 days. They write no task_events.
 			new ExternalWaits(this.acp).ofTask(ownerUserId, t.id),
+			// §4.1: what its budget went on — a root's whole subtree, a task's own.
+			spendOf(ownerUserId, t),
 		]);
 		const kids = children.results;
 		const childLinks = await this.linksOf(
@@ -1096,6 +1104,7 @@ export class AcpTasks {
 				duplicatedBy: brief(into("duplicates")),
 			},
 			tokens,
+			spend,
 			waits: waits.map(waitView),
 			events: events.results.map(eventView),
 		};
@@ -2259,10 +2268,16 @@ export class AcpTasks {
 					used: t.requests_used,
 					limit: taskLimit,
 					exhausted: t.requests_used >= taskLimit,
+					warn: budgetWarn(t.requests_used, taskLimit),
 				},
 				budget:
 					t.parent_id === null
-						? { used: t.budget_used, limit: goalLimit, exhausted: t.budget_used >= goalLimit }
+						? {
+								used: t.budget_used,
+								limit: goalLimit,
+								exhausted: t.budget_used >= goalLimit,
+								warn: budgetWarn(t.budget_used, goalLimit),
+							}
 						: null,
 				...(continuations.has(t.id) ? { continuation: continuations.get(t.id) } : {}),
 				...(progress.has(t.id)
@@ -2350,35 +2365,122 @@ export class AcpTasks {
 	}
 
 	/**
-	 * POST /tasks/:id/budget {add, scope?} — the person only (the route checks):
-	 * `goal` (a root's default) raises the goal's budget, `task` (a child's
-	 * default) the task's own cap. Additive, so no version: it never makes an
-	 * agent's pending write stale. The history trigger records it.
+	 * POST /tasks/:id/budget {add, scope?, also?: [{id, add, scope?}]} — the
+	 * person only (the route checks): `goal` (a root's default) raises the
+	 * goal's budget, `task` (a child's default) the task's own cap. `also`
+	 * raises other caps of the same root in the same decision (§4.1, «lo demás
+	 * agotado»): all of them or none — one UPDATE, which applies only if every
+	 * task named is still under that root. Additive, so no version: it never
+	 * makes an agent's pending write stale. The history trigger records each.
+	 * Answers the task's view; with `also`, the others' in `also`.
 	 */
 	async raiseBudget(ownerUserId: string, id: unknown, body: unknown) {
 		const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-		const add = b.add;
-		if (typeof add !== "number" || !Number.isInteger(add) || add < 1 || add > 10_000)
-			throw new TaskError(400, "bad-add", { min: 1, max: 10_000 });
 		const t = await this.mustSee(ownerUserId, { kind: "owner" }, id);
-		const scope = b.scope === undefined ? (t.parent_id === null ? "goal" : "task") : b.scope;
-		if (scope !== "goal" && scope !== "task") throw new TaskError(400, "bad-scope");
-		if (scope === "goal" && t.parent_id !== null)
-			throw new TaskError(400, "not-a-root", { rootId: t.parent_id });
-		const col = scope === "goal" ? "budget_limit" : "requests_limit";
+		const root = rootOf(t);
+		if (b.also !== undefined && (!Array.isArray(b.also) || b.also.length > CHILDREN_MAX))
+			throw new TaskError(400, "bad-also", { max: CHILDREN_MAX });
+		const asked = [
+			{ id: t.id, add: b.add, scope: b.scope },
+			...((b.also as unknown[] | undefined) ?? []).map((x) => {
+				const o = (typeof x === "object" && x !== null ? x : {}) as Record<string, unknown>;
+				return { id: o.id, add: o.add, scope: o.scope };
+			}),
+		];
+		const otherIds = asked.slice(1).map((x) => x.id);
+		if (otherIds.some((x) => typeof x !== "number" || !Number.isSafeInteger(x)))
+			throw new TaskError(400, "bad-also", { max: CHILDREN_MAX });
+		const others = otherIds.length
+			? (
+					await dbQuery<TaskRow>(
+						"SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?)) AND owner_user_id = ?",
+						[JSON.stringify(otherIds), ownerUserId],
+					)
+				).results
+			: [];
+		const goal: Record<string, number> = {};
+		const own: Record<string, number> = {};
+		for (const x of asked) {
+			const row = x.id === t.id ? t : others.find((o) => o.id === x.id);
+			if (!row) throw new TaskError(404, "task-not-found", { id: x.id });
+			if (rootOf(row) !== root)
+				throw new TaskError(400, "other-root", { id: row.id, rootId: root });
+			const add = x.add;
+			if (typeof add !== "number" || !Number.isInteger(add) || add < 1 || add > 10_000)
+				throw new TaskError(400, "bad-add", { min: 1, max: 10_000, id: row.id });
+			const scope = x.scope === undefined ? (row.parent_id === null ? "goal" : "task") : x.scope;
+			if (scope !== "goal" && scope !== "task")
+				throw new TaskError(400, "bad-scope", { id: row.id });
+			if (scope === "goal" && row.parent_id !== null)
+				throw new TaskError(400, "not-a-root", { id: row.id, rootId: row.parent_id });
+			const into = scope === "goal" ? goal : own;
+			if (into[row.id] !== undefined) throw new TaskError(400, "duplicate", { id: row.id, scope });
+			into[row.id] = add;
+		}
+		const ids = [...new Set(asked.map((x) => x.id as number))];
+		const cfg = this.acp.config;
+		const g = "(SELECT j.value FROM json_each(?1) j WHERE j.key = CAST(tasks.id AS TEXT))";
+		const k = "(SELECT j.value FROM json_each(?2) j WHERE j.key = CAST(tasks.id AS TEXT))";
+		const newGoal = `COALESCE(budget_limit, ?3) + ${g}`;
+		// A raised root already at 80 % of its new limit was raised by someone
+		// looking at that number: told and dismissed for the new limit, no push
+		// and no row (§4.1 «pone su aviso en el estado nuevo»). Below 80 %, the
+		// columns keep the old limit, so crossing the new one is a new notice.
+		const atWarn = `(${g} IS NOT NULL AND ${budgetWarnSql("budget_used", newGoal)})`;
 		const r = await dbQuery<TaskRow>(
-			`UPDATE tasks SET ${col} = COALESCE(${col}, ?) + ?, updated_at = ${NOW}, updated_by = 'owner'
-			 WHERE id = ? AND owner_user_id = ? RETURNING *`,
+			`UPDATE tasks SET
+				budget_limit = CASE WHEN ${g} IS NULL THEN budget_limit ELSE ${newGoal} END,
+				requests_limit = CASE WHEN ${k} IS NULL THEN requests_limit ELSE COALESCE(requests_limit, ?4) + ${k} END,
+				budget_warned_limit = CASE WHEN ${atWarn} THEN ${newGoal} ELSE budget_warned_limit END,
+				budget_warn_dismissed_limit = CASE WHEN ${atWarn} THEN ${newGoal} ELSE budget_warn_dismissed_limit END,
+				updated_at = ${NOW}, updated_by = 'owner'
+			 WHERE owner_user_id = ?5 AND id IN (SELECT value FROM json_each(?6))
+				AND (SELECT COUNT(*) FROM tasks a WHERE a.owner_user_id = ?5 AND a.id IN (SELECT value FROM json_each(?6))
+					AND COALESCE(a.root_id, a.id) = ?7) = ?8
+			 RETURNING *`,
 			[
-				scope === "goal" ? this.acp.config.goalBudget : this.acp.config.taskBudget,
-				add,
-				t.id,
+				JSON.stringify(goal),
+				JSON.stringify(own),
+				cfg.goalBudget,
+				cfg.taskBudget,
 				ownerUserId,
+				JSON.stringify(ids),
+				root,
+				ids.length,
 			],
+		);
+		// Nothing: one of them moved to another root (or went) since the read above.
+		if (!r.results.length) throw new TaskError(409, "other-root", { rootId: root });
+		for (const row of r.results) this.publish(row);
+		const main = r.results.find((x) => x.id === t.id) as TaskRow;
+		const view = await this.view(ownerUserId, main);
+		if (b.also === undefined) return view;
+		const rest = r.results.filter((x) => x.id !== t.id);
+		const links = await this.linksOf(
+			ownerUserId,
+			rest.map((x) => x.id),
+		);
+		const states = await this.derive(ownerUserId, rest, links);
+		return { ...view, also: rest.map((x) => taskView(x, links, states.get(x.id))) };
+	}
+
+	/**
+	 * POST /tasks/:id/budget-warning/dismiss — the person only: «Está bien así»
+	 * on a root's 80 % notice. It records the limit in force, so the notice is
+	 * gone for that limit (the next signal is the spent one) and a raise makes
+	 * a new one possible. Idempotent: a repeat writes the same value.
+	 */
+	async dismissBudgetWarning(ownerUserId: string, id: unknown) {
+		const t = await this.mustSee(ownerUserId, { kind: "owner" }, id);
+		if (t.parent_id !== null) throw new TaskError(400, "not-a-root", { rootId: rootOf(t) });
+		const r = await dbQuery<TaskRow>(
+			`UPDATE tasks SET budget_warn_dismissed_limit = COALESCE(budget_limit, ?1)
+			 WHERE id = ?2 AND owner_user_id = ?3 RETURNING *`,
+			[this.acp.config.goalBudget, t.id, ownerUserId],
 		);
 		const row = r.results[0];
 		if (!row) throw new TaskError(404, "task-not-found");
-		this.publish(row);
+		if (row.budget_warn_dismissed_limit !== t.budget_warn_dismissed_limit) this.publish(row);
 		return this.view(ownerUserId, row);
 	}
 
