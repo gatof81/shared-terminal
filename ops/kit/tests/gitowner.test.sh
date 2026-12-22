@@ -72,6 +72,9 @@ ok "(control) without it, git status does rewrite the index" 'git -c safe.direct
 mkrepos "$T/gc"
 GC=$T/gc/st
 git -C "$GC" config gc.auto 1
+# A newer git (2.56 on the CI runner) runs geometric maintenance on an auto fetch, which leaves the loose
+# objects in place: strategy gc keeps the same hazard, for g and for the control below, on every git version.
+git -C "$GC" config maintenance.strategy gc
 n=0
 mkdir "$GC/gcf"
 # Reachable ones (committed): gc --auto leaves unreachable loose objects alone.
