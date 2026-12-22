@@ -114,7 +114,7 @@ from a story instead of the task that caused them (40 of the 62 bugs under the e
 undercounts. MEASURED ([metrics §0 and §3](./design/etapa-7/inv-metricas-y-evaluacion.md)).
 
 **Interrupted turns leave no data.** 18 turns in window A and 12 in window B were cut off mid-run, and none
-of them recorded tokens. The 12 whose notes could be read all name the account's monthly spend limit; the remaining 18 of the 30 fall
+of them recorded tokens. The 12 whose notes could be read all name the account's usage limit; the remaining 18 of the 30 fall
 in the same minutes (ESTIMATED). The database also misses the part of a turn
 that resumes after a background notification: 13.1 M tokens in 9 QA turns, found by comparing 353 turns
 against the agent's own transcripts. MEASURED ([result §4.4](./design/etapa-7/e7-datos-resultado.md),
