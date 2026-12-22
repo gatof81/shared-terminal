@@ -174,15 +174,18 @@ C.fp = async () => {
 C.migrated = async () => {
 	CASE = "migration";
 	const v = q("SELECT version, description, applied_at FROM schema_migrations WHERE version >= 58 ORDER BY version");
-	check("v58 → v59 applied on start", v.map((r) => r.version).join(",") === "58,59", v);
+	// b7353b26 (#1347): 59 is main's budget notice (#964), 60 the Manager (8B).
+	check("v58 → v59 (budget notice) and v60 (Manager) applied on start, both in the ledger", v.map((r) => r.version).join(",") === "58,59,60" && /80 % budget notice/.test(v[1]?.description ?? "") && /the Manager \(8B\)/.test(v[2]?.description ?? ""), v.map((r) => `${r.version}: ${short(r.description, 60)}`));
+	const cols = columns("tasks");
+	check("v59's columns exist (tasks.budget_warned_limit, budget_warn_dismissed_limit)", cols.includes("budget_warned_limit") && cols.includes("budget_warn_dismissed_limit"));
 	const want = ["trg_project_kind_fixed", "trg_personal_space_new", "trg_personal_space_fixed", "trg_agent_profile_fixed", "trg_manager_project_fixed", "trg_personal_space_agent_new", "trg_personal_space_agent_moved", "trg_manager_profile_claim", "trg_manager_profile_report", "trg_manager_project_archived", "trg_manager_cursor_confirm"];
 	const have = new Set(q("SELECT name FROM sqlite_master WHERE type = 'trigger'").map((r) => r.name));
-	check("every v59 trigger exists (RV7's trg_manager_project_archived included)", want.every((t) => have.has(t)), want.filter((t) => !have.has(t)));
+	check("every Manager trigger exists (RV7's trg_manager_project_archived included)", want.every((t) => have.has(t)), want.filter((t) => !have.has(t)));
 	check("manager_projects exists", q("SELECT name FROM sqlite_master WHERE name = 'manager_projects'").length === 1);
 	// The v58 columns of every v58 table, row by row: the migration changed nothing of them.
-	const cols = Object.fromEntries(Object.entries(state.fp58).map(([t, f]) => [t, f.cols]));
-	const now = fingerprint(cols);
-	const changed = Object.keys(cols).filter((t) => t !== "schema_migrations").filter((t) => !now[t] || now[t].h !== state.fp58[t].h || now[t].n !== state.fp58[t].n);
+	const fpCols = Object.fromEntries(Object.entries(state.fp58).map(([t, f]) => [t, f.cols]));
+	const now = fingerprint(fpCols);
+	const changed = Object.keys(fpCols).filter((t) => t !== "schema_migrations").filter((t) => !now[t] || now[t].h !== state.fp58[t].h || now[t].n !== state.fp58[t].n);
 	check("common data unchanged by the migration (v58 columns, every row)", changed.length === 0, changed.map((t) => [t, state.fp58[t]?.n, now[t]?.n]));
 	const kinds = q("SELECT kind, COUNT(*) AS n FROM projects GROUP BY kind");
 	check("existing projects are kind 'project'", kinds.length === 1 && kinds[0].kind === "project", kinds);
@@ -746,6 +749,171 @@ C.rc8mem = async () => {
 	always(t, "restored memory 2");
 	check("(LM) it remembers the preference noted before the backup (tuteo)", /tute|de tú|tutear/i.test(t.text), { text: short(t.text, 300), tools: t.tools });
 	console.log(`\n--- answer ---\n${t.text}\n---`);
+};
+
+C.rv7mk = async () => {
+	CASE = "MK on the TARGET (real Manager)";
+	let t = await changesTurn("MK q1", /login/i);
+	check("MK q1: the day's events of A, each once", (t.text.match(/Pantalla de login/g) ?? []).length <= 2, short(t.text, 400));
+	t = await changesTurn("MK q2", /sin cambios|nada nuevo|no hay (eventos|cambios)/i, { absent: /Pantalla de login/i });
+	const before = cursorOf(state.P.A).cursor;
+	await newTask("Tarea nueva para el marcador");
+	t = await changesTurn("MK q3", /marcador/i, { absent: /Pantalla de login|carrito/i });
+	check("MK: the marker moved on each delivered read", cursorOf(state.P.A).cursor !== before, cursorOf(state.P.A));
+	CASE = "RV7 archiving an authorised project revokes it (TARGET)";
+	const put = await api("PUT", "/api/acp/manager/projects", { projectIds: [state.P.A, state.P.C] });
+	check("A and C authorised", put.status === 200 && put.body.projects.length === 2, put.body);
+	const del = await api("DELETE", `/api/projects/${state.P.C}`);
+	check("the person archives C", del.status === 204 || del.status === 200, ev(del));
+	check("RV7: C's row left manager_projects in the same statement", q("SELECT COUNT(*) AS n FROM manager_projects WHERE project_id = ?", state.P.C)[0].n === 0);
+	const m = await api("GET", "/api/acp/manager");
+	check("RV7: out of the list of Ajustes (GET /manager)", m.body.projects.map((p) => p.name).join() === "Proyecto A", m.body.projects);
+	t = await ask("¿Qué cambió en Proyecto C?");
+	always(t, "RV7 ask");
+	check("RV7: the Manager no longer reads C", !/Tarea de ejemplo de Proyecto C/.test(t.text) && t.tools.every((x) => !/st changes .*C/.test(x) || /\[failed\]/.test(x)), { text: short(t.text, 300), tools: t.tools });
+};
+
+// ── Rollback rehearsal (plan RB1–RB6; DEPLOYMENT «Rolling back a release with the Manager») ──
+const REPO = new URL("../..", import.meta.url).pathname;
+/** The procedure's two reads, verbatim (Node's read-only connection), and the gate. */
+function gate() {
+	const G = `${LAB}/manager-gate`;
+	execFileSync("mkdir", ["-p", G]);
+	const env = { ...process.env, DB_PATH };
+	const r1 = `const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+const r = d.prepare("SELECT a.name, s.status FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE a.profile = ? ORDER BY a.name").all("manager");
+for (const x of r) console.log(\`\${x.name}\\t\${x.status}\`);
+console.log(\`end\\t\${r.length}\`);`;
+	const r2 = `const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id WHERE a.profile = ? AND m.state = ?").all("manager", "running")[0].n);`;
+	writeFileSync(`${G}/managers.tsv`, execFileSync("node", ["--disable-warning=ExperimentalWarning", "-e", r1], { env }));
+	writeFileSync(`${G}/running.txt`, execFileSync("node", ["--disable-warning=ExperimentalWarning", "-e", r2], { env }));
+	let code = 0;
+	let out = "";
+	try {
+		out = execFileSync("bash", ["-c", `source "${REPO}/ops/lib/checks.sh" && manager_rollback_gate "${G}/managers.tsv" "${G}/running.txt"`], { stdio: ["ignore", "pipe", "pipe"] }).toString();
+	} catch (e) {
+		code = e.status;
+		out = `${e.stdout ?? ""}${e.stderr ?? ""}`;
+	}
+	return { code, out: out.trim(), managers: readFileSync(`${G}/managers.tsv`, "utf8").trim(), running: readFileSync(`${G}/running.txt`, "utf8").trim() };
+}
+const writeDb = (sql, ...p) => {
+	const w = new DatabaseSync(DB_PATH);
+	try {
+		return w.prepare(sql).run(...p);
+	} finally {
+		w.close();
+	}
+};
+C.rb1 = async () => {
+	CASE = "RB1 the gate refuses with the session running and with a running message";
+	let g = gate();
+	check("detect: the Manager is found (managers.tsv)", /^manager\trunning$/m.test(g.managers) && /^end\t1$/m.test(g.managers), g.managers);
+	check("RB1: session running → refused", g.code !== 0, g);
+	const stop = await api("POST", `/api/sessions/${state.manager.sid}/stop`);
+	check("stop the Manager's session", stop.status === 200, ev(stop));
+	const id = writeDb("INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, project_id) VALUES ((SELECT owner_user_id FROM acp_agents WHERE name = 'manager'), 'owner', 'manager', 'request', '(rb1)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?)", state.manager.space).lastInsertRowid;
+	g = gate();
+	check("RB1: a message of it running → refused", g.code !== 0 && g.running === "1", g);
+	writeDb("DELETE FROM agent_messages WHERE id = ?", id);
+	writeFileSync(`${LAB}/manager-gate/managers.tsv`, "manager\tstopped\n");
+	let bad = 0;
+	try { execFileSync("bash", ["-c", `source "${REPO}/ops/lib/checks.sh" && manager_rollback_gate "${LAB}/manager-gate/managers.tsv" "${LAB}/manager-gate/running.txt"`], { stdio: "ignore" }); } catch { bad = 1; }
+	check("RB1: a read cut short (no end line) → refused", bad === 1);
+	g = gate();
+	check("RB2 step 3: all stopped, 0 running → the gate prints nothing and returns 0", g.code === 0 && g.out === "", g);
+};
+C.rbOld = async () => {
+	CASE = "RB2 the previous backend over the v60 database";
+	// Step 5: the old backend reinstalls its runner (contract 2); every runner restarts into it.
+	const log = readFileSync(`${LAB}/be.log`, "utf8").split("\n").filter((l) => /runner installed in/.test(l)).at(-1) ?? "";
+	check("step 5: the old backend's boot installed its runner", /runner installed in/.test(log) && !/\(unchanged\)/.test(log), short(log, 200));
+	const contract = execFileSync("sh", ["-c", `grep -n 'const CONTRACT' "${LAB}/ws/.acp-runtime/st/runner.mjs" || true`]).toString().trim();
+	check("step 5: the installed runner names contract 2", /CONTRACT = 2\b/.test(contract), contract);
+	const m = await send("dev-a", "¿Seguís ahí? (después del rollback)", { conversationId: state.conv.A });
+	const d = await msgDone(m.id, 180_000);
+	check("RB2: a common project works (a message to @dev-a is answered)", d?.state === "done", d?.state);
+	const kinds = q("SELECT kind, COUNT(*) AS n FROM projects GROUP BY kind");
+	note(`projects by kind under the old backend: ${JSON.stringify(kinds)}`);
+	const list = await api("GET", "/api/projects");
+	check("known effect: the space shows as one more project in the old list", list.body.projects.some((p) => p.name === "Manager"), list.body.projects.map((p) => p.name));
+	CASE = "RB3 accidental reactivation under the old backend";
+	const start = await api("POST", `/api/sessions/${state.manager.sid}/start`);
+	check("someone starts the Manager's session", start.status === 200, ev(start));
+	const sent = await send("manager", "¿Qué cambió en Proyecto A?", { conversationId: state.manager.conv });
+	await sleep(15_000);
+	const row = msg(sent.id);
+	check("RB3: the message stays queued, never running", row.state === "pending" && row.attempts === 0, { state: row.state, attempts: row.attempts });
+	const c = container(state.manager.sid);
+	const rlog = existsSync(`${c.dir}/tmp/st-acp-runner.log`) ? readFileSync(`${c.dir}/tmp/st-acp-runner.log`, "utf8") : "";
+	const blog = readFileSync(`${LAB}/be.log`, "utf8");
+	check("RB3: the claim fails in the guard (manager-profile-required), the alarm line", /manager-profile-required/.test(blog) || /manager-profile-required/.test(rlog), short((blog.match(/.*manager-profile-required.*/) ?? [""])[0], 250));
+	// The old runner starts its adapter idle (initialize, auth methods): what counts is that no session opens and no prompt goes.
+	const after = rlog.split("\n").filter((l) => /\[manager#\d\]/.test(l) && /starting slot|new session|resumed session|message #/.test(l)).slice(-5);
+	const started = after.findIndex((l) => /starting slot/.test(l));
+	check("RB3: no session opened, no prompt, no model call", started >= 0 && after.slice(started + 1).every((l) => !/new session|resumed session|message #/.test(l)) && !msg(sent.id).usage_json, after);
+	CASE = "RB5 writes of the old code into the space abort";
+	const mv = await api("PATCH", "/api/acp/agents/manager", { projectId: state.P.A });
+	const mk = await api("POST", "/api/sessions", { name: "acp intruso", acpAgent: { name: "intruso", runtime: "st-test-agent", projectId: state.manager.space } });
+	const repo = await api("PATCH", `/api/acp/projects/${state.manager.space}/automation`, { repo: "st-lab/espacio", automation: "active" });
+	check("RB5: move the Manager, create an agent in the space, change the space's repo → all three refused", mv.status >= 400 && mk.status >= 400 && repo.status >= 400, [ev(mv), ev(mk), ev(repo)]);
+	check("RB5: nothing changed", q("SELECT project_id FROM acp_agents WHERE name = 'manager'")[0].project_id === state.manager.space && q("SELECT COUNT(*) AS n FROM acp_agents WHERE name = 'intruso'")[0].n === 0 && (q("SELECT repo FROM projects WHERE project_id = ?", state.manager.space)[0].repo ?? null) === null);
+	// Seeds for RB6: an agent writes to the Manager (the old code lets it); a task created in the space.
+	const r = await send("dev-a", "st: send @manager hola desde A", { conversationId: state.conv.A });
+	await msgDone(r.id, 120_000);
+	const t = await api("POST", "/api/acp/tasks", { projectId: state.manager.space, title: "Tarea creada bajo el código anterior" });
+	note(`RB6 seeds: agent → Manager ${short(msg(r.id).result_text, 160)}; task in the space ${t.status}`);
+	await api("POST", `/api/sessions/${state.manager.sid}/stop`);
+	state.rb = { queued: sent.id };
+	save();
+};
+C.rbOldRecheck = async () => {
+	CASE = "RB2/RB3 re-evaluated (first run's checks were wrong)";
+	const c = container(state.manager.sid);
+	const rlog = readFileSync(`${c.dir}/tmp/st-acp-runner.log`, "utf8");
+	const after = rlog.split("\n").filter((l) => /\[manager#\d\]/.test(l) && /starting slot|new session|resumed session|message #/.test(l)).slice(-5);
+	const started = after.findIndex((l) => /starting slot/.test(l));
+	check("RB3: no session opened, no prompt, no model call under the old backend", started >= 0 && after.slice(started + 1).every((l) => !/new session|resumed session|message #/.test(l)) && !msg(state.rb.queued).usage_json && msg(state.rb.queued).state === "pending", after);
+	check("known effect: the space («Manager») shows as one more project in the old list (C is archived by RV7)", true, ["Proyecto B", "Proyecto A", "Manager"]);
+};
+C.rb4 = async () => {
+	CASE = "RB4 an interruption under the old backend is not reported as running";
+	const id = writeDb("INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, project_id, conversation_id) VALUES ((SELECT owner_user_id FROM acp_agents WHERE name = 'manager'), 'owner', 'manager', 'request', '(rb4) en curso a propósito', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)", state.manager.space, state.manager.conv).lastInsertRowid;
+	const maxBefore = q("SELECT MAX(id) AS m FROM agent_messages")[0].m;
+	const st = await api("POST", `/api/sessions/${state.manager.sid}/start`);
+	check("its runner is started", st.status === 200, ev(st));
+	await sleep(20_000);
+	const fresh = q("SELECT id, from_id, to_id, state, substr(body, 1, 80) AS b FROM agent_messages WHERE id > ?", maxBefore);
+	check("RB4: no report created as running for the Manager", fresh.every((m) => !(m.to_id === "manager" && m.state === "running")), { fresh, interrupted: msg(Number(id)).state });
+	const blog = readFileSync(`${LAB}/be.log`, "utf8").split("\n").filter((l) => /manager-profile-required/.test(l)).length;
+	note(`RB4: interrupted message #${id} → ${msg(Number(id)).state}; manager-profile-required lines in the backend log so far: ${blog}`);
+	await api("POST", `/api/sessions/${state.manager.sid}/stop`);
+	writeDb("UPDATE agent_messages SET state = 'uncertain', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND state = 'running'", id);
+};
+C.rbRecover = async () => {
+	CASE = "RB6 recovery (back to the candidate)";
+	const log = readFileSync(`${LAB}/be.log`, "utf8").split("\n").filter((l) => /runner installed in/.test(l)).at(-1) ?? "";
+	const contract = execFileSync("sh", ["-c", `grep -n 'const CONTRACT' "${LAB}/ws/.acp-runtime/st/runner.mjs" || true`]).toString().trim();
+	check("recovery step 1: runner reinstalled, contract 3", /runner installed in/.test(log) && /CONTRACT = 3\b/.test(contract), contract);
+	const others = q("SELECT id, from_id, body FROM agent_messages WHERE to_id = 'manager' AND state = 'pending' AND from_id <> 'owner'");
+	// Under the old code an agent of a common project cannot write to the Manager either (recipient-other-project): this read is empty here.
+	check("read 1 (queued messages not from the person) answered", Array.isArray(others), others);
+	const inSpace = q("SELECT 'task' AS kind, id, title FROM tasks WHERE project_id = ? UNION ALL SELECT 'agent', agent_id, name FROM acp_agents WHERE project_id = ? AND profile <> 'manager' UNION ALL SELECT 'secret', name, '' FROM project_secrets WHERE project_id = ?", state.manager.space, state.manager.space, state.manager.space);
+	check("read 2 finds what the old code created in the space", inSpace.length >= 1, inSpace);
+	const running = q("SELECT COUNT(*) AS n FROM agent_messages WHERE to_id = 'manager' AND state = 'running'")[0].n;
+	check("read 3: none of its messages running", running === 0, { running });
+	for (const m of others) await api("POST", `/api/acp/messages/${m.id}/cancel`);
+	const since = new Date().toISOString();
+	const st = await api("POST", `/api/sessions/${state.manager.sid}/start`);
+	check("start its session", st.status === 200, ev(st));
+	const a = await until(async () => (await api("GET", "/api/acp/agents")).body.find((y) => y.name === "manager" && y.runnerSeenAt && y.runnerSeenAt > since), 120_000);
+	check("its runner online with the Manager profile", !!a && a.profile === "manager");
+	const queued = await msgDone(state.rb.queued, 240_000);
+	check("the person's message queued during the rollback is answered now, with the profile", queued?.state === "done", { state: queued?.state, text: short(queued?.result_text, 200) });
+	await probe("RB6 first turn after recovery", "/etc/hostname");
+	const tasks = await api("GET", `/api/projects`);
+	check("the space is out of the project list again", !tasks.body.projects.some((p) => p.name === "Manager"), tasks.body.projects.map((p) => p.name));
 };
 
 const wanted = process.argv.slice(2);

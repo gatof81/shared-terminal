@@ -13,7 +13,7 @@ eval "export $(bash ../5d-sim/local/lab.sh env)"
 node --no-warnings rc.mjs seed                        # datos comunes sobre v58 + huella
 bash ../5d-sim/local/lab.sh be stop && node --no-warnings rc.mjs fp
 bash ../5d-sim/local/lab.sh build <TARGET> ../../backend/node_modules && bash ../5d-sim/local/lab.sh be start
-node --no-warnings rc.mjs migrated                    # v58 → v59, triggers, datos comunes intactos
+node --no-warnings rc.mjs migrated                    # v58 → 59 (presupuesto) y 60 (Manager), triggers, datos comunes intactos
 # El Manager real: el runtime 0.108.0 en $LAB/ws/.acp-runtime (con el wrapper apuntando a este host,
 # como hace ../acp-claude-lab/lab-claude.sh) y una COPIA del login en $LAB/home/.claude.
 node --no-warnings rc.mjs manager world lm1 b6 attach statelink memory reset memwrite recovery
@@ -30,6 +30,8 @@ node --no-warnings rc.mjs rc8pre    # después: npm run backup, restore en un $L
 | `recovery`, `recovery2`, `resumed` | RV1, RV4, RV5, RC1, RC3, perfil en sesión nueva, tras reiniciar el backend y reanudada |
 | `vworld`, `battery` | ME5, ME6 (V2, V4a–c, SF-01, SF-08 con el modelo), ME2/ME3 por `usage_json` |
 | `rc8pre`, `rc8cmp`, `rc8after`, `rc8mem` | RC8 y MK8 |
+| `rv7mk` | RV7 y MK con el Manager real sobre el TARGET |
+| `rb1`, `rbOld` (con el backend anterior), `rb4`, `rbRecover` (de vuelta en la candidata) | RB1–RB6, el procedimiento de DEPLOYMENT «Rolling back a release with the Manager» con sus dos lecturas y `manager_rollback_gate` |
 
 El perfil sin el resto del sistema (ME1, B9f) se mide con `../e8-lab/profile.mjs`.
 
