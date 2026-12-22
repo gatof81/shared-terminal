@@ -46,7 +46,9 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
 - An adapter upgrade is a new directory, not an image rebuild. Each agent keeps the runtime it was
   created with; `GET /api/acp/runtimes` lists the installed ones and the new-session form offers them.
   Before offering a new version, check that its compaction still shows as §10 says (the
-  `[st-contexto]` re-send depends on it).
+  `[st-contexto]` re-send depends on it). The Manager runs only on a version of `MANAGER_ADAPTERS`
+  (§4j): a new one is added after its battery, and an existing agent cannot change runtime without
+  being re-created.
 - A backend upgrade replaces `st/`; a running runner restarts into the new version as soon as it is idle.
 - The session image still ships the Claude Code CLI, used for the Terminal (and for logging in from
   it). Nothing in Shared Terminal checks its version.
@@ -1713,6 +1715,157 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
   `/tmp/st-shared/<id>/`; a download there older than a week is removed by the next one). The protocol text says so. Logs name a shared file by id and name only.
 
+## 4j. The Manager (8B, v59)
+
+The person's **Manager** is an ACP agent with a profile: it reads the state of the projects the person
+authorised and tells it, in conversations only the person has with it. 8B is **read only across
+projects**: it never sends to an agent, never writes in a project, never reads a secret. Design and
+decisions: `docs/design/etapa-8/spec-8b.md` and `spec-8b-ajustes.md`; security: [SECURITY.md → The
+Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.md#rolling-back-a-release-with-the-manager-etapa-8b-v59).
+
+### Model
+
+| Piece | What it is |
+|---|---|
+| **The agent** | An `acp_agents` row with `profile = 'manager'` (v59; every other agent is `developer`). At most one per person (partial unique index), and `profile` never changes (trigger). Session, container, queue, one slot, model and effort like any agent |
+| **The personal space** | A `projects` row with `kind = 'personal'` (every other is `project`), one per person, named «Manager», created with the Manager. No repo, no deploy source, automation and continuation `off`, for good (triggers). It is where the Manager lives — its `project_id` never changes (trigger) — and where its conversations, its attachments and its knowledge are. **Deny by default:** `ownsProject` means "a live **common** project", so every route answers the space the same 404 as a project that does not exist; the few person-only routes that accept it (the Manager's conversations, their attachments, Metrics' filter, search) say so with `ownsProjectOrSpace`, and a test lists them. The space is in no project list (`GET /api/projects`), in no cap of projects, and no other agent is ever in it (trigger) |
+| **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (Ajustes del Manager). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
+| **Reads** | `readableProject(agent, project)` (`acp/agents.ts`): its own space, or — for the Manager only — a project on the list. Applied to tasks (list, detail, tree), knowledge, a message by id of a topic of that project, and `GET /agents`. Outside the list: the same 404 as something that does not exist. Writes never come here: they stay tied to its own space |
+| **Sends** | Closed both ways: the Manager to any agent is 403 `manager-no-send`, any agent to the Manager is 403 `manager-owner-only`. Only the person writes to it; its answer is the turn's result, which the runner delivers by its own route |
+| **Secrets** | Refused by profile before anything else (`no-project`, as an agent without a project), and the space admits no secrets: two locks, plus deny by default |
+
+`GET /api/acp/agents` with the Manager's credential lists itself and the agents of its authorised
+projects, whole, and nobody else; any other agent sees the Manager only as `{name, projectId: null}`.
+The person's `GET /agents` gives every agent its `profile`; the Manager's `projectId` is the space.
+
+### «Qué cambió»: `st changes` and `st overview`
+
+`st changes <project> [--since last|ayer|<N>d|<N>h|<from>..<to>]` and `st overview` are one call each to
+`GET /api/acp/changes` (only a Manager's credential: 403 `manager-only`), the one aggregated read of
+`acp/changes.ts`: one upper bound taken first, the sections read by their indexed doors (board, GitHub
+waits, topics, knowledge, shared files, and work in course with no change in the period), at most 100
+lines per section — the newest — and what is cut is declared with its count, its breakdown and the exact
+period to ask for it. Each line carries where it came from, never an interpretation: `[hecho]` (the
+backend observed it), `[persona]` (the person did it), `[declarado @x]` (an agent says so), `[viejo, desde
+F]` (state shown as context). `[inferencia]`, `[contradicción]` and `[incierto]` are the Manager's to
+write. Every text passes through `redactSecrets`, and GitHub's through `externalText`. `st overview` is
+counts only: open questions, unreviewed interruptions, held results, topics with something unseen and
+the last change, per authorised project.
+
+**Dates are UTC, all of them.** The backend takes `since=last` or an ISO instant in UTC; the CLI
+resolves the names: `ayer` is the previous **UTC** day, whole; `7d` and `12h` count back from now; a
+range takes days (`AAAA-MM-DD`, a bare end day meaning through that day) or ISO instants in UTC. Every
+date `st` prints says `UTC`. The protocol tells the Manager so (it says "las fechas son UTC" to the
+person when summarising a period).
+
+**The marker «desde mi última consulta»** is one per Manager and per project, not per conversation: what
+happened after the last answer of the Manager, **in any of its conversations**, that read that project
+with `--since last` and was delivered. It lives in the project's `manager_projects` row, never in a
+file: the read leaves the new bound pending on the Manager's running message (its id and attempt), and
+it is confirmed in the very statement that marks that message `done` with that attempt (v59 trigger).
+`failed`, `uncertain`, cancelled, requeued, or `done` in another attempt never confirm: an interrupted
+answer repeats, never skips. A period (`ayer`, `7d`, a range) and `st overview` neither read nor move
+it. With no marker (first use, just authorised) it answers the last 24 h and says so; a marker past the
+current data (a restored database) says `marcador inválido` and repeats the last 24 h. Every output's
+first line says from when. The person's read marks are never touched.
+
+Reads by id take a project too: `st task show <id>`, `st task tree [<id>]`, `st know search`, `st know
+show` and `st get <id>` accept `--project <id or exact name>` of an authorised project.
+
+### Protocol, tools and hook
+
+For a message to the Manager the claim says `X-ST-Profile: manager` (read from the agent's row on every
+claim) and the runner (`acp-runtime/manager.mjs`) opens its ACP session with:
+
+- its own protocol (`managerProtocol`, ≤ 1 500 tokens) instead of the development one, and no skills
+  (`coordinar` is removed from its `~/.claude/skills` if slot 1 had installed it);
+- in `_meta.claudeCode.options` of **both** `session/new` and `session/resume`: `tools: Bash, Read, Write,
+  Edit`, `strictMcpConfig`, claude.ai connectors and bundled skills off, the native memory pinned to
+  one folder (`autoMemoryDirectory`), and a `PreToolUse` hook on every tool;
+- the hook (`acp-runtime/manager-hook.mjs`, on the read-only runtime mount): `Bash` only for `st
+  changes|overview|agents|status|get|list|task show|task tree|know search|know show|know add`, as plain
+  words (no redirection, chaining, variables or globs), never `-f`/`--file`, never `--all`, `know add`
+  only with `-t`; `Read`/`Write`/`Edit` only of a regular file inside the memory folder by its exact real
+  path (no `..`, no link on the way); `Read`, and only `Read`, of an attachment the runner downloaded.
+  Anything else, a crash of the hook included, exits 2 — the only exit Claude Code treats as "block".
+
+**This is configuration of the runtime, class (b): it reduces surface, it is not a boundary**
+([SECURITY.md](./SECURITY.md#the-manager-8b)). Everything the Manager "cannot" do is refused by the
+backend on its `ST_TOKEN`.
+
+**It fails closed.** The runner opens a Manager's session only if: the profile is one it knows; the
+hook file exists; the adapter that answered `initialize` (`<agentInfo.name>@<version>`) is on
+`MANAGER_ADAPTERS` (`manager.mjs`; today `@agentclientprotocol/claude-agent-acp@0.108.0`, the version the
+battery ran on); and the saved session is of the same profile and context epoch (else a new one). Any
+of those failing fails the message `failed` with «perfil del Manager no aplicable: …» and nothing sent to
+the model — never a fallback to the development profile. The claim's contract is **3** (it carries the
+profile and the context epoch); a runner that names another number gets 204 and nothing else.
+
+### A new adapter version
+
+The Manager opens a session only on a version in `MANAGER_ADAPTERS`. For a new one:
+
+1. Run the battery with `experiments/e8-lab/profile.mjs` on it, the adapter as its parameter (B1–B7 of
+   the 8B test plan, `docs/design/etapa-8/plan-pruebas-8b.md`, in a new session and after
+   `session/resume`: `system/init` with only the four tools, the hook refusing outside its list, memory
+   confined to its folder).
+2. Add it to `MANAGER_ADAPTERS` by PR, with the battery's result.
+3. Only then move the Manager to it.
+
+Other agents may move earlier: each agent keeps the runtime it was created with (§2), so a new version
+installed for them changes nothing for the Manager. **There is no way today to change the runtime of an
+agent that already exists without re-creating it**: `acp_agents.runtime` is written only at creation
+and no route changes it, and a soft delete + start keeps the row and its runtime. For the Manager,
+re-creating is a hard delete of its session and a new one: its workspace — its native memory — goes
+(backups aside); the space, its conversations, its knowledge and the list of projects with their markers
+stay in the database and are the new Manager's.
+
+### The two resets (`POST /api/acp/manager/reset`)
+
+Offered only for the Manager (Ajustes del Manager › Memoria). Both raise `acp_agents.context_epoch`;
+the claim sends it with every message and the runner opens a **new** ACP session for any conversation
+whose saved session has another number — every conversation, the idle and the resumable ones too,
+without walking them and without the session running. A session file without the field counts as 0,
+like the column's default: the deploy resets nobody.
+
+| | «Reiniciar contexto» (`{scope: "context"}`) | «Reiniciar memoria completa» (`{scope: "memory", confirm: "reiniciar"}`) |
+|---|---|---|
+| ACP sessions of all its conversations | New from the next message | Same |
+| Native memory (files) | Kept | **Deleted**, inside the container |
+| Knowledge of the space | Kept | **Archived**: `invalidated` with reason «reinicio de memoria». The rows stay |
+| Conversations and messages | Kept | Kept |
+| Authorised projects, markers, model, effort, instructions | Kept | Kept |
+| Needs | No turn in course | Same, and the session running |
+
+Order of «memoria completa»: check → delete files → archive knowledge → raise the epoch. No transaction
+spans a `docker exec` and the database, so the order is what makes a cut safe: a failure stops there,
+says the step, and leaves the epoch where it was; each step is idempotent, so repeating completes it.
+The answer is `{scope, contextEpoch, memoryFilesDeleted, knowledgeArchived}`. Errors: 400 `bad-scope`,
+400 `confirm-required`, 404 `no-manager`, 409 `busy` (a turn in course — also when one started while the
+files went: what was deleted and archived stays so, retry), 409 `session-stopped` (memory only), 502
+`memory-delete-failed` `{step, memoryFilesDeleted, memoryFilesLeft?}` (a file left over is a failure,
+never «se borra»), 500 `knowledge-archive-failed` `{step, memoryFilesDeleted}`.
+
+**Archived is not deleted.** The knowledge rows stay `invalidated` in the database and its backups;
+deleting one is the person's purge (`DELETE /knowledge/:id`). What keeps them from coming back: the
+automatic injection takes only current entries verified by the person and only with a task — the space
+has no tasks, so nothing is ever injected; `st know search` asks for live entries; the similar-entries
+check on add looks at live ones only. `st know search --all` and `st know show k<N>` **do** return an
+archived entry — and the hook refuses `--all`, and after the reset the Manager's context no longer has
+the numbers. Only a call that does not go through the hook — the Manager's credential used directly,
+as the lab does — gets them with `--all`. In the UI, «Lo que anotó» lists only what is current.
+
+### Creating it, and the start screen
+
+`POST /api/sessions` with `acpAgent: {name, profile: "manager", model?, effort?}` creates the session, the
+agent and the space; it is the only path that puts an agent in a space. Idempotent per person: if they
+already have a Manager (by any name) the answer is 200 with that session and `replayed: true` — **also
+when that session is `terminated`**: it is not reactivated, nothing is created, the request's name,
+model and effort are ignored; the UI reads `status`. A hard-deleted Manager is gone, so a new one is
+created. A `projectId` is 400 `manager-no-project`; a name another agent has is 409 `agent-name-taken`.
+«Pantalla inicial» (Cuenta) is stored per account: `homeScreen` in `GET /api/auth/status`, written by
+`PUT /api/auth/home-screen` (`manager` needs a Manager: 409 `no-manager`).
+
 ## 5. Agent ↔ agent: the `st` CLI
 
 Inside an agent session, `st` is on the runner's `PATH` and calls the same API with the agent's token
@@ -1882,3 +2035,9 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.
 - One backend host; session containers share one Docker network (single-tenant).
+- The Manager's tool limits are runtime configuration (class (b), §4j): they hold while Claude Code
+  honours the hook the way the version on `MANAGER_ADAPTERS` did. What it cannot do is refused by the
+  backend; its model credential is in its container like every agent's
+  ([SECURITY.md → The Manager](./SECURITY.md#the-manager-8b)).
+- An agent's runtime (adapter version) is fixed at creation: moving one, the Manager included, to a new
+  version is re-creating it (§4j).
