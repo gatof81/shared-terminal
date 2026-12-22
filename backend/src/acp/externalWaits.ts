@@ -1038,6 +1038,7 @@ export class ExternalWaits {
 						WHERE w.project_id = projects.project_id AND w.state = 'open') AS open
 				 FROM projects INDEXED BY idx_projects_unreadable
 				 WHERE owner_user_id = ? AND archived_at IS NULL AND automation != 'off' AND read_state = 'unreadable'
+					AND kind = 'project'
 				 ORDER BY project_id`,
 				[ownerUserId],
 			),
@@ -1115,7 +1116,7 @@ export async function setAutomationStop(stopped: boolean, by: string): Promise<A
 /** Resumen › Estado del servidor: the stop and how many live projects are `active`. */
 export async function automationSummary(): Promise<AutomationStop & { activeProjects: number }> {
 	const r = await dbQuery<{ n: number }>(
-		"SELECT COUNT(*) AS n FROM projects WHERE automation = 'active' AND archived_at IS NULL",
+		"SELECT COUNT(*) AS n FROM projects WHERE automation = 'active' AND archived_at IS NULL AND kind = 'project'",
 	);
 	return { ...(await automationStop()), activeProjects: Number(r.results[0]?.n ?? 0) };
 }
@@ -2130,7 +2131,9 @@ export class WaitReader {
 					.join(", ")}
 				 FROM (SELECT DISTINCT project_id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open') w
 				 CROSS JOIN projects p ON p.project_id = w.project_id
-				 WHERE p.archived_at IS NULL AND p.automation != 'off'`,
+				 -- The personal space (8B, E12): its automation is held 'off' by v59's
+				 -- trigger already; named here too so 8D's waits there never depend on it.
+				 WHERE p.archived_at IS NULL AND p.automation != 'off' AND p.kind = 'project'`,
 			);
 			for (const p of projects.results) {
 				try {

@@ -127,9 +127,24 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 
 	// The whole handler is wrapped: the steps before its own try blocks (the
 	// agent-name and project lookups, the validators' rethrows) reach the database too.
-	router.post("/sessions", (req: Request, res: Response) =>
-		createSession(req, res).catch((err) => handleSessionError(err, res)),
-	);
+	//
+	// Creating the Manager (8B, ajustes §9.2) is idempotent per owner: one at a
+	// time per owner in this process, so a second create (a double click, two
+	// devices) waits for the first and answers its session as a replay instead
+	// of racing it to v59's unique index and failing after a container spawned.
+	const managerCreates = new Map<string, Promise<void>>();
+	router.post("/sessions", (req: Request, res: Response) => {
+		const run = () => createSession(req, res).catch((err) => handleSessionError(err, res));
+		const b = (req.body ?? {}) as { acpAgent?: { profile?: unknown }; ownerUserId?: unknown };
+		if (b.acpAgent?.profile !== "manager") return run();
+		const key = String(b.ownerUserId ?? (req as AuthedRequest).userId);
+		const next = (managerCreates.get(key) ?? Promise.resolve()).then(run);
+		managerCreates.set(key, next);
+		void next.finally(() => {
+			if (managerCreates.get(key) === next) managerCreates.delete(key);
+		});
+		return next;
+	});
 	const createSession = async (req: Request, res: Response): Promise<void> => {
 		const { userId } = req as AuthedRequest;
 		const { name, cols, rows, envVars, config, externalRef, ownerUserId, acpAgent } = req.body as {
@@ -172,6 +187,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		let acpAgentEffort: string | null = null;
 		let acpAgentRuntime: string | undefined;
 		let acpAgentProject: string | null = null;
+		let acpAgentManager = false;
 		if (acpAgent !== undefined && acpAgent !== null) {
 			if (!ctx.acp) {
 				res.status(400).json({ error: "acp-agents-disabled" });
@@ -183,7 +199,18 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				effort?: unknown;
 				runtime?: unknown;
 				projectId?: unknown;
+				profile?: unknown;
 			};
+			if (a.profile !== undefined && a.profile !== "developer" && a.profile !== "manager") {
+				res.status(400).json({ error: "acpAgent.profile must be developer or manager" });
+				return;
+			}
+			acpAgentManager = a.profile === "manager";
+			// The Manager's project is its personal space, created with it: never one named.
+			if (acpAgentManager && a.projectId !== undefined && a.projectId !== null) {
+				res.status(400).json({ error: "manager-no-project" });
+				return;
+			}
 			const nameErr = agentNameError(a.name);
 			if (nameErr !== null) {
 				res.status(400).json({ error: nameErr });
@@ -273,6 +300,16 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 				return;
 			}
 			targetOwnerId = ownerUserId;
+		}
+		// The owner already has a Manager (by any name): that session, nothing created,
+		// the request's name, model and effort ignored (ajustes §9.2, F1).
+		if (ctx.acp && acpAgentManager) {
+			const manager = await ctx.acp.managerOf(targetOwnerId);
+			const existing = manager && (await sessions.get(manager.session_id));
+			if (existing) {
+				res.status(200).json({ ...serializeMeta(existing), replayed: true });
+				return;
+			}
 		}
 		let validatedEnvVars: Record<string, string>;
 		try {
@@ -442,6 +479,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 						effort: acpAgentEffort,
 						...(acpAgentRuntime ? { runtime: acpAgentRuntime } : {}),
 						projectId: acpAgentProject,
+						...(acpAgentManager ? { profile: "manager" as const } : {}),
 					});
 				}
 				// Fire async bootstrap when ANY config-driven stage or hook

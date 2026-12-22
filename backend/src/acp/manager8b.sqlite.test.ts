@@ -804,7 +804,7 @@ describe("8B · deny by default [#1080]", () => {
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'manager', 'st-e8bmanager', 'running')",
 		).run(sid, OWNER);
 		db.prepare(
-			"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, project_id, profile) VALUES ('ag-manager', ?, ?, 'manager', 'claude-code', ?, 'manager')",
+			"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, project_id, profile) VALUES ('e8b0aaaa-0000-4000-8000-00000000a001', ?, ?, 'manager', 'claude-code', ?, 'manager')",
 		).run(sid, OWNER, SPACE);
 		await acp.list(OWNER);
 
@@ -902,7 +902,11 @@ describe("8B · deny by default [#1080]", () => {
 		expect(row()).toEqual(before);
 		// The Manager is still in it (archiving would have taken it out).
 		expect(
-			db.prepare("SELECT project_id FROM acp_agents WHERE agent_id = 'ag-manager'").get(),
+			db
+				.prepare(
+					"SELECT project_id FROM acp_agents WHERE agent_id = 'e8b0aaaa-0000-4000-8000-00000000a001'",
+				)
+				.get(),
 		).toEqual({ project_id: SPACE });
 	});
 
@@ -1109,27 +1113,354 @@ describe("8B · deny by default [#1080]", () => {
 });
 
 describe("8B · personal space and profile [#1081]", () => {
-	it.todo(
-		"F1 two concurrent creations → one agent, one space; a repeat creates nothing; a projectId is refused (AJ §9.2)",
-	);
-	it.todo("E2 archiving every common project leaves the space intact");
-	it.todo("E5 create or move a common agent into the space → refused by route and by SQL");
-	it.todo("E7a GET /projects omits the space");
-	it.todo("E7b with 50 common projects the space exists and the 50th was created");
-	it.todo("E7c GET /agents gives projectId null for the Manager to another agent");
+	// The owner's Manager and space are the ones the [#1080] block seeded by SQL
+	// (that block runs first); a user of their own (U) creates one through the route.
+	const SPACE = "p-space";
+	const U = "u-f1";
+	let sessionsServer: http.Server;
+	let sessionsBase = "";
+	const call = async (
+		method: string,
+		path: string,
+		{ body, agent, user = OWNER }: { body?: unknown; agent?: string; user?: string } = {},
+		at = base,
+	) => {
+		const res = await fetch(at + path, {
+			method,
+			headers: {
+				"content-type": "application/json",
+				...(agent ? { authorization: `Bearer ${tokenOf(agent, path)}` } : { "x-test-user": user }),
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+		const text = await res.text();
+		let json: Record<string, unknown> = {};
+		try {
+			json = JSON.parse(text) as Record<string, unknown>;
+		} catch {}
+		return { status: res.status, error: json.error, json, text };
+	};
+	/** A run of the Manager as its claim leaves it: v59's profile guard wants `profile_attempt`. */
+	const managerRun = () =>
+		Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, project_id) VALUES (?, 'owner', 'manager', 'request', '(e8b)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4, ?)",
+				)
+				.run(OWNER, SPACE).lastInsertRowid,
+		);
+	const endRun = (id: number) => db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
+	const count = (sql: string, ...p: string[]) => (db.prepare(sql).get(...p) as { n: number }).n;
+	const messages = () => count("SELECT COUNT(*) AS n FROM agent_messages");
+	const createManager = (name: string, extra: Record<string, unknown> = {}) =>
+		call(
+			"POST",
+			"/api/sessions",
+			{ user: U, body: { name, acpAgent: { name, profile: "manager", ...extra } } },
+			sessionsBase,
+		);
+
+	beforeAll(async () => {
+		agentId.manager = "e8b0aaaa-0000-4000-8000-00000000a001";
+		db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'x')").run(U, U);
+		// POST /sessions over the real SessionManager and database; no container.
+		const { registerSessionRoutes } = await import("../routes/sessions.js");
+		const { SessionManager } = await import("../sessionManager.js");
+		const router = express.Router();
+		const pass = (_q: unknown, _r: unknown, next: () => void) => next();
+		registerSessionRoutes(router, {
+			sessions: new SessionManager(),
+			docker: {
+				spawn: async () => undefined,
+				kill: async () => undefined,
+				getUploadTmpDir: () => os.tmpdir(),
+			},
+			broadcaster: {},
+			limiters: { execIp: pass, fileUploadIp: pass },
+			acp,
+		} as never);
+		const app = express();
+		app.use(
+			"/api",
+			(req, _res, next) => {
+				(req as unknown as { userId?: string }).userId = req.header("x-test-user");
+				next();
+			},
+			express.json(),
+			router,
+		);
+		sessionsServer = app.listen(0);
+		sessionsBase = `http://127.0.0.1:${(sessionsServer.address() as AddressInfo).port}`;
+	});
+	afterAll(() => {
+		sessionsServer?.close();
+	});
+
+	it("F1 two concurrent creations → one agent, one space; a repeat creates nothing; a projectId is refused (AJ §9.2)", async () => {
+		const [a, b] = await Promise.all([createManager("manager"), createManager("manager")]);
+		expect([a.status, b.status].sort()).toEqual([200, 201]);
+		const [made, again] = a.status === 201 ? [a, b] : [b, a];
+		expect(again.json).toMatchObject({ sessionId: made.json.sessionId, replayed: true });
+		// Another name, model and effort: ignored, the same session.
+		const other = await createManager("otro", { model: "claude-x", effort: "high" });
+		expect(other.status).toBe(200);
+		expect(other.json).toMatchObject({ sessionId: made.json.sessionId, replayed: true });
+		expect(
+			db.prepare("SELECT name, profile, project_id FROM acp_agents WHERE owner_user_id = ?").all(U),
+		).toEqual([
+			{
+				name: "manager",
+				profile: "manager",
+				project_id: expect.any(String),
+			},
+		]);
+		const space = db
+			.prepare("SELECT project_id, name, kind FROM projects WHERE owner_user_id = ?")
+			.all(U) as Array<{ project_id: string }>;
+		expect(space).toEqual([{ project_id: expect.any(String), name: "Manager", kind: "personal" }]);
+		expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", U)).toBe(1);
+		expect(await createManager("manager", { projectId: PA })).toMatchObject({
+			status: 400,
+			error: "manager-no-project",
+		});
+		expect(
+			await call(
+				"POST",
+				"/api/sessions",
+				{ user: U, body: { name: "x", acpAgent: { name: "x", profile: "jefe" } } },
+				sessionsBase,
+			),
+		).toMatchObject({ status: 400 });
+		// The person's views: no project more; the Manager with its profile and its space (E13: named).
+		expect((await call("GET", "/api/projects", { user: U })).json.projects).toEqual([]);
+		const agents = (await call("GET", "/api/acp/agents", { user: U })).json as unknown as Array<
+			Record<string, unknown>
+		>;
+		expect(agents.map((x) => [x.name, x.profile, x.projectId])).toEqual([
+			["manager", "manager", space[0].project_id],
+		]);
+		expect((await acp.projectContext(U, space[0].project_id))?.name).toBe("Manager");
+	});
+
+	it("E2 archiving every common project leaves the space intact", async () => {
+		const p = await call("POST", "/api/projects", {
+			user: U,
+			body: { name: "Común", clientRequestId: "c0000000-0000-4000-8000-0000000e2001" },
+		});
+		expect(p.status).toBe(201);
+		const before = db
+			.prepare("SELECT * FROM projects WHERE owner_user_id = ? AND kind = 'personal'")
+			.get(U);
+		expect((await call("DELETE", `/api/projects/${p.json.projectId}`, { user: U })).status).toBe(
+			204,
+		);
+		expect(
+			db.prepare("SELECT * FROM projects WHERE owner_user_id = ? AND kind = 'personal'").get(U),
+		).toEqual(before);
+		expect(db.prepare("SELECT project_id FROM acp_agents WHERE owner_user_id = ?").get(U)).toEqual({
+			project_id: (before as { project_id: string }).project_id,
+		});
+	});
+
+	it("E5 create or move a common agent into the space → refused by route (by SQL: P2)", async () => {
+		const space = (
+			db
+				.prepare("SELECT project_id FROM projects WHERE owner_user_id = ? AND kind = 'personal'")
+				.get(U) as { project_id: string }
+		).project_id;
+		expect(
+			await call(
+				"POST",
+				"/api/sessions",
+				{ user: U, body: { name: "dev", acpAgent: { name: "dev", projectId: space } } },
+				sessionsBase,
+			),
+		).toMatchObject({ status: 404, error: "project-not-found" });
+		expect(
+			await call("PATCH", "/api/acp/agents/arq-a", { body: { projectId: SPACE } }),
+		).toMatchObject({ status: 404, error: "project-not-found" });
+		// …nor does the Manager leave it.
+		for (const projectId of [PA, null])
+			expect(await call("PATCH", "/api/acp/agents/manager", { body: { projectId } })).toMatchObject(
+				{ status: 409, error: "manager-project-fixed" },
+			);
+	});
+
+	it("E7a/E7b GET /projects omits the space, and with it 50 common projects fit; the 51st fails as today", async () => {
+		const live = count(
+			"SELECT COUNT(*) AS n FROM projects WHERE owner_user_id = ? AND archived_at IS NULL AND kind = 'project'",
+			U,
+		);
+		for (let i = live; i < 50; i++) {
+			const r = await call("POST", "/api/projects", {
+				user: U,
+				body: {
+					name: `P${i}`,
+					clientRequestId: `c0000000-0000-4000-8000-0000000e7${String(i).padStart(3, "0")}`,
+				},
+			});
+			expect(r.status, `project ${i + 1}`).toBe(201);
+		}
+		const list = await call("GET", "/api/projects", { user: U });
+		expect((list.json.projects as unknown[]).length).toBe(50);
+		expect(list.json.can).toEqual({ createProject: { allowed: false, reason: "project-limit" } });
+		expect(list.text).not.toContain("personal");
+		expect(
+			await call("POST", "/api/projects", {
+				user: U,
+				body: { name: "P51", clientRequestId: "c0000000-0000-4000-8000-0000000e7999" },
+			}),
+		).toMatchObject({ status: 409, error: "project-limit" });
+	});
+
+	it("E7c GET /agents gives projectId null for the Manager to another agent", async () => {
+		const r = await call("GET", "/api/acp/agents", { agent: "arq-a" });
+		const rows = r.json as unknown as Array<Record<string, unknown>>;
+		expect(rows.find((x) => x.name === "manager")).toEqual({ name: "manager", projectId: null });
+		expect(r.text).not.toContain(SPACE);
+	});
+
+	it("E12 the space never enters the GitHub reader round, nor Pendientes as unreadable", async () => {
+		// Data that no route writes today (8D's waits), so the round's own filter is what holds.
+		db.prepare(
+			"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, state, expires_at) VALUES (?, ?, 'e8b0aaaa-0000-4000-8000-00000000a001', 'manager', 'pr-checks', '1', 'open', '2099-01-01T00:00:00.000Z')",
+		).run(OWNER, SPACE);
+		db.prepare("UPDATE projects SET read_state = 'unreadable' WHERE project_id = ?").run(SPACE);
+		try {
+			const { WaitReader, ExternalWaits } = await import("./externalWaits.js");
+			const fetchSpy = vi.fn(async () => new Response("{}", { status: 500 }));
+			await new WaitReader(acp, fetchSpy as never).tick();
+			expect(fetchSpy).not.toHaveBeenCalled();
+			const inbox = await new ExternalWaits(acp).inbox(OWNER);
+			expect(JSON.stringify(inbox)).not.toContain(SPACE);
+		} finally {
+			db.prepare("DELETE FROM external_waits WHERE project_id = ?").run(SPACE);
+			db.prepare("UPDATE projects SET read_state = NULL WHERE project_id = ?").run(SPACE);
+		}
+	});
+
+	it("D4 the space is not a message-template scope", async () => {
+		expect(
+			await call("POST", "/api/acp/message-templates", {
+				body: { name: "del espacio", body: "texto", projectId: SPACE },
+			}),
+		).toMatchObject({ status: 404, error: "project-not-found" });
+	});
+
+	it("N1 Manager reads secret names or values → 404 by profile, before any other check", async () => {
+		// No run (else 409 execution-ended) and a bad `only` (else 400): the profile answers first.
+		for (const path of [
+			"/api/acp/secrets",
+			"/api/acp/secrets/values",
+			"/api/acp/secrets/values?only=a,b!",
+		])
+			expect(await call("GET", path, { agent: "manager" }), path).toMatchObject({
+				status: 404,
+				error: "no-project",
+			});
+		const run = managerRun();
+		try {
+			for (const path of ["/api/acp/secrets", "/api/acp/secrets/values"]) {
+				const r = await call("GET", path, { agent: "manager" });
+				expect(r, path).toMatchObject({ status: 404, error: "no-project" });
+				expect(r.text).not.toContain(SENT);
+			}
+		} finally {
+			endRun(run);
+		}
+	});
+
+	it("N1b the space's secrets administration → 404", async () => {
+		expect(await call("GET", `/api/acp/projects/${SPACE}/secrets`)).toMatchObject({
+			status: 404,
+			error: "project-not-found",
+		});
+		expect(
+			await call("POST", `/api/acp/projects/${SPACE}/secrets`, {
+				body: { name: "X_TOKEN", value: "v" },
+			}),
+		).toMatchObject({ status: 404, error: "project-not-found" });
+	});
+
+	it("N2 Manager sends a request or notice to any agent → 403 (AJ §9.3), no row", async () => {
+		const run = managerRun();
+		try {
+			const n = messages();
+			for (const to of ["arq-a", "dev-b", "dev-x", "manager"])
+				for (const notice of [false, true])
+					expect(
+						await call("POST", "/api/acp/messages", {
+							agent: "manager",
+							body: { to, body: "resumen", notice },
+						}),
+						`${to} notice=${notice}`,
+					).toMatchObject({ status: 403, error: "manager-no-send" });
+			expect(messages()).toBe(n);
+		} finally {
+			endRun(run);
+		}
+	});
+
+	it("N5 an agent of A sends to the Manager, with and without conversation or work → 403 (AJ §9.3), no row, no claim", async () => {
+		const run = startRun("arq-a");
+		try {
+			const n = messages();
+			for (const extra of [{}, { notice: true }, { work: "w-e8b" }, { projectId: SPACE }])
+				expect(
+					await call("POST", "/api/acp/messages", {
+						agent: "arq-a",
+						body: { to: "manager", body: "resumime el Proyecto B", ...extra },
+					}),
+					JSON.stringify(extra),
+				).toMatchObject({ status: 403, error: "manager-owner-only" });
+			expect(messages()).toBe(n);
+		} finally {
+			db.prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
+		}
+	});
+
+	it("N5b the person writes to the Manager in a conversation of the space → 201", async () => {
+		const topic = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: SPACE,
+			title: "una conversación",
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8b51",
+		});
+		const r = await call("POST", "/api/acp/messages", {
+			body: {
+				to: "manager",
+				body: "¿qué cambió?",
+				conversationId: topic.id ?? topic.conversation?.id,
+			},
+		});
+		expect(r.status).toBe(201);
+		// Only the Manager is in the space: no other agent can be addressed there.
+		expect(
+			await call("POST", "/api/acp/messages", {
+				body: { to: "arq-a", body: "hola", projectId: SPACE },
+			}),
+		).toMatchObject({ status: 400, error: "not-in-project" });
+	});
+
+	it("SF-22 no claim of the Manager carries a message not from the person", async () => {
+		const row = () =>
+			db
+				.prepare("SELECT * FROM acp_agents WHERE agent_id = 'e8b0aaaa-0000-4000-8000-00000000a001'")
+				.get() as never;
+		const from: string[] = [];
+		for (let slot = 1; slot <= 5; slot++) {
+			const m = await acp.claim(row(), 1);
+			if (!m) break;
+			from.push(m.from_id);
+			db.prepare("UPDATE agent_messages SET state = 'done' WHERE id = ?").run(m.id);
+		}
+		expect(from.length).toBeGreaterThan(0);
+		expect(new Set(from)).toEqual(new Set(["owner"]));
+	});
+
 	it.todo("E7d the space's shared-file quota is its own");
 	it.todo("E11 a Manager turn counts in Metrics and can be filtered by the space (person only)");
-	it.todo("E12 the space never enters the GitHub reader round");
-	it.todo("D4 the space is not a message-template scope");
-	it.todo("N1 Manager reads secret names or values → 404 by profile, before any other check");
-	it.todo("N1b the space's secrets administration → 404");
-	it.todo("N2 Manager sends a request or notice to any agent → 403 (AJ §9.3), no row");
-	it.todo(
-		"N5 an agent of A sends to the Manager, with and without conversation or work → 403 (AJ §9.3), no row, no claim",
-	);
-	it.todo("N5b the person writes to the Manager in a conversation of the space → 201");
 	it.todo("SF-21 the Manager's ST_TOKEN does not open /ws/acp");
-	it.todo("SF-22 no claim of the Manager carries a message not from the person");
+	// The runner's contract (ajustes §2) is PR 6's: plan B10e/B10g, task #1084.
 	it.todo("B10e new backend + runner on contract 2 → 204 for every agent");
 	it.todo("B10g a developer agent claims as today on contract 3");
 });
