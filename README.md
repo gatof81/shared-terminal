@@ -195,6 +195,8 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
 [docs/CASE_STUDY.md](./docs/CASE_STUDY.md) measures how this repository was built by its own agent
 team. Counted on 2026-12-22: 626 of the 659 pull requests opened since 2026-11-17 merged, and 102 of
 the 103 commits on `main` since 2026-12-11 credited to an agent.
+The same instance is also used for other projects of the same operator, which the case study does not
+measure.
 
 ## Roadmap (unreleased)
 
