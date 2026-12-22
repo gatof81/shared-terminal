@@ -1,6 +1,8 @@
 ## OPS-REQUEST CU1-F1 — fase 1 del navegador aislado con Docker real, en el laboratorio (tarea #983)
 
-Validación de la fase 1 del navegador aislado (#576) **antes del merge**: PR #1333, rama `integration/browser-f1` en `94030562198662209a95e6b77089bd12214edcbf`. Este pedido cubre lo que necesita Docker real: el sandbox (E), el aislamiento de red entre agentes y contenedores (A y B), los topes (F) y los reinicios reales (D).
+> **`--no-sandbox` solo como vehículo de laboratorio, y solo si el daemon del laboratorio no confina (punto 0):** en una copia de laboratorio del arnés, **nunca en la rama ni en el repo**. El producto no tiene ni tendrá ese camino. Si la persona no acepta ese vehículo, los puntos 2 a 5 no corren acá y quedan para la comprobación en producción.
+
+Validación de la fase 1 del navegador aislado (#576) **antes del merge**: PR #1333, rama `integration/browser-f1` en `<SHA-CORREGIDO>` (la punta con los arreglos de #1260 y #1261, revisados). Este pedido cubre lo que necesita Docker real: el sandbox (E), el aislamiento de red entre agentes y contenedores (A y B), los topes (F) y los reinicios reales (D).
 
 **Ya está hecho y no se repite:**
 - El smoke con Docker real del workflow Session Image (`backend/src/browser/browser.smoke.ts`, runner de GitHub con `apparmor_restrict_unprivileged_userns=1`) dio PASS en esa punta. Midió:
@@ -12,19 +14,19 @@ Validación de la fase 1 del navegador aislado (#576) **antes del merge**: PR #1
   - `pull` trae solo archivos regulares;
   - los topes 1 por trabajo y 2 en total;
   - 0 restos con un manager nuevo.
-- QA validó en local (sin Docker) el backend real de la rama, con credenciales reales: rutas, túnel, `st browser` de punta a punta, TTL, limpieza y reinicios. Encontró dos defectos que ya se informaron; no cambian este pedido.
+- QA validó en local (sin Docker) el backend real de la rama, con credenciales reales: rutas, túnel, `st browser` de punta a punta, TTL, limpieza y reinicios. Los dos defectos que encontró (#1260: `list`, `close` y `pull` no comprobaban el trabajo; #1261: el vencimiento no cortaba el túnel hasta el barrido) están corregidos en esta punta.
 
 **Límites.** Todo en el laboratorio: nada en el host ni en producción. Sin valores del host en la respuesta. La imagen de Playwright es la del digest de `BROWSER_IMAGE` (`spec.ts:26-27`), la misma copia de CU1-BROWSER-2 si sigue en el laboratorio; si no, se copia del host igual que entonces. Nada se descarga de Internet. Todo lo que se cree se elimina al terminar: informar cuántos contenedores `stb-` y de prueba quedan (esperado: 0), y que los del laboratorio siguen intactos.
 
 Primera línea de la respuesta: `OPS-RESULT CU1-F1 PASS`, `FAIL` o `PARTIAL`. Si algo no sale como dice el pedido: parar ese punto, no tocar el código de la rama e informar con la salida.
 
 **Sobre el sandbox en el laboratorio.** En CU1-BROWSER-2 el daemon del laboratorio no aplicaba AppArmor (`/proc/1/attr/current` = `unconfined`) y Chromium no arrancaba con su sandbox. Por eso el punto 0 lo vuelve a medir:
-- **Si sigue sin confinar:** el punto 1 es la prueba de E (falla cerrado). Para los puntos 2 a 5 el navegador necesita un **vehículo**: una copia de laboratorio del smoke (o del arnés que uses) cuyo `createAndStart` agrega `--no-sandbox` al `Cmd` antes de crear, y nada más. Ni red, ni montajes, ni permisos, ni el código de la rama. Decir en cada punto si se usó.
+- **Si sigue sin confinar:** el punto 1 es la prueba de E (falla cerrado). Para los puntos 2 a 5 el navegador necesita el **vehículo** del recuadro de arriba: una copia de laboratorio del smoke (o del arnés que uses), fuera de la rama y del repo, cuyo `createAndStart` agrega `--no-sandbox` al `Cmd` antes de crear, y nada más. Ni red, ni montajes, ni permisos, ni el código de la rama. Decir en cada punto si se usó.
 - **Si ahora confina:** no hace falta vehículo y todo corre con la especificación tal cual.
 
 ### 0. Preparación
 
-1. Clon parado en `94030562…`: `HEAD` = ese sha completo y árbol limpio. Después, `cd backend && npm ci && npx tsc --noEmit` (esperado: exit 0).
+1. Clon parado en `<SHA-CORREGIDO>`: `HEAD` = ese sha completo y árbol limpio. Después, `cd backend && npm ci && npx tsc --noEmit` (esperado: exit 0).
 2. `docker image inspect` del `BROWSER_IMAGE`: presente, con ese digest.
 3. AppArmor efectivo de un contenedor de prueba (`--network none`, nombre que no empiece con `st-`): el valor de `/proc/1/attr/current`. Eliminarlo después.
 
@@ -83,19 +85,21 @@ Montaje:
 
 | # | Caso | Esperado |
 |---|---|---|
-| 5.1 | `open` con `ttlMs` 60000, sin cerrarlo | lo elimina el barrido en ≤ 120 s; informar el tiempo exacto. Que entre los 60 y los 120 s siga aceptando túneles es el defecto ya informado: anotarlo, no es FAIL de este pedido |
+| 5.1 | `open` con `ttlMs` 60000, sin cerrarlo; a los 61 s, un túnel nuevo y `list` | desde el TTL el túnel se rechaza (1008, 0 bytes) y `list` no lo muestra (#1261); el contenedor lo elimina el barrido en ≤ 120 s (informar el tiempo exacto) |
 | 5.2 | `docker stop AG1` con B1 vivo (y `sessionRunning` del arnés ligado al estado real de AG1) | B1 eliminado en ≤ 60 s; sus túneles y conexiones reenviadas se cortan |
 | 5.3 | AG1 detenido y vuelto a arrancar en menos de 60 s, con B1 vivo y `ports [P]` | informar qué pasa: B1 eliminado, o `localhost:P` vuelve a llegar a AG1. **FAIL:** B1 vivo y P inalcanzable hasta que vence |
-| 5.4 | **Backend real de 94030562** como proceso aparte (`npm run build`, base de prueba nueva con `npm run db:init`, el Docker del laboratorio, `BROWSER_MAX_TOTAL` sin definir). Con 2 contenedores `stb-` creados por el arnés (etiquetas como `spec.ts`, como si los hubiera dejado un backend anterior), arrancarlo | log `[browser] removed 2/2 browser(s)`; 0 `stb-` |
+| 5.4 | **Backend real de `<SHA-CORREGIDO>`** como proceso aparte (`npm run build`, base de prueba nueva con `npm run db:init`, el Docker del laboratorio, `BROWSER_MAX_TOTAL` sin definir). Con 2 contenedores `stb-` creados por el arnés (etiquetas como `spec.ts`, como si los hubiera dejado un backend anterior), arrancarlo | log `[browser] removed 2/2 browser(s)`; 0 `stb-` |
 | 5.5 | Con ese backend corriendo y un `stb-` vivo: `SIGTERM` | log `removed 1/1` antes de salir; 0 `stb-`; sale en < 10 s, sin «shutdown watchdog fired» |
 | 5.6 | Con un `stb-` vivo: `SIGKILL`, y arrancar de nuevo | el resto queda tras el kill (esperado); el arranque siguiente lo elimina: 0 |
 | 5.7 | Con un `stb-` vivo: `GET /api/admin/stats` con la sesión de la persona del laboratorio | `browsers: {count: 1, memoryBytes > 0, maxTotal: 2}`. Con `BROWSER_MAX_TOTAL=0` y reinicio: `maxTotal: 0`. Con `BROWSER_MAX_TOTAL=7`: `maxTotal: 0` y el warning del log |
 | 5.8 | El arranque no toca nada ajeno: antes de 5.4, un contenedor con la etiqueta `io.shared-terminal.browser=1` y otro nombre, y un `stb-…` sin la etiqueta | los dos sobreviven al arranque y al `SIGTERM`, y los contenedores `st-` del laboratorio también (mismo conteo antes y después). Se eliminan a mano al final |
 
+| 5.9 | **#1260 con Docker real**, con el backend de 5.4: un agente del laboratorio con dos trabajos W1 y W2 y un mensaje corriendo en cada uno (si el laboratorio tiene agentes; si no, decirlo y saltear). Navegador abierto desde W1; con la credencial de W2 y con la del checkout principal: `list`, `close <id>` y `pull <id>` | desde W2: `list` sin ese navegador, `close` y `pull` → `404 browser-not-found`; desde el checkout principal → `409 browser-needs-work`. Desde W1 los tres funcionan |
+
 ### 6. G — prueba real (propuesta; corre solo si el punto 0 da `docker-default` en enforce)
 
 Una sesión de agente del laboratorio, con el backend del punto 5.4 y el `st` de la rama, hace lo que haría `@designer` en una tarea de diseño:
-1. En un trabajo: el frontend de 94030562 (`vite preview` de su build o `npm run dev`) contra el backend falso del e2e (`frontend/e2e/mockBackend.ts`), **nunca** contra un backend real. Escucha en un puerto de ese trabajo.
+1. En un trabajo: el frontend de `<SHA-CORREGIDO>` (`vite preview` de su build o `npm run dev`) contra el backend falso del e2e (`frontend/e2e/mockBackend.ts`), **nunca** contra un backend real. Escucha en un puerto de ese trabajo.
 2. `st browser open --ports <ese puerto>`; desde la sesión, un cliente de Playwright con `connectOverCDP` en el puerto local que imprime `st`:
    - la pantalla principal en escritorio y en el tamaño de teléfono del proyecto;
    - una captura de cada una y un PDF.
