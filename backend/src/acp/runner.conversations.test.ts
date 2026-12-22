@@ -237,6 +237,8 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		const b2 = await settled((await post("rc", "dos", B)).id);
 		expect([a1, b1, a2, b2].map((m) => m.state)).toEqual(["done", "done", "done", "done"]);
 		expect([count(a1), count(b1), count(a2), count(b2)]).toEqual([1, 1, 2, 2]);
+		// session/new carries promptSuggestions: false (#1171); the fake adapter says when it is on.
+		for (const m of [a1, b1]) expect(m.result_text).not.toContain("sugerencias de prompt activas");
 		expect(readdirSync(path.join(stateOf("rc"), "conv")).sort()).toEqual(
 			[`${A}.json`, `${B}.json`].sort(),
 		);
@@ -379,6 +381,8 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		);
 		expect(report).toMatchObject({ from_id: "system", conversation_id: A, project_id: PID });
 		const r = await settled(report.id);
+		// The new runner reopened A with session/resume: the option travels there too (#1171).
+		expect(r.result_text).not.toContain("sugerencias de prompt activas");
 		// A's session: the interrupted prompt and the report both counted there.
 		expect(count(r)).toBe(before + 2);
 		expect(msg(long.id).attempts).toBe(1);

@@ -642,6 +642,13 @@ export class MockBackend {
 	/** The project fixtures were seeded (`enableProjects`, idempotent). */
 	projectChat = false;
 	projects: MockProject[] = [];
+	/** A subtree's reported tokens, by task (GET /tasks/:id and its tree). */
+	taskTokens = new Map<
+		number,
+		{ output?: number; reported: number; missing: number; truncated: boolean }
+	>();
+	/** A status GET /tasks/:id/tree answers instead of the subtree (0: normal). */
+	treeStatus = 0;
 	/** A status (e.g. 500) the project feed answers instead of the feed (0: normal). */
 	projectFeedFailure = 0;
 	/** Idempotency records, by `${owner}\n${clientRequestId}`. */
@@ -2241,6 +2248,30 @@ export class MockBackend {
 			});
 			return true;
 		}
+		// The subtree, root first (acp/tasks.ts tree): a goal's Balance counts its bugs.
+		const treeOf = /^\/acp\/tasks\/(\d+)\/tree$/.exec(path);
+		if (treeOf && method === "GET") {
+			const t = this.acpTasks.find((x) => x.id === Number(treeOf[1]));
+			if (!t) {
+				await json(404, { error: "task-not-found" });
+				return true;
+			}
+			if (this.treeStatus) {
+				await json(this.treeStatus, { error: "boom" });
+				return true;
+			}
+			const rows = [t];
+			for (let i = 0; i < rows.length; i++)
+				rows.push(...this.acpTasks.filter((x) => x.parentId === rows[i]!.id));
+			await json(200, {
+				rootId: t.id,
+				ancestors: [],
+				tasks: rows.map((x) => this.taskRead(x)),
+				truncated: false,
+				tokens: this.taskTokens.get(t.id) ?? { reported: 0, missing: 0, truncated: false },
+			});
+			return true;
+		}
 		const one = /^\/acp\/tasks\/(\d+)$/.exec(path);
 		if (one && method === "GET") {
 			const t = this.acpTasks.find((x) => x.id === Number(one[1]));
@@ -2257,7 +2288,7 @@ export class MockBackend {
 					})),
 					children: this.acpTasks.filter((x) => x.parentId === t.id).map((x) => this.taskRead(x)),
 					relations: this.relationsOf(t),
-					tokens: { reported: 0, missing: 0, truncated: false },
+					tokens: this.taskTokens.get(t.id) ?? { reported: 0, missing: 0, truncated: false },
 					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
 					waits: this.waits.filter((w) => w.taskId === t.id).sort((x, y) => y.id - x.id),
 				});

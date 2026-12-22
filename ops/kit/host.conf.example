@@ -1,0 +1,32 @@
+# host.conf.example — the keys of the kit's host.conf, with EXAMPLE values. The real file is
+# <kit config dir>/host.conf (root's, mode 600, outside the tree): DATA, validated by lib/conf.sh, never sourced.
+HOST_CONF_VERSION=1
+ST_DIR=/srv/app/checkout
+COMPOSE_PROJECT=app
+APP_SERVICE=app
+APP_CONTAINER=app-1
+APP_IMAGE_REPO=app-image
+SESSION_IMAGE=session-image
+REPO_URL=https://github.com/example/app.git
+PUBLIC_API=https://api.example.org
+PAGES_ORIGIN=https://app.example.org
+TOKEN_OWNER_USER_ID=11111111-2222-4333-8444-555555555555
+RESTORE_TEST_SESSION=22222222-3333-4444-8555-666666666666
+WS_TEST_SESSION=33333333-4444-4555-8666-777777777777
+# One ENV_KEY line per key name of the backend's .env (names only, never values).
+ENV_KEY=JWT_SECRET
+ENV_KEY=WORKSPACE_ROOT
+# One FEATURE_ON line per feature /auth/status must report on.
+FEATURE_ON=acpAgents
+FEATURE_ON=projectChat
+BACKUP_GROUP_LINE=bkgroup:x:1234:alice
+BACKUP_GROUP_MEMBER=alice
+NIGHTLY_WINDOW_UTC=0100-0200
+# One BACKUP_SCRIPT line per host backup script whose run must hold a deploy (matched by name in the process list).
+BACKUP_SCRIPT=nightly-backup.sh
+NAS_CONF=/srv/backup/nas.conf
+NAS_SSH_KEY=/srv/backup/nas_key
+NAS_KNOWN_HOSTS=/srv/backup/known_hosts
+NAS_MANUAL_DIR=manual
+RECENT_SESSION_MINUTES=15
+MIN_FREE_GIB=5
