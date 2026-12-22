@@ -24,7 +24,7 @@
  */
 
 import { mkdtempSync, rmSync } from "node:fs";
-import type http from "node:http";
+import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -1457,9 +1457,233 @@ describe("8B · personal space and profile [#1081]", () => {
 		expect(new Set(from)).toEqual(new Set(["owner"]));
 	});
 
-	it.todo("E7d the space's shared-file quota is its own");
-	it.todo("E11 a Manager turn counts in Metrics and can be filtered by the space (person only)");
-	it.todo("SF-21 the Manager's ST_TOKEN does not open /ws/acp");
+	it("E7d the space's shared-file quota is its own: filling it leaves A's untouched, and the other way round", async () => {
+		// The harness store's quota (beforeAll): 10 MiB per owner and project.
+		const Q = 10 * 1024 * 1024;
+		const used = (pid: string | null) =>
+			(
+				db
+					.prepare(
+						"SELECT COALESCE(SUM(size), 0) AS n FROM shared_files WHERE owner_user_id = ? AND project_id IS ? AND deleted_at IS NULL",
+					)
+					.get(OWNER, pid) as { n: number }
+			).n;
+		// The person's upload, as the composer sends it (multipart, X-ST-Upload).
+		const share = async (projectId: string, bytes: number) => {
+			const form = new FormData();
+			form.append("file", new Blob([Buffer.alloc(bytes, 7)]), "e7d.zip");
+			const res = await fetch(`${base}/api/acp/shared?projectId=${projectId}`, {
+				method: "POST",
+				headers: { "x-test-user": OWNER, "x-st-upload": "1" },
+				body: form,
+			});
+			return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+		};
+		const made: number[] = [];
+		const ok = async (projectId: string, bytes: number) => {
+			const r = await share(projectId, bytes);
+			expect(r, `${projectId} +${bytes}`).toMatchObject({ status: 201, json: { projectId } });
+			made.push(r.json.id as number);
+		};
+		const full = async (projectId: string) =>
+			expect(await share(projectId, 1), `${projectId} full`).toMatchObject({
+				status: 413,
+				json: { error: "quota-exceeded", quotaBytes: Q, usedBytes: Q, bytes: 1 },
+			});
+		const direct = used(null);
+		try {
+			// The space filled to the byte: its next byte is refused, A still takes all of its own.
+			await ok(SPACE, Q - used(SPACE));
+			await full(SPACE);
+			const a0 = used(PA);
+			await ok(PA, Q - a0);
+			await full(PA);
+			// …and the other way round: with A full, the freed space takes its whole quota again.
+			db.prepare(
+				"UPDATE shared_files SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE owner_user_id = ? AND project_id = ? AND deleted_at IS NULL",
+			).run(OWNER, SPACE);
+			expect(used(SPACE)).toBe(0);
+			await ok(SPACE, Q);
+			await full(SPACE);
+			await full(PA);
+			expect([used(SPACE), used(PA), used(null)]).toEqual([Q, Q, direct]);
+		} finally {
+			db.prepare(`DELETE FROM shared_files WHERE owner_user_id = ? AND project_id IN (?, ?)`).run(
+				OWNER,
+				SPACE,
+				PA,
+			);
+		}
+		expect(made).toHaveLength(3);
+	});
+
+	it("E11 a Manager turn counts in Metrics' total, and the space's filter is the person's only", async () => {
+		const metrics = (q: string, who: { agent?: string; user?: string } = {}) =>
+			call("GET", `/api/acp/metrics?window=24h${q}`, who);
+		type Row = { agent: string; finished: number; tokens: Record<string, { sum: number }> };
+		const of = (r: { json: Record<string, unknown> }, name: string) =>
+			(r.json.agents as Row[]).find((a) => a.agent === name);
+		const before = of(await metrics(""), "manager");
+		expect(before, "the Manager is in the total before any turn").toBeDefined();
+		// One finished turn of the Manager in its space, with the usage its runner reports.
+		const usage = JSON.stringify([
+			{
+				quota: {
+					model_usage: [
+						{
+							model: "claude-sonnet-5-5",
+							token_count: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 300 },
+						},
+					],
+				},
+			},
+		]);
+		const id = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, finished_at, slot, project_id, usage_json) VALUES (?, 'owner', 'manager', 'request', '(e11)', 'done', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 seconds'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4, ?, ?)",
+				)
+				.run(OWNER, SPACE, usage).lastInsertRowid,
+		);
+		try {
+			const total = await metrics("");
+			expect(total.status).toBe(200);
+			const after = of(total, "manager") as Row;
+			expect(after.finished).toBe((before as Row).finished + 1);
+			for (const [k, v] of [
+				["input", 1000],
+				["output", 200],
+				["cacheRead", 300],
+			] as const)
+				expect(after.tokens[k]?.sum, k).toBe(((before as Row).tokens[k]?.sum ?? 0) + v);
+			// Filtered by the space: only the Manager, with the same figures as in the total.
+			const space = await metrics(`&project=${SPACE}`);
+			expect(space.status).toBe(200);
+			expect((space.json.agents as Row[]).map((a) => a.agent)).toEqual(["manager"]);
+			expect(of(space, "manager")).toEqual(after);
+			// A's filter does not carry it.
+			expect(of(await metrics(`&project=${PA}`), "manager")).toBeUndefined();
+			// Another person's space is not this person's filter.
+			const foreign = (
+				db
+					.prepare("SELECT project_id FROM projects WHERE owner_user_id = ? AND kind = 'personal'")
+					.get(U) as { project_id: string }
+			).project_id;
+			expect(await metrics(`&project=${foreign}`)).toMatchObject({
+				status: 404,
+				error: "project-not-found",
+			});
+			// No agent reads Metrics, the space's filter included (L7).
+			const run = managerRun();
+			try {
+				for (const agent of ["manager", "arq-a"])
+					for (const q of ["", `&project=${SPACE}`])
+						expect(await metrics(q, { agent }), `${agent} ${q}`).toMatchObject({
+							status: 403,
+							error: "owner-only",
+						});
+			} finally {
+				endRun(run);
+			}
+		} finally {
+			db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
+		}
+	});
+
+	it("SF-21 the Manager's ST_TOKEN (runner or session key) does not open /ws/acp, however it is sent", async () => {
+		// The production entry: the real upgrade filter, connection handler and hub.
+		const auth = await import("../auth.js");
+		const jwt = (await import("jsonwebtoken")).default;
+		const { WebSocket, WebSocketServer } = await import("ws");
+		const { AcpWsHub } = await import("./ws.js");
+		const { createWsUpgradeHandler } = await import("../wsUpgrade.js");
+		const { handleWsConnection } = await import("../wsHandler.js");
+		const { createPortDispatcher } = await import("../portDispatcher.js");
+		const { createWsUpgradeRateLimiter } = await import("../wsUpgradeRateLimit.js");
+		const ORIGIN = "https://app.test";
+		const secret = "e8b-sf21-test-secret-not-for-production-0000";
+		const hadSecret = process.env.JWT_SECRET;
+		process.env.JWT_SECRET = secret;
+		auth.__resetJwtSecretForTests();
+		auth.validateJwtSecret();
+		const hub = new AcpWsHub(acp);
+		const wss = new WebSocketServer({ noServer: true });
+		const wsServer = http.createServer((_q, r) => {
+			r.statusCode = 404;
+			r.end();
+		});
+		wsServer.on(
+			"upgrade",
+			createWsUpgradeHandler({
+				wss,
+				portDispatcher: createPortDispatcher({
+					baseDomain: undefined,
+					corsOrigins: [ORIGIN],
+					nodeEnv: "test",
+				}),
+				dispatcherWsUpgradeLimiter: createWsUpgradeRateLimiter({ windowMs: 60_000, max: 60 }),
+				trustProxyValue: undefined,
+				corsOrigins: [ORIGIN],
+				nodeEnv: "test",
+			}),
+		);
+		wss.on("connection", (sock, req) =>
+			handleWsConnection(sock, req, {} as never, {} as never, {} as never, undefined, hub),
+		);
+		await new Promise<void>((r) => wsServer.listen(0, "127.0.0.1", () => r()));
+		const port = (wsServer.address() as AddressInfo).port;
+		const open = (p: string, headers: Record<string, string>) =>
+			new Promise<{
+				frames: Array<Record<string, unknown>>;
+				close: { code: number; reason: string };
+			}>((resolve) => {
+				const frames: Array<Record<string, unknown>> = [];
+				const c = new WebSocket(`ws://127.0.0.1:${port}${p}`, {
+					headers: { origin: ORIGIN, ...headers },
+				});
+				c.on("message", (d) => {
+					frames.push(JSON.parse(d.toString()));
+					// The positive control's hello: it was served, so close it here.
+					if (frames.at(-1)?.type === "hello") c.close();
+				});
+				c.on("error", () => {});
+				c.on("unexpected-response", (_q, res) => {
+					res.resume();
+					resolve({ frames, close: { code: res.statusCode ?? 0, reason: "http" } });
+				});
+				c.on("close", (code, reason) =>
+					resolve({ frames, close: { code, reason: String(reason) } }),
+				);
+			});
+		try {
+			// Positive control: the person's cookie is served by the hub.
+			const owner = await open("/ws/acp", {
+				cookie: `st_token=${jwt.sign({ sub: OWNER }, secret)}`,
+			});
+			expect(owner.frames).toEqual([{ type: "hello" }]);
+			const manager = agentId.manager;
+			for (const token of [acp.tokenFor(manager), acp.tokenFor(manager, "c:")])
+				for (const [p, headers] of [
+					["/ws/acp", { authorization: `Bearer ${token}` }],
+					["/ws/acp", { cookie: `st_token=${token}` }],
+					[`/ws/acp?token=${token}`, {}],
+					["/ws/acp", { cookie: `st_token=${token}`, authorization: `Bearer ${token}` }],
+				] as const) {
+					const r = await open(p, headers);
+					expect(r, `${p} ${Object.keys(headers)}`).toEqual({
+						frames: [{ type: "error", message: "Unauthorized" }],
+						close: { code: 1008, reason: "Unauthorized" },
+					});
+				}
+			expect(hub.connections).toBe(0);
+		} finally {
+			await new Promise<void>((r) => wsServer.close(() => r()));
+			wss.close();
+			if (hadSecret === undefined) delete process.env.JWT_SECRET;
+			else process.env.JWT_SECRET = hadSecret;
+			auth.__resetJwtSecretForTests();
+		}
+	});
 	// The runner's contract (ajustes §2) is PR 6's: plan B10e/B10g, task #1084.
 	it.todo("B10e new backend + runner on contract 2 → 204 for every agent");
 	it.todo("B10g a developer agent claims as today on contract 3");
