@@ -202,6 +202,7 @@ export class BrowserTunnel {
 		}
 		if (ws.readyState !== ws.OPEN) {
 			release();
+			pipe.end();
 			pipe.destroy();
 			return;
 		}
@@ -212,6 +213,10 @@ export class BrowserTunnel {
 		const toBrowser = (d: Buffer) => {
 			pipe.write(d);
 			if (pipe.writableLength <= MAX_BUFFERED_BYTES) return;
+			// end() first: the relay gets its EOF if the FIN gets through; if the
+			// backlog keeps it from going out, destroy closes the exec connection
+			// and Docker closes the relay's stdin (either way it exits, #1274).
+			pipe.end();
 			pipe.destroy();
 			ws.close(1009, "browser not reading");
 		};
@@ -227,16 +232,16 @@ export class BrowserTunnel {
 		pipe.output.on("data", (chunk: Buffer) => {
 			ws.send(chunk, { binary: true });
 			if (ws.bufferedAmount <= MAX_BUFFERED_BYTES) return;
+			pipe.end();
 			pipe.destroy();
 			ws.terminate();
 		});
 		// Its expiry ends what is open too, not only new connections: the sweep
 		// that removes the container may come up to a minute later (#983, D).
 		const expiry = setTimeout(
-			() => {
-				pipe.destroy();
-				ws.close(1000, "browser expired");
-			},
+			// The same close as any other (ws "close" below: end, then destroy
+			// after the grace), so the relay gets its EOF and exits (#1274).
+			() => ws.close(1000, "browser expired"),
 			Math.max(0, Date.parse(b.expiresAt) - Date.now()),
 		);
 		expiry.unref();

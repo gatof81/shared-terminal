@@ -239,6 +239,81 @@ async function tunnelChecks(m: BrowserManager, id: string): Promise<void> {
 	for (let i = 0; i < 50 && tunnel.count(id) > 0; i++) await new Promise((r) => setTimeout(r, 100));
 	server.close();
 	check("no tunnel left open", tunnel.count(id) === 0, tunnel.count(id));
+
+	// #1274: a tunnel cut by its browser's expiry (no end() of its own before)
+	// with a keep-alive connection to CDP still open must leave no relay
+	// process in the browser's container (whose pids are capped).
+	const found = await m.find("smoke-agent", "smoke-w1", id);
+	const containerId = found?.containerId ?? "";
+	const relaysIn = async () =>
+		Number(
+			(
+				await execIn(containerId, [
+					"sh",
+					"-c",
+					"grep -l '[a]utoSelectFamily' /proc/[0-9]*/cmdline 2>/dev/null | wc -l",
+				])
+			).out.trim(),
+		);
+	for (let i = 0; i < 40 && (await relaysIn()) > 0; i++)
+		await new Promise((r) => setTimeout(r, 250));
+	const expiring = new BrowserTunnel({
+		verifyToken: async (t) => {
+			const [a, k] = t.replace(/^acp1\./, "").split("|");
+			return { agent: { agent_id: a, owner_user_id: "smoke-owner" } as AgentRow, key: k ?? null };
+		},
+		runningIn: async () => true,
+		// The real browser, seen as expiring in 3 s.
+		browsers: {
+			find: async (a, w, i) => {
+				const x = await m.find(a, w, i);
+				return x && { ...x, expiresAt: new Date(Date.now() + 3_000).toISOString() };
+			},
+		},
+		openPipe: dockerExecPipe(docker),
+	});
+	const wss2 = new WebSocketServer({ noServer: true });
+	const server2 = http.createServer();
+	server2.on("upgrade", (req, sock, head) =>
+		wss2.handleUpgrade(req, sock, head, (ws) => expiring.serve(ws, req)),
+	);
+	await new Promise<void>((r) => server2.listen(0, "127.0.0.1", r));
+	const port2 = (server2.address() as AddressInfo).port;
+	const kept = await new Promise<{ code: number; body: string; during: number }>((resolve) => {
+		const ws = new WebSocket(`ws://127.0.0.1:${port2}/ws/browser/${id}`, {
+			headers: { authorization: "Bearer acp1.smoke-agent|w:smoke-w1" },
+		});
+		let body = "";
+		let during = -1;
+		ws.on("open", () =>
+			// Keep-alive: Chromium keeps its side open after answering.
+			ws.send(Buffer.from("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")),
+		);
+		ws.on("message", async (d) => {
+			body += d.toString();
+			if (during < 0) during = await relaysIn();
+		});
+		ws.on("error", () => undefined);
+		ws.on("close", (code) => resolve({ code, body, during }));
+	});
+	check(
+		"a keep-alive CDP connection is open through its relay",
+		kept.during >= 1 && /Browser/.test(kept.body),
+		kept,
+	);
+	check("the expiry closes the tunnel", kept.code === 1000, kept.code);
+	let leftRelays = -1;
+	const t2 = Date.now();
+	for (let i = 0; i < 60 && leftRelays !== 0; i++) {
+		await new Promise((r) => setTimeout(r, 250));
+		leftRelays = await relaysIn();
+	}
+	check(
+		`0 relays left in the browser's container after the expiry (${Date.now() - t2} ms)`,
+		leftRelays === 0,
+		leftRelays,
+	);
+	server2.close();
 }
 
 async function main(): Promise<void> {

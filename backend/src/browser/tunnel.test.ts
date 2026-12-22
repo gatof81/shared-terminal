@@ -214,14 +214,18 @@ describe("BrowserTunnel — expiry (#983, D)", () => {
 		await c.opened;
 		await until(() => t.pipes.length === 1);
 		expect(await c.closed).toBe(1000);
-		expect(t.pipes[0].destroyed).toBe(true);
+		// The relay gets its EOF (end), as on any close; destroy follows after the grace.
+		await until(() => t.pipes[0].ended);
 		await until(() => t.tunnel.count(ID) === 0);
 	});
 });
 
 // ── The real relay script, run with this machine's node (#983, OPS-RESULT CU1-F1 3.3) ──
-// Ports from this work's range when there is one.
-const RELAY_BASE = (Number(process.env.ST_PORT_BASE) || 40000) + 80;
+/** Listens on a free loopback port and says which. */
+const listenFree = (srv: net.Server) =>
+	new Promise<number>((r) =>
+		srv.listen(0, "127.0.0.1", () => r((srv.address() as AddressInfo).port)),
+	);
 
 describe("relayScript (run for real): it ends when the backend lets go", () => {
 	const servers: net.Server[] = [];
@@ -232,18 +236,17 @@ describe("relayScript (run for real): it ends when the backend lets go", () => {
 	});
 
 	/** A peer that answers the half-close with "bye" and then never closes its side. */
-	async function stubbornPeer(port: number) {
+	async function stubbornPeer(): Promise<number> {
 		const srv = net.createServer({ allowHalfOpen: true }, (sock) => {
 			sock.on("data", (d) => sock.write(d));
 			sock.on("end", () => sock.write("bye"));
 		});
 		servers.push(srv);
-		await new Promise<void>((r) => srv.listen(port, "127.0.0.1", r));
+		return listenFree(srv);
 	}
 
 	it("exits within RELAY_LINGER_MS of stdin's EOF even if the peer never closes, after delivering its answer", async () => {
-		const port = RELAY_BASE;
-		await stubbornPeer(port);
+		const port = await stubbornPeer();
 		const [cmd, ...args] = relayScript(port);
 		const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "ignore"] });
 		children.push(child);
@@ -264,10 +267,9 @@ describe("relayScript (run for real): it ends when the backend lets go", () => {
 	}, 15_000);
 
 	it("exits at once when the peer closes its side", async () => {
-		const port = RELAY_BASE + 1;
 		const srv = net.createServer((sock) => sock.end());
 		servers.push(srv);
-		await new Promise<void>((r) => srv.listen(port, "127.0.0.1", r));
+		const port = await listenFree(srv);
 		const [cmd, ...args] = relayScript(port);
 		const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "ignore"] });
 		children.push(child);
