@@ -11,12 +11,18 @@ not read `.env`). Open [http://localhost:5173](http://localhost:5173).
 
 ## Project Structure
 
-| Directory        | Description                          |
-| ---------------- | ------------------------------------ |
-| `backend/src/`   | Node.js + Express + WebSocket server |
-| `frontend/src/`  | TypeScript SPA (Vite + xterm.js)     |
-| `session-image/` | Docker image for terminal sessions   |
-| `.github/`       | GitHub config (CODEOWNERS, CI, etc.) |
+| Directory        | Description                                                                 |
+| ---------------- | --------------------------------------------------------------------------- |
+| `backend/src/`   | Node.js + Express + WebSocket server; `acp/` is the agents' message API     |
+| `frontend/src/`  | TypeScript SPA (Vite + xterm.js), no framework                              |
+| `frontend/e2e/`  | Playwright suite against a deterministic mock backend                       |
+| `acp-runtime/`   | Agent runner, the `st` CLI, shared skills and the adapter installer         |
+| `session-image/` | Docker image for session containers                                         |
+| `docs/`          | User, operator and contributor docs; `docs/design/` is internal notes (Spanish) |
+| `ops/`           | Tested shell checks for the host's deploy scripts                           |
+| `scripts/`       | Session image build gate and release helpers                                |
+| `experiments/`   | Labs and acceptance scripts used during development                         |
+| `.github/`       | GitHub config (CODEOWNERS, CI, review bot)                                  |
 
 ## Making Changes
 
