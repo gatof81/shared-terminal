@@ -7,6 +7,7 @@
 import { type AcpAgentInfo, type AcpManager, acpLogin, acpManager, startSession } from "./api.js";
 import { showToast } from "./components/toast.js";
 import { managerRef } from "./personalSpace.js";
+import { projectRouteHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
 import { button, el } from "./ui.js";
 
@@ -30,6 +31,20 @@ export function managerInfo(): AcpManager | null {
 /** The last read failed (its Ajustes and Memoria say so, with «Reintentar»). */
 export function managerInfoFailed(): boolean {
 	return failed;
+}
+
+/**
+ * It may read no project (none authorized yet): the line that says so, with
+ * the way to its Ajustes — on its first use, its empty page wide and its list
+ * on a phone (ux-manager §8, «Sin proyectos autorizados»).
+ */
+export function noProjectsNotice(cls: string): HTMLElement {
+	const p = el("p", `mgr-noprojects ${cls}`, "Todavía no puede leer ningún proyecto. ");
+	const a = el("a", "mgr-noprojects-link", "Elegí cuáles ›");
+	const space = managerRef()?.spaceId;
+	if (space) a.href = projectRouteHash({ projectId: space, page: "settings" });
+	p.append(a);
+	return p;
 }
 
 /** A write answered (its projects, a reset): the copy follows it, and the listeners hear it. */
@@ -156,16 +171,11 @@ export function firstUse(fill: (text: string) => void): HTMLElement {
 		),
 	);
 	const projects = managerProjects();
-	if (projects !== null)
+	if (projects?.length)
 		box.append(
-			el(
-				"p",
-				"mgr-first-projects",
-				projects.length
-					? `Puede leer: ${projects.map((p) => p.name).join(", ")}.`
-					: "Todavía no puede leer ningún proyecto.",
-			),
+			el("p", "mgr-first-projects", `Puede leer: ${projects.map((p) => p.name).join(", ")}.`),
 		);
+	else if (projects) box.append(noProjectsNotice("mgr-first-projects"));
 	const first = projects?.[0]?.name;
 	const suggestions = first
 		? [
