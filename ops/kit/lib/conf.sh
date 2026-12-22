@@ -234,7 +234,7 @@ RELEASE_SCHEMA=(
 	"NEW_IMAGE:imagechange:1"
 	"P_DIST_FILE:abspath:1"
 	"P_DIST_LINES:uint:1"
-	"P_DIST_SHA256:sha256:1" # shape-ok (a type name, not an id)
+	"P_DIST_SHA256:sha256:1"
 	"LEDGER_VERSION:uint:1"
 	"MIGRATION:migration:1"
 	"MIGRATION_DROPS:dropped:*"
@@ -245,7 +245,7 @@ RELEASE_SCHEMA=(
 	"PAGES_ABSENT_TEXT:text:*"
 	"ACP_RUNTIME:name:*"
 	"ACP_DEFAULT_RUNTIME:name:?"
-	"PINS_EXCEPTIONS_SHA256:sha256:1" # shape-ok (a type name, not an id)
+	"PINS_EXCEPTIONS_SHA256:sha256:1"
 	"PINS_GATE:gate:1"
 	"PINS_PROTECTION:protection:1"
 	"PINS_EXCEPTED:uint:1"
@@ -263,6 +263,6 @@ RUN_SCHEMA=(
 	"WR:abspath:1"
 	"API_PORT:uint:1"
 	"KIT_HEAD:sha40:1"
-	"RELEASE_CONF_SHA256:sha256:1" # shape-ok (a type name, not an id)
-	"HOST_CONF_SHA256:sha256:1" # shape-ok (a type name, not an id)
+	"RELEASE_CONF_SHA256:sha256:1"
+	"HOST_CONF_SHA256:sha256:1"
 )

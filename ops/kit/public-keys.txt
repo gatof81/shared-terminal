@@ -22,3 +22,26 @@ FEATURE_ON
 NAS_MANUAL_DIR
 RECENT_SESSION_MINUTES
 MIN_FREE_GIB
+# Release conf keys (#972, the operator's table in #1246). Values of the format or of the product, not of the host.
+# Format version of the release conf: a small integer, the same on every host.
+KIT_CONF_VERSION
+# The release number and the repo's migration number: public in the issues and the repo.
+RELEASE
+LEDGER_VERSION
+# A value from a closed list of the format (migration kind, image change, pins gate result, pins protection).
+MIGRATION
+NEW_IMAGE
+PINS_GATE
+PINS_PROTECTION
+# Runtime names of the product, fixed in the repo.
+ACP_DEFAULT_RUNTIME
+ACP_RUNTIME
+# Build file names and file|text markers from the product's code, and a file name of this repo.
+BACKEND_FILE
+BACKEND_TEXT
+PAGES_TEXT
+BUILD_FILE_CHANGED
+# Counts of a release's state (lines of the dist listing, pins exceptions): small integers that do not
+# identify the host, already published in the release data blocks; private, they only match stray digits.
+P_DIST_LINES
+PINS_EXCEPTED
