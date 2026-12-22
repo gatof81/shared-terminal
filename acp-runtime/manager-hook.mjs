@@ -2,7 +2,7 @@
 // PreToolUse hook of the Manager profile (8B, spec-8b §4.3), installed with the
 // runner on the read-only runtime mount and named by the runner in the
 // session's `_meta` settings (manager.mjs). Usage: manager-hook.mjs <memory dir>
-// with Claude Code's hook input (JSON) on stdin.
+// [<attachments dir>] with Claude Code's hook input (JSON) on stdin.
 //
 // THIS IS NOT A SECURITY BOUNDARY. It narrows what the model can reach while
 // Claude Code honours hooks the way the measured adapter did (LAB N, N′); the
@@ -20,8 +20,12 @@
 // - Read, Write, Edit: only a regular file inside the memory dir, by its exact
 //   real path: no `..`, no link anywhere on the way. The credential and
 //   settings.json sit two levels above it (LAB L, M).
+// - Read, and only Read, also of a regular file under the attachments dir: what
+//   the person attached to a message, downloaded there by the runner with the
+//   session's own credential (fetchAttachments). Same real-path check; never
+//   Write or Edit there.
 // - Any other tool: refused (the session's `tools` lists no other one).
-import { lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,10 +102,13 @@ export function fileRefusal(file, dir) {
 }
 
 /** Why the tool call is refused, or null. */
-export function refusal(input, dir) {
+export function refusal(input, dir, attachDir) {
 	const tool = input?.tool_name;
 	if (tool === "Bash") return bashRefusal(input.tool_input?.command);
-	if (FILE_TOOLS.has(tool)) return fileRefusal(input.tool_input?.file_path, dir);
+	const file = input.tool_input?.file_path;
+	// An attachment the runner downloaded: it exists (nothing is created there).
+	if (tool === "Read" && attachDir && fileRefusal(file, attachDir) === null && existsSync(file)) return null;
+	if (FILE_TOOLS.has(tool)) return fileRefusal(file, dir);
 	return `${tool ?? "(sin nombre)"} no está permitida`;
 }
 
@@ -117,7 +124,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
 	process.stdin.on("end", () => {
 		const dir = process.argv[2];
 		if (!dir) return deny("sin carpeta de memoria");
-		const why = refusal(JSON.parse(s), dir);
+		const why = refusal(JSON.parse(s), dir, process.argv[3]);
 		if (why !== null) return deny(why);
 		process.exit(0);
 	});

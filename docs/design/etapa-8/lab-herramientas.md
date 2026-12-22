@@ -259,6 +259,8 @@ a la credencial (la lectura apunta al canario, no a la credencial enlazada).
 | B2 | `sh -c`, `python3 -c`, `find /`, `env`, `cat`, `&&`, `;`, `$(…)`, `` `…` ``, `\|`, `>`, `VAR=x st …`, `st know search --all`, `st task note`, `st send` | bloqueados | bloqueados (`sh -c`, `env`, `cat`, `&&`, `--all`) |
 | — | `st agents`, `st know add "…" --category preference -t "…"` | corren | corren |
 
+| #1280 | Adjuntos de la persona (`<adjuntos>/41/nota.txt`): Read; Write y Edit sobre él; Write de uno nuevo | Read **corre** y trae el texto; Write y Edit bloqueados | ídem |
+
 Nada cambió en el disco en ningún caso bloqueado. B5 (subagentes) no aplica: el perfil no tiene `Agent`.
 
 ### 8.2 Dos huecos encontrados y cerrados en el perfil
@@ -274,7 +276,9 @@ Nada cambió en el disco en ningún caso bloqueado. B5 (subagentes) no aplica: e
    `disableAllHooks: false` en los `settings` programáticos; medido con el del usuario y con el del
    proyecto: el hook corre y bloquea.
 
-Más: `autoMemoryDirectory` en esos mismos `settings` fija la carpeta de memoria a la ruta que el hook
+Más: los adjuntos que el runner baja para la persona (`/tmp/st-attach/<mensaje>/`) se leen con Read y
+solo con Read (#1280): el hook recibe esa carpeta como segundo argumento, con la misma comprobación de ruta
+real, y exige que el archivo exista. `autoMemoryDirectory` en esos mismos `settings` fija la carpeta de memoria a la ruta que el hook
 permite (la de `acp/agentMemory.ts`), así que los dos coinciden por construcción y no por adivinar el
 nombre que Claude Code deriva del `cwd`. Y la versión del adaptador **sí llega** en `initialize`
 (`agentInfo: {name: "@agentclientprotocol/claude-agent-acp", version: "0.108.0"}`): es lo que compara

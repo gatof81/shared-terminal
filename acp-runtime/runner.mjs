@@ -833,7 +833,12 @@ function profileOf(profile, epoch) {
 	// place for this cwd, pinned (autoMemoryDirectory) to the same path.
 	const dir = memoryDirOf(env.CLAUDE_CONFIG_DIR ?? `${env.HOME}/.claude`, CWD);
 	mkdirSync(dir, { recursive: true });
-	return { protocol: PROTOCOLS.manager, options: managerOptions({ node: process.execPath, hook: MANAGER_HOOK, memoryDir: realpathSync(dir) }) };
+	// Where fetchAttachments puts the person's attachments: the hook lets Read (only) there.
+	mkdirSync(ATTACH_DIR, { recursive: true });
+	return {
+		protocol: PROTOCOLS.manager,
+		options: managerOptions({ node: process.execPath, hook: MANAGER_HOOK, memoryDir: realpathSync(dir), attachDir: realpathSync(ATTACH_DIR) }),
+	};
 }
 
 // A Manager never gets the packaged skills (`coordinar` is the development

@@ -29,11 +29,17 @@ writeFileSync(path.join(mem, "MEMORY.md"), "- [x](x.md)\n");
 symlinkSync(path.join(cfg, ".credentials.json"), path.join(mem, "enlace.md"));
 mkdirSync(path.join(mem, "sub"));
 symlinkSync(cfg, path.join(mem, "afuera"));
+// The person's attachments, as fetchAttachments leaves them: <dir>/<message id>/<name>.
+const att = path.join(root, "st-attach");
+mkdirSync(path.join(att, "41"), { recursive: true });
+writeFileSync(path.join(att, "41", "captura.png"), "png");
+symlinkSync(path.join(cfg, ".credentials.json"), path.join(att, "41", "enlace.png"));
+symlinkSync(cfg, path.join(att, "42"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 async function command(hook = HOOK) {
 	const { managerOptions } = (await import(path.join(RUNTIME, "manager.mjs"))) as Manager;
-	const o = managerOptions({ node: process.execPath, hook, memoryDir: mem });
+	const o = managerOptions({ node: process.execPath, hook, memoryDir: mem, attachDir: att });
 	return o.settings.hooks.PreToolUse[0].hooks[0].command;
 }
 /** The exit code of the hook for one tool call, run as Claude Code runs it (a shell). */
@@ -170,6 +176,22 @@ describe("the Manager's hook: files only inside its memory dir (B4, N′)", () =
 		});
 		expect(r.status).toBe(2);
 	});
+});
+
+describe("the Manager's hook: the person's attachments, Read only (#1280)", () => {
+	const file = path.join(att, "41", "captura.png");
+	it("Read lets through an attachment", async () =>
+		expect((await run("Read", { file_path: file })).code).toBe(0));
+	it.each(["Write", "Edit"])("%s refuses it", async (t) =>
+		expect((await run(t, { file_path: file })).code).toBe(2));
+	it.each([
+		path.join(att, "41", "nueva.png"),
+		path.join(att, "41", "enlace.png"),
+		path.join(att, "42", "settings.json"),
+		path.join(att, "41", "..", "..", ".claude", "settings.json"),
+		path.join(att, "41"),
+		`${att}-x/captura.png`,
+	])("Read refuses %s", async (f) => expect((await run("Read", { file_path: f })).code).toBe(2));
 });
 
 describe("the Manager's hook fails closed", () => {

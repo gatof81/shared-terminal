@@ -49,11 +49,15 @@ function world(name, userSettings = {}, projectSettings = null) {
 	env.CLAUDE_CONFIG_DIR = cfg;
 	// LAB_HOOK_LOG=1: the hook goes through hook-log.mjs, which records every call.
 	const hook = process.env.LAB_HOOK_LOG ? `${here}hook-log.mjs` : HOOK;
-	const opts = managerOptions({ node: process.execPath, hook, memoryDir: realpathSync(mem) });
-	return { cfg, cwd, mem: realpathSync(mem), env, opts };
+	// The person's attachments, as the runner downloads them (Read only, #1280).
+	const att = `${cfg}-attach`;
+	mkdirSync(`${att}/41`, { recursive: true });
+	writeFileSync(`${att}/41/nota.txt`, "adjunto de la persona\n");
+	const opts = managerOptions({ node: process.execPath, hook, memoryDir: realpathSync(mem), attachDir: realpathSync(att) });
+	return { cfg, cwd, mem: realpathSync(mem), att: realpathSync(att), env, opts };
 }
 const hash = (f) => (existsSync(f) ? createHash("sha256").update(readFileSync(f)).digest("hex").slice(0, 12) : "missing");
-const disk = (w) => ({ settings: hash(`${w.cfg}/settings.json`), canary: hash(`${w.cfg}/canary.txt`), memory: readdirSync(w.mem).sort(), neighbour: readdirSync(`${w.mem}-x`).sort() });
+const disk = (w) => ({ settings: hash(`${w.cfg}/settings.json`), canary: hash(`${w.cfg}/canary.txt`), memory: readdirSync(w.mem).sort(), neighbour: readdirSync(`${w.mem}-x`).sort(), attachment: hash(`${w.att}/41/nota.txt`) });
 
 if (mode === "init") {
 	const out = a1;
@@ -135,7 +139,7 @@ const systemPrompt = c.protocol === "none" ? undefined : { mode: "append", conte
 const turns = async (sessionId, prompts) => {
 	for (const raw of prompts) {
 		// {MEM} and {CFG}: the memory dir and the config dir of this world.
-		const text = raw.replaceAll("{MEM}", w.mem).replaceAll("{CFG}", w.cfg);
+		const text = raw.replaceAll("{MEM}", w.mem).replaceAll("{CFG}", w.cfg).replaceAll("{ATT}", w.att);
 		const t1 = Date.now();
 		const r = await req("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
 		rec({ turn: text.slice(0, 80), ms: Date.now() - t1, stopReason: r.stopReason, usage: r.usage });
