@@ -66,6 +66,14 @@ import {
 	placeKnowledgeHeader,
 	suspendKnowledge,
 } from "./knowledgePage.js";
+import {
+	type ManagerPage,
+	managerHeader,
+	managerPage,
+	managerPageTitle,
+	placeManagerHeader,
+	suspendManagerPage,
+} from "./managerPages.js";
 import { resetManagerInfo } from "./managerTopic.js";
 import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
@@ -334,9 +342,13 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	shownTopic = topic;
 	shownArchive = archive;
 	if (!pageEl) return;
+	// The Manager's Ajustes and Memoria (Etapa 8B) are its own pages, never a project's.
+	const mgrPage: ManagerPage | null =
+		isManagerRoute(r) && (page === "memory" || page === "settings") ? page : null;
 	// Before anything below hides it: its place is read as it leaves.
 	if (page !== "tasks") suspendBoard();
-	if (page !== "settings") suspendSettings();
+	if (page !== "settings" || mgrPage) suspendSettings();
+	if (!mgrPage) suspendManagerPage();
 	if (page !== "shared") suspendLibrary();
 	if (page !== "saved") suspendSaved();
 	if (page !== "knowledge") suspendKnowledge();
@@ -356,6 +368,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			page === "archive" ||
 			page === "tasks" ||
 			page === "settings" ||
+			page === "memory" ||
 			page === "shared" ||
 			page === "saved" ||
 			page === "knowledge",
@@ -369,7 +382,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			page === "saved" ||
 			page === "knowledge"
 			? page
-			: null,
+			: mgrPage,
 	);
 	if (topic) rememberTopic(r.projectId, topic);
 	// «Seguir donde estabas» (recentTopics.ts): a topic or Herramientas.
@@ -407,6 +420,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 						? "topic"
 						: "other";
 		place(mainSlot, boardPage(r.projectId, r.taskId ?? null, opener));
+	} else if (mgrPage) {
+		suspendTopic();
+		place(mainSlot, managerPage(mgrPage));
 	} else if (page === "settings") {
 		suspendTopic();
 		place(mainSlot, settingsPage(r.projectId));
@@ -445,15 +461,17 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 				? archiveHeader.querySelector<HTMLElement>(".pv-title")
 				: page === "tasks"
 					? boardHeaderEl().querySelector<HTMLElement>(".pv-title")
-					: page === "settings"
-						? settingsHeader.querySelector<HTMLElement>(".pv-title")
-						: page === "shared"
-							? libraryHeader.querySelector<HTMLElement>(".pv-title")
-							: page === "saved"
-								? savedHeader.querySelector<HTMLElement>(".pv-title")
-								: page === "knowledge"
-									? knowledgeHeader.querySelector<HTMLElement>(".pv-title")
-									: homeTitle;
+					: mgrPage
+						? managerHeader.querySelector<HTMLElement>(".pv-title")
+						: page === "settings"
+							? settingsHeader.querySelector<HTMLElement>(".pv-title")
+							: page === "shared"
+								? libraryHeader.querySelector<HTMLElement>(".pv-title")
+								: page === "saved"
+									? savedHeader.querySelector<HTMLElement>(".pv-title")
+									: page === "knowledge"
+										? knowledgeHeader.querySelector<HTMLElement>(".pv-title")
+										: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -560,7 +578,8 @@ function paintManagerHome(empty: boolean): void {
 	homeNew.hidden = !empty;
 	homeAddAgent.hidden = true;
 	document.body.classList.remove("ps-gone");
-	if (!shownTopic) setTitlePage(MANAGER_LABEL);
+	if (shownPage === "memory" || shownPage === "settings") setTitlePage(managerPageTitle(shownPage));
+	else if (!shownTopic) setTitlePage(MANAGER_LABEL);
 }
 
 function placeSpace(): void {
@@ -580,17 +599,19 @@ function placeSpace(): void {
 						? archiveHeader
 						: shownPage === "tasks"
 							? boardHeaderEl()
-							: shownPage === "settings"
-								? settingsHeader
-								: shownPage === "shared"
-									? libraryHeader
-									: shownPage === "saved"
-										? savedHeader
-										: shownPage === "knowledge"
-											? knowledgeHeader
-											: shownTopic
-												? topicHeader
-												: railHead,
+							: (shownPage === "settings" || shownPage === "memory") && isPersonalSpace(shown)
+								? managerHeader
+								: shownPage === "settings"
+									? settingsHeader
+									: shownPage === "shared"
+										? libraryHeader
+										: shownPage === "saved"
+											? savedHeader
+											: shownPage === "knowledge"
+												? knowledgeHeader
+												: shownTopic
+													? topicHeader
+													: railHead,
 				);
 			slot.hidden = shownPage === "tools";
 		}
@@ -598,6 +619,7 @@ function placeSpace(): void {
 		placeArchiveHeader(false);
 		placeBoardHeader(false);
 		placeSettingsHeader(false);
+		placeManagerHeader(false);
 		placeLibraryHeader(false);
 		placeSavedHeader(false);
 		placeKnowledgeHeader(false);
@@ -621,6 +643,7 @@ function placeSpace(): void {
 		placeArchiveHeader(true);
 		placeBoardHeader(true);
 		placeSettingsHeader(true);
+		placeManagerHeader(true);
 		placeLibraryHeader(true);
 		placeSavedHeader(true);
 		placeKnowledgeHeader(true);
@@ -636,10 +659,12 @@ function leaveSpace(): void {
 	suspendArchive();
 	suspendBoard();
 	suspendSettings();
+	suspendManagerPage();
 	suspendLibrary();
 	suspendKnowledge();
 	railEl.remove();
 	settingsHeader.remove();
+	managerHeader.remove();
 	railSlot.replaceChildren();
 	topicHeader.remove();
 	archiveHeader.remove();

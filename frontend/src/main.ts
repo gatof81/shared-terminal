@@ -56,6 +56,7 @@ import { applyResourceCapsToForm, openTemplatesModal } from "./newSession.js";
 import "./paste.js";
 import "./ports.js";
 import { openInbox } from "./acpInbox.js";
+import { applyHomeScreen, homeScreenControl } from "./homeScreen.js";
 import { openNotifications, resetNotifications } from "./notificationsDialog.js";
 import { resetProjects, startProjects } from "./projectsView.js";
 import { getPushToggleState, type PushToggleState, registerServiceWorker } from "./push.js";
@@ -382,6 +383,8 @@ function showApp() {
 	// and consuming it earlier would misclassify every own session as
 	// unknown. The SW's one-shot #session= jump doesn't need the list
 	// but has no reason to run earlier either.
+	// «Pantalla inicial» (Etapa 8B) decides a bare address before any route is applied.
+	applyHomeScreen();
 	void refreshSessions().then(() => {
 		// If the app was cold-started from a notification tap, jump to the
 		// referenced session once we're authenticated and showing the app.
@@ -672,10 +675,15 @@ function openUserMenu(opener: HTMLElement): void {
 		...(notifications ? [notifications] : []),
 		{ id: "logout", label: "Salir", kind: "danger" },
 	];
+	// «Tamaño del texto», then «Pantalla inicial» while there is a Manager (ux-manager §11.2).
+	const prelude = document.createElement("div");
+	prelude.setAttribute("role", "none");
+	const home = homeScreenControl();
+	prelude.append(textSizeControl(), ...(home ? [home] : []));
 	openActionMenu({
 		title: "Cuenta",
 		opener,
-		prelude: textSizeControl(),
+		prelude,
 		items,
 		onPick: (id) => {
 			if (id === "templates") openTemplatesModal(opener);
@@ -689,6 +697,11 @@ function openUserMenu(opener: HTMLElement): void {
 }
 const userMenuBtn = document.getElementById("user-menu-btn") as HTMLButtonElement;
 userMenuBtn.addEventListener("click", () => openUserMenu(userMenuBtn));
+// «Cambiar en Cuenta ›» (Ajustes del Manager): the same menu, from that link.
+window.addEventListener("st:open-account", (e) => {
+	const from = (e as CustomEvent<{ opener?: HTMLElement }>).detail?.opener;
+	openUserMenu(from ?? userMenuBtn);
+});
 const sidebarAccountBtn = document.getElementById("sidebar-account-btn");
 sidebarAccountBtn?.addEventListener("click", () => {
 	// On the phone's home the list is the screen, not a drawer: it stays,

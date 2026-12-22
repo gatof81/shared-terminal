@@ -80,12 +80,19 @@ function byName(name: string): AcpAgentInfo | null {
 	return null;
 }
 
+/** Other places showing these rows (Ajustes del Manager): told of every save that landed. */
+const savedListeners = new Set<(info: AcpAgentInfo) => void>();
+export function onAgentSaved(fn: (info: AcpAgentInfo) => void): void {
+	savedListeners.add(fn);
+}
+
 /** A write answered: the copy here (and the registry, by the next read) follows it. */
 function patched(info: AcpAgentInfo): void {
 	const prev = agentsBySession.get(info.sessionId);
 	agentsBySession.set(info.sessionId, { ...prev, ...info } as AcpAgentInfo);
 	paintMenuFlag();
 	if (shown === info.name) render();
+	for (const fn of savedListeners) fn(info);
 }
 
 // ── The session's ⋯ ────────────────────────────────────────────────────────
@@ -465,11 +472,22 @@ function savedSelect(
 }
 
 /**
+ * How a model/effort row speaks of its agent. The Manager's Ajustes name it
+ * «el Manager» (never its id, ux-manager §7) without the adapter's jargon,
+ * and carry one help line of their own for both selectors — so the rows
+ * drop their «Se aplica cuando… esté libre» notes there.
+ */
+export interface RowVoice {
+	who?: string;
+	plain?: boolean;
+}
+
+/**
  * The agent's model. A change is stored at once and its runner switches the
  * live ACP session while idle (a message in progress finishes on the model
  * it started with): context, history and queue stay.
  */
-function modelRow(a: AcpAgentInfo): HTMLElement {
+export function modelRow(a: AcpAgentInfo, voice: RowVoice = {}): HTMLElement {
 	const options: Array<[string, string]> = ACP_MODELS.map((m) => [m.id, m.label]);
 	if (a.model && !ACP_MODELS.some((m) => m.id === a.model)) options.push([a.model, a.model]);
 	if (!a.model) options.push(["", "Por defecto"]);
@@ -485,11 +503,15 @@ function modelRow(a: AcpAgentInfo): HTMLElement {
 	const ms = modelState(a);
 	const note =
 		ms === "pending"
-			? `Se aplica cuando @${a.name} esté libre (el mensaje en curso termina con el modelo anterior).`
+			? voice.plain
+				? ""
+				: `Se aplica cuando @${a.name} esté libre (el mensaje en curso termina con el modelo anterior).`
 			: ms === "failed"
-				? `El adaptador rechazó ${modelLabel(a.model)}. Probá con otro modelo.`
+				? voice.plain
+					? `No se pudo usar ${modelLabel(a.model)}. Probá con otro.`
+					: `El adaptador rechazó ${modelLabel(a.model)}. Probá con otro modelo.`
 				: ms === "applied"
-					? `Aplicado${a.modelApplied?.current ? ` (el adaptador usa ${a.modelApplied.current})` : ""}.`
+					? `Aplicado${!voice.plain && a.modelApplied?.current ? ` (el adaptador usa ${a.modelApplied.current})` : ""}.`
 					: "";
 	const status = el("span", `acp-model-state acp-model-${ms}`, note);
 	status.setAttribute("role", "status");
@@ -503,7 +525,7 @@ function modelRow(a: AcpAgentInfo): HTMLElement {
  * idle). The levels are only the ones its adapter reported for the model in
  * use: nothing here knows which levels exist.
  */
-function effortRow(a: AcpAgentInfo): HTMLElement {
+export function effortRow(a: AcpAgentInfo, voice: RowVoice = {}): HTMLElement {
 	const stored = a.effort ?? "default";
 	const levels = a.effortApplied?.levels ?? [];
 	const values = levels.length > 0 ? [...levels] : ["default"];
@@ -521,9 +543,13 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 	const es = effortState(a);
 	const note =
 		es === "pending"
-			? `Se aplica cuando @${a.name} esté libre (el mensaje en curso termina con el esfuerzo anterior).`
+			? voice.plain
+				? ""
+				: `Se aplica cuando @${a.name} esté libre (el mensaje en curso termina con el esfuerzo anterior).`
 			: es === "failed"
-				? `El adaptador rechazó ${effortLabel(a.effort)}: ${a.effortApplied?.error ?? ""}`
+				? voice.plain
+					? `No se pudo usar ${effortLabel(a.effort)}. Probá con otro.`
+					: `El adaptador rechazó ${effortLabel(a.effort)}: ${a.effortApplied?.error ?? ""}`
 				: es === "applied"
 					? "Aplicado."
 					: "";
@@ -536,8 +562,8 @@ function effortRow(a: AcpAgentInfo): HTMLElement {
 				"span",
 				"acp-effort-note",
 				a.effortApplied
-					? "El modelo actual no ofrece niveles de esfuerzo"
-					: "Los niveles se conocen cuando el agente atienda su próximo mensaje",
+					? "El modelo actual no ofrece niveles de esfuerzo."
+					: `Los niveles se conocen cuando ${voice.who ?? "el agente"} atienda su próximo mensaje.`,
 			),
 		);
 	return settingRow("acp-chat-effort", "Esfuerzo", ...parts, error);

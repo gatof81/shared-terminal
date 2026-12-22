@@ -3311,6 +3311,16 @@ export class MockBackend {
 	/** Whether alice has a Manager (`enableManager()`), and which projects it may read. */
 	manager = false;
 	managerProjects: string[] = [];
+	/** Etapa 8B·9 (spec-8b-ajustes §9.1, §9.3): its reset counter and native memory, the writes seen. */
+	managerContextEpoch = 0;
+	managerNativeMemory = true;
+	managerProjectWrites: string[][] = [];
+	managerResets: Array<"context" | "memory"> = [];
+	/** The error code `POST /acp/manager/reset` answers instead (null: it resets). */
+	managerResetFailure: "busy" | "session-stopped" | null = null;
+	/** «Pantalla inicial» by user id; absent reads `overview`. */
+	homeScreens = new Map<string, "overview" | "manager">();
+	homeScreenWrites: string[] = [];
 
 	/**
 	 * Etapa 8B: alice's Manager (`profile: "manager"`) on a session of its own,
@@ -3392,6 +3402,57 @@ export class MockBackend {
 			started_at: iso(1200),
 			finished_at: iso(1300),
 		});
+		// Its Memoria (8B·9): native memory files, and what it noted in its space
+		// — an archived note too, which Memoria never lists (spec-8b-ajustes §6.3).
+		const memFile = (file: string, description: string, text: string) => ({
+			path: `projects/-home-developer-workspace/memory/${file}`,
+			file,
+			size: text.length,
+			mtime: iso(1300),
+			frontmatter: { name: file.replace(/\.md$/, ""), description, type: "user" },
+			text,
+			flaggedLines: [],
+			unreadable: null,
+		});
+		this.agentMemory.set("manager", [
+			memFile("MEMORY.md", "", "- [Listas cortas](listas-cortas.md)\n- [Semana](semana.md)\n"),
+			memFile(
+				"listas-cortas.md",
+				"Prefiere listas cortas, primero lo trabado.",
+				"Prefiere listas cortas, primero lo trabado.\n",
+			),
+			memFile(
+				"semana.md",
+				"Trabaja de lunes a viernes; los fines de semana no espera respuestas.",
+				"Trabaja de lunes a viernes.\n",
+			),
+		]);
+		const note = (
+			id: number,
+			title: string,
+			state: MockKnowledge["state"],
+			verifiedBy: string | null,
+		): MockKnowledge => ({
+			id,
+			projectId: MANAGER_IDS.space,
+			title,
+			text: title,
+			category: "decision",
+			state,
+			author: "manager",
+			verifiedBy,
+			verifiedAt: verifiedBy ? iso(1200) : null,
+			external: false,
+			supersededBy: null,
+			updatedAt: iso(1200),
+			createdAt: iso(1100),
+			version: 1,
+		});
+		this.knowledge.push(
+			note(901, "Los informes de Educación HZ se revisan los jueves", "unverified", null),
+			note(902, "El exportador va primero que la importación", "current", "owner"),
+			note(903, "Una idea que ya no vale", "invalidated", null),
+		);
 	}
 
 	private projectSummary(p: MockProject) {
@@ -4295,8 +4356,83 @@ export class MockBackend {
 					projectId: id,
 					name: this.projects.find((p) => p.projectId === id)?.name ?? "",
 				})),
-				contextEpoch: 0,
-				nativeMemory: true,
+				contextEpoch: this.managerContextEpoch,
+				nativeMemory: this.managerNativeMemory,
+			});
+			return true;
+		}
+		if (path === "/acp/manager/projects" && method === "PUT") {
+			const ids = (req.postDataJSON() as { projectIds?: unknown }).projectIds;
+			if (!this.manager) {
+				await json(404, { error: "no-manager" });
+				return true;
+			}
+			if (!Array.isArray(ids) || ids.some((x) => typeof x !== "string")) {
+				await json(400, { error: "bad-projects" });
+				return true;
+			}
+			// Only live common projects of the person; otherwise nothing is written.
+			const ok = (id: string) =>
+				this.projects.some(
+					(p) =>
+						p.projectId === id &&
+						p.ownerUserId === this.current?.userId &&
+						!p.archivedAt &&
+						!p.personal,
+				);
+			if (!(ids as string[]).every(ok)) {
+				await json(404, { error: "project-not-found" });
+				return true;
+			}
+			this.managerProjectWrites.push([...(ids as string[])]);
+			this.managerProjects = [...new Set(ids as string[])];
+			this.pushAcp({ type: "agents" });
+			await json(200, {
+				projects: this.managerProjects.map((id) => ({
+					projectId: id,
+					name: this.projects.find((p) => p.projectId === id)?.name ?? "",
+				})),
+			});
+			return true;
+		}
+		if (path === "/acp/manager/reset" && method === "POST") {
+			const b = req.postDataJSON() as { scope?: string; confirm?: string };
+			if (!this.manager) {
+				await json(404, { error: "no-manager" });
+				return true;
+			}
+			if (b.scope !== "context" && b.scope !== "memory") {
+				await json(400, { error: "bad-scope" });
+				return true;
+			}
+			if (b.scope === "memory" && b.confirm !== "reiniciar") {
+				await json(400, { error: "confirm-required" });
+				return true;
+			}
+			if (this.managerResetFailure) {
+				await json(409, { error: this.managerResetFailure });
+				return true;
+			}
+			this.managerResets.push(b.scope);
+			let memoryFilesDeleted = 0;
+			let knowledgeArchived = 0;
+			if (b.scope === "memory") {
+				memoryFilesDeleted = (this.agentMemory.get("manager") ?? []).length;
+				this.agentMemory.set("manager", []);
+				for (const k of this.knowledge)
+					if (k.projectId === MANAGER_IDS.space && k.state !== "invalidated") {
+						k.state = "invalidated";
+						k.version++;
+						knowledgeArchived++;
+					}
+			}
+			this.managerContextEpoch++;
+			this.pushAcp({ type: "agents" });
+			await json(200, {
+				scope: b.scope,
+				contextEpoch: this.managerContextEpoch,
+				memoryFilesDeleted,
+				knowledgeArchived,
 			});
 			return true;
 		}
@@ -4958,7 +5094,18 @@ export class MockBackend {
 				isAdmin: this.current?.isAdmin ?? false,
 				isLead: this.current?.isLead ?? false,
 				resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
+				...(this.current
+					? { homeScreen: this.homeScreens.get(this.current.userId) ?? "overview" }
+					: {}),
 			});
+		}
+		if (path === "/auth/home-screen" && method === "PUT" && this.current) {
+			const h = (req.postDataJSON() as { homeScreen?: string }).homeScreen;
+			if (h !== "overview" && h !== "manager") return json(400, { error: "bad-home-screen" });
+			if (h === "manager" && !this.manager) return json(409, { error: "no-manager" });
+			this.homeScreenWrites.push(h);
+			this.homeScreens.set(this.current.userId, h);
+			return json(200, { homeScreen: h });
 		}
 		if (path === "/auth/login" && method === "POST") {
 			const body = req.postDataJSON() as { username?: string; password?: string };

@@ -252,3 +252,123 @@
     min-height: 44px;
   }
 }
+
+/* ── Ajustes y Memoria del Manager (8B·9, ux-manager §11.4, §11.5) ──────────
+   Pages with «Ajustes del proyecto»'s shape (settings.css: .pset); only
+   what they add. The project strip's four pages hide on its rail and its
+   two show (projectRail.ts swaps them). */
+.mp-projects {
+  display: flex;
+  flex-direction: column;
+}
+.mp-project {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 40px;
+  font-size: var(--fs-m);
+  color: var(--c-text);
+  cursor: pointer;
+}
+.mp-project input {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+@media (pointer: coarse) {
+  .mp-project {
+    min-height: 44px;
+  }
+}
+/* «Quitaste …»: under the project, until leaving the page. */
+.mp-removed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0 0 var(--s-2) calc(1.1rem + var(--s-2));
+  padding: var(--s-2) var(--s-3);
+  border-left: 3px solid var(--c-border);
+  background: var(--c-surface-2);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-s);
+  line-height: var(--lh-ui);
+  color: var(--c-text-2);
+}
+.mp-removed-acts,
+.mp-note-acts,
+.mp-reset-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+}
+.mp-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  margin: 0 0 var(--s-2);
+  font-size: var(--fs-m);
+  color: var(--c-text);
+}
+.mp-word.tone-ok {
+  color: var(--c-ok);
+}
+.mp-word.tone-warn {
+  color: var(--c-warn);
+}
+.mp-word.tone-idle {
+  color: var(--c-muted);
+}
+p.mp-home-line {
+  margin-top: 1.5rem;
+}
+p.mp-lead {
+  margin-top: 1.25rem;
+}
+/* Memoria: one line per thing it remembers, «Corregir…» at its end. */
+.mp-memline,
+.mp-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-3);
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.mp-memline-text,
+.mp-note-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-size: var(--fs-m);
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.mp-memline.is-flagged .mp-memline-text {
+  border-left: 3px solid var(--c-warn);
+  padding-left: var(--s-2);
+}
+.mp-note-sub {
+  margin-top: 2px;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.mp-note-sub.tone-warn {
+  color: var(--c-warn);
+}
+.mp-reset-said:empty {
+  display: none;
+}
+@media (max-width: 768px) {
+  /* The phone's 44 px links (mobile.css) take their height here instead of
+     overlapping the box around them: these rows are actions, not a line. */
+  :is(.mp-removed-acts, .mp-note-acts, .mp-memline) > .acp-link {
+    margin-block: 0;
+  }
+  .mp-removed {
+    padding-bottom: 0;
+  }
+}

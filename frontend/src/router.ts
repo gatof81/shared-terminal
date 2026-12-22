@@ -150,7 +150,9 @@ export type ProjectPage =
 	| "settings"
 	| "shared"
 	| "saved"
-	| "knowledge";
+	| "knowledge"
+	/** The Manager's only (`#/manager/memory`, Etapa 8B). */
+	| "memory";
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -214,6 +216,8 @@ export const KNOWLEDGE_KEYS = ["q", "scope", "author", "category", "state"] as c
  * (ux-manager §11.1):
  *   #/manager                  its conversations (wide: the last one opens)
  *   #/manager/c/<cid>[/m/<id>] one of them, or a link to one of its messages
+ *   #/manager/memory           its Memoria (page "memory", PR 9: #1087)
+ *   #/manager/settings         its Ajustes (page "settings": its own, not a project's)
  * The space's id is known once the agents are read (personalSpace.ts); until
  * then the route names MANAGER_PENDING and projectsView.ts waits for it.
  * `#/projects/<space>` parses as a project route whose canonical form is
@@ -227,9 +231,11 @@ export function isManagerRoute(r: Pick<ProjectRoute, "projectId"> | null): boole
 }
 
 function parseManagerRoute(hash: string): ProjectRoute | null | undefined {
+	const projectId = managerRef()?.spaceId ?? MANAGER_PENDING;
+	if (hash === "#/manager/memory") return { projectId, page: "memory" };
+	if (hash === "#/manager/settings") return { projectId, page: "settings" };
 	const m = /^#\/manager(?:\/c\/([^/?#]+)(?:\/m\/(\d{1,15}))?)?$/.exec(hash);
 	if (!m) return undefined;
-	const projectId = managerRef()?.spaceId ?? MANAGER_PENDING;
 	if (m[1] === undefined) return { projectId, page: "home" };
 	const conversationId = decode(m[1]);
 	if (!conversationId) return null;
@@ -342,7 +348,9 @@ export function projectRouteHash(route: ProjectRoute): string {
 			? `#/manager/c/${encodeURIComponent(route.conversationId)}${
 					route.messageId ? `/m/${route.messageId}` : ""
 				}`
-			: "#/manager";
+			: page === "memory" || page === "settings"
+				? `#/manager/${page}`
+				: "#/manager";
 	const base = `#/projects/${encodeURIComponent(route.projectId)}`;
 	// A key is `project` or `@<agent name>` (isArchiveKey): written as it reads.
 	if (page === "archive")

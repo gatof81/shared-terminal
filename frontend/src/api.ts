@@ -31,9 +31,13 @@ let _isLead = false;
 // the current one — an answer that belongs to an earlier account (a 401,
 // a /auth/status, a login a logout overtook) can never touch a later one.
 let authEpoch = 0;
+/** The account's «Pantalla inicial» as last read; null: not read for this account. */
+let _homeScreen: HomeScreen | null = null;
 
 function setAuthMirror(loggedIn: boolean, admin: boolean, lead: boolean): void {
 	if (_loggedIn === loggedIn && _isAdmin === admin && _isLead === lead) return;
+	// Another account (or none): its start screen is not known until read.
+	_homeScreen = null;
 	_loggedIn = loggedIn;
 	_isAdmin = admin;
 	_isLead = lead;
@@ -107,7 +111,12 @@ export interface AuthStatus {
 	 *  client falls back to the hardcoded v1 ceilings. Units mirror
 	 *  the form: cores (decimal) and MiB (integer). */
 	resourceCaps?: { cpuMaxCores: number; memMaxMiB: number };
+	/** Etapa 8B (spec-8b-ajustes §9.1): the person's start screen, with a session only. */
+	homeScreen?: HomeScreen;
 }
+
+/** «Pantalla inicial» (ux-manager §11.2): kept per user by the backend. */
+export type HomeScreen = "overview" | "manager";
 
 export async function checkAuthStatus(): Promise<AuthStatus> {
 	// Shared mode: never sent while a login/logout of this browser (of
@@ -147,7 +156,34 @@ async function fetchAuthStatus(): Promise<AuthStatus> {
 			memMaxMiB: data.resourceCaps.memMaxMiB,
 		};
 	}
+	if (data.authenticated) _homeScreen = data.homeScreen === "manager" ? "manager" : "overview";
 	return data;
+}
+
+/** The account's start screen as last read (null: not read since the last sign-in). */
+export function homeScreenPref(): HomeScreen | null {
+	return _homeScreen;
+}
+
+/**
+ * `PUT /api/auth/home-screen` (spec-8b-ajustes §9.1): 400 `bad-home-screen`,
+ * 409 `no-manager`. The mirror follows the answer, never the request.
+ */
+export async function setHomeScreen(homeScreen: HomeScreen): Promise<HomeScreen> {
+	const epoch = authEpoch;
+	const res = await apiFetch("/auth/home-screen", {
+		method: "PUT",
+		body: JSON.stringify({ homeScreen }),
+	});
+	const body = (await res.json().catch(() => ({}))) as { homeScreen?: HomeScreen; error?: string };
+	if (!res.ok)
+		throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), {
+			status: res.status,
+			code: body.error,
+		});
+	const saved = body.homeScreen === "manager" ? "manager" : "overview";
+	if (epoch === authEpoch) _homeScreen = saved;
+	return saved;
 }
 
 /** /auth/status answered with an HTTP error: who is signed in is unknown. */
@@ -3886,6 +3922,24 @@ export interface AcpManager {
 	nativeMemory: boolean;
 }
 export const acpManager = () => acpJson<AcpManager>("/manager");
+/** Replaces the projects it may read (§9.3): 404 `project-not-found` writes nothing. */
+export const acpSetManagerProjects = (projectIds: string[]) =>
+	acpJson<{ projects: AcpManager["projects"] }>("/manager/projects", {
+		method: "PUT",
+		body: JSON.stringify({ projectIds }),
+	});
+/** The two resets (spec-8b-ajustes §6, §9.3). */
+export interface AcpManagerReset {
+	scope: "context" | "memory";
+	contextEpoch: number;
+	memoryFilesDeleted: number;
+	knowledgeArchived: number;
+}
+export const acpResetManager = (scope: "context" | "memory") =>
+	acpJson<AcpManagerReset>("/manager/reset", {
+		method: "POST",
+		body: JSON.stringify(scope === "memory" ? { scope, confirm: "reiniciar" } : { scope }),
+	});
 export const acpLogin = (name: string, methodId: string) =>
 	acpJson<{ sessionId: string; tabId: string }>(`/agents/${encodeURIComponent(name)}/login`, {
 		method: "POST",

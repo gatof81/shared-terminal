@@ -787,4 +787,51 @@ test.describe("visual", () => {
 		await expect(page.locator("#header-project .rail-manager-word")).toHaveText("disponible");
 		await shot(page, "manager-list");
 	});
+
+	// ── Its Ajustes, Memoria and «Pantalla inicial» (Etapa 8B, #1087): only new screens ──
+
+	test("Manager: Ajustes, a project just taken away", async ({ app, backend, page }) => {
+		backend.enableManager();
+		backend.projects.push({
+			projectId: "6b1f2c3d-0000-4000-8000-0000000000b2",
+			ownerUserId: "u-alice",
+			name: "Proyecto B",
+			createdAt: "2026-10-31T09:00:00.000Z",
+		});
+		backend.managerProjects = [
+			PROJECT_IDS.hz,
+			"6b1f2c3d-0000-4000-8000-0000000000b2",
+			MANAGER_IDS.archived,
+		];
+		await app.login("alice", "#/manager/settings");
+		await page.getByRole("checkbox", { name: "Proyecto B" }).uncheck();
+		await expect(page.locator(".mp-removed")).toBeVisible();
+		await expect(page.locator(".mp-page .acp-chat-model select")).toBeVisible();
+		await shot(page, "manager-settings");
+	});
+
+	test("Manager: Memoria", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice", "#/manager/memory");
+		await expect(page.locator(".mp-page .mp-memline")).toHaveCount(2);
+		await expect(page.locator(".mp-page .mp-note-row")).toHaveCount(2);
+		await shot(page, "manager-memory");
+	});
+
+	test("Manager: «Reiniciar memoria completa»", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice", "#/manager/memory");
+		await page.getByRole("button", { name: "Reiniciar memoria completa…" }).click();
+		await expect(page.getByRole("alertdialog")).toBeVisible();
+		await page.getByRole("alertdialog").getByRole("textbox").fill("reiniciar");
+		await shot(page, "manager-reset-memory");
+	});
+
+	test("Cuenta › «Pantalla inicial»", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice");
+		await app.openUserMenu();
+		await expect(page.getByRole("group", { name: "Pantalla inicial" })).toBeVisible();
+		await shot(page, "account-home-screen");
+	});
 });
