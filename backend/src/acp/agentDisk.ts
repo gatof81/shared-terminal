@@ -26,6 +26,7 @@ import { isDockerNotRunning } from "../routes/git.js";
 import {
 	CONTAINER_WORKSPACE,
 	createWorkspaceEntry,
+	deleteWorkspaceEntry,
 	WorkspaceWriteError,
 	WRITE_MAX_BYTES,
 	type WriteTarget,
@@ -126,6 +127,11 @@ export class AgentDisk {
 		};
 	}
 
+	/** Whether the agent's session container is running (a write needs it). */
+	async isRunning(agent: AgentRow): Promise<boolean> {
+		return (await this.docker.runningContainerId(`st-${agent.session_id.slice(0, 12)}`)) !== null;
+	}
+
 	async readInstructions(agent: AgentRow): Promise<Instructions> {
 		const t = await this.target(agent);
 		let r: Awaited<ReturnType<Docker["execCapture"]>>;
@@ -210,6 +216,25 @@ export class AgentDisk {
 			const w = await writeWorkspaceFile(t, { rel: INSTRUCTIONS_FILE, content, baseHash });
 			return { sha256: w.sha256, size: w.size };
 		} catch (err) {
+			if (err instanceof WorkspaceWriteError) throw writeRefusal(err);
+			if (isDockerNotRunning(err)) throw new AgentDiskError(409, "session-not-running");
+			throw err;
+		}
+	}
+
+	/**
+	 * Deletes one entry of `~/.claude` — a file, or a symlink itself, never
+	 * what it points at — inside the container. `rel` is the backend's own
+	 * (acp/agentMemory.ts `memoryEntries`), never a client's. False: it was
+	 * already gone, which a repeated reset takes as done.
+	 */
+	async deleteStateEntry(agent: AgentRow, rel: string): Promise<boolean> {
+		const t = await this.target(agent);
+		try {
+			await deleteWorkspaceEntry(t, { rel, recursive: false });
+			return true;
+		} catch (err) {
+			if (err instanceof WorkspaceWriteError && err.code === "not-found") return false;
 			if (err instanceof WorkspaceWriteError) throw writeRefusal(err);
 			if (isDockerNotRunning(err)) throw new AgentDiskError(409, "session-not-running");
 			throw err;

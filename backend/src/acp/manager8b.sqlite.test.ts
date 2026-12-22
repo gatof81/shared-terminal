@@ -35,8 +35,14 @@ import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
+	const realVerify = real.verifyJwt as (t: string | undefined) => unknown;
 	return {
 		...real,
+		// /auth/status reads the cookie itself: `test:<user>` stands for a signed-in one.
+		verifyJwt: (t: string | undefined) =>
+			typeof t === "string" && t.startsWith("test:")
+				? { sub: t.slice(5), username: t.slice(5) }
+				: realVerify(t),
 		requireAuth: (
 			req: { headers: Record<string, string | undefined>; userId?: string },
 			res: { status: (n: number) => { json: (b: unknown) => void } },
@@ -2548,12 +2554,364 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 });
 
 describe("8B · account and the two resets [#1083]", () => {
-	it.todo("F5 home screen: default overview, stored per user, AJ §9.1 errors");
-	it.todo("M2 reset context: contextEpoch up; nothing else changes");
-	it.todo(
-		"M3 reset memory: native memory deleted, space knowledge invalidated (rows kept); nothing else",
-	);
-	it.todo("M4 each AJ §9.3 reset error: nothing changed");
-	it.todo("M5 cut half-way: error reported, epoch not raised, retry completes");
-	it.todo("M7 after M3 nothing archived reaches [st-contexto] or st know search");
+	// The owner's Manager and space are the [#1080] block's (seeded by SQL).
+	const SPACE = "p-space";
+	const OTHER = "u-no-manager";
+	let authBase = "";
+	let authServer: http.Server;
+	const json = async (r: Response) => {
+		const text = await r.text();
+		try {
+			return JSON.parse(text) as Record<string, unknown>;
+		} catch {
+			return {} as Record<string, unknown>;
+		}
+	};
+	const status = async (user: string | null) => {
+		const r = await fetch(`${authBase}/api/auth/status`, {
+			headers: user ? { cookie: `st_token=test:${user}` } : {},
+		});
+		return json(r);
+	};
+	const putHome = async (user: string, body: unknown) => {
+		const r = await fetch(`${authBase}/api/auth/home-screen`, {
+			method: "PUT",
+			headers: { "content-type": "application/json", "x-test-user": user },
+			body: JSON.stringify(body),
+		});
+		return { status: r.status, json: await json(r) };
+	};
+	const reset = async (body: unknown, auth: { agent?: string; user?: string } = {}) => {
+		const r = await fetch(`${base}/api/acp/manager/reset`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				...(auth.agent
+					? { authorization: `Bearer ${acp.tokenFor(agentId[auth.agent], "c:")}` }
+					: { "x-test-user": auth.user ?? OWNER }),
+			},
+			body: JSON.stringify(body),
+		});
+		return { status: r.status, json: await json(r) };
+	};
+	const epoch = () =>
+		(
+			db
+				.prepare(
+					"SELECT context_epoch FROM acp_agents WHERE owner_user_id = ? AND name = 'manager'",
+				)
+				.get(OWNER) as { context_epoch: number }
+		).context_epoch;
+	/** Everything a reset must leave as it was, but the epoch (and, for memory, the space's knowledge). */
+	const dump = () => ({
+		agents: db
+			.prepare("SELECT * FROM acp_agents WHERE owner_user_id = ? ORDER BY agent_id")
+			.all(OWNER)
+			.map((a) => ({ ...(a as Record<string, unknown>), context_epoch: undefined })),
+		conversations: db.prepare("SELECT * FROM conversations ORDER BY 1").all(),
+		messages: db.prepare("SELECT id, state, body FROM agent_messages ORDER BY id").all(),
+		managerProjects: db.prepare("SELECT * FROM manager_projects ORDER BY project_id").all(),
+		projects: db.prepare("SELECT * FROM projects ORDER BY project_id").all(),
+		otherKnowledge: db
+			.prepare("SELECT * FROM knowledge WHERE project_id IS NOT ? ORDER BY id")
+			.all(SPACE),
+		users: db.prepare("SELECT * FROM users ORDER BY id").all(),
+	});
+	const spaceKnowledge = () =>
+		db
+			.prepare(
+				"SELECT id, state, invalid_reason FROM knowledge WHERE owner_user_id = ? AND project_id = ? ORDER BY id",
+			)
+			.all(OWNER, SPACE) as Array<{ id: number; state: string; invalid_reason: string | null }>;
+	const plantKnowledge = (title: string, state = "unverified") =>
+		db
+			.prepare(
+				"INSERT INTO knowledge (owner_user_id, project_id, title, text, category, state, author, updated_by, verified_by) VALUES (?, ?, ?, 'idea personal mnemotecnia', 'preference', ?, 'manager', 'manager', ?)",
+			)
+			.run(OWNER, SPACE, title, state, state === "current" ? "owner" : null);
+	const managerRunning = () =>
+		Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, project_id) VALUES (?, 'owner', 'manager', 'request', '(e8b reset)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4, ?)",
+				)
+				.run(OWNER, SPACE).lastInsertRowid,
+		);
+	const endRun = (id: number) => db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
+	/** A memory folder in a fake container: the reset deletes from it. */
+	const fakeFiles = (names: string[], opts: { running?: boolean; failAt?: number } = {}) => {
+		const left = new Set(names);
+		let calls = 0;
+		return {
+			left,
+			files: {
+				running: async () => opts.running ?? true,
+				entries: async () => [...left],
+				remove: async (_a: unknown, rel: string) => {
+					calls++;
+					if (opts.failAt !== undefined && calls === opts.failAt) throw new Error("exec cut");
+					return left.delete(rel);
+				},
+			},
+		};
+	};
+	let knowledgeOf: import("./knowledge.js").AcpKnowledge;
+	let resetManager: typeof import("./managerReset.js").resetManager;
+
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO users (id, username, password_hash) VALUES (?, 'sin-manager', 'x')",
+		).run(OTHER);
+		const { registerAuthRoutes } = await import("../routes/auth.js");
+		const pass = (_q: unknown, _r: unknown, next: () => void) => next();
+		const r = express.Router();
+		registerAuthRoutes(r, {
+			limiters: { loginIp: pass, registerIp: pass, logoutIp: pass, authStatusIp: pass },
+		} as never);
+		const app = express();
+		app.use("/api", express.json(), r);
+		authServer = app.listen(0);
+		authBase = `http://127.0.0.1:${(authServer.address() as AddressInfo).port}`;
+		const { AcpKnowledge } = await import("./knowledge.js");
+		knowledgeOf = new AcpKnowledge(acp);
+		({ resetManager } = await import("./managerReset.js"));
+	});
+	afterAll(() => {
+		authServer?.close();
+	});
+
+	it("F5 home screen: default overview, stored per user, AJ §9.1 errors", async () => {
+		expect((await status(OWNER)).homeScreen).toBe("overview");
+		// Signed out: no preference in the answer at all.
+		expect("homeScreen" in (await status(null))).toBe(false);
+		expect(await putHome(OWNER, { homeScreen: "manager" })).toEqual({
+			status: 200,
+			json: { homeScreen: "manager" },
+		});
+		// Stored in the account: another browser context (a fresh status) sees it.
+		expect((await status(OWNER)).homeScreen).toBe("manager");
+		expect((await status(OTHER)).homeScreen).toBe("overview");
+		for (const bad of [{}, { homeScreen: "x" }, { homeScreen: null }, { homeScreen: ["manager"] }])
+			expect(await putHome(OWNER, bad)).toEqual({
+				status: 400,
+				json: { error: "bad-home-screen" },
+			});
+		// «Manager» without one: 409, nothing written.
+		expect(await putHome(OTHER, { homeScreen: "manager" })).toEqual({
+			status: 409,
+			json: { error: "no-manager" },
+		});
+		expect((await status(OTHER)).homeScreen).toBe("overview");
+		expect(await putHome(OTHER, { homeScreen: "overview" })).toEqual({
+			status: 200,
+			json: { homeScreen: "overview" },
+		});
+		expect((await status(OWNER)).homeScreen).toBe("manager");
+		const unauth = await fetch(`${authBase}/api/auth/home-screen`, {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ homeScreen: "overview" }),
+		});
+		expect(unauth.status).toBe(401);
+		await putHome(OWNER, { homeScreen: "overview" });
+	});
+
+	it("M2 reset context: contextEpoch up; nothing else changes", async () => {
+		plantKnowledge("M2 anotada");
+		const before = dump();
+		const knowledge = spaceKnowledge();
+		const e0 = epoch();
+		const r = await reset({ scope: "context" });
+		expect(r).toEqual({
+			status: 200,
+			json: { scope: "context", contextEpoch: e0 + 1, memoryFilesDeleted: 0, knowledgeArchived: 0 },
+		});
+		expect(epoch()).toBe(e0 + 1);
+		expect(dump()).toEqual(before);
+		expect(spaceKnowledge()).toEqual(knowledge);
+		// Repeating it is harmless (CMP-14): one more, nothing else.
+		expect((await reset({ scope: "context" })).json.contextEpoch).toBe(e0 + 2);
+		const m = await fetch(`${base}/api/acp/manager`, { headers: { "x-test-user": OWNER } });
+		expect(((await m.json()) as { contextEpoch: number }).contextEpoch).toBe(e0 + 2);
+		expect(dump()).toEqual(before);
+	});
+
+	it("M3 reset memory: native memory deleted, space knowledge invalidated (rows kept); nothing else", async () => {
+		plantKnowledge("M3 vigente", "current");
+		plantKnowledge("M3 por verificar");
+		const before = dump();
+		const rows = spaceKnowledge();
+		const live = rows.filter((k) => k.state === "current" || k.state === "unverified").length;
+		expect(live).toBeGreaterThanOrEqual(2);
+		const e0 = epoch();
+		const { left, files } = fakeFiles([
+			"projects/-home-developer-workspace/memory/MEMORY.md",
+			"projects/-home-developer-workspace/memory/trato.md",
+		]);
+		const r = await resetManager({ acp, knowledge: knowledgeOf, files }, OWNER, {
+			scope: "memory",
+			confirm: "reiniciar",
+		});
+		expect(r).toEqual({
+			scope: "memory",
+			contextEpoch: e0 + 1,
+			memoryFilesDeleted: 2,
+			knowledgeArchived: live,
+		});
+		expect(left.size).toBe(0);
+		const after = spaceKnowledge();
+		expect(after.map((k) => k.id)).toEqual(rows.map((k) => k.id));
+		for (const k of after) expect(k.state).toBe("invalidated");
+		expect(after.filter((k) => k.invalid_reason === "reinicio de memoria")).toHaveLength(live);
+		expect(dump()).toEqual(before);
+		// The history records each archive (the trigger's), so the change is traceable.
+		const ev = db
+			.prepare(
+				"SELECT COUNT(*) AS n FROM knowledge_events WHERE owner_user_id = ? AND project_id = ? AND actor = 'owner'",
+			)
+			.get(OWNER, SPACE) as { n: number };
+		expect(ev.n).toBeGreaterThanOrEqual(live);
+	});
+
+	it("M4 each AJ §9.3 reset error: nothing changed", async () => {
+		plantKnowledge("M4 vigente");
+		const before = dump();
+		const knowledge = spaceKnowledge();
+		const e0 = epoch();
+		expect(await reset({ scope: "everything" })).toEqual({
+			status: 400,
+			json: { error: "bad-scope" },
+		});
+		expect(await reset({})).toEqual({ status: 400, json: { error: "bad-scope" } });
+		expect(await reset({ scope: "memory" })).toEqual({
+			status: 400,
+			json: { error: "confirm-required" },
+		});
+		expect(await reset({ scope: "memory", confirm: "Reiniciar " })).toEqual({
+			status: 400,
+			json: { error: "confirm-required" },
+		});
+		expect(await reset({ scope: "context" }, { user: OTHER })).toEqual({
+			status: 404,
+			json: { error: "no-manager" },
+		});
+		expect(await reset({ scope: "context" }, { agent: "manager" })).toEqual({
+			status: 403,
+			json: { error: "owner-only" },
+		});
+		// No docker in this harness: «memoria completa» refuses, it never claims done.
+		expect(await reset({ scope: "memory", confirm: "reiniciar" })).toEqual({
+			status: 503,
+			json: { error: "unavailable" },
+		});
+		const run = managerRunning();
+		try {
+			expect(await reset({ scope: "context" })).toEqual({ status: 409, json: { error: "busy" } });
+			const { left, files } = fakeFiles(["projects/p/memory/a.md"]);
+			await expect(
+				resetManager({ acp, knowledge: knowledgeOf, files }, OWNER, {
+					scope: "memory",
+					confirm: "reiniciar",
+				}),
+			).rejects.toMatchObject({ status: 409, code: "busy" });
+			expect(left.size).toBe(1);
+		} finally {
+			endRun(run);
+		}
+		const stopped = fakeFiles(["projects/p/memory/a.md"], { running: false });
+		await expect(
+			resetManager({ acp, knowledge: knowledgeOf, files: stopped.files }, OWNER, {
+				scope: "memory",
+				confirm: "reiniciar",
+			}),
+		).rejects.toMatchObject({ status: 409, code: "session-stopped" });
+		expect(stopped.left.size).toBe(1);
+		// «Reiniciar contexto» does not need the session running.
+		expect(epoch()).toBe(e0);
+		expect(dump()).toEqual(before);
+		expect(spaceKnowledge()).toEqual(knowledge);
+	});
+
+	it("M5 cut half-way: error reported, epoch not raised, retry completes", async () => {
+		plantKnowledge("M5 vigente");
+		const e0 = epoch();
+		const live = () => spaceKnowledge().filter((k) => k.state !== "invalidated").length;
+		const n = live();
+		const before = dump();
+		// The container's exec fails on the second file.
+		const cut = fakeFiles(["projects/p/memory/a.md", "projects/p/memory/b.md"], { failAt: 2 });
+		await expect(
+			resetManager({ acp, knowledge: knowledgeOf, files: cut.files }, OWNER, {
+				scope: "memory",
+				confirm: "reiniciar",
+			}),
+		).rejects.toMatchObject({
+			status: 502,
+			code: "memory-delete-failed",
+			detail: { step: "memory", memoryFilesDeleted: 1 },
+		});
+		expect(epoch()).toBe(e0);
+		expect(live()).toBe(n);
+		// The archive fails: the files are gone, the knowledge and the epoch stay.
+		const broken = {
+			archiveSpace: async () => {
+				throw new Error("database is locked");
+			},
+		};
+		await expect(
+			resetManager({ acp, knowledge: broken, files: cut.files }, OWNER, {
+				scope: "memory",
+				confirm: "reiniciar",
+			}),
+		).rejects.toMatchObject({ status: 500, code: "knowledge-archive-failed" });
+		expect(cut.left.size).toBe(0);
+		expect(epoch()).toBe(e0);
+		expect(live()).toBe(n);
+		// Repeating completes it, harmlessly.
+		const r = await resetManager({ acp, knowledge: knowledgeOf, files: cut.files }, OWNER, {
+			scope: "memory",
+			confirm: "reiniciar",
+		});
+		expect(r).toEqual({
+			scope: "memory",
+			contextEpoch: e0 + 1,
+			memoryFilesDeleted: 0,
+			knowledgeArchived: n,
+		});
+		expect(live()).toBe(0);
+		expect(dump()).toEqual(before);
+	});
+
+	it("M7 after M3 nothing archived reaches [st-contexto] or st know search", async () => {
+		plantKnowledge("M7 idea vigente", "current");
+		const asManager = async (q: string) => {
+			const r = await fetch(`${base}/api/acp/knowledge?${q}`, {
+				headers: { authorization: `Bearer ${acp.tokenFor(agentId.manager, "c:")}` },
+			});
+			expect(r.status).toBe(200);
+			return ((await r.json()) as { entries: Array<{ title: string; state: string }> }).entries;
+		};
+		expect((await asManager("q=mnemotecnia&state=live")).length).toBeGreaterThan(0);
+		const { files } = fakeFiles([]);
+		await resetManager({ acp, knowledge: knowledgeOf, files }, OWNER, {
+			scope: "memory",
+			confirm: "reiniciar",
+		});
+		// `st know search` (state=live) brings nothing of before; the list neither.
+		expect(await asManager("q=mnemotecnia&state=live")).toEqual([]);
+		expect(await asManager("state=live")).toEqual([]);
+		// Only `--all` shows them, as invalidated — the Manager's hook refuses `--all` (#1084).
+		const all = await asManager("q=mnemotecnia&state=all");
+		expect(all.length).toBeGreaterThan(0);
+		for (const k of all) expect(k.state).toBe("invalidated");
+		// [st-contexto] offers only current entries the person verified: none is left.
+		const { offeredAutomatically } = await import("./knowledge.js");
+		const rows = db
+			.prepare(
+				"SELECT state, verified_by FROM knowledge WHERE owner_user_id = ? AND project_id = ?",
+			)
+			.all(OWNER, SPACE) as Array<{ state: "invalidated"; verified_by: string | null }>;
+		expect(rows.length).toBeGreaterThan(0);
+		for (const k of rows) expect(offeredAutomatically(k)).toBe(false);
+	});
 });

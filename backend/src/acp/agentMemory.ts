@@ -151,3 +151,31 @@ export async function readAgentMemory(
 	files.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
 	return { dir: "~/.claude/projects/*/memory", files, readAt, truncated };
 }
+
+/**
+ * Every entry of the agent's memory folders (`projects/<p>/memory/*`), as
+ * paths relative to `~/.claude`: what «Reiniciar memoria completa» deletes
+ * (acp/managerReset.ts). Read on the host bind mount, names only; the delete
+ * itself runs inside the container. A directory inside a memory folder is
+ * not Claude Code's and is left alone.
+ */
+export async function memoryEntries(sessionId: string): Promise<string[]> {
+	const projects = await listWorkspaceDir(sessionId, BASE, {
+		maxEntries: MAX_PROJECT_DIRS,
+		allowRestricted: true,
+	});
+	if (!projects.ok) return [];
+	const out: string[] = [];
+	for (const p of projects.entries) {
+		if (p.type !== "dir") continue;
+		const dir = `${BASE}/${p.name}/memory`;
+		const listed = await listWorkspaceDir(sessionId, dir, {
+			maxEntries: MAX_FILES,
+			allowRestricted: true,
+		});
+		if (!listed.ok) continue;
+		for (const e of listed.entries)
+			if (e.type !== "dir") out.push(`${dir}/${e.name}`.slice(".st/claude-state/".length));
+	}
+	return out;
+}

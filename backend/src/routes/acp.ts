@@ -23,7 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
-import { readAgentMemory } from "../acp/agentMemory.js";
+import { memoryEntries, readAgentMemory } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -57,6 +57,7 @@ import {
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -179,6 +180,13 @@ declare module "express-serve-static-core" {
 		acpRunner?: AgentRow;
 	}
 }
+
+/**
+ * Memory in files (P16): whether 8B ships with it is decided by PR 6 (#1084,
+ * the N′ experiment, ajustes §7). False: GET /manager says so and «memoria
+ * completa» deletes no files and needs no running session.
+ */
+const MANAGER_NATIVE_MEMORY = true;
 
 export function buildAcpRouter(
 	acp: AcpAgents,
@@ -1336,10 +1344,48 @@ export function buildAcpRouter(
 				spaceId: m.project_id,
 				projects: await acp.managerProjects(owner),
 				contextEpoch: m.context_epoch,
-				// Memory in files (P16): whether 8B ships with it is decided by PR 6
-				// (#1084, the N′ experiment, ajustes §7). Until then, as designed.
-				nativeMemory: true,
+				nativeMemory: MANAGER_NATIVE_MEMORY,
 			});
+		}),
+	);
+
+	// POST /manager/reset {scope: "context"} | {scope: "memory", confirm: "reiniciar"}
+	// — the two resets (acp/managerReset.ts, ajustes §6.2). Each answer names
+	// what it did; a failure half-way says the step, and repeating completes it.
+	// Without a way into the container (no docker here), «memoria completa»
+	// refuses at its session check instead of archiving and saying done with
+	// the files still there.
+	const managerFiles: ManagerMemoryFiles = disk
+		? {
+				running: (a) => disk.isRunning(a),
+				entries: (a) => memoryEntries(a.session_id),
+				remove: (a, rel) => disk.deleteStateEntry(a, rel),
+			}
+		: {
+				running: async () => {
+					throw new ManagerResetError(503, "unavailable");
+				},
+				entries: async () => [],
+				remove: async () => false,
+			};
+	router.post(
+		"/manager/reset",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			try {
+				res.json(
+					await resetManager(
+						{ acp, knowledge, files: MANAGER_NATIVE_MEMORY ? managerFiles : null },
+						owner,
+						req.body,
+					),
+				);
+			} catch (err) {
+				if (!(err instanceof ManagerResetError)) throw err;
+				res.status(err.status).json({ error: err.code, ...err.detail });
+			}
 		}),
 	);
 
