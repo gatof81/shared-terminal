@@ -1,0 +1,381 @@
+/**
+ * browser/manager.ts — the isolated browsers' lifecycle (#576 phase 1, design
+ * final #1240 c.7916568311 §5): open with caps, list, close, sweep, and remove
+ * all at boot and at shutdown.
+ *
+ * Docker is the source of truth: no table. Every browser carries its owner,
+ * work, ports and expiry in its labels (spec.ts), and every decision here is
+ * re-read from Docker, so a restart loses nothing it needs.
+ */
+
+import { randomBytes } from "node:crypto";
+import type Dockerode from "dockerode";
+import { isNotFound } from "../dockerErrors.js";
+import { demuxDockerOutputAll } from "../dockerManager.js";
+import { logger } from "../logger.js";
+import {
+	BROWSER_IMAGE,
+	BROWSER_LABELS,
+	BROWSER_NAME_PREFIX,
+	type BrowserOwner,
+	browserCreateSpec,
+	browserName,
+	CDP_PORT,
+	isBrowserId,
+} from "./spec.js";
+
+// ── Configuration ───────────────────────────────────────────────────────
+
+/**
+ * How many browsers may live at once, server-wide. The person approved 2 to
+ * start (#9639); 4 is the design's ceiling (4 × 1.5 GiB = 6 GiB against the
+ * 11.7 GiB minimum free measured, §5). 0 turns the feature off without a code
+ * deploy (§9): `open` answers `browser-disabled`.
+ */
+export const BROWSER_MAX_TOTAL_CEILING = 4;
+export function browserMaxTotalFromEnv(raw = process.env.BROWSER_MAX_TOTAL): number {
+	if (raw === undefined || raw === "") return 2;
+	const n = Number(raw);
+	if (Number.isInteger(n) && n >= 0 && n <= BROWSER_MAX_TOTAL_CEILING) return n;
+	// A typo must not take the server down, nor turn the cap into something
+	// else: the feature stays off until the value is fixed.
+	logger.warn(
+		`[browser] BROWSER_MAX_TOTAL=${JSON.stringify(raw)} is not an integer 0..${BROWSER_MAX_TOTAL_CEILING}: browsers disabled`,
+	);
+	return 0;
+}
+
+/** How long `open` waits for CDP before giving up (measured ready in ~0.4 s). */
+const READY_TIMEOUT_MS = 15_000;
+const READY_POLL_MS = 250;
+export const BROWSER_SWEEP_INTERVAL_MS = 60_000;
+
+// ── Docker, narrowed ────────────────────────────────────────────────────
+
+export interface BrowserContainer {
+	id: string;
+	name: string;
+	labels: Record<string, string>;
+	running: boolean;
+}
+
+/** The few Docker operations this module uses — a seam for the tests. */
+export interface BrowserDocker {
+	imageExists(ref: string): Promise<boolean>;
+	/** Create and start; returns the container id. */
+	createAndStart(spec: Dockerode.ContainerCreateOptions): Promise<string>;
+	/** Every container labelled as a browser, in any state. */
+	list(): Promise<BrowserContainer[]>;
+	isRunning(id: string): Promise<boolean>;
+	/** Does CDP answer on the container's loopback? */
+	cdpReady(id: string): Promise<boolean>;
+	/** Force-remove; an already-gone container is success. */
+	remove(id: string): Promise<void>;
+	memoryBytes(id: string): Promise<number | null>;
+	/** The container's last log lines (Chromium's stderr): why it did not start. */
+	logTail(id: string): Promise<string>;
+}
+
+/**
+ * Asks CDP from inside the browser's own container: it has no network, so the
+ * backend cannot reach 9222 any other way. The image ships Node.
+ */
+const CDP_PROBE = [
+	"node",
+	"-e",
+	`fetch("http://127.0.0.1:${CDP_PORT}/json/version").then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`,
+];
+
+export function dockerodeBrowserDocker(docker: Dockerode): BrowserDocker {
+	return {
+		async imageExists(ref) {
+			try {
+				await docker.getImage(ref).inspect();
+				return true;
+			} catch (err) {
+				if (isNotFound(err)) return false;
+				throw err;
+			}
+		},
+		async createAndStart(spec) {
+			const c = await docker.createContainer(spec);
+			try {
+				await c.start();
+			} catch (err) {
+				await c.remove({ force: true }).catch(() => undefined);
+				throw err;
+			}
+			return c.id;
+		},
+		async list() {
+			const all = await docker.listContainers({
+				all: true,
+				filters: { label: [`${BROWSER_LABELS.kind}=1`] },
+			});
+			// The name prefix too: nothing outside `stb-` is ever touched here.
+			return all
+				.map((c) => ({
+					id: c.Id,
+					name: (c.Names[0] ?? "").replace(/^\//, ""),
+					labels: c.Labels ?? {},
+					running: c.State === "running",
+				}))
+				.filter((c) => c.name.startsWith(BROWSER_NAME_PREFIX));
+		},
+		async isRunning(id) {
+			try {
+				return (await docker.getContainer(id).inspect()).State.Running === true;
+			} catch (err) {
+				if (isNotFound(err)) return false;
+				throw err;
+			}
+		},
+		async cdpReady(id) {
+			const exec = await docker.getContainer(id).exec({
+				Cmd: CDP_PROBE,
+				AttachStdout: true,
+				AttachStderr: true,
+				Tty: false,
+			});
+			const stream = await exec.start({ hijack: false, stdin: false });
+			await new Promise<void>((resolve, reject) => {
+				stream.on("end", resolve);
+				stream.on("close", resolve);
+				stream.on("error", reject);
+				stream.resume();
+			});
+			return (await exec.inspect()).ExitCode === 0;
+		},
+		async remove(id) {
+			try {
+				await docker.getContainer(id).remove({ force: true });
+			} catch (err) {
+				if (!isNotFound(err)) throw err;
+			}
+		},
+		async logTail(id) {
+			const raw = (await docker
+				.getContainer(id)
+				.logs({ stdout: true, stderr: true, tail: 20, follow: false })) as unknown as Buffer;
+			return demuxDockerOutputAll(raw);
+		},
+		async memoryBytes(id) {
+			try {
+				const s = (await docker.getContainer(id).stats({ stream: false })) as {
+					memory_stats?: { usage?: number };
+				};
+				return s.memory_stats?.usage ?? null;
+			} catch {
+				return null;
+			}
+		},
+	};
+}
+
+// ── The manager ─────────────────────────────────────────────────────────
+
+export class BrowserError extends Error {
+	constructor(
+		readonly status: number,
+		readonly code: string,
+		readonly detail: Record<string, unknown> = {},
+	) {
+		super(code);
+	}
+}
+
+export interface BrowserView {
+	id: string;
+	work: string;
+	ports: number[];
+	expiresAt: string;
+	running: boolean;
+}
+
+export interface BrowserManagerDeps {
+	docker: BrowserDocker;
+	maxTotal: number;
+	/** Is the work still active (not closed or cleaned)? */
+	workActive(ownerUserId: string, work: string): Promise<boolean>;
+	/** Is the agent's session running? */
+	sessionRunning(sessionId: string): Promise<boolean>;
+	now?: () => number;
+}
+
+/** A label set this module wrote — anything else under the kind label is removed. */
+function viewOf(c: BrowserContainer): BrowserView | null {
+	const id = c.name.startsWith(BROWSER_NAME_PREFIX) ? c.name.slice(BROWSER_NAME_PREFIX.length) : "";
+	const expires = Date.parse(c.labels[BROWSER_LABELS.expires] ?? "");
+	const work = c.labels[BROWSER_LABELS.work] ?? "";
+	if (!isBrowserId(id) || Number.isNaN(expires) || !work) return null;
+	const ports = (c.labels[BROWSER_LABELS.ports] ?? "").split(",").filter(Boolean).map(Number);
+	return { id, work, ports, expiresAt: new Date(expires).toISOString(), running: c.running };
+}
+
+export class BrowserManager {
+	private readonly now: () => number;
+	/** open() runs one at a time: the caps are counted and then a container created. */
+	private openChain: Promise<unknown> = Promise.resolve();
+	private timer: NodeJS.Timeout | null = null;
+
+	constructor(private readonly deps: BrowserManagerDeps) {
+		this.now = deps.now ?? Date.now;
+	}
+
+	get enabled(): boolean {
+		return this.deps.maxTotal > 0;
+	}
+
+	async open(owner: BrowserOwner, ports: number[], ttlMs: number): Promise<BrowserView> {
+		const run = this.openChain.then(() => this.openLocked(owner, ports, ttlMs));
+		this.openChain = run.catch(() => undefined);
+		return run;
+	}
+
+	private async openLocked(
+		owner: BrowserOwner,
+		ports: number[],
+		ttlMs: number,
+	): Promise<BrowserView> {
+		if (!this.enabled) throw new BrowserError(503, "browser-disabled");
+		const live = await this.deps.docker.list();
+		const mine = live.find(
+			(c) =>
+				c.labels[BROWSER_LABELS.owner] === owner.ownerUserId &&
+				c.labels[BROWSER_LABELS.work] === owner.work,
+		);
+		if (mine) throw new BrowserError(409, "browser-work-limit", { id: viewOf(mine)?.id, limit: 1 });
+		if (live.length >= this.deps.maxTotal)
+			throw new BrowserError(409, "browser-total-limit", { limit: this.deps.maxTotal });
+		// Fail closed, never pulled: the image is the reviewed one or nothing (§2).
+		if (!(await this.deps.docker.imageExists(BROWSER_IMAGE)))
+			throw new BrowserError(503, "browser-image-missing", { image: BROWSER_IMAGE });
+
+		const id = randomBytes(6).toString("hex");
+		const expiresAt = new Date(this.now() + ttlMs);
+		const containerId = await this.deps.docker.createAndStart(
+			browserCreateSpec(id, owner, ports, expiresAt),
+		);
+		// Ready = CDP answers. Chromium aborts when its sandbox cannot start
+		// (there is no --no-sandbox to fall back to), so a browser that never
+		// answers is removed and `open` fails: the feature is unavailable
+		// rather than unsandboxed (#9639, design §8.3).
+		const deadline = this.now() + READY_TIMEOUT_MS;
+		try {
+			for (;;) {
+				if (!(await this.deps.docker.isRunning(containerId))) break;
+				if (await this.deps.docker.cdpReady(containerId).catch(() => false))
+					return { id, work: owner.work, ports, expiresAt: expiresAt.toISOString(), running: true };
+				if (this.now() >= deadline) break;
+				await new Promise((r) => setTimeout(r, READY_POLL_MS));
+			}
+		} catch (err) {
+			logger.warn(`[browser] ${browserName(id)} readiness check failed: ${(err as Error).message}`);
+		}
+		// Chromium's own words (e.g. «No usable sandbox!») are the only record
+		// of why: the container goes next.
+		const tail = await this.deps.docker.logTail(containerId).catch(() => "");
+		logger.error(`[browser] ${browserName(id)} did not start:\n${tail.trim().slice(-2000)}`);
+		await this.deps.docker.remove(containerId).catch((err: Error) => {
+			logger.error(
+				`[browser] ${browserName(id)} did not start and was not removed: ${err.message}`,
+			);
+		});
+		throw new BrowserError(503, "browser-failed-to-start");
+	}
+
+	/** The agent's browsers. */
+	async list(agentId: string): Promise<BrowserView[]> {
+		return (await this.deps.docker.list())
+			.filter((c) => c.labels[BROWSER_LABELS.agent] === agentId)
+			.flatMap((c) => viewOf(c) ?? []);
+	}
+
+	/** The agent's browser `id`, or nothing: another agent's is the same 404 as a missing one. */
+	async find(agentId: string, id: string): Promise<(BrowserView & { containerId: string }) | null> {
+		if (!isBrowserId(id)) return null;
+		const c = (await this.deps.docker.list()).find(
+			(x) => x.name === browserName(id) && x.labels[BROWSER_LABELS.agent] === agentId,
+		);
+		const v = c && viewOf(c);
+		return c && v ? { ...v, containerId: c.id } : null;
+	}
+
+	async close(agentId: string, id: string): Promise<void> {
+		const b = await this.find(agentId, id);
+		if (!b) throw new BrowserError(404, "browser-not-found");
+		await this.deps.docker.remove(b.containerId);
+	}
+
+	/**
+	 * Removes what must not live: expired, dead (Chromium crashed or was
+	 * OOM-killed), its work no longer active, its agent's session stopped, or
+	 * labels this module did not write. A failed lookup keeps the browser
+	 * until the next sweep — its expiry still bounds it.
+	 */
+	async sweep(): Promise<number> {
+		let removed = 0;
+		for (const c of await this.deps.docker.list()) {
+			const v = viewOf(c);
+			let why: string | null = null;
+			try {
+				if (!v) why = "unknown labels";
+				else if (Date.parse(v.expiresAt) <= this.now()) why = "expired";
+				else if (!c.running) why = "not running";
+				else if (!(await this.deps.workActive(c.labels[BROWSER_LABELS.owner] ?? "", v.work)))
+					why = "work not active";
+				else if (!(await this.deps.sessionRunning(c.labels[BROWSER_LABELS.session] ?? "")))
+					why = "session not running";
+			} catch (err) {
+				logger.warn(`[browser] sweep could not check ${c.name}: ${(err as Error).message}`);
+				continue;
+			}
+			if (!why) continue;
+			try {
+				await this.deps.docker.remove(c.id);
+				removed++;
+				logger.info(`[browser] removed ${c.name}: ${why}`);
+			} catch (err) {
+				logger.warn(`[browser] could not remove ${c.name} (${why}): ${(err as Error).message}`);
+			}
+		}
+		return removed;
+	}
+
+	/** Boot and shutdown: no browser outlives the backend that tunnels to it (§5). */
+	async removeAll(): Promise<number> {
+		const all = await this.deps.docker.list();
+		const results = await Promise.allSettled(all.map((c) => this.deps.docker.remove(c.id)));
+		results.forEach((r, i) => {
+			if (r.status === "rejected")
+				logger.error(`[browser] could not remove ${all[i].name}: ${(r.reason as Error).message}`);
+		});
+		const removed = results.filter((r) => r.status === "fulfilled").length;
+		if (all.length > 0) logger.info(`[browser] removed ${removed}/${all.length} browser(s)`);
+		return removed;
+	}
+
+	/** For /admin/stats: how many live and their memory. */
+	async stats(): Promise<{ count: number; memoryBytes: number; maxTotal: number }> {
+		const all = await this.deps.docker.list();
+		const mem = await Promise.all(all.map((c) => this.deps.docker.memoryBytes(c.id)));
+		return {
+			count: all.length,
+			memoryBytes: mem.reduce<number>((a, b) => a + (b ?? 0), 0),
+			maxTotal: this.deps.maxTotal,
+		};
+	}
+
+	startSweeper(): void {
+		if (this.timer) return;
+		this.timer = setInterval(() => {
+			this.sweep().catch((err: Error) => logger.warn(`[browser] sweep failed: ${err.message}`));
+		}, BROWSER_SWEEP_INTERVAL_MS);
+		this.timer.unref();
+	}
+
+	stopSweeper(): void {
+		if (this.timer) clearInterval(this.timer);
+		this.timer = null;
+	}
+}

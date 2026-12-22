@@ -8,6 +8,7 @@
 import type { Response } from "express";
 import type { AcpAgents } from "../acp/agents.js";
 import type { BootstrapBroadcaster } from "../bootstrap.js";
+import type { BrowserManager } from "../browser/manager.js";
 import type { StatsBySession } from "../containerStats.js";
 import type { DockerManager } from "../dockerManager.js";
 import { UploadQuotaExceededError } from "../dockerManager.js";
@@ -57,6 +58,9 @@ export interface RouteContext {
 	// Validated `PORT_PROXY_BASE_DOMAIN` (#149): GET /sessions/:id/ports
 	// answers each port's `url` from it, `null` when unset/absent.
 	portProxyBaseDomain?: string | null;
+	// The agents' isolated browsers (#576): their count and memory in
+	// /admin/stats. Optional for the same reason as the two above.
+	browsers?: BrowserManager;
 }
 
 // Exported so wsHandler can apply the same upper bound when validating
