@@ -1,5 +1,5 @@
 #!/bin/bash
-# install.sh — installs st-ops on VM100. Run by the OWNER, as root, from a reviewed checkout of main:
+# install.sh — installs st-ops on the host. Run by the OWNER, as root, from a reviewed checkout of main:
 #   sudo bash ops/st-ops/install.sh
 # Idempotent. It grants NOTHING: authorized_keys and identities are created empty and never overwritten, and a new
 # st-ops.conf has WRITE_VERBS=off (stage 1: only the verbs that change nothing).
@@ -7,7 +7,7 @@
 set -euo pipefail
 umask 022
 [[ $(id -u) == 0 ]] || { echo "run as root"; exit 1; }
-[[ ! -f /.dockerenv ]] || { echo "this is a container, not VM100"; exit 1; }
+[[ ! -f /.dockerenv ]] || { echo "this is a container, not the host"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 
 # The account: no password, no docker group, no sudo beyond the one sudoers line. The shell must exist for sshd

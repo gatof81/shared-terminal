@@ -69,7 +69,7 @@ jobs:
 
             ## Repo context
             - Public TypeScript/Node. Vite frontend deployed to Cloudflare Pages.
-              Node/Express backend on Proxmox behind a Cloudflare Tunnel.
+              Node/Express backend on a self-hosted Linux box behind a Cloudflare Tunnel.
             - Terminal-server product: each session spawns a Docker container,
               backend relays tmux over WebSocket to xterm.js in the browser.
             - Persistence is ONE local SQLite file (`node:sqlite`, WAL,
