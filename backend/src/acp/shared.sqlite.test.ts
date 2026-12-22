@@ -134,7 +134,7 @@ async function running(agent: string, projectId?: string, ownerId = OWNER): Prom
 	const claim = await fetch(`${base}/runner/claim`, {
 		method: "POST",
 		headers: { "content-type": "application/json", authorization: `Bearer ${runnerToken(agent)}` },
-		body: JSON.stringify({ contract: 2 }),
+		body: JSON.stringify({ contract: 3 }),
 	});
 	expect(claim.status).toBe(200);
 	return ((await claim.json()) as { id: number }).id;
@@ -650,7 +650,7 @@ async function claim(agent: string) {
 	const res = await fetch(`${base}/runner/claim`, {
 		method: "POST",
 		headers: { "content-type": "application/json", authorization: `Bearer ${runnerToken(agent)}` },
-		body: JSON.stringify({ contract: 2 }),
+		body: JSON.stringify({ contract: 3 }),
 	});
 	return {
 		status: res.status,

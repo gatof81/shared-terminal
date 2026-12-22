@@ -285,7 +285,7 @@ async function call(
 	if ("user" in who) headers["x-test-user"] = who.user;
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
 	// As the runner of this build claims, unless the case says otherwise.
-	if (path === "/runner/claim") body = { contract: 2, ...(body as object | undefined) };
+	if (path === "/runner/claim") body = { contract: 3, ...(body as object | undefined) };
 	// …and as its runner settles or releases: naming the claim it holds now, unless
 	// the case names one (#344).
 	const run = /^\/runner\/messages\/(\d+)\/(result|release)$/.exec(path);
@@ -6145,7 +6145,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		realFetch(`${base}/runner/claim`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
-			body: JSON.stringify({ contract: 2, wait: true }),
+			body: JSON.stringify({ contract: 3, wait: true }),
 			signal,
 		});
 	const until = async (cond: () => boolean) => {
@@ -6186,7 +6186,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			realFetch(`${base}/runner/claim`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
-				body: JSON.stringify({ contract: 2, wait: true, open: "w-507" }),
+				body: JSON.stringify({ contract: 3, wait: true, open: "w-507" }),
 			});
 		const t0 = Date.now();
 		const pending = holding();
@@ -6281,7 +6281,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		realFetch(`${base}/runner/claim`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${tokens[agent]}`, "content-type": "application/json" },
-			body: JSON.stringify({ contract: 2, wait: true, slot }),
+			body: JSON.stringify({ contract: 3, wait: true, slot }),
 		});
 	const settle = (agent: string, id: number) =>
 		call(as(agent), "POST", `/runner/messages/${id}/result`, { state: "done", text: "." });
@@ -6397,7 +6397,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 	it("#375: the slots a queued key is pinned to that run nothing — what asks for the probe; relaunched, that slot takes it", async () => {
 		const a = await newAgent("afin375", "e4000000-0000-4000-8000-000000000013", 2);
 		const claimIn = (slot: number) =>
-			call(as("afin375"), "POST", "/runner/claim", { contract: 2, slot });
+			call(as("afin375"), "POST", "/runner/claim", { contract: 3, slot });
 		const k1 = queue("afin375", "k");
 		// A key that never ran is pinned to no slot.
 		expect(await acp.affineIdleSlots(a)).toEqual([]);
@@ -6424,7 +6424,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await newAgent("reintento", "e4000000-0000-4000-8000-000000000010", 2);
 		const m = queue("reintento", "r");
 		const claimIn = (slot: number) =>
-			call(as("reintento"), "POST", "/runner/claim", { contract: 2, slot });
+			call(as("reintento"), "POST", "/runner/claim", { contract: 3, slot });
 		const release = (attempt: unknown) =>
 			call(as("reintento"), "POST", `/runner/messages/${m}/release`, { note: "x", attempt });
 		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 1 });
@@ -6446,7 +6446,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await newAgent("repost", "e4000000-0000-4000-8000-000000000012", 2);
 		const m = queue("repost", "r");
 		const claimIn = (slot: number) =>
-			call(as("repost"), "POST", "/runner/claim", { contract: 2, slot });
+			call(as("repost"), "POST", "/runner/claim", { contract: 3, slot });
 		const result = (attempt: unknown) =>
 			call(as("repost"), "POST", `/runner/messages/${m}/result`, {
 				state: "uncertain",

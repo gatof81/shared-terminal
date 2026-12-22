@@ -2588,7 +2588,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 					.run(OWNER, conversation, context).lastInsertRowid,
 			);
 		const claimIn = async (slot: number) => {
-			const r = await call("devRunner", "POST", "/runner/claim", { contract: 2, slot });
+			const r = await call("devRunner", "POST", "/runner/claim", { contract: 3, slot });
 			return r.status === 200 ? (r.body.id as number) : null;
 		};
 		const msg = (id: number) =>

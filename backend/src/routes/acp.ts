@@ -106,8 +106,11 @@ const CLAIM_WAIT_MS = 20_000;
 /**
  * What a claim and its answer mean, as acp-runtime/runner.mjs sends it
  * (`CONTRACT`): raise both when a runner of before would misread an answer.
+ * 3 (8B): the answer carries the profile to apply (X-ST-Profile) and the
+ * context epoch; a runner of before would run a Manager's message with the
+ * developer's tools, so it gets nothing (ajustes §2).
  */
-const RUNNER_CONTRACT = 2;
+const RUNNER_CONTRACT = 3;
 /** `st share` per agent (or person) and minute (ACP_SHARE_PER_MINUTE). */
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
@@ -182,9 +185,10 @@ declare module "express-serve-static-core" {
 }
 
 /**
- * Memory in files (P16): whether 8B ships with it is decided by PR 6 (#1084,
- * the N′ experiment, ajustes §7). False: GET /manager says so and «memoria
- * completa» deletes no files and needs no running session.
+ * Memory in files (P16): N′ passed on the adapter of the release (#1084,
+ * lab-herramientas.md §8), so 8B ships with it (ajustes §7). False would be:
+ * GET /manager says so and «memoria completa» deletes no files and needs no
+ * running session.
  */
 const MANAGER_NATIVE_MEMORY = true;
 
@@ -2991,9 +2995,12 @@ export function buildAcpRouter(
 			if (typeof note !== "string" || typeof body !== "string" || !body)
 				return void res.status(400).json({ error: "bad-report" });
 			const msg = await acp.interrupt(agent, Number(req.params.id), slot, note, body);
-			msg
-				? res.json(await withContext(agent, msg))
-				: res.status(409).json({ error: "not-running" });
+			if (!msg) return void res.status(409).json({ error: "not-running" });
+			// The report opens its session here, not through a claim: it needs the
+			// same profile and epoch a claim gives (ajustes §2, §9.6).
+			const now = acp.current(agent);
+			res.setHeader("X-ST-Profile", now.profile);
+			res.json({ ...(await withContext(agent, msg)), contextEpoch: now.context_epoch });
 		}),
 	);
 

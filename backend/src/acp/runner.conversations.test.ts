@@ -925,7 +925,7 @@ describe("runner: one of another build never runs a message", () => {
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
 		// What the runner imports goes beside it, as the package installs it.
-		for (const f of ["authWait.mjs", "header.mjs", "prune.mjs"])
+		for (const f of ["authWait.mjs", "header.mjs", "manager.mjs", "prune.mjs"])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.
@@ -968,6 +968,192 @@ describe("runner: one of another build never runs a message", () => {
 		} finally {
 			spy.mockRestore();
 		}
+	}, 60_000);
+});
+
+describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", () => {
+	// The adapter a Manager may run on (MANAGER_ADAPTERS): the test adapter says it is that one.
+	const LISTED = JSON.stringify({
+		name: "@agentclientprotocol/claude-agent-acp",
+		version: "0.108.0",
+	});
+	let space = "";
+	let C1 = "";
+	let C2 = "";
+	const rows: Record<string, import("./agents.js").AgentRow> = {};
+	const homeOf = (name: string) => path.join(tmp, name, "home");
+	const memoryOf = (name: string) =>
+		path.join(
+			homeOf(name),
+			".claude",
+			"projects",
+			path.join(tmp, name, "workspace").replace(/[^A-Za-z0-9]/g, "-"),
+			"memory",
+		);
+	const manager = async (name: string, n: number) => {
+		const sid = `b0000000-0000-4000-8000-0000000001${n}0`;
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+		).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+		rows[name] = await acp.create(sid, OWNER, name, {
+			profile: "manager",
+			runtime: "st-test-agent",
+		});
+		tokens[name] = acp.tokenFor(rows[name].agent_id);
+	};
+	const failedNote = async (name: string, conv: string) => {
+		const m = await settled((await post(name, "hola", conv)).id);
+		expect(m.state).toBe("failed");
+		return String(m.note);
+	};
+
+	beforeAll(async () => {
+		await manager("rm", 1);
+		space = rows.rm.project_id as string;
+		const conv = async (n: number) =>
+			(
+				await call("POST", "/conversations", {
+					projectId: space,
+					title: `Manager ${n}`,
+					clientRequestId: `d0000000-0000-4000-8000-0000000001${n}0`,
+				})
+			).body.id as string;
+		[C1, C2] = [await conv(1), await conv(2)];
+	});
+	afterAll(() => {
+		for (const s of ["rm", "rh", "rk"]) runners.get(s)?.kill("SIGKILL");
+	});
+
+	it("new session (B9a, B7): the profile's options, protocol and pinned memory dir; the packaged skills removed; a file with no profile is not resumed", async () => {
+		// A session file from before 8B (no profile, no epoch): a Manager never resumes it.
+		mkdirSync(path.join(stateOf("rm"), "conv"), { recursive: true });
+		writeFileSync(
+			path.join(stateOf("rm"), "conv", `${C1}.json`),
+			JSON.stringify({ sessionId: "00000000-0000-4000-8000-000000000000", cwd: "x", slot: null }),
+		);
+		startRunner("rm", 1, homeOf("rm"), undefined, { TEST_AGENT_INFO: LISTED });
+		const m = await settled((await post("rm", "hola", C1)).id);
+		expect(m.state).toBe("done");
+		expect(count(m)).toBe(1);
+		expect(m.result_text).toContain(
+			`perfil: herramientas Bash,Read,Write,Edit · mcp estricto · hook sí · memoria ${memoryOf("rm")} · protocolo Manager · skills empaquetadas no`,
+		);
+		expect(existsSync(memoryOf("rm"))).toBe(true);
+		expect(
+			JSON.parse(readFileSync(path.join(stateOf("rm"), "conv", `${C1}.json`), "utf8")),
+		).toMatchObject({
+			profile: "manager",
+			epoch: 0,
+		});
+		// Installed at start (slot 1 does not know the profile yet), removed at the first claim.
+		expect(existsSync(path.join(homeOf("rm"), ".claude", "skills", "coordinar"))).toBe(false);
+		const agent = (await call("GET", "/agents")).body.find(
+			(x: { name: string }) => x.name === "rm",
+		);
+		expect(agent.skills).toMatchObject({ names: [], hash: null });
+	}, 60_000);
+
+	it("session/resume (B9b) and a runner restart (B9c): the same options again, the context kept", async () => {
+		expect(count(await settled((await post("rm", "otra", C1)).id))).toBe(2);
+		runners.get("rm")?.kill("SIGKILL");
+		startRunner("rm", 1, homeOf("rm"), undefined, { TEST_AGENT_INFO: LISTED });
+		const m = await settled((await post("rm", "tras reiniciar", C1)).id);
+		expect(count(m)).toBe(3);
+		expect(m.result_text).toContain("perfil: herramientas Bash,Read,Write,Edit");
+		expect(logs.get("rm")).toContain(`(c:${C1})`);
+	}, 60_000);
+
+	it("an interrupted turn: the report opens its session with the profile too", async () => {
+		const exited = new Promise((ok) => runners.get("rm")?.once("exit", ok));
+		const cut = await post("rm", "adaptador muere", C1);
+		await exited;
+		startRunner("rm", 1, homeOf("rm"), undefined, { TEST_AGENT_INFO: LISTED });
+		expect((await settled(cut.id)).state).toBe("uncertain");
+		const report = await until(
+			"report",
+			() =>
+				db.prepare("SELECT * FROM agent_messages WHERE recovery_of = ?").get(cut.id) as
+					| Msg
+					| undefined,
+		);
+		const r = await settled(report.id);
+		expect(r.state).toBe("done");
+		expect(r.result_text).toContain("perfil: herramientas Bash,Read,Write,Edit");
+	}, 90_000);
+
+	it("a new context epoch («Reiniciar contexto»): every conversation starts a new session, never resumed", async () => {
+		expect(count(await settled((await post("rm", "en C2", C2)).id))).toBe(1);
+		// The reset route is #1083's: here, the column and the row the claim reads.
+		db.prepare("UPDATE acp_agents SET context_epoch = 1 WHERE agent_id = ?").run(rows.rm.agent_id);
+		acp.current(rows.rm).context_epoch = 1;
+		const c1 = await settled((await post("rm", "tras el reinicio", C1)).id);
+		const c2 = await settled((await post("rm", "tras el reinicio", C2)).id);
+		expect([count(c1), count(c2)]).toEqual([1, 1]);
+		for (const c of [C1, C2])
+			expect(
+				JSON.parse(readFileSync(path.join(stateOf("rm"), "conv", `${c}.json`), "utf8")).epoch,
+			).toBe(1);
+		expect(count(await settled((await post("rm", "y sigue", C1)).id))).toBe(2);
+	}, 90_000);
+
+	it("an adapter outside MANAGER_ADAPTERS (B10d): failed with its note, no session opened", async () => {
+		runners.get("rm")?.kill("SIGKILL");
+		const files = () =>
+			readdirSync(path.join(stateOf("rm"), "conv")).map(
+				(f) => statSync(path.join(stateOf("rm"), "conv", f)).mtimeMs,
+			);
+		const before = files();
+		startRunner("rm", 1, homeOf("rm"));
+		expect(await failedNote("rm", C1)).toContain(
+			"perfil del Manager no aplicable: adaptador st-test-agent@0 fuera de la lista probada",
+		);
+		expect(files()).toEqual(before);
+		runners.get("rm")?.kill("SIGKILL");
+	}, 60_000);
+
+	it("its hook missing from the runtime (B10c): failed with its note", async () => {
+		const dir = path.join(tmp, "rh-st");
+		mkdirSync(dir, { recursive: true });
+		for (const f of ["authWait.mjs", "header.mjs", "manager.mjs", "prune.mjs", "runner.mjs"])
+			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
+		const p = startRunner("rm", 1, homeOf("rm"), path.join(dir, "runner.mjs"), {
+			TEST_AGENT_INFO: LISTED,
+		});
+		try {
+			expect(await failedNote("rm", C2)).toContain(
+				`perfil del Manager no aplicable: falta el hook ${path.join(dir, "manager-hook.mjs")}`,
+			);
+		} finally {
+			p.kill("SIGKILL");
+		}
+	}, 60_000);
+
+	it("a profile the runner does not know (B10b): failed, nothing sent to the adapter", async () => {
+		const sid = "b0000000-0000-4000-8000-000000000190";
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'rk', 'st-rk', 'running')",
+		).run(sid, OWNER);
+		const a = await acp.create(sid, OWNER, "rk", { projectId: PID, runtime: "st-test-agent" });
+		tokens.rk = acp.tokenFor(a.agent_id);
+		// What a backend of after 8B could name: v59's triggers keep the column fixed, so by hand.
+		db.exec("DROP TRIGGER IF EXISTS trg_agent_profile_fixed");
+		db.prepare("UPDATE acp_agents SET profile = 'Manager' WHERE agent_id = ?").run(a.agent_id);
+		acp.current(a).profile = "Manager";
+		startRunner("rk", 1, homeOf("rk"), undefined, { TEST_AGENT_INFO: LISTED });
+		expect(await failedNote("rk", A)).toContain("perfil no aplicable: desconocido («Manager»)");
+		expect(existsSync(path.join(stateOf("rk"), "conv"))).toBe(false);
+	}, 60_000);
+
+	it("a developer (B10g) runs as before: no profile options, its protocol", async () => {
+		const m = await settled((await post("rc", "como siempre", A)).id);
+		expect(m.state).toBe("done");
+		expect(m.result_text).not.toContain("perfil:");
+		expect(
+			JSON.parse(readFileSync(path.join(stateOf("rc"), "conv", `${A}.json`), "utf8")),
+		).toMatchObject({
+			profile: "developer",
+			epoch: 0,
+		});
 	}, 60_000);
 });
 
