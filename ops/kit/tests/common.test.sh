@@ -205,7 +205,7 @@ ok "running_execs: a failing listing → 1" 'step "docker() { return 1; }; runni
 ok "running_execs: an exec gone (404) is not an error" 'step "$fake; curl() { printf \"{}\\n404\"; }; running_execs; echo rc=\$?" | grep -q "^rc=0$"'
 ok "running_execs: a running non-terminal exec is listed, rc 0" 'out=$(step "$fake; curl() { printf \"%s\\n200\" \"{\\\"Running\\\": true, \\\"ProcessConfig\\\": {\\\"entrypoint\\\": \\\"npm\\\", \\\"arguments\\\": [\\\"run\\\", \\\"x\\\"]}}\"; }; running_execs; echo rc=\$?"); grep -q "^st-aaaaaaaa-aaa npm run x$" <<<"$out" && grep -q "^rc=0$" <<<"$out"'
 ok "running_execs: a terminal attach is not listed" 'out=$(step "$fake; curl() { printf \"%s\\n200\" \"{\\\"Running\\\": true, \\\"ProcessConfig\\\": {\\\"entrypoint\\\": \\\"tmux\\\", \\\"arguments\\\": [\\\"new-session\\\", \\\"-A\\\"]}}\"; }; running_execs; echo rc=\$?"); ! grep -q "^st-aaaaaaaa-aaa " <<<"$out" && grep -q "^rc=0$" <<<"$out"'
-ok "running_execs: an unparsable answer → 1" 'step "$fake; curl() { printf \"garbage\\n200\"; }; running_execs; echo rc=\$?" | grep -q "^rc=1$"'
+ok "running_execs: an unparsable answer → 1" 'step "$fake; curl() { printf \"garbage\\n200\"; }; running_execs; echo rc=\$?" 2>/dev/null | grep -q "^rc=1$"'
 
 # ── 02's tool cleanup (lib/backup.sh) ──
 tc() { bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"; source "$1/lib/backup.sh"
@@ -315,6 +315,24 @@ ok "kit_integrity: a committed KEEP_ROLLBACK_TAGS inside the tree stops" 'mkkit 
 ok "kit_integrity: the example files are not host data" 'mkkit "$T/k8"; echo A=1 >"$T/k8/ops/kit/host.conf.example"; git -C "$T/k8" add -A; git -C "$T/k8" -c user.email=t@t -c user.name=t commit -q -m 1; ki "$T/k8" | grep -qE "^head=[0-9a-f]{40}$"'
 ok "kit_integrity: a kit that is not ops/kit of a clone stops" 'mkdir -p "$T/k9/kit" && git init -q "$T/k9" && out=$(step "KIT=$T/k9/kit; kit_integrity"); grep -q "^STOP: kit is not" <<<"$out"'
 ok "KIT_ETC: default and ST_KIT_ETC" '[ "$(step "trap - EXIT; echo \$KIT_ETC")" = /etc/st-deploy-kit ] && [ "$(ST_KIT_ETC=/x/y step "trap - EXIT; echo \$KIT_ETC")" = /x/y ]'
+
+# ── kit_etc_safe (#1262): KIT_ETC and releases/ — stat reports root as the owner, so without root what is judged
+# is the mode and the type (a non-root owner is conf.test.sh's case).
+ets() { ST_KIT_ETC=$1 step 'stat() { command stat "$@" | sed "s/^[^ ]* /root /"; }; kit_etc_safe; echo reached' 2>/dev/null; }
+etsr() { local out rc; out=$(ets "$1"); rc=$?; [ $rc = 2 ] && [ "$(tail -1 <<<"$out")" = "RESULT t USAGE rc=2" ] && ! grep -q reached <<<"$out"; }
+mkdir -p "$T/etc/ok/releases" "$T/etc/g770" "$T/etc/o702" "$T/etc/rel770/releases" "$T/etc/rellink" "$T/etc/norel" && chmod 755 "$T/etc/ok" "$T/etc/ok/releases" "$T/etc/rel770" "$T/etc/rellink" "$T/etc/norel" && chmod 770 "$T/etc/g770" "$T/etc/rel770/releases" && chmod 702 "$T/etc/o702" && ln -s "$T/etc/ok" "$T/etc/link" && ln -s "$T/etc/ok/releases" "$T/etc/rellink/releases"
+ok "kit_etc_safe: a 755 KIT_ETC with a 755 releases/ passes" 'ets "$T/etc/ok" | grep -qx reached'
+ok "kit_etc_safe: no releases/ is left to 01, KIT_ETC alone passes" 'ets "$T/etc/norel" | grep -qx reached'
+ok "kit_etc_safe: KIT_ETC 770 → USAGE rc 2" 'etsr "$T/etc/g770"'
+ok "kit_etc_safe: KIT_ETC 702 → USAGE rc 2" 'etsr "$T/etc/o702"'
+ok "kit_etc_safe: KIT_ETC a link to a good directory → USAGE rc 2" 'etsr "$T/etc/link"'
+ok "kit_etc_safe: KIT_ETC missing → USAGE rc 2" 'etsr "$T/etc/nope"'
+ok "kit_etc_safe: releases/ 770 → USAGE rc 2" 'etsr "$T/etc/rel770"'
+ok "kit_etc_safe: releases/ a link to a good directory → USAGE rc 2" 'etsr "$T/etc/rellink"'
+ok "kit_begin ends with kit_etc_safe" '[ "$(step "trap - EXIT; declare -f kit_begin" | grep -v "^ *}$" | tail -1 | tr -d " ;")" = kit_etc_safe ]'
+# Nothing a step does comes before kit_begin, so a refused KIT_ETC leaves no LOG and reads no conf (07 only moves
+# its result line to stderr first).
+ok "every bin/*.sh calls kit_begin before anything else" '(for f in "$HERE"/bin/*.sh; do grep -q "^kit_begin " "$f" || exit 1; [ -z "$(awk "/^kit_begin /{exit} !/^#/ && !/^\$/ && !/^set -uo pipefail\$/ && !/^KIT=/ && !/^source / && !/^KIT_RESULT_FD=2\$/ && !/^exec 3>&1 1>&2 /" "$f")" ] || { echo "before kit_begin: $f"; exit 1; }; done)'
 
 # ── ops_gate: the backup processes it looks for (the backend's CLI + host.conf BACKUP_SCRIPT) ──
 cat >"$T/gatebk.sh" <<GATE
