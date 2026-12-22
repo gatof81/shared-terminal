@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import net from "node:net";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
@@ -9,6 +11,7 @@ import {
 	BrowserTunnel,
 	MAX_BUFFERED_BYTES,
 	MAX_TUNNELS_PER_BROWSER,
+	RELAY_LINGER_MS,
 	relayScript,
 } from "./tunnel.js";
 
@@ -211,8 +214,69 @@ describe("BrowserTunnel — expiry (#983, D)", () => {
 		await c.opened;
 		await until(() => t.pipes.length === 1);
 		expect(await c.closed).toBe(1000);
-		expect(t.pipes[0].destroyed).toBe(true);
+		// The relay gets its EOF (end), as on any close; destroy follows after the grace.
+		await until(() => t.pipes[0].ended);
 		await until(() => t.tunnel.count(ID) === 0);
+	});
+});
+
+// ── The real relay script, run with this machine's node (#983, OPS-RESULT CU1-F1 3.3) ──
+/** Listens on a free loopback port and says which. */
+const listenFree = (srv: net.Server) =>
+	new Promise<number>((r) =>
+		srv.listen(0, "127.0.0.1", () => r((srv.address() as AddressInfo).port)),
+	);
+
+describe("relayScript (run for real): it ends when the backend lets go", () => {
+	const servers: net.Server[] = [];
+	const children: ReturnType<typeof spawn>[] = [];
+	afterEach(() => {
+		for (const c of children.splice(0)) c.kill("SIGKILL");
+		for (const s of servers.splice(0)) s.close();
+	});
+
+	/** A peer that answers the half-close with "bye" and then never closes its side. */
+	async function stubbornPeer(): Promise<number> {
+		const srv = net.createServer({ allowHalfOpen: true }, (sock) => {
+			sock.on("data", (d) => sock.write(d));
+			sock.on("end", () => sock.write("bye"));
+		});
+		servers.push(srv);
+		return listenFree(srv);
+	}
+
+	it("exits within RELAY_LINGER_MS of stdin's EOF even if the peer never closes, after delivering its answer", async () => {
+		const port = await stubbornPeer();
+		const [cmd, ...args] = relayScript(port);
+		const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "ignore"] });
+		children.push(child);
+		let out = "";
+		child.stdout?.on("data", (d: Buffer) => {
+			out += d.toString();
+		});
+		child.stdin?.write("ping");
+		await until(() => out === "ping");
+		const t0 = Date.now();
+		const exited = new Promise<number | null>((r) => child.on("exit", (code) => r(code)));
+		child.stdin?.end();
+		expect(await exited).toBe(0);
+		const took = Date.now() - t0;
+		expect(took).toBeLessThanOrEqual(RELAY_LINGER_MS + 1_500);
+		expect(took).toBeGreaterThanOrEqual(RELAY_LINGER_MS - 500);
+		expect(out).toBe("pingbye");
+	}, 15_000);
+
+	it("exits at once when the peer closes its side", async () => {
+		const srv = net.createServer((sock) => sock.end());
+		servers.push(srv);
+		const port = await listenFree(srv);
+		const [cmd, ...args] = relayScript(port);
+		const child = spawn(cmd, args, { stdio: ["pipe", "pipe", "ignore"] });
+		children.push(child);
+		const t0 = Date.now();
+		const code = await new Promise<number | null>((r) => child.on("exit", (c) => r(c)));
+		expect(code).toBe(0);
+		expect(Date.now() - t0).toBeLessThan(RELAY_LINGER_MS);
 	});
 });
 
