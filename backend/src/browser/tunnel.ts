@@ -39,11 +39,24 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
 
 /**
+ * After the backend lets go of a relay (EOF on its stdin), how long it waits
+ * for the peer's answer to the half-close before it exits anyway.
+ */
+export const RELAY_LINGER_MS = 5_000;
+
+/**
  * Inside a container: one TCP connection to the given loopback port, piped to
- * stdin/stdout; exits when either side ends. Both images ship Node. `host` is
- * one of two fixed loopback names, never the agent's: "localhost" (the
- * agent's side of a forwarded port) lets Node try ::1 and 127.0.0.1, since a
- * dev server may listen on either.
+ * stdin/stdout. Both images ship Node. `host` is one of two fixed loopback
+ * names, never the agent's: "localhost" (the agent's side of a forwarded port)
+ * lets Node try ::1 and 127.0.0.1, since a dev server may listen on either.
+ *
+ * It exits when its socket closes, and ALSO at most RELAY_LINGER_MS after the
+ * backend lets go: stdin's EOF only half-closes the socket, and a peer that
+ * never closes its side (a dev server holding a keep-alive, an app with
+ * allowHalfOpen) kept the process alive for good — one leftover `node` per
+ * connection in the agent's container, or in the browser's, whose pids are
+ * capped (#983, OPS-RESULT CU1-F1 3.3). A broken stdout (the exec gone) ends it
+ * too.
  */
 export function relayScript(port: number, host: "127.0.0.1" | "localhost" = "127.0.0.1"): string[] {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`bad port ${port}`);
@@ -53,7 +66,8 @@ export function relayScript(port: number, host: "127.0.0.1" | "localhost" = "127
 		"-e",
 		`const s = require("node:net").connect({ port: ${port}, host: "${host}", autoSelectFamily: true });
 		process.stdin.pipe(s); s.pipe(process.stdout);
-		process.stdin.on("end", () => s.end());
+		process.stdin.on("end", () => { s.end(); setTimeout(() => process.exit(0), ${RELAY_LINGER_MS}); });
+		process.stdout.on("error", () => process.exit(0));
 		s.on("close", () => process.exit(0)); s.on("error", () => process.exit(1));`,
 	];
 }
@@ -233,7 +247,8 @@ export class BrowserTunnel {
 		ws.on("close", () => {
 			release();
 			clearTimeout(expiry);
-			// stdin EOF ends the relay; destroy is the backstop for a stuck exec.
+			// stdin EOF ends the relay (within RELAY_LINGER_MS, whatever its peer
+			// does); destroy frees the exec connection here.
 			pipe.end();
 			setTimeout(() => pipe.destroy(), 5_000).unref();
 		});
