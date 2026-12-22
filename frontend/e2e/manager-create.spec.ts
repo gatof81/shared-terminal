@@ -78,7 +78,8 @@ test.describe("Manager create", () => {
 		await expect(page.locator("#new-session-submit")).toHaveText("Crear sesión");
 		await page.selectOption("#new-session-acp-model", "claude-opus-5-5");
 		await page.click("#new-session-submit");
-		await expect(page).toHaveURL(/#\/manager$/);
+		// Wide, its page may open its last conversation once the mock's are read.
+		await expect(page).toHaveURL(/#\/manager(\/c\/[^/]+)?$/);
 		await expect(page.locator("body")).toHaveClass(/\bmanager-on\b/);
 		expect(posts).toHaveLength(1);
 		expect(posts[0]).toEqual({
@@ -148,7 +149,7 @@ test.describe("Manager create", () => {
 		expect(posts).toHaveLength(1);
 		await agent.fill("asistente");
 		await page.click("#new-session-submit");
-		await expect(page).toHaveURL(/#\/manager$/);
+		await expect(page).toHaveURL(/#\/manager(\/c\/[^/]+)?$/);
 		expect(posts[1]).toEqual({
 			name: "Manager",
 			acpAgent: { name: "asistente", profile: "manager", model: "claude-sonnet-5-5" },
