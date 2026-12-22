@@ -2557,3 +2557,262 @@ describe("8B · account and the two resets [#1083]", () => {
 	it.todo("M5 cut half-way: error reported, epoch not raised, retry completes");
 	it.todo("M7 after M3 nothing archived reaches [st-contexto] or st know search");
 });
+
+describe("8B · CLI: st changes, st overview and reads with a project [#1085]", () => {
+	// The real `st`, as the Manager runs it in its container, against this
+	// harness's backend: the [#1117] block made the Manager and its space.
+	const SPACE = "p-space";
+	const T: Record<string, string> = {};
+	const st = async (key: string, ...args: string[]) => {
+		const { execFile } = await import("node:child_process");
+		const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
+		return new Promise<{ code: number; out: string; err: string }>((resolve) =>
+			execFile(
+				process.execPath,
+				[bin, ...args],
+				{
+					env: {
+						...process.env,
+						ST_URL: base,
+						ST_TOKEN: acp.tokenFor(agentId[key.startsWith("arq") ? "arq-a" : "manager"], "c:"),
+						ST_AGENT: key.startsWith("arq") ? "arq-a" : "manager",
+						...(key.startsWith("c:")
+							? { ST_TOKEN: acp.tokenFor(agentId.manager, key), ST_AGENT: "manager" }
+							: {}),
+					},
+				},
+				(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
+			),
+		);
+	};
+	/** A turn of the Manager as its claim leaves it; `deliver` is the runner's `done`. */
+	const managerRun = (conversation: string | null = null) =>
+		Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, project_id, conversation_id) VALUES (?, 'owner', 'manager', 'request', '(e8b cli)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4, ?, ?)",
+				)
+				.run(OWNER, SPACE, conversation).lastInsertRowid,
+		);
+	const deliver = (id: number) => {
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+		).run(id);
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
+	};
+	/** `st changes` inside a turn that is then delivered (the marker confirms). */
+	const delivered = async (conversation: string | null, ...args: string[]) => {
+		const run = managerRun(conversation);
+		try {
+			return await st(conversation ? `c:${conversation}` : "manager", "changes", ...args);
+		} finally {
+			deliver(run);
+		}
+	};
+	const note = (task: string, text: string) =>
+		db
+			.prepare(
+				"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data) VALUES (?, ?, 'owner', 'note', ?)",
+			)
+			.run(OWNER, Number(task), JSON.stringify({ note: text }));
+	const markerRow = () =>
+		JSON.stringify(
+			db
+				.prepare("SELECT * FROM manager_projects WHERE owner_user_id = ? AND project_id = ?")
+				.get(OWNER, PA),
+		);
+
+	beforeAll(async () => {
+		const put = await fetch(`${base}/api/acp/manager/projects`, {
+			method: "PUT",
+			headers: { "content-type": "application/json", "x-test-user": OWNER },
+			body: JSON.stringify({ projectIds: [PA] }),
+		});
+		expect(put.status).toBe(200);
+		const task = await ownerCall("POST", "/api/acp/tasks", { projectId: PA, title: "CLI tarea" });
+		T.task = String(task.id ?? task.task?.id);
+		const kn = await ownerCall("POST", "/api/acp/knowledge", {
+			projectId: PA,
+			title: "CLI decisión",
+			text: "texto de la decisión del CLI",
+			category: "decision",
+			distinct: true,
+		});
+		T.knowledge = String(kn.id ?? kn.entry?.id);
+		const topic = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: PA,
+			title: "CLI tema",
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8d01",
+		});
+		const msg = await ownerCall("POST", "/api/acp/messages", {
+			to: "arq-a",
+			body: "pedido del tema del CLI",
+			conversationId: String(topic.id ?? topic.conversation?.id),
+		});
+		T.message = String(msg.id ?? msg.message?.id);
+		const lunes = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: SPACE,
+			title: "Lunes CLI",
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8d02",
+		});
+		T.lunes = String(lunes.id ?? lunes.conversation?.id);
+	});
+
+	it("MK6 / MK7 / MK11 the first line says since when: none, the last delivered read and its conversation, or an invalid marker", async () => {
+		db.prepare(
+			"UPDATE manager_projects SET cursor = NULL, cursor_at = NULL, cursor_conversation_id = NULL WHERE owner_user_id = ? AND project_id = ?",
+		).run(OWNER, PA);
+		const first = await delivered(T.lunes, PA);
+		expect(first.code, first.err).toBe(0);
+		expect(first.out).toMatch(
+			/^Proyecto p-a · sin consulta anterior: últimas 24 h, desde \d{4}-\d\d-\d\d \d\d:\d\d UTC hasta /,
+		);
+		expect(first.out).toContain("cuando se entregue esta respuesta");
+		// By name too (AJ §9.4), unquoted words joined.
+		const second = await delivered(null, "Proyecto", "p-a");
+		expect(second.code, second.err).toBe(0);
+		expect(second.out.split("\n")[0]).toMatch(
+			/^Proyecto p-a · desde mi última consulta entregada: \d{4}-\d\d-\d\d \d\d:\d\d UTC \(conversación «Lunes CLI»\) hasta /,
+		);
+		// C3 (a): nothing happened, and it says so.
+		expect(second.out).toContain("sin cambios en el período");
+		const third = await delivered(null, PA);
+		expect(third.out.split("\n")[0]).toContain("(fuera de una conversación)");
+		db.prepare(
+			"UPDATE manager_projects SET cursor = 'ilegible' WHERE owner_user_id = ? AND project_id = ?",
+		).run(OWNER, PA);
+		const bad = await delivered(null, PA);
+		expect(bad.out.split("\n")[0]).toMatch(
+			/^Proyecto p-a · marcador inválido \(¿base restaurada\?\): se repite desde .* UTC, las últimas 24 h, hasta /,
+		);
+	});
+
+	it("C2 a task created in A without the Manager comes out in its next st changes --since last, labelled by origin", async () => {
+		await delivered(null, PA);
+		const t = await ownerCall("POST", "/api/acp/tasks", {
+			projectId: PA,
+			title: "Encargo directo",
+		});
+		const id = String(t.id ?? t.task?.id);
+		db.prepare(
+			"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data) VALUES (?, ?, 'arq-a', 'status', ?)",
+		).run(OWNER, Number(id), JSON.stringify({ status: ["todo", "doing"] }));
+		const r = await delivered(null, PA);
+		expect(r.out).toContain("— tablero —");
+		expect(r.out).toMatch(
+			new RegExp(`\\[persona\\] \\S+ \\S+ UTC #${id} «Encargo directo»: creada`),
+		);
+		expect(r.out).toMatch(
+			new RegExp(
+				`\\[declarado @arq-a\\] \\S+ \\S+ UTC #${id} «Encargo directo»: status · status todo → doing`,
+			),
+		);
+		expect(r.out).toMatch(/^ahora: nada pendiente ni sin ver$/m);
+		// Delivered: the next one does not repeat it.
+		expect((await delivered(null, PA)).out).not.toContain("Encargo directo");
+	});
+
+	it("C4 with a writer inserting while st changes runs, two delivered reads sum exactly the oracle: no repeats, none missing", async () => {
+		await delivered(null, PA);
+		const written: string[] = [];
+		let stop = false;
+		const writer = (async () => {
+			for (let i = 0; !stop && i < 40; i++) {
+				note(T.task, `w${i}`);
+				written.push(`w${i}`);
+				await new Promise((ok) => setTimeout(ok, 2));
+			}
+		})();
+		const one = await delivered(null, PA);
+		stop = true;
+		await writer;
+		const two = await delivered(null, PA);
+		const seen = (out: string) => [...out.matchAll(/nota: (w\d+)/g)].map((m) => m[1]);
+		const all = [...seen(one.out), ...seen(two.out)];
+		expect(all.sort()).toEqual([...written].sort());
+		expect(new Set(all).size).toBe(all.length);
+	});
+
+	it("MK5 a period (range, ayer, 7d) and st overview neither read nor move the marker; a bad --since stops before any request", async () => {
+		const before = markerRow();
+		const range = await st("manager", "changes", PA, "--since", "2026-11-20..2026-11-20");
+		expect(range.code, range.err).toBe(0);
+		expect(range.out.split("\n")[0]).toBe(
+			"Proyecto p-a · período 2026-11-20 00:00 UTC hasta 2026-11-21 00:00 UTC (no usa ni mueve el marcador)",
+		);
+		expect(range.out).not.toContain("cuando se entregue");
+		for (const since of ["ayer", "7d", "12h", "2026-11-20T06:00:00Z.."])
+			expect((await st("manager", "changes", PA, "--since", since)).code, since).toBe(0);
+		const o = await st("manager", "overview");
+		expect(o.code, o.err).toBe(0);
+		expect(o.out).toMatch(/^proyectos autorizados \(1\); solo cuentas/);
+		expect(o.out).toMatch(/^Proyecto p-a · último cambio \S+ \S+ UTC · /m);
+		expect(o.out).not.toContain(PB);
+		expect(markerRow()).toBe(before);
+		for (const since of ["mañana", "2026-13-01", "2026-11-21..2026-11-20", "1..2..3"]) {
+			const r = await st("manager", "changes", PA, "--since", since);
+			expect(r.code, since).not.toBe(0);
+			expect(r.err, since).toContain("período inválido");
+		}
+	});
+
+	it("C8 a cut section is declared before its lines, with the exact period to ask for, which works as given", async () => {
+		// The [#1082] block seeded 2026-11-20 as the busiest day in A.
+		const r = await st("manager", "changes", PA, "--since", "2026-11-20..2026-11-20");
+		const cut =
+			/^ {2}… (\d+) más antiguos no detallados \(([^)]+)\): st changes (\S+) --since (\S+)$/m.exec(
+				r.out,
+			);
+		expect(cut, r.out.slice(0, 400)).not.toBeNull();
+		expect(Number(cut?.[1])).toBeGreaterThan(0);
+		expect(r.out).toContain("— esperas de GitHub —");
+		expect(r.out).toMatch(/ · \d+ eventos$/m);
+		const again = await st("manager", "changes", cut?.[3] as string, "--since", cut?.[4] as string);
+		expect(again.code, again.err).toBe(0);
+	});
+
+	it("C6 st task show|tree|list, st know search|show and st get take an authorised project; one not authorised fails as one that does not exist", async () => {
+		const ok = [
+			["task", "show", T.task, "--project", PA],
+			["task", "tree", "--project", "Proyecto p-a"],
+			["task", "list", "--project", PA],
+			["task", "tree", T.task, "--project", PA],
+			["know", "search", "CLI", "--project", PA],
+			["know", "show", `k${T.knowledge}`, "--project", "Proyecto p-a"],
+			["get", T.message, "--project", PA],
+		];
+		for (const args of ok) {
+			const r = await st("manager", ...args);
+			expect(r.code, `${args.join(" ")}: ${r.err}`).toBe(0);
+		}
+		expect((await st("manager", "task", "tree", "--project", PA)).out).toContain("CLI tarea");
+		expect((await st("manager", "know", "search", "CLI", "--project", PA)).out).toContain(
+			"CLI decisión",
+		);
+		for (const args of ok)
+			for (const other of [PB, "p-no-existe"]) {
+				const swapped = args.map((a) => (a === PA || a === "Proyecto p-a" ? other : a));
+				const r = await st("manager", ...swapped);
+				expect(r.code, swapped.join(" ")).toBe(1);
+				expect(r.err, swapped.join(" ")).toContain("project-not-found");
+				expect(r.err).not.toContain(SENT);
+			}
+		for (const [cmd, ...rest] of [
+			["changes", PB],
+			["changes", "p-no-existe"],
+		]) {
+			const r = await st("manager", cmd, ...rest);
+			expect(r.err).toBe(
+				"st: no hay un proyecto con ese id o nombre que puedas leer (project-not-found)\n",
+			);
+		}
+	});
+
+	it("another agent gets st changes and st overview refused in a line", async () => {
+		for (const args of [["changes", PA], ["overview"]]) {
+			const r = await st("arq-a", ...args);
+			expect(r.code).toBe(1);
+			expect(r.err).toContain("solo el Manager lo usa (manager-only)");
+		}
+	});
+});
