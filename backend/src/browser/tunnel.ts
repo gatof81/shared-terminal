@@ -28,8 +28,15 @@ export const BROWSER_WS_PREFIX = "/ws/browser/";
 export const MAX_TUNNELS_PER_BROWSER = 16;
 /** A frame from the agent larger than this closes the tunnel (CDP commands are small). */
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
-/** Past this much unsent toward the agent, stop reading from Chromium until it drains. */
-const HIGH_WATER_BYTES = 8 * 1024 * 1024;
+/**
+ * What the backend holds for one tunnel in either direction before it gives
+ * up on it: bytes for Chromium that its relay has not taken, or bytes for the
+ * agent that its socket has not taken. Past it the tunnel is cut, not slowed:
+ * neither side can make the backend (one process: terminal, Chat, every agent)
+ * grow without bound by not reading (#1237). CDP's largest answers
+ * (screenshots, PDFs) stay well under it.
+ */
+export const MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
 
 /**
  * Inside the browser container: one TCP connection to the given loopback port,
@@ -50,6 +57,8 @@ export function relayScript(port: number): string[] {
 /** A byte pipe into the browser container (one exec). */
 export interface BrowserPipe {
 	write(chunk: Buffer): void;
+	/** Bytes written and not yet taken by the exec (its stdin). */
+	readonly writableLength: number;
 	end(): void;
 	destroy(): void;
 	output: NodeJS.ReadableStream & { pause(): void; resume(): void };
@@ -85,6 +94,9 @@ export function dockerExecPipe(docker: Dockerode) {
 		stream.on("error", close);
 		return {
 			write: (b) => void stream.write(b),
+			get writableLength() {
+				return stream.writableLength;
+			},
 			end: () => stream.end(),
 			destroy: () => stream.destroy(),
 			output,
@@ -169,32 +181,35 @@ export class BrowserTunnel {
 		}
 
 		ws.off("message", onEarly);
-		for (const d of early) pipe.write(d);
+		// Toward Chromium: what its relay has not taken stays here; past the cap
+		// the tunnel goes (and the exec with what it holds, now).
+		const toBrowser = (d: Buffer) => {
+			pipe.write(d);
+			if (pipe.writableLength <= MAX_BUFFERED_BYTES) return;
+			pipe.destroy();
+			ws.close(1009, "browser not reading");
+		};
+		for (const d of early) toBrowser(d);
 		ws.on("message", (d: Buffer, isBinary: boolean) => {
 			if (!isBinary || d.length > MAX_FRAME_BYTES) return void ws.close(1009, "bad frame");
-			pipe.write(d);
+			toBrowser(d);
 		});
-		let drainTimer: NodeJS.Timeout | null = null;
+		// Toward the agent: pausing `output` would not stop Docker's demuxer,
+		// which keeps writing into it, so there is no flow control to lean on.
+		// An agent whose socket holds more than the cap is cut at once
+		// (terminate: a close frame would queue behind what it does not read).
 		pipe.output.on("data", (chunk: Buffer) => {
 			ws.send(chunk, { binary: true });
-			if (ws.bufferedAmount > HIGH_WATER_BYTES && !drainTimer) {
-				pipe.output.pause();
-				drainTimer = setInterval(() => {
-					if (ws.bufferedAmount > HIGH_WATER_BYTES && ws.readyState === ws.OPEN) return;
-					if (drainTimer) clearInterval(drainTimer);
-					drainTimer = null;
-					pipe.output.resume();
-				}, 50);
-			}
+			if (ws.bufferedAmount <= MAX_BUFFERED_BYTES) return;
+			pipe.destroy();
+			ws.terminate();
 		});
 		pipe.onClose(() => {
 			release();
-			if (drainTimer) clearInterval(drainTimer);
 			ws.close(1000, "browser closed the connection");
 		});
 		ws.on("close", () => {
 			release();
-			if (drainTimer) clearInterval(drainTimer);
 			// stdin EOF ends the relay; destroy is the backstop for a stuck exec.
 			pipe.end();
 			setTimeout(() => pipe.destroy(), 5_000).unref();

@@ -4,7 +4,13 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AgentRow } from "../acp/agents.js";
-import { type BrowserPipe, BrowserTunnel, MAX_TUNNELS_PER_BROWSER, relayScript } from "./tunnel.js";
+import {
+	type BrowserPipe,
+	BrowserTunnel,
+	MAX_BUFFERED_BYTES,
+	MAX_TUNNELS_PER_BROWSER,
+	relayScript,
+} from "./tunnel.js";
 
 const agent = (id: string) => ({ agent_id: id, owner_user_id: "u1" }) as AgentRow;
 const ID = "0123456789ab";
@@ -16,6 +22,9 @@ function echoPipe() {
 	const p = {
 		writes: [] as string[],
 		ended: false,
+		destroyed: false,
+		/** What the exec has not taken yet: a test sets it to play a relay that stopped reading. */
+		writableLength: 0,
 		write: (b: Buffer) => {
 			p.writes.push(b.toString());
 			output.write(b);
@@ -23,7 +32,9 @@ function echoPipe() {
 		end: () => {
 			p.ended = true;
 		},
-		destroy: () => undefined,
+		destroy: () => {
+			p.destroyed = true;
+		},
 		output,
 		onClose: (cb: () => void) => void closers.push(cb),
 		closeFromBrowser: () => {
@@ -150,6 +161,38 @@ describe("BrowserTunnel — the bytes", () => {
 		await until(() => t.tunnel.count(ID) === MAX_TUNNELS_PER_BROWSER);
 		expect(await t.connect("a1|w:w1").closed).toBe(1013);
 		for (const c of cs) c.ws.close();
+	});
+});
+
+describe("BrowserTunnel — the backend holds at most MAX_BUFFERED_BYTES per direction (#1237)", () => {
+	it("cuts the tunnel when Chromium's relay stops taking what the agent sends", async () => {
+		const t = await start();
+		const c = t.connect("a1|w:w1");
+		await c.opened;
+		await until(() => t.pipes.length === 1);
+		c.ws.send(Buffer.from("small"), { binary: true });
+		await until(() => t.pipes[0].writes.length === 1);
+		t.pipes[0].writableLength = MAX_BUFFERED_BYTES + 1;
+		c.ws.send(Buffer.from("one more"), { binary: true });
+		expect(await c.closed).toBe(1009);
+		expect(t.pipes[0].destroyed).toBe(true);
+		await until(() => t.tunnel.count(ID) === 0);
+	});
+
+	it("cuts the tunnel when the agent stops reading what Chromium sends", async () => {
+		const t = await start();
+		const c = t.connect("a1|w:w1");
+		await c.opened;
+		await until(() => t.pipes.length === 1);
+		// The agent's socket stops reading: what the backend sends piles up in ws.bufferedAmount.
+		(c.ws as unknown as { _socket: { pause(): void } })._socket.pause();
+		const chunk = Buffer.alloc(1024 * 1024);
+		for (let i = 0; i < 96 && !t.pipes[0].destroyed; i++) {
+			t.pipes[0].output.write(chunk);
+			await new Promise((r) => setImmediate(r));
+		}
+		expect(t.pipes[0].destroyed).toBe(true);
+		await until(() => t.tunnel.count(ID) === 0);
 	});
 });
 
