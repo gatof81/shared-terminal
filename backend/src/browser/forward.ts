@@ -17,7 +17,7 @@
  */
 
 import { logger } from "../logger.js";
-import type { BrowserPipe } from "./tunnel.js";
+import { type BrowserPipe, MAX_BUFFERED_BYTES } from "./tunnel.js";
 
 // ── Frames (mux ⇄ backend) ──────────────────────────────────────────────
 // type(1) · stream id(4, BE) · length(4, BE) · payload
@@ -127,6 +127,7 @@ export interface PortForwarderDeps {
 interface Stream {
 	pipe: BrowserPipe | null;
 	pending: Buffer[];
+	pendingBytes: number;
 	ended: boolean;
 	closed: boolean;
 }
@@ -154,16 +155,31 @@ export class PortForwarder {
 		const streams = new Map<number, Stream>();
 		this.running.set(browserId, { mux, streams });
 		const reader = new FrameReader();
-		const toMux = (type: number, id: number, payload?: Buffer) =>
+		// What the backend holds is capped (#1237): a page that sends to an app
+		// that does not read, a relay slow to open, or a mux that does not take
+		// what comes back could otherwise grow the backend without bound — 64
+		// streams times whatever they hold. Past MAX_BUFFERED_BYTES a stream is
+		// cut; past it toward the mux, the mux goes (and every stream with it).
+		let muxGone = false;
+		const toMux = (type: number, id: number, payload?: Buffer) => {
+			if (muxGone) return;
 			mux.write(frame(type, id, payload));
-		const drop = (id: number, tell: boolean) => {
+			if (mux.writableLength <= MAX_BUFFERED_BYTES) return;
+			muxGone = true;
+			logger.warn(`[browser] forwarder of ${browserId}: the browser is not reading, closed`);
+			mux.destroy();
+		};
+		/** `now`: the stream overflowed — its relay goes at once, not after the grace. */
+		const drop = (id: number, tell: boolean, now = false) => {
 			const s = streams.get(id);
 			if (!s) return;
 			streams.delete(id);
 			s.closed = true;
+			s.pending = [];
 			s.pipe?.end();
 			const p = s.pipe;
-			if (p) setTimeout(() => p.destroy(), 5_000).unref();
+			if (p && now) p.destroy();
+			else if (p) setTimeout(() => p.destroy(), 5_000).unref();
 			if (tell) toMux(F_CLOSE, id);
 		};
 
@@ -185,7 +201,13 @@ export class PortForwarder {
 						toMux(F_CLOSE, f.id);
 						continue;
 					}
-					const s: Stream = { pipe: null, pending: [], ended: false, closed: false };
+					const s: Stream = {
+						pipe: null,
+						pending: [],
+						pendingBytes: 0,
+						ended: false,
+						closed: false,
+					};
 					streams.set(f.id, s);
 					this.deps.openRelay(agentContainerId, port).then(
 						(pipe) => {
@@ -193,6 +215,7 @@ export class PortForwarder {
 							s.pipe = pipe;
 							for (const d of s.pending) pipe.write(d);
 							s.pending = [];
+							s.pendingBytes = 0;
 							if (s.ended) pipe.end();
 							pipe.output.on("data", (d: Buffer) => {
 								for (let o = 0; o < d.length; o += MAX_PAYLOAD)
@@ -210,8 +233,14 @@ export class PortForwarder {
 				const s = streams.get(f.id);
 				if (!s) continue;
 				if (f.type === F_DATA) {
-					if (s.pipe) s.pipe.write(f.payload);
-					else s.pending.push(Buffer.from(f.payload));
+					if (s.pipe) {
+						s.pipe.write(f.payload);
+						if (s.pipe.writableLength > MAX_BUFFERED_BYTES) drop(f.id, true, true);
+					} else {
+						s.pending.push(Buffer.from(f.payload));
+						s.pendingBytes += f.payload.length;
+						if (s.pendingBytes > MAX_BUFFERED_BYTES) drop(f.id, true, true);
+					}
 				} else if (f.type === F_END) {
 					s.ended = true;
 					s.pipe?.end();

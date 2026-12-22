@@ -14,7 +14,7 @@ import {
 	muxScript,
 	PortForwarder,
 } from "./forward.js";
-import type { BrowserPipe } from "./tunnel.js";
+import { type BrowserPipe, MAX_BUFFERED_BYTES } from "./tunnel.js";
 
 const until = async (f: () => boolean) => {
 	for (let i = 0; i < 300 && !f(); i++) await new Promise((r) => setTimeout(r, 10));
@@ -29,6 +29,8 @@ function fakePipe() {
 		written: [] as Buffer[],
 		ended: false,
 		destroyed: false,
+		/** What the exec has not taken yet: a test sets it to play one that stopped reading. */
+		writableLength: 0,
 		write: (b: Buffer) => void p.written.push(Buffer.from(b)),
 		end: () => {
 			p.ended = true;
@@ -78,13 +80,14 @@ describe("FrameReader / frame", () => {
 });
 
 describe("PortForwarder — only the authorised ports reach the agent's container", () => {
-	function setup(ports = [20601]) {
+	function setup(ports = [20601], o: { relayNeverOpens?: boolean } = {}) {
 		const mux = fakePipe();
 		const relays: Array<{ container: string; port: number; pipe: ReturnType<typeof fakePipe> }> =
 			[];
 		const f = new PortForwarder({
 			openMux: async () => mux as unknown as BrowserPipe,
 			openRelay: async (container, port) => {
+				if (o.relayNeverOpens) return new Promise<BrowserPipe>(() => undefined);
 				const pipe = fakePipe();
 				relays.push({ container, port, pipe });
 				return pipe as unknown as BrowserPipe;
@@ -143,6 +146,44 @@ describe("PortForwarder — only the authorised ports reach the agent's containe
 		t.mux.close();
 		expect(t.f.streams("b1")).toBe(0);
 		expect(t.relays[0].pipe.ended).toBe(true);
+	});
+
+	// #1237: what the backend holds per stream and toward the mux is capped.
+	const MiB = Buffer.alloc(1024 * 1024);
+	it("cuts a stream whose data piles up while its relay does not open", async () => {
+		const t = setup([20601], { relayNeverOpens: true });
+		await t.start();
+		t.mux.output.write(frame(F_OPEN, 1, portPayload(20601)));
+		await until(() => t.f.streams("b1") === 1);
+		for (let i = 0; i <= MAX_BUFFERED_BYTES / MiB.length; i++)
+			t.mux.output.write(frame(F_DATA, 1, MiB));
+		await until(() => t.f.streams("b1") === 0);
+		expect(t.sent().map((f) => [f.type, f.id])).toEqual([[F_CLOSE, 1]]);
+		expect(t.mux.destroyed).toBe(false);
+	});
+
+	it("cuts a stream whose relay stops taking what the page sends, and destroys the relay at once", async () => {
+		const t = setup();
+		await t.start();
+		t.mux.output.write(frame(F_OPEN, 1, portPayload(20601)));
+		await until(() => t.relays.length === 1);
+		t.relays[0].pipe.writableLength = MAX_BUFFERED_BYTES + 1;
+		t.mux.output.write(frame(F_DATA, 1, Buffer.from("more")));
+		await until(() => t.f.streams("b1") === 0);
+		expect(t.relays[0].pipe.destroyed).toBe(true);
+		expect(t.sent().some((f) => f.type === F_CLOSE && f.id === 1)).toBe(true);
+	});
+
+	it("destroys the mux when the browser stops taking what comes back, and every stream goes with it", async () => {
+		const t = setup();
+		await t.start();
+		t.mux.output.write(frame(F_OPEN, 1, portPayload(20601)));
+		await until(() => t.relays.length === 1);
+		t.mux.writableLength = MAX_BUFFERED_BYTES + 1;
+		t.relays[0].pipe.output.write(Buffer.from("the app's answer"));
+		await until(() => t.mux.destroyed);
+		t.mux.close();
+		expect(t.f.streams("b1")).toBe(0);
 	});
 
 	it("does nothing for a browser without ports", async () => {
