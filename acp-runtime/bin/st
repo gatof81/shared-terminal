@@ -9,6 +9,7 @@
 //   st know search|show|add|verify|supersede|invalidate …
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait comment <issue> <marca>   st wait list   st wait cancel <id>
+//   st changes <proyecto> [--since last|ayer|<N>d|<N>h|<desde>..<hasta>]   st overview   (el Manager)
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -40,6 +41,11 @@ const WAIT_REASON = {
 	"slot-held": "un proceso que quedó corriendo retiene la sesión",
 	starting: "está por empezar",
 };
+// st changes (8B): the sections of GET /changes, in the order they are printed.
+const SECTION = { tasks: "tablero", waits: "esperas de GitHub", topics: "temas", knowledge: "conocimiento", shared: "compartidos", stale: "en curso, sin cambios en el período" };
+// Minutes are what a person reads; the full ISO stays where it is asked back (--since).
+const utc = (iso) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "?");
+const DAY_MS = 24 * 3600_000;
 // Knowledge (st know): the words of its states and categories.
 const KNOW_STATE = { current: "vigente", unverified: "por verificar", superseded: "reemplazada", invalidated: "invalidada" };
 const KNOW_CATEGORY = { decision: "decisión", procedure: "procedimiento", fact: "hecho", constraint: "restricción", "known-issue": "problema conocido", preference: "preferencia" };
@@ -143,6 +149,9 @@ const REASONS = {
 	"wait-not-open": "esa espera ya no está abierta",
 	"deploy-not-configured": "este proyecto no tiene configurado cómo verificar un deploy; usá st wait run <id> o pedile al owner que lo configure (Ajustes › Automatización)",
 	"deploy-not-backend": "ese commit no se despliega en el backend",
+	"project-not-found": "no hay un proyecto con ese id o nombre que puedas leer",
+	"manager-only": "solo el Manager lo usa",
+	"bad-since": "período inválido: last, ayer, <N>d, <N>h o <desde>..<hasta> (fechas AAAA-MM-DD o ISO en UTC), con desde antes que hasta",
 	"deploy-permission": "el token del proyecto no puede leer los deployments del repositorio: falta el permiso Deployments (lectura); pedile al owner que lo agregue, o usá st wait run <id>",
 };
 
@@ -219,7 +228,11 @@ function usage(asked = false) {
   st send @agente [--work <id>] [--task <id>] [--notice] -f archivo  el texto desde un archivo
                   repetir el mismo envío en la misma ejecución no manda otro (dice «ya enviado»); --again lo manda igual
   st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
-  st list | st get <id> | st agents               tus mensajes, uno, y los agentes del proyecto
+  st list | st get <id> [--project <p>] | st agents
+                                                  tus mensajes, uno, y los agentes del proyecto
+  st changes <proyecto> [--since last|ayer|<N>d|<N>h|<desde>..<hasta>]
+                                                  (el Manager) qué cambió en un proyecto autorizado; por defecto desde tu última consulta
+  st overview                                     (el Manager) en qué está cada proyecto autorizado: solo cuentas
   st status                                       qué corre cada sesión tuya y del proyecto: tarea, trabajo, PRs, cola, esperas
   st work new @agente <id> [--base <ref>]         un trabajo aislado (worktree, rama work/<id>, puertos)
   st work list | st work close <id> | st work clean <id>
@@ -334,7 +347,15 @@ if (cmd === "send") {
 	for (const m of await call("GET", "/messages"))
 		console.log(`#${m.id} ${m.kind} @${m.from_id} -> @${m.to_id} ${m.cancelled_at ? "cancelado" : m.state}${m.reply_to ? ` (re #${m.reply_to})` : ""} | ${m.body.replace(/\s+/g, " ").slice(0, 70)}`);
 } else if (cmd === "get" && args[0]) {
-	console.log(JSON.stringify(await call("GET", `/messages/${args[0]}`), null, 2));
+	const [project, rest] = option(args, "--project");
+	if (rest.length !== 1) usage();
+	const m = await call("GET", `/messages/${encodeURIComponent(rest[0])}`);
+	if (project !== null) inProject(await readableProjectId(project), m.project_id, "un mensaje");
+	console.log(JSON.stringify(m, null, 2));
+} else if (cmd === "changes") {
+	await changes(args);
+} else if (cmd === "overview" && !args.length) {
+	await overview();
 } else if (cmd === "cancel" && /^#?\d+$/.test(args[0] ?? "")) {
 	const m = await call("POST", `/messages/${args[0].replace("#", "")}/cancel`);
 	console.log(`mensaje #${m.id} para @${m.to_id}: cancelado, ${m.attempts ? "no se vuelve a ejecutar" : "no se ejecutó"}`);
@@ -366,8 +387,9 @@ function noteLines(n) {
 // read here informs; it never authorises anything.
 function knowUsage(asked = false) {
 	(asked ? console.log : console.error)(`uso:
-  st know search "texto" [--all]                   buscar en el conocimiento de tu proyecto y el global (--all: también reemplazadas e invalidadas)
-  st know show k<N>                                 una entrada entera: texto, fuente, verificación e historial
+  st know search "texto" [--all] [--project <p>]   buscar en el conocimiento de tu proyecto y el global (--all: también reemplazadas e invalidadas)
+  st know show k<N> [--project <p>]                 una entrada entera: texto, fuente, verificación e historial
+                                                    --project: (el Manager) un proyecto autorizado, por id o nombre exacto
   st know add "título" --category <c> -f archivo [--source tipo:ref] [--external] [--distinct]
                                                     una entrada nueva en tu proyecto (nace por verificar); también -t "texto"
                                                     categorías: decision, procedure, fact, constraint, known-issue, preference
@@ -392,7 +414,9 @@ async function know(list) {
 	const [inline, r2] = option(r1, "-t");
 	const [category, r3] = option(r2, "--category");
 	const [source, r4] = option(r3, "--source");
-	const [reason, r5] = option(r4, "--reason");
+	const [reason, r5a] = option(r4, "--reason");
+	// The Manager (8B): another project it may read, by id or exact name.
+	const [project, r5] = option(r5a, "--project");
 	const flags = new Set(r5.filter((a) => a.startsWith("--")));
 	const rest = r5.filter((a) => !a.startsWith("--"));
 	const text = () => (file !== null ? readFileSync(file, "utf8") : inline);
@@ -404,13 +428,14 @@ async function know(list) {
 	};
 	const versionOf = async (k) => (await call("GET", `/knowledge/${encodeURIComponent(k)}`)).version;
 	if (sub === "search" && rest.length) {
-		const q = new URLSearchParams({ q: rest.join(" "), state: flags.has("--all") ? "all" : "live" });
+		const q = new URLSearchParams({ q: rest.join(" "), state: flags.has("--all") ? "all" : "live", ...(project !== null ? { project } : {}) });
 		const r = await call("GET", `/knowledge?${q}`);
 		if (!r.entries.length) console.log("ninguna entrada coincide");
 		for (const k of r.entries) console.log(knowLine(k));
 		if (r.next) console.log(`(hay más: afiná la búsqueda)`);
 	} else if (sub === "show" && rest.length === 1) {
 		const k = await call("GET", `/knowledge/${encodeURIComponent(rest[0])}`);
+		if (project !== null) inProject(await readableProjectId(project), k.projectId, "una entrada");
 		console.log(knowLine(k));
 		const src = k.source?.kind && k.source.kind !== "none" ? `${k.source.kind}:${k.source.ref}` : "sin fuente";
 		console.log(`  fuente: ${src} · ${k.offeredAutomatically ? "se ofrece sola" : "no se ofrece sola"} · versión ${k.version}`);
@@ -494,6 +519,127 @@ async function status() {
 	}
 }
 
+// ── st changes / st overview ──────────────────────────────────────────────
+// The Manager's «qué cambió» (8B; spec-8b-ajustes §5, §9.5, §11.3): one call to
+// GET /changes, printed compact. The marker «desde mi última consulta» lives in
+// the database, never in a file here: the backend leaves the new bound pending
+// on the running message and confirms it only when that reply is delivered.
+// The CLI labels by where each line came from; it never interprets.
+// A day or an ISO instant in UTC (what the backend takes); `end`: a bare day
+// as the end of a range means through that whole day.
+function sinceDate(v, end) {
+	if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+		const t = Date.parse(`${v}T00:00:00Z`);
+		return Number.isNaN(t) ? null : new Date(t + (end ? DAY_MS : 0)).toISOString();
+	}
+	return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null;
+}
+// --since, resolved here (the backend takes `last` or ISO): `ayer` is the
+// previous UTC day, whole.
+function sinceQuery(v) {
+	if (v === "last") return { since: "last" };
+	const now = Date.now();
+	if (v === "ayer") {
+		const today = Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`);
+		return { since: new Date(today - DAY_MS).toISOString(), until: new Date(today).toISOString() };
+	}
+	const rel = /^([1-9]\d{0,3})([dh])$/.exec(v);
+	if (rel) return { since: new Date(now - Number(rel[1]) * (rel[2] === "d" ? DAY_MS : 3600_000)).toISOString() };
+	const [a, b, extra] = v.split("..");
+	const since = sinceDate(a, false);
+	const until = b === undefined || b === "" ? null : sinceDate(b, true);
+	if (extra !== undefined || since === null || (b && until === null)) {
+		console.error(`st: ${REASONS["bad-since"]}, no «${v}»`);
+		process.exit(2);
+	}
+	return { since, ...(until ? { until } : {}) };
+}
+// The first line says from when, without room for doubt (AJ §5, M6, M7).
+function sinceLine(r) {
+	const s = r.since ?? {};
+	const to = `hasta ${utc(r.until)}`;
+	if (s.kind === "marker") {
+		const where = s.conversationTitle ? `conversación «${s.conversationTitle}»` : s.conversationId ? "una conversación que ya no existe" : "fuera de una conversación";
+		return `desde mi última consulta entregada: ${utc(s.at)} (${where}) ${to}`;
+	}
+	if (s.kind === "period") return `período ${utc(s.at)} ${to} (no usa ni mueve el marcador)`;
+	if (r.marker === "invalid") return `marcador inválido (¿base restaurada?): se repite desde ${utc(s.at)}, las últimas 24 h, ${to}`;
+	return `sin consulta anterior: últimas 24 h, desde ${utc(s.at)} ${to}`;
+}
+function changeLine(l) {
+	const label = l.label === "declarado" ? `[declarado @${l.by}]` : l.label === "viejo" ? `[viejo, desde ${utc(l.since).slice(0, 10)}]` : `[${l.label}]`;
+	const ref = l.ref?.kind === "message" ? ` · mensaje #${l.ref.id}` : l.ref?.kind === "shared" ? ` · compartido #${l.ref.id}` : "";
+	const events = l.events > 1 ? ` · ${l.events} eventos` : "";
+	return `${label} ${l.label === "viejo" ? "" : `${utc(l.at)} `}${l.text}${events}${ref}`;
+}
+// What is waiting now (not a history): only the counts that are not zero.
+function pendingText(p, unseen) {
+	const n = (k, one, many) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
+	const all = [
+		...n(p.questions, "pregunta abierta a la persona", "preguntas abiertas a la persona"),
+		...n(p.interrupted, "ejecución interrumpida sin revisar", "ejecuciones interrumpidas sin revisar"),
+		...n(p.held, "resultado retenido", "resultados retenidos"),
+		...n(unseen, "tema con algo que la persona no vio", "temas con algo que la persona no vio"),
+	];
+	return all.length ? all.join(" · ") : "nada pendiente ni sin ver";
+}
+async function changes(list) {
+	const [since, rest] = option(list, "--since");
+	if (!rest.length) usage();
+	const project = rest.join(" ");
+	const q = new URLSearchParams({ project, ...sinceQuery(since ?? "last") });
+	const r = await call("GET", `/changes?${q}`);
+	console.log(`${r.project.name} · ${sinceLine(r)}`);
+	if (!r.lines.length) console.log("sin cambios en el período");
+	for (const [key, title] of Object.entries(SECTION)) {
+		const lines = r.lines.filter((l) => l.section === key);
+		const cut = r.truncated?.[key];
+		if (!lines.length && !cut) continue;
+		console.log(`— ${title} —`);
+		// Nothing left out in silence (AJ §11.3): how many, of what, and how to ask for them.
+		if (cut) {
+			const kinds = Object.entries(cut.byKind ?? {}).map(([k, n]) => `${k} ${n}`).join(", ");
+			console.log(`  … ${cut.omitted} más antiguos no detallados${kinds ? ` (${kinds})` : ""}: st changes ${project} --since ${cut.from}..${cut.to}`);
+		}
+		for (const l of lines) console.log(`  ${changeLine(l)}`);
+	}
+	console.log(`ahora: ${pendingText(r.pending, r.unseenTopics)}`);
+	if (r.since?.kind !== "period") console.log(`(el marcador pasa a ${utc(r.until)} cuando se entregue esta respuesta; si se interrumpe, la próxima consulta repite)`);
+}
+async function overview() {
+	const r = await call("GET", "/changes");
+	if (!r.projects.length) {
+		console.log("no tenés proyectos autorizados: los elige la persona en los ajustes del Manager");
+		return;
+	}
+	console.log(`proyectos autorizados (${r.projects.length}); solo cuentas: el detalle, con st changes <proyecto>`);
+	for (const p of r.projects) console.log(`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics)}`);
+}
+// --project on a read by id (8B, plan C6): the id or exact name of a project
+// this agent may read — the Manager's authorised ones, anyone's own —, or the
+// same refusal as one that does not exist.
+async function readableProjectId(want) {
+	// Only the Manager gets the overview: its list, with names.
+	const o = await maybe("/changes");
+	if (o) {
+		const p = o.projects.find((x) => x.id === want) ?? o.projects.find((x) => x.name === want);
+		return p ? p.id : notFound("project-not-found");
+	}
+	const me = (await call("GET", "/agents")).find((a) => a.name === process.env.ST_AGENT);
+	return me?.projectId && me.projectId === want ? want : notFound("project-not-found");
+}
+// An item by id that is not of the named project: said as absent from it.
+function inProject(pid, itemProject, what) {
+	if (itemProject !== pid) {
+		console.error(`st: no hay ${what} con ese id en ese proyecto (not-found)`);
+		process.exit(1);
+	}
+}
+function notFound(code) {
+	console.error(`st: ${REASONS[code]} (${code})`);
+	process.exit(1);
+}
+
 // ── st share / st shared get ──────────────────────────────────────────────
 // A file to the project's store (while a message of this session runs); the
 // answer is the reference to write in the reply: an image as ![alt](shared:<id>),
@@ -551,9 +697,9 @@ function taskUsage(asked = false) {
   st task new "título" [--type story|task|bug] [--parent <id>] [--assign @a] [--review @b] [--prio low|normal|high] [-d "…"]
                                                     tipo por defecto: task (bug bajo una tarea); el padre es de rango mayor: épica > historia > tarea > bug
                                                     el revisor de una tarea o historia abre un bug bajo ella (va a su responsable)
-  st task list [--type epic|story|task|bug] [--epic <id>] [--assignee @a] [--blocked]   tablero del proyecto: abiertas y terminadas recientes
-  st task tree [<id>]                               el árbol (del proyecto o de un elemento) con tipo, estado, responsable y progreso
-  st task show <id> [--all]                         con su ruta, hijos, bloquea / bloqueada por y relaciones;
+  st task list [--type epic|story|task|bug] [--epic <id>] [--assignee @a] [--blocked] [--project <p>]   tablero del proyecto: abiertas y terminadas recientes
+  st task tree [<id>] [--project <p>]               el árbol (del proyecto o de un elemento) con tipo, estado, responsable y progreso
+  st task show <id> [--all] [--project <p>]         con su ruta, hijos, bloquea / bloqueada por y relaciones;
                                                     el historial, los últimos 10 eventos (--all: todos)
   st task next                                      tu próxima tarea lista (alcance aprobado, libre, con presupuesto), por qué, y el modo de continuidad
   st task move <id> todo|doing|review               (el responsable)
@@ -574,6 +720,7 @@ function taskUsage(asked = false) {
                                                     (el coordinador pasa la raíz, con su nota: la misma forma que st task note)
   st task archive <id> [--undo]                     archivar una épica terminada (la saca del tablero)
   st task scope-approved <id> [--question <id> | --message <id>]  (también: approve; en el objetivo o en una historia: el coordinador —o el responsable de la historia— declara el alcance aprobado, por la pregunta que la persona respondió o por un mensaje suyo; queda su texto)
+  --project <p>: (el Manager) un proyecto autorizado, por id o nombre exacto; uno no autorizado da lo mismo que uno inexistente
   cualquier cambio acepta --version N`);
 	process.exit(asked ? 0 : 2);
 }
@@ -626,7 +773,10 @@ function stateLines(t) {
 }
 async function task(list) {
 	const [sub, ...rest0] = list;
-	const [ver, rest1a] = option(rest0, "--version");
+	const [ver, rest1b] = option(rest0, "--version");
+	// The Manager (8B): the board of a project it may read, by id or exact name.
+	const [project, rest1a] = sub === "list" ? [null, rest1b] : option(rest1b, "--project");
+	const onProject = project !== null ? `?${new URLSearchParams({ project })}` : "";
 	const all = sub === "show" && rest1a.includes("--all");
 	const rest1 = all ? rest1a.filter((a) => a !== "--all") : rest1a;
 	const id = rest1[0];
@@ -685,10 +835,11 @@ async function task(list) {
 	} else if (sub === "list") {
 		const [type, l1] = option(list.slice(1), "--type");
 		const [epic, l2] = option(l1, "--epic");
-		const [who, l3] = option(l2, "--assignee");
+		const [who, l3a] = option(l2, "--assignee");
+		const [listProject, l3] = option(l3a, "--project");
 		const blocked = l3.includes("--blocked");
 		if (l3.some((a) => a !== "--blocked")) taskUsage();
-		const b = await call("GET", "/tasks");
+		const b = await call("GET", `/tasks${listProject !== null ? `?${new URLSearchParams({ project: listProject })}` : ""}`);
 		const keep = (t) =>
 			(!type || t.type === type) &&
 			(!epic || t.rootId === Number(epic)) &&
@@ -704,12 +855,13 @@ async function task(list) {
 	} else if (sub === "tree") {
 		if (id) {
 			const r = await call("GET", `/tasks/${encodeURIComponent(id)}/tree`);
+			if (project !== null) inProject(await readableProjectId(project), r.tasks.find((t) => String(t.id) === id)?.projectId, "una tarea");
 			printTree(r.tasks, r.ancestors);
 			if (r.truncated) console.log("… el árbol sigue (se muestran los primeros)");
 			const k = r.tokens;
 			if (k?.reported) console.log(`tokens del subárbol: entrada ${k.input ?? "?"} · salida ${k.output ?? "?"} (${k.reported} mensajes${k.truncated ? ", recortado" : ""})`);
 		} else {
-			const b = await call("GET", "/tasks");
+			const b = await call("GET", `/tasks${onProject}`);
 			const rows = [...(b.ancestors ?? []), ...b.open, ...b.done];
 			if (!rows.length) console.log("no hay tareas en el proyecto");
 			printTree(rows);
@@ -717,6 +869,7 @@ async function task(list) {
 		}
 	} else if (sub === "show" && id) {
 		const s = await call("GET", `/tasks/${encodeURIComponent(id)}`);
+		if (project !== null) inProject(await readableProjectId(project), s.task.projectId, "una tarea");
 		console.log(taskLine(s.task));
 		if (s.ancestors?.length) console.log(`  ruta: ${s.ancestors.map((a) => `#${a.id} ${a.type} ${a.title}`).join(" › ")}`);
 		if (s.task.blockedReason) console.log(`  bloqueada: ${s.task.blockedReason}`);
