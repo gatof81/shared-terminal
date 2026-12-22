@@ -13,9 +13,11 @@ puede ver en el teléfono. El resto es el recorrido completo.
 No hace falta saber nada técnico: en cada paso dice qué hacer y qué tiene que pasar. Si algo no coincide,
 marcá «Falla», sacá una captura y seguí con el paso siguiente.
 
-> Las capturas de cómo se ve cada pantalla se agregan cuando la interfaz esté terminada. Si un nombre de
-> botón no coincide exactamente con lo que dice esta guía pero la función es la misma, no es una falla:
-> anotalo y seguí.
+> Cómo se ve cada paso: el equipo sacó capturas de referencia en una computadora (Chromium, no Safari),
+> en escritorio y en un teléfono simulado, una por paso, en `shared:1547` (cada archivo lleva el número de
+> paso en el nombre). Ahí el teclado no es real: se simuló achicando la pantalla. Si un nombre de botón no
+> coincide exactamente con lo que dice esta guía pero la función es la misma, no es una falla: anotalo y
+> seguí.
 
 ## Antes de empezar
 
@@ -58,8 +60,8 @@ Cada paso tiene una casilla. «OK» si pasa todo lo que dice; «Falla» si algo 
 **Qué hacer:** abrí la app. En la lista de inicio, tocá la fila **Manager** (es la primera).
 
 **Qué tiene que pasar:**
-- La fila muestra el estado del Manager en una palabra o dos («detenido», «esperando login», «trabajando
-  aquí»…) y la hora de su última actividad. No muestra el texto del último mensaje.
+- La fila muestra el estado del Manager en una palabra o dos y la hora de su última actividad, por
+  ejemplo «disponible · 10:21». No muestra el texto del último mensaje.
 - Se abre la pantalla del Manager: arriba ‹, el nombre y una palabra de estado; debajo **Memoria** y
   **Ajustes**; después la lista de conversaciones; y al pie **+ Conversación nueva**, al alcance del pulgar.
 - Nada queda cortado a los costados ni hace falta mover la pantalla de lado.
@@ -74,7 +76,9 @@ Captura:
 
 **Qué tiene que pasar:**
 - Cada conversación muestra su nombre y la hora de su última actividad, sin el texto del último mensaje.
-  La que tiene algo sin ver está en negrita.
+  La que tiene algo sin ver está en negrita. Si el Manager está respondiendo en una, debajo dice «Manager
+  trabajando…».
+- Al final de la lista está **Ver archivadas**.
 - El scroll es suave; al llegar arriba o abajo no rebota toda la página ni se recarga.
 - **+ Conversación nueva** sigue visible al pie y no queda debajo de la barra de inicio del iPhone.
 
@@ -84,7 +88,7 @@ Captura:
 
 ### Paso 3 · Conversación nueva
 
-**Qué hacer:** tocá **+ Conversación nueva**, poné un nombre de prueba («Prueba iPhone») y creala.
+**Qué hacer:** tocá **+ Conversación nueva**, escribí un título de prueba («Prueba iPhone») y tocá **Crear**.
 
 **Qué tiene que pasar:**
 - Se abre la conversación, vacía, ocupando la pantalla, con ‹, buscar y ⋯ arriba.
@@ -173,12 +177,14 @@ Captura:
 
 ### Paso 9 · Buscar en la conversación
 
-**Qué hacer:** tocá buscar (arriba) y escribí una palabra que esté en la conversación, por ejemplo
-«proyecto».
+**Qué hacer:** tocá ⋯ (arriba, junto al título) y elegí **Buscar en el tema**; escribí una palabra que esté
+en la conversación, por ejemplo «PR». La lupa de arriba a la derecha es la búsqueda general de la app,
+no la de esta conversación.
 
 **Qué tiene que pasar:**
 - El campo de búsqueda queda a la vista con el teclado abierto, sin zoom.
-- Se marca la coincidencia y se puede pasar a la siguiente.
+- Al lado del campo dice cuántas encontró («1 de 1»), se marca el mensaje y las flechas pasan a la
+  siguiente.
 - Al cerrar la búsqueda, la conversación queda como estaba.
 
 ☐ OK · ☐ Falla — nota:
@@ -191,8 +197,8 @@ Captura:
 elegí **Archivar**. Buscala en **Ver archivadas** y eliminala desde ahí (es una conversación de prueba).
 
 **Qué tiene que pasar:**
-- El menú ⋯ se abre a lo ancho de la pantalla (no como una tarjetita chica) y sus opciones se tocan sin
-  errar.
+- El menú ⋯ se abre a lo ancho de la pantalla (no como una tarjetita chica), con **Buscar en el tema**,
+  **Fijar arriba**, **Renombrar…**, **Archivar…** y **Eliminar…**, y sus opciones se tocan sin errar.
 - El nombre nuevo se ve arriba y en la lista.
 - Archivada, sale de la lista y aparece en «Ver archivadas».
 - Eliminar pide confirmación; al confirmar, desaparece.
@@ -225,6 +231,7 @@ incluida una respuesta en la que el Manager haya tenido que consultar algo.
 
 **Qué tiene que pasar:** se lee como un chat entre vos y el Manager, y nada más.
 - No aparece «Para:» ni chips o nombres de destinatarios para elegir: le escribís siempre al Manager.
+  Que tu mensaje diga arriba «Vos → Manager» y abajo «✓ Manager» (lo recibió) está bien: no se elige nada.
 - No aparecen mensajes entre agentes ni tarjetas de consultas a otros agentes.
 - No aparecen líneas de herramientas («leyendo…», comandos, archivos), de tareas en segundo plano ni de
   estado interno. Mientras piensa, alcanza con la palabra de estado de arriba.
@@ -249,9 +256,9 @@ Captura:
   ningún lado se ofrece «olvidar» como algo que se pueda hacer (ni un botón ni una frase como «hasta que
   lo olvide»).
 - Deshacer vuelve a tildarlo.
-- La página es corta y tiene solo cuatro cosas: **Proyectos que puede leer**, **Modelo**, **Esfuerzo** y
-  **Su sesión** (si está en marcha y si su cuenta está conectada). Modelo y Esfuerzo se ven igual que en
-  cualquier agente y se eligen tocando la fila.
+- La página es corta: **Proyectos que puede leer**; **Modelo y esfuerzo** (dos selectores, con la ayuda
+  «Se aplica desde su próximo mensaje.»); **Su sesión** («Cuenta del modelo: conectada», «Sesión: en
+  marcha · Abrir su sesión ›»); y al pie una línea «Pantalla inicial: Resumen · Cambiar en Cuenta ›».
 - **No** muestra configuración avanzada: ni slots, ni herramientas, ni perfil, ni topes.
 - En **Proyectos que puede leer** figuran solo proyectos activos: ninguno archivado, ni siquiera atenuado.
   Si el equipo desarchivó uno para la prueba, aparece **destildado**, aunque antes estuviera autorizado.
@@ -272,16 +279,20 @@ Captura:
 
 **Qué tiene que pasar:**
 - Memoria se ve de una de estas dos formas; las dos están bien:
-  - **A:** «Preferencias y datos tuyos», «Lo que anotó» y los reinicios, en ese orden.
-  - **B:** sin «Preferencias y datos tuyos»: solo «Lo que anotó» y los reinicios.
+  - **A:** «Preferencias y datos tuyos», «Lo que anotó» y «Reiniciar la memoria», en ese orden.
+  - **B:** sin «Preferencias y datos tuyos»: solo «Lo que anotó» y «Reiniciar la memoria».
 - Todo se lee sin zoom.
-- Si está «Preferencias y datos tuyos», «Corregir…» abre una conversación con el pedido ya escrito en el
-  campo, sin enviarlo, y el campo queda a la vista con el teclado abierto.
-- **Reiniciar contexto** pide una confirmación simple (un botón, sin escribir nada) que dice qué se
-  conserva: tus conversaciones, su memoria y lo que anotó.
-- **Reiniciar memoria completa** pide escribir «reiniciar», y su confirmación dice:
+- Si está «Preferencias y datos tuyos», «Corregir…» pide el título de una conversación nueva («Corregir mi
+  memoria») y, al tocar **Crear**, la abre con el pedido ya escrito en el campo («Corregí en tu memoria:
+  «…» → »), sin enviarlo; el campo queda a la vista con el teclado abierto.
+- **Reiniciar contexto…** pide una confirmación simple (un botón, sin escribir nada) que dice: «El Manager
+  empieza cada conversación sin recordar lo conversado. Se conserva: tus conversaciones, su memoria y lo
+  que anotó.» Al confirmar, debajo de los botones dice «Listo: cada conversación empieza de nuevo desde su
+  próximo mensaje.»
+- **Reiniciar memoria completa…** pide «Escribí «reiniciar» para confirmar» (el botón **Reiniciar
+  memoria** no se activa hasta escribirlo), y su confirmación dice:
   - qué **deja de usarse**: lo conversado, su memoria (se borra) y lo que anotó (se archiva, con tus ideas
-    y decisiones);
+    y decisiones); en la forma B no menciona la memoria, porque no hay;
   - qué **se conserva**: tus conversaciones, los proyectos que puede leer, sus ajustes y las copias de
     seguridad.
 - En esa confirmación, con el teclado abierto, se ven el campo, el texto y los botones para confirmar y
@@ -322,9 +333,9 @@ teclado abierto. Si alguno no se pudo preparar, marcalo «no probado».
 
 | Estado | Qué se ve | OK · Falla · No probado |
 |---|---|---|
-| Sin cuenta conectada | Arriba «esperando login». Sobre el campo, un aviso: no puede responder hasta que conectes su cuenta, con **Conectar cuenta**. Se puede escribir y el mensaje queda en cola | |
-| Detenido | Arriba «detenido». Sobre el campo: tu mensaje queda en cola, con **Ponelo en marcha**. Se puede escribir | |
-| Ocupado | Arriba «trabajando aquí», «ocupado en…» o «en cola». Se puede escribir y tu mensaje dice que espera | |
+| Sin cuenta conectada | Arriba «Manager · esperando login». Sobre el campo: «El Manager no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla.», con **Conectar cuenta · Claude**. Se puede escribir y el mensaje queda en cola | |
+| Detenido | Arriba «Manager · detenido». Sobre el campo: «El Manager está detenido: tu mensaje queda en cola.», con **Ponelo en marcha**. Un mensaje tuyo que espera dice «en cola — el Manager está detenido». Se puede escribir | |
+| Ocupado | Arriba «ocupado en «…»» (si responde en otra conversación); en la lista, esa conversación dice «Manager trabajando…». Se puede escribir y tu mensaje espera su turno | |
 
 En los tres: con el teclado abierto, el aviso, el campo y Enviar se ven a la vez, o al menos el campo y
 Enviar, sin que el aviso tape el último mensaje.
