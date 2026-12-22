@@ -27,7 +27,7 @@ the finest-grained measurements cover two windows of about four days each in Dec
 A request from the person becomes a goal with tasks on the project board. A task is done in an isolated
 *work*: its own git worktree, branch and port range. The result is a pull request; CI (lint, type check, unit
 tests in both workspaces, the Playwright suite on desktop, mobile and WebKit, ops script tests) has to be
-green; a different agent reviews it. A backend deploy needs the person's explicit go-ahead, signed per
+green; another agent reviews it (an assignee can never close its own task). A backend deploy needs the person's explicit go-ahead, signed per
 release, and goes through a fixed procedure: backup, off-host copy, rollback proof, deploy, then automated
 verification and acceptance. The full flow is in [HOW_IT_WORKS.md](./HOW_IT_WORKS.md); the agent contract in
 [ACP_AGENTS.md](./ACP_AGENTS.md).
@@ -45,6 +45,8 @@ verification and acceptance. The full flow is in [HOW_IT_WORKS.md](./HOW_IT_WORK
 | Board items created (first item 2026-11-27) | 564: 23 epics, 44 stories, 358 tasks, 139 bugs | MEASURED | the board API, all items of the project |
 | … created by an agent / by the person | 563 / 1 | MEASURED | same, `createdBy` |
 | Bugs opened by an agent other than the one assigned to fix them | 102 of 139 (31 self-reported, 6 unassigned) | MEASURED | same, `createdBy` vs `assignee` |
+| Commits on `main` crediting an agent, since per-agent git identities (2026-12-11 18:29Z → 2026-12-22) | 102 of 103 (the other is a Dependabot bump): developer 57, QA 33, designer 8, architect 4 | MEASURED | `Co-authored-by` trailers of the squash merges (`git log origin/main`) |
+| Other projects of the same operator with an agent team on the platform | 3 (13 agents); their activity is not measured here | MEASURED | the agent list of the instance, 2026-12-22 |
 
 ### Coordination: two windows in December
 
