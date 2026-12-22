@@ -1652,6 +1652,41 @@ export class AcpAgents {
 		return true;
 	}
 
+	/** Whether the agent has a turn in course (any slot). */
+	async hasRunning(agent: AgentRow): Promise<boolean> {
+		const r = await dbQuery<{ x: number }>(
+			"SELECT 1 AS x FROM agent_messages INDEXED BY idx_agent_messages_running WHERE state = 'running' AND owner_user_id = ? AND to_id = ? LIMIT 1",
+			[agent.owner_user_id, agent.name],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * «Reiniciar contexto» (ajustes §6.2): +1 on the agent's context epoch, so
+	 * the runner opens a new ACP session for every conversation at its next
+	 * message instead of resuming one saved with the old number. The "no turn
+	 * in course" guard is in the same statement: a check apart from the write
+	 * would let a claim slip in between and run on with the context the person
+	 * just asked to drop. Null = busy (or the agent is gone).
+	 */
+	async raiseContextEpoch(agent: AgentRow): Promise<AgentRow | null> {
+		const r = await dbQuery<AgentRow>(
+			`UPDATE acp_agents SET context_epoch = context_epoch + 1
+			 WHERE owner_user_id = ?1 AND agent_id = ?2
+				AND NOT EXISTS (SELECT 1 FROM agent_messages y INDEXED BY idx_agent_messages_running
+					WHERE y.state = 'running' AND y.owner_user_id = ?1 AND y.to_id = ?3)
+			 RETURNING *`,
+			[agent.owner_user_id, agent.agent_id, agent.name],
+		);
+		const row = r.results[0] ?? null;
+		if (row) {
+			this.byId.set(row.agent_id, row);
+			this.publish(row.owner_user_id, { type: "agents" });
+			logger.info(`[acp] @${row.name} context_epoch → ${row.context_epoch}`);
+		}
+		return row;
+	}
+
 	/** The message running with one session key of this agent (at most one: the claim's guard). */
 	async runningIn(agent: AgentRow, key: string): Promise<MessageRow | null> {
 		const r = await dbQuery<MessageRow>(

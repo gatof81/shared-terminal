@@ -655,6 +655,24 @@ export class AcpKnowledge {
 		return this.written(ownerUserId, k, r.results[0]);
 	}
 
+	/**
+	 * «Reiniciar memoria completa» (ajustes §6.2): every live entry of the
+	 * Manager's space becomes `invalidated`, the row and its history kept. An
+	 * invalidated entry is never injected, searched (without `--all`) nor
+	 * offered as similar (§6.3). Repeating it is a no-op. Returns how many.
+	 */
+	async archiveSpace(ownerUserId: string, spaceId: string, reason: string): Promise<number> {
+		const r = await dbQuery<KnowledgeRow>(
+			`UPDATE knowledge SET state = 'invalidated', invalid_reason = ?1,
+				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_by = 'owner', version = version + 1
+			 WHERE owner_user_id = ?2 AND project_id = ?3 AND state IN ('current', 'unverified')
+			 RETURNING *`,
+			[reason, ownerUserId, spaceId],
+		);
+		for (const k of r.results) await this.publish(ownerUserId, k);
+		return r.results.length;
+	}
+
 	/** The person removes an entry WITH its history (25.08); one event without text stays (trigger). */
 	async purge(ownerUserId: string, actor: TaskActor, id: unknown): Promise<void> {
 		if (actor.kind !== "owner") throw new KnowledgeError(403, "owner-only");
