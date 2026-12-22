@@ -145,7 +145,7 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 **Qué pasa hoy.** Al abrir la app nada recuerda el último tema: retomar cuesta 2 toques y 2 pantallas, más si estaba en Herramientas. Para alternar entre temas de dos proyectos hacen falta 4 toques cada vez en el teléfono y 3 en escritorio.
 
 **Propuesta.** Se guardan en `localStorage` las últimas 5 direcciones de tema o de Herramientas que la persona eligió. No hace falta pedir nada al backend; el título y el proyecto salen de lo que ya está cargado.
-- **Inicio del teléfono:** una fila arriba de «Proyectos», de 56 px, con `--c-accent-bg`: «Seguir en «Optimización de CI» · Educación HZ ›». No se abre sola: el inicio sigue siendo la lista, como decidió §8.
+- **Inicio del teléfono:** una fila arriba de «Proyectos», de 56 px, con `--c-accent-bg`: «Seguir en «Optimización de CI» · Campus Demo ›». No se abre sola: el inicio sigue siendo la lista, como decidió §8.
 - **Escritorio:** el área vacía muestra la misma fila como tarjeta, en lugar de «← Elegí un proyecto o una sesión».
 - **Selector de proyecto:** un grupo «Recientes» arriba de «Cambiar de proyecto», con hasta 3 temas («Tema · Proyecto»), cada uno como fila del menú anclado de #801.
 - **Temas que ya no existen:** un tema archivado o borrado se saltea en silencio.

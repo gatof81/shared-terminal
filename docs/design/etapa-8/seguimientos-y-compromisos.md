@@ -36,7 +36,7 @@ consulta `st changes` es de SP §2.1 y entra en 8B.
    que se pidió evitar. El conocimiento no tiene fecha ni disparo. **[V][R]**
 5. **La actividad de la persona está casi toda en la base**: sus mensajes, sus respuestas, lo que cerró, lo
    que aprobó y su conocimiento. Sale con `st changes --actor persona` en una sola llamada. **No están** el
-   GO de un deploy (vive en el kit de VM100; en la base es solo texto), los cambios de modo de un proyecto
+   GO de un deploy (vive en el kit del host; en la base es solo texto), los cambios de modo de un proyecto
    (no tienen historial) ni lo que es «una idea» (eso es interpretación). Lo que solo se dice conversando
    se registra en el momento: con fecha va a `at`, sin fecha a la memoria nativa, una decisión personal al
    conocimiento del espacio personal y una sobre un proyecto al conocimiento de ese proyecto. **[V][M][R]**
@@ -210,7 +210,7 @@ deja solo las filas de la persona, sin cota de tiempo.
 | **Qué cerré, reabrí, asigné o a qué le subí el presupuesto** | `task_events` con `actor = 'owner'` (`approved`, `resolution`, `reopened`, `assigned`, `budget`…); `tasks.done_by = 'owner'` | Sí | P3: recorre todo ✘; con el índice de SP §2.1 (b) ✔. P5 (todos los proyectos): recorre las `done` del dueño; P5b (por proyecto): rango ✔ | Recorrer los proyectos autorizados con P5b |
 | **Qué conocimiento escribí, verifiqué o invalidé** | `knowledge_events` con `actor = 'owner'` | Sí | P6: `idx_knowledge_events_actor (owner, actor, created_at)`, rango ✔ | — |
 | **Qué esperas cancelé y qué resultados di por vistos** | `external_wait_events` `cancelled` con `reason = 'cancelled-by-owner'`. `reviewed_at` en esperas y mensajes (son rutas solo de la persona) | Lo cancelado sí. Lo revisado tiene la marca pero no el actor ni un índice por tiempo | P7: por proyecto y por id ✔ | Lo revisado sale como estado, no como historial |
-| **Qué GO de deploy di** | **No está en la base.** El GO es el texto de un mensaje de la persona y la firma vive en el kit de VM100. Las esperas `deploy` las declara un agente | Solo como texto | (P1) | Decir «esto fue un GO» es `[inferencia]` del Manager. Se cita el texto literal con `[persona]` |
+| **Qué GO de deploy di** | **No está en la base.** El GO es el texto de un mensaje de la persona y la firma vive en el kit del host. Las esperas `deploy` las declara un agente | Solo como texto | (P1) | Decir «esto fue un GO» es `[inferencia]` del Manager. Se cita el texto literal con `[persona]` |
 | **Qué modo le puse a un proyecto** (automatización, continuidad) | `UPDATE projects` sin historial (`externalWaits.ts:1012`) | Solo el estado actual | — | Fuera de la consulta: «hoy está en observe» es `[hecho]` del estado, no un acto con fecha |
 | **Qué le dije al Manager** (ideas, compromisos, preferencias) | Sus propios mensajes en el espacio personal, en `agent_messages` (P1) y en la búsqueda FTS (v40) | El texto sí. Lo que significa, no | P1 | Qué cuenta como «idea» o «compromiso» es interpretación. Por eso se registra en el momento (§3.2) y no se reconstruye después |
 

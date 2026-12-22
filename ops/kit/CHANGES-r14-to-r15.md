@@ -32,7 +32,7 @@ descubría recién en 04, después del backup.
 La imagen de sesión sigue fuera del kit.
 
 **Tests.** `tests/conf.test.sh` 79, `tests/common.test.sh` 83 (nuevos: tipo `buildfile`, reglas de coherencia,
-`build_files_check` sobre un repo git real, `env_delta_check` en cada caso), shellcheck limpio. Prueba en VM100
+`build_files_check` sobre un repo git real, `env_delta_check` en cada caso), shellcheck limpio. Prueba en el host
 (directorio temporal, solo lectura) con los datos de R15: build files `[.env.example Dockerfile
 docker-compose.yml]` ok; compose del TARGET 29 claves = las 36 actuales menos las 7 declaradas, ok; sin declarar
 una de ellas, FAIL nombrándola.
@@ -65,5 +65,5 @@ El pedido venció sin aceptación (st-ops corre 06 solo tras un 05 OK y un pedid
   `[acp] runner installed`.
 - **Excepción del worktree retirada (host.conf).** #735 pone el pin 2.1.314 en main: sin
   `WORKTREE_EXCEPTION_*`, 01/04/05 exigen el checkout limpio. Al instalar este commit, A restaura
-  `session-image/Dockerfile` en el checkout de VM100 (`git checkout --`): hasta el próximo deploy el archivo dice
+  `session-image/Dockerfile` en el checkout del host (`git checkout --`): hasta el próximo deploy el archivo dice
   2.1.308 (no se construye ninguna imagen de sesión en el medio).

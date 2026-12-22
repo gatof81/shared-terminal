@@ -199,7 +199,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/).
 - **Botón por ítem.** Cada ítem tiene además un botón «Ver en el tema», que es una fila de 44 px.
 
 **Propuesta (≤ 768 px):**
-- **Avatar.** Pasa a 18 px dentro de la línea de ubicación («Educación HZ › Mejoras del backend») y se elimina la columna.
+- **Avatar.** Pasa a 18 px dentro de la línea de ubicación («Campus Demo › Mejoras del backend») y se elimina la columna.
 - **Enlace.** La línea de ubicación es el enlace al tema: 44 px de alto, `--c-accent` al pasar o con el foco. Desaparece el botón «Ver en el tema».
 - **Pregunta.** Va sin su marco amarillo, porque el ítem ya está en «Requieren tu acción».
 

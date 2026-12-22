@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // S13 (#306) — the rows the simulated Docker cannot run and terminal-check.mjs (#351)
-// does not cover, against a REAL backend + session container (VM100 lab, never
+// does not cover, against a REAL backend + session container (the host's lab, never
 // production: it creates sessions and hard-deletes them). API + exec API only; each
 // result is checked against what tmux / git / the filesystem say inside the container.
 //   ST=http://127.0.0.1:3101 LAB_LOGIN=1 [ORIGIN=…] [AGENT_RUNTIME=st-test-agent] node docker-real.mjs

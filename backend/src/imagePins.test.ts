@@ -1,7 +1,7 @@
 /**
  * imagePins.test.ts — the 2026-11-03 image loss and its protection.
  *
- * The fake reproduces what was measured on VM100's containerd image store:
+ * The fake reproduces what was measured on the host's containerd image store:
  * moving a tag off an image that has no other tag removes that image AT ONCE,
  * whether or not containers use it; an image with another tag survives.
  * `docker rmi <tag>` of the last tag of an image a container uses is refused
@@ -101,18 +101,18 @@ const sessionC = (name: string, image: string, state = "running", labels = {}): 
 	Labels: labels,
 });
 
-/** VM100 before the rebuild: B, HZ running on eb4b; HA's N running and its O retained. */
+/** The host before the rebuild: B, C running on eb4b; D's N running and its O retained. */
 function vm100(): FakeDocker {
 	const d = new FakeDocker();
 	d.addImage(id("e"), "shared-terminal-session:latest"); // eb4b427…
-	d.addImage(id("4"), "some-old:tag"); // HA O's image keeps one stray tag in this fixture
+	d.addImage(id("4"), "some-old:tag"); // D O's image keeps one stray tag in this fixture
 	d.containers = [
 		sessionC("st-0665fa5a-3eb", id("e")), // B
-		sessionC("st-a7246fa7-5c1", id("e")), // HZ
-		sessionC("st-8fb0a8ae-2d4", id("e")), // HA N
+		sessionC("st-a7246fa7-5c1", id("e")), // C
+		sessionC("st-8fb0a8ae-2d4", id("e")), // D N
 		sessionC("st-8fb0a8ae-2d4-old-1762190000000", id("4"), "exited", {
 			"io.shared-terminal.session": "8fb0a8ae-…",
-		}), // HA O, retained
+		}), // D O, retained
 		sessionC("st-backend", id("e")), // not a session container
 	];
 	return d;
@@ -122,7 +122,7 @@ const gate = (d: PinDocker, exceptions: PinException[] = [], pins = true) =>
 	evaluate(d, { pins, exceptions: async () => exceptions, repo: REPO });
 
 describe("the incident: a tag rebuild removes the in-use image", () => {
-	it("WITHOUT pins: building the session tag again deletes the image B/HA/HZ run on", async () => {
+	it("WITHOUT pins: building the session tag again deletes the image B/C/D run on", async () => {
 		const d = vm100();
 		const g0 = await gate(d);
 		expect(g0.gate).toBe("NO-GO"); // the preflight gate would have stopped here
@@ -176,7 +176,7 @@ describe("pinSessionImages (boot pass)", () => {
 		expect(JSON.stringify(await d.listImages())).toBe(tags);
 	});
 
-	it("an image already gone is reported with its containers (the state of B/HA/HZ today)", async () => {
+	it("an image already gone is reported with its containers (the state of B/C/D today)", async () => {
 		const d = vm100();
 		d.build("shared-terminal-session:latest", id("c"));
 		const r = await pinSessionImages(d, REPO);
@@ -470,7 +470,7 @@ describe("P1 — protection disabled", () => {
 });
 
 describe("P3 — historical exceptions: exact pairs, strict, fail-closed", () => {
-	/** After the incident: e and 4 are gone; B, HZ, HA-N run e, HA-O runs 4. */
+	/** After the incident: e and 4 are gone; B, C, D-N run e, D-O runs 4. */
 	function afterIncident() {
 		const d = vm100();
 		d.containers = d.containers.map((c) => ({ ...c, Id: fullId(c.Id.slice(3, 4) || "a") }));

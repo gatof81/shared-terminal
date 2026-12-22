@@ -58,7 +58,7 @@ Copia la estructura de la Biblioteca (`sharedLibrary.ts`: encabezado, búsqueda,
 
 ```
 ‹  Conocimiento                                              [ Entrada nueva ]
-   Educación HZ
+   Campus Demo
    El conocimiento informa; no autoriza. Lo que un agente puede hacer lo deciden las tareas y vos.
 [Buscar en el conocimiento…            ]  Ámbito [Todos ▾]  Autor [Todos ▾]  Categoría [Todas ▾]  Estado [Vigentes y por verificar ▾]
 14 entradas
@@ -259,7 +259,7 @@ Es un diálogo (CMP-4): una tarjeta de 40rem en el escritorio y una hoja a panta
 ## 3. Grupo «Conocimiento» en Búsqueda (CMP-20)
 
 - **Orden de los grupos:** Temas · Tareas · **Conocimiento** · Mensajes · Archivos. Va después de Tareas porque es texto curado y vale más que un mensaje suelto. Si no tiene resultados, no se dibuja.
-- **Fila:** el título, con la coincidencia en negrita. La línea gris dice `● vigente · decisión · Educación HZ · de @dev · verificada por vos · 12 dic`: el estado (chip `bare`), la categoría, el proyecto o `global`, el autor y la verificación con las frases de §1.2, y la fecha. Si la coincidencia está en el texto y no en el título, debajo va un fragmento de una línea (`--fs-s`, `--c-text-2`) con la coincidencia en negrita, como el de Mensajes.
+- **Fila:** el título, con la coincidencia en negrita. La línea gris dice `● vigente · decisión · Campus Demo · de @dev · verificada por vos · 12 dic`: el estado (chip `bare`), la categoría, el proyecto o `global`, el autor y la verificación con las frases de §1.2, y la fecha. Si la coincidencia está en el texto y no en el título, debajo va un fragmento de una línea (`--fs-s`, `--c-text-2`) con la coincidencia en negrita, como el de Mensajes.
 - **Qué entra:** vigentes y por verificar, de todos los proyectos activos de la persona y las globales. El filtro de proyecto de la búsqueda también se aplica. Las reemplazadas y las invalidadas entran solo con la casilla «Incluir reemplazadas e invalidadas», en «Filtros» y debajo de «Buscar también en el Archivo…».
 - **Enter o un clic:** abre el detalle en la página de su proyecto (`#/projects/<pid>/knowledge/<id>`) y cierra el diálogo. Una global se abre en el proyecto desde el que se buscó o, sin proyecto, en el primero activo.
 - **Accesibilidad:** el grupo se nombra «Conocimiento» (`role="group"`) y la región de estado cuenta sus resultados como los demás.
