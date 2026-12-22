@@ -55,6 +55,7 @@ test.describe("Manager create", () => {
 		// What does not apply to it is gone; model and effort stay.
 		await expect(page.locator("#new-session-acp-project")).toBeHidden();
 		await expect(page.locator(".session-tabs")).toBeHidden();
+		await expect(page.locator("#new-session-tabs-hint")).toBeHidden();
 		await expect(page.locator("#save-as-template-btn")).toBeHidden();
 		await expect(page.locator("#new-session-acp-model")).toBeVisible();
 		await expect(page.locator("#new-session-acp-effort")).toBeVisible();

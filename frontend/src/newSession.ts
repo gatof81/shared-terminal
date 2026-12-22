@@ -274,6 +274,8 @@ function applyManager(on: boolean): void {
 	managerCheck.checked = on;
 	const tabs = newSessionModal.querySelector<HTMLElement>(".session-tabs");
 	if (tabs) tabs.hidden = on;
+	const hint = document.getElementById("new-session-tabs-hint");
+	if (hint) hint.hidden = on;
 	if (on) setActiveSessionTab("basics");
 	saveTemplateBtn.hidden = on;
 	newSessionModalTitle.textContent = on ? "Manager nuevo" : "Sesión nueva";
@@ -299,6 +301,8 @@ function offerManager(): void {
 	if (managerCheck) managerCheck.checked = false;
 	const tabs = newSessionModal.querySelector<HTMLElement>(".session-tabs");
 	if (tabs) tabs.hidden = false;
+	const hint = document.getElementById("new-session-tabs-hint");
+	if (hint) hint.hidden = false;
 	if (!managerLabel || agentMode) return;
 	acpManager().then(
 		() => {},
