@@ -2638,19 +2638,31 @@ describe("8B · account and the two resets [#1083]", () => {
 				.run(OWNER, SPACE).lastInsertRowid,
 		);
 	const endRun = (id: number) => db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
-	/** A memory folder in a fake container: the reset deletes from it. */
-	const fakeFiles = (names: string[], opts: { running?: boolean; failAt?: number } = {}) => {
+	/**
+	 * A memory folder in a fake container: the reset deletes from it. A name
+	 * ending in `/` is a directory; `stuck` names one whose delete answers
+	 * «done» and leaves it there.
+	 */
+	const fakeFiles = (
+		names: string[],
+		opts: { running?: boolean; failAt?: number; stuck?: string } = {},
+	) => {
 		const left = new Set(names);
+		const removed: Array<{ rel: string; dir: boolean }> = [];
 		let calls = 0;
 		return {
 			left,
+			removed,
 			files: {
 				running: async () => opts.running ?? true,
-				entries: async () => [...left],
-				remove: async (_a: unknown, rel: string) => {
+				entries: async () =>
+					[...left].map((n) => ({ rel: n.replace(/\/$/, ""), dir: n.endsWith("/") })),
+				remove: async (_a: unknown, e: { rel: string; dir: boolean }) => {
 					calls++;
 					if (opts.failAt !== undefined && calls === opts.failAt) throw new Error("exec cut");
-					return left.delete(rel);
+					removed.push(e);
+					const name = e.dir ? `${e.rel}/` : e.rel;
+					return name !== opts.stuck && left.delete(name);
 				},
 			},
 		};
@@ -2744,9 +2756,11 @@ describe("8B · account and the two resets [#1083]", () => {
 		const live = rows.filter((k) => k.state === "current" || k.state === "unverified").length;
 		expect(live).toBeGreaterThanOrEqual(2);
 		const e0 = epoch();
-		const { left, files } = fakeFiles([
+		const { left, removed, files } = fakeFiles([
 			"projects/-home-developer-workspace/memory/MEMORY.md",
 			"projects/-home-developer-workspace/memory/trato.md",
+			// A folder the Manager made inside its memory goes whole (#1275).
+			"projects/-home-developer-workspace/memory/notas/",
 		]);
 		const r = await resetManager({ acp, knowledge: knowledgeOf, files }, OWNER, {
 			scope: "memory",
@@ -2755,10 +2769,14 @@ describe("8B · account and the two resets [#1083]", () => {
 		expect(r).toEqual({
 			scope: "memory",
 			contextEpoch: e0 + 1,
-			memoryFilesDeleted: 2,
+			memoryFilesDeleted: 3,
 			knowledgeArchived: live,
 		});
 		expect(left.size).toBe(0);
+		expect(removed).toContainEqual({
+			rel: "projects/-home-developer-workspace/memory/notas",
+			dir: true,
+		});
 		const after = spaceKnowledge();
 		expect(after.map((k) => k.id)).toEqual(rows.map((k) => k.id));
 		for (const k of after) expect(k.state).toBe("invalidated");
@@ -2865,6 +2883,22 @@ describe("8B · account and the two resets [#1083]", () => {
 			}),
 		).rejects.toMatchObject({ status: 500, code: "knowledge-archive-failed" });
 		expect(cut.left.size).toBe(0);
+		expect(epoch()).toBe(e0);
+		expect(live()).toBe(n);
+		// Something still there after the deletes (#1275): never «done».
+		const stuck = fakeFiles(["projects/p/memory/x.md", "projects/p/memory/notas/"], {
+			stuck: "projects/p/memory/notas/",
+		});
+		await expect(
+			resetManager({ acp, knowledge: knowledgeOf, files: stuck.files }, OWNER, {
+				scope: "memory",
+				confirm: "reiniciar",
+			}),
+		).rejects.toMatchObject({
+			status: 502,
+			code: "memory-delete-failed",
+			detail: { step: "memory", memoryFilesDeleted: 1, memoryFilesLeft: 1 },
+		});
 		expect(epoch()).toBe(e0);
 		expect(live()).toBe(n);
 		// Repeating completes it, harmlessly.

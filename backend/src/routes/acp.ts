@@ -1359,7 +1359,7 @@ export function buildAcpRouter(
 		? {
 				running: (a) => disk.isRunning(a),
 				entries: (a) => memoryEntries(a.session_id),
-				remove: (a, rel) => disk.deleteStateEntry(a, rel),
+				remove: (a, e) => disk.deleteStateEntry(a, e.rel, e.dir),
 			}
 		: {
 				running: async () => {

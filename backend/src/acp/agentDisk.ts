@@ -223,15 +223,16 @@ export class AgentDisk {
 	}
 
 	/**
-	 * Deletes one entry of `~/.claude` — a file, or a symlink itself, never
-	 * what it points at — inside the container. `rel` is the backend's own
+	 * Deletes one entry of `~/.claude` — a file, a symlink itself (never what
+	 * it points at) or, with `recursive`, a directory tree walked without
+	 * following links — inside the container. `rel` is the backend's own
 	 * (acp/agentMemory.ts `memoryEntries`), never a client's. False: it was
 	 * already gone, which a repeated reset takes as done.
 	 */
-	async deleteStateEntry(agent: AgentRow, rel: string): Promise<boolean> {
+	async deleteStateEntry(agent: AgentRow, rel: string, recursive = false): Promise<boolean> {
 		const t = await this.target(agent);
 		try {
-			await deleteWorkspaceEntry(t, { rel, recursive: false });
+			await deleteWorkspaceEntry(t, { rel, recursive });
 			return true;
 		} catch (err) {
 			if (err instanceof WorkspaceWriteError && err.code === "not-found") return false;
