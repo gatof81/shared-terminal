@@ -8,7 +8,7 @@ Pedido del owner (#1605, conversación «Revision etapa 3»). Son propuestas: no
 - una pregunta abierta de @arq;
 - un proyecto vacío.
 
-Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que mostraban nombres privados se retiraron del árbol público y siguen en el historial de git.
+Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Algunas se retiraron.
 
 **Límites de la medición:**
 - **Fuentes.** Las fuentes son las del e2e (E2E Sans y E2E Mono), no la fuente del sistema del iPhone. Los conteos de caracteres son orientativos: dan la proporción de la mejora, no la cifra exacta en Safari.
@@ -27,7 +27,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 | Hoy (390) | Hoy (430) |
 |---|---|
-| *captura retirada del árbol público; está en el historial de git* | *captura retirada del árbol público; está en el historial de git* |
+| *captura retirada* | *captura retirada* |
 
 **Qué se ve hoy.**
 - **Burbuja de respuesta.** Una respuesta de agente (`.acp-bubble.acp-in.acp-voice`) se queda en `max-width: min(85%, 46rem)` (`styles/acp-chat.css`, `.acp-bubble`). A 390 la burbuja mide 308 px de 362 disponibles y el texto (`.chat-md`) mide 280 px.
@@ -54,7 +54,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 | Vacío (390×844) | Escribiendo, teclado simulado (390×508) |
 |---|---|
-| *captura retirada del árbol público; está en el historial de git* | *captura retirada del árbol público; está en el historial de git* |
+| *captura retirada* | *captura retirada* |
 
 **Qué se ve hoy.**
 - **Con el campo vacío.** El bloque de abajo ocupa 147 px de 844 (17 %): la fila «Para:» de 44 px, el campo y dos líneas de notas (`.acp-to-notes`, `acpThread.ts` ~1980: «Llega a @arq, @dev, @qa, a cada uno por separado.» / «Le queda en cola a @dev (ocupado en «…»)»).
@@ -74,7 +74,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 **Estado:** implementada en #811.
 
-*captura retirada del árbol público; está en el historial de git*
+*captura retirada*
 
 **Qué se ve hoy.**
 - **Opciones.** Usan el radio nativo de ~13 px y filas de `min-height: 1.9rem` (30 px) (`.acp-option`, `acp-chat.css` ~620). Están por debajo de 44 px y la parte tocable es chica.
@@ -97,7 +97,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 | Teléfono | Escritorio |
 |---|---|
-| *captura retirada del árbol público; está en el historial de git* | *captura retirada del árbol público; está en el historial de git* |
+| *captura retirada* | *captura retirada* |
 
 **Qué se ve hoy.**
 - **Forma.** El ⋯ de una fila de Equipo (`toolsView.openAgentMenu`) abre `openActionMenu` como diálogo centrado. El selector de proyecto ya se abre anclado desde #801.
@@ -155,7 +155,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 **Estado:** implementada en #811.
 
-*captura retirada del árbol público; está en el historial de git*
+*captura retirada*
 
 **Qué se ve hoy.** El botón «Ir al final» (`.chat-float.chat-end`, `chatScroll.ts`) queda centrado sobre el hilo y tapa «Revisar interrupción» en la captura, a 390. Ya evita las preguntas abiertas (`avoid: .acp-question-open`), pero no los botones.
 
@@ -175,7 +175,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 | Hoy al abrir | Después de tocar ☰ |
 |---|---|
-| ![](../../assets/ui-review/390-01-landing.png) | *captura retirada del árbol público; está en el historial de git* |
+| ![](../../assets/ui-review/390-01-landing.png) | *captura retirada* |
 
 **Qué se ve hoy.** Al abrir la app en el teléfono aparece una pantalla vacía con «Select or create a session →» (`#empty-state`, `index.html`). La flecha apunta a la derecha y el texto está en inglés. Lo único útil está detrás del ☰.
 
@@ -191,7 +191,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 **Estado:** pendiente.
 
-*captura retirada del árbol público; está en el historial de git*
+*captura retirada*
 
 **Qué se ve hoy.**
 - **Avatar.** Cada ítem (`.acp-ib-item`, `acp-topic.css` ~499) reserva una columna de 32 px para el avatar.
@@ -214,7 +214,7 @@ Las capturas están en [`assets/ui-review/`](../../assets/ui-review/). Las que m
 
 **Estado:** pendiente.
 
-*captura retirada del árbol público; está en el historial de git*
+*captura retirada*
 
 **Qué se ve hoy.**
 - **Bloque de código** (`.md-root .md-pre`, `files.css`).
@@ -263,7 +263,7 @@ Conviven con todo lo de 3B, que ya está en español.
 
 **Estado:** pendiente.
 
-*captura retirada del árbol público; está en el historial de git*
+*captura retirada*
 
 **Qué se ve hoy.** A 1280, el texto de una respuesta llega a ~690 px y ~95 caracteres por línea (`.acp-bubble { max-width: min(85%, 46rem) }`). Con más ancho de ventana crece hasta 46 rem.
 
@@ -281,7 +281,7 @@ Conviven con todo lo de 3B, que ya está en español.
 
 **Estado:** pendiente (Etapa 4).
 
-*captura retirada del árbol público; está en el historial de git*
+*captura retirada*
 
 **Hoy.** El proyecto tiene un solo tipo de destino: el tema. Se llega desde el rail (Conversaciones), y Herramientas cuelga de un agente.
 
@@ -308,7 +308,7 @@ La 14 va con «vale la pena» y es la primera de ese grupo por lo que molesta ho
 
 | Hoy: Pendientes (390) | Hoy: la tarjeta, con un agente que ya no existe |
 |---|---|
-| *captura retirada del árbol público; está en el historial de git* | ![](../../assets/ui-review/390-review-agente-borrado.png) |
+| *captura retirada* | ![](../../assets/ui-review/390-review-agente-borrado.png) |
 
 **Qué se ve hoy.** Lo armé con el mock: tres interrupciones de agentes de la aceptación cuyas sesiones ya no existen (`t3f9a-arq`, `t3f9a-dev`, `t81c0-dev`) y una de @dev.
 
@@ -326,7 +326,7 @@ La 14 va con «vale la pena» y es la primera de ese grupo por lo que molesta ho
 
 | Teléfono | Ancho |
 |---|---|
-| *captura retirada del árbol público; está en el historial de git* | *captura retirada del árbol público; está en el historial de git* |
+| *captura retirada* | *captura retirada* |
 
 **Pendientes: dos secciones en lugar de «Requieren tu acción».**
 - **Preguntas** van primero, porque un agente está esperando.
