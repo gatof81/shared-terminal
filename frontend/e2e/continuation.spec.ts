@@ -93,7 +93,7 @@ test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
 });
 
 test.describe("Pendientes: a held continuation (§4.5)", () => {
-	test("«Retenidos» with what, why and the way out; «Tarea ›» and «Dar por vista», no «pedírselo igual»", async ({
+	test("«Para ver» with what, why and the way out; «Tarea ›» and «Dar por vista», no «pedírselo igual»", async ({
 		app,
 		backend,
 		page,
@@ -102,7 +102,7 @@ test.describe("Pendientes: a held continuation (§4.5)", () => {
 		await app.login("alice", `#/projects/${HZ}`);
 		await page.locator("#inbox-btn").click();
 		const box = page.getByRole("dialog");
-		await expect(box.getByRole("heading", { name: /^Retenidos · \d+/ })).toBeVisible();
+		await expect(box.getByRole("heading", { name: /^Para ver · \d+/ })).toBeVisible();
 		const loop = box.locator(".acp-ib-item.is-held", { hasText: "seguir con #21" });
 		await expect(loop).toContainText("No se le pidió a @dev: 3 continuaciones de #21 sin avances.");
 		await expect(loop).toContainText(

@@ -40,19 +40,35 @@ test.describe("Pendientes: two tabs", () => {
 		backend.enableTasks();
 		await app.login("alice", landing(app.mobile));
 		const inbox = page.locator("#inbox-btn");
-		// The tasks to approve are in the header's count (R-B), said in words.
-		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 tarea espera tu aprobación");
-		await expect(inbox.locator(".inbox-count")).toHaveText("1");
+		// The tasks to approve and the spent budgets are decisions (R-B, I-15):
+		// one approval, the epic #30's budget and #32's own.
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 3 decisiones");
+		await expect(inbox.locator(".inbox-count")).toHaveText("3");
 		await inbox.click();
 		const panel = page.locator(PANEL);
 		const decide = panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir)/ });
 		const activity = panel.getByRole("tab", { name: /^Actividad/ });
 		await expect(decide).toHaveAttribute("aria-selected", "true");
-		await expect(decide).toHaveText(`${app.mobile ? "Decidir" : "Requiere tu decisión"} · 1`);
+		await expect(decide).toHaveText(`${app.mobile ? "Decidir" : "Requiere tu decisión"} · 3`);
 		await expect(activity).toHaveText("Actividad · 2 temas");
 		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
 		const tasks = panel.locator(".acp-ib-tasks");
 		await expect(tasks).toContainText("1 tarea espera tu aprobación");
+		// A spent budget: one row per cap, «Ampliar…» and no «Dar por vista».
+		const spent = panel.locator(".acp-ib-item.is-budget");
+		await expect(spent.locator(".acp-ib-what")).toHaveText([
+			"Optimización de CI sin presupuesto: 150 de 150 pedidos.",
+			"#32 Dividir la suite e2e en shards usó sus 40 de 40 pedidos.",
+		]);
+		await expect(spent.first()).toContainText(
+			"Los agentes no pueden pedir trabajo ni recibir resultados de CI hasta que amplíes.",
+		);
+		await expect(spent.first().getByRole("button")).toHaveText(["Ampliar…"]);
+		await spent.first().getByRole("button", { name: "Ampliar el presupuesto de #30" }).click();
+		const raise = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
+		await expect(raise).toBeVisible();
+		await raise.getByRole("button", { name: "Cancelar" }).click();
+		await inbox.click();
 		await expect(panel.getByRole("tabpanel")).toHaveAttribute(
 			"aria-labelledby",
 			"acp-inbox-tab-decide",

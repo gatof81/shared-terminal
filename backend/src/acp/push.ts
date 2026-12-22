@@ -1,8 +1,9 @@
 /**
  * acp/push.ts — Web Push for what waits for the person (#893): a question
  * `open`, a message that became `uncertain` (an interrupted run), a goal
- * (root task) that reached `done`. A subscriber of `acp.onEvent`, the same
- * in-process bus /ws/acp reads, so every write that matters passes here.
+ * (root task) that reached `done` or crossed 80 % of its budget. A
+ * subscriber of `acp.onEvent`, the same in-process bus /ws/acp reads, so
+ * every write that matters passes here.
  *
  * Deduplicated in memory by (kind, id): a frame repeats for every later
  * change of the same row, the notice must not. Bounded (oldest forgotten
@@ -14,6 +15,7 @@
 import { logger } from "../logger.js";
 import type { PushPayload } from "../webPush.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
+import { BUDGET_WARN_PERCENT } from "./budgets.js";
 
 const BODY_MAX = 140;
 const SEEN_MAX = 10_000;
@@ -167,6 +169,19 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 					kind: "wait",
 				});
 			})();
+		} else if (ev.type === "budget-warn") {
+			// The 80 % of a root (#964): the backend already sends it once per
+			// root and limit (acp/budgets.ts); `once` only spares a repeated frame.
+			const t = ev.task;
+			if (!once(`budget-warn:${t.id}:${t.limit}`)) return;
+			void deliver(owner, {
+				title: "Presupuesto al 80 %",
+				body: clip(`${t.title} · ${t.used} de ${t.limit} pedidos (${BUDGET_WARN_PERCENT} %)`),
+				url: `#/projects/${encodeURIComponent(ev.projectId)}/tasks/${t.id}`,
+				tag: `acp-budget-warn-${t.id}`,
+				// The goal's kind: a device that turned the goal's notices off gets none of its budget either.
+				kind: "goal",
+			});
 		} else if (ev.type === "task") {
 			const t = ev.task as {
 				id?: unknown;

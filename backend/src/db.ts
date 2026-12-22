@@ -1611,6 +1611,18 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of CANCEL_REFUND_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #964 (Etapa 7, I-14): a root's 80 % notice — which limit its push went
+		// out for (`budget_warned_limit`: once per root and limit, across
+		// restarts) and which limit the person said «Está bien así» to
+		// (`budget_warn_dismissed_limit`). Both NULL until then; acp/budgets.ts.
+		version: 59,
+		description: "ACP: a root's 80 % budget notice, sent and dismissed per limit",
+		apply: async () => {
+			await addColumnIfMissing("tasks", "budget_warned_limit INTEGER");
+			await addColumnIfMissing("tasks", "budget_warn_dismissed_limit INTEGER");
+		},
+	},
 ];
 
 /**

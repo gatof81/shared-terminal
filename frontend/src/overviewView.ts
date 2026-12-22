@@ -75,6 +75,7 @@ import { diskLow, memHigh, SERVER_MEM_BYTES } from "./serverHealth.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
+import { decisionsText, inboxWaits, toSeeText } from "./waitsModel.js";
 
 const LIVE_DEBOUNCE_MS = 600;
 
@@ -429,8 +430,9 @@ function paintWaits(): void {
 		} else waitsEl.replaceChildren();
 		return;
 	}
-	const n = box.count;
-	if (n === 0) {
+	// The badge's rule (waitsModel, I-15): decisions, and apart what is only to see.
+	const { decisions: n, toSee } = inboxWaits(box);
+	if (n === 0 && toSee === 0) {
 		waitsEl.className = "ov-waits is-none";
 		waitsEl.replaceChildren(el("span", "ov-waits-text", "Nada te espera."));
 		return;
@@ -439,25 +441,26 @@ function paintWaits(): void {
 	for (const q of box.action.questions) if (q.project_id) where.add(q.project_id);
 	for (const m of box.action.interrupted) if (m.project_id) where.add(m.project_id);
 	for (const t of box.tasksAwaiting ?? []) if (t.count > 0) where.add(t.projectId);
-	const inProjects = where.size > 1 ? ` en ${where.size} proyectos` : "";
-	waitsEl.className = "ov-waits is-some";
-	const pill = el("span", "psig-pill psig-waits", pillText(n));
-	pill.setAttribute("aria-hidden", "true");
+	for (const b of box.budgets ?? []) where.add(b.projectId);
+	const inProjects = n > 0 && where.size > 1 ? ` en ${where.size} proyectos` : "";
+	const see = toSee ? ` · ${toSeeText(toSee)}` : "";
+	waitsEl.className = n > 0 ? "ov-waits is-some" : "ov-waits";
 	const open = el("a", "ov-link ov-waits-open", "Abrir Pendientes ›");
 	open.href = "#/overview";
 	open.addEventListener("click", (e) => {
 		e.preventDefault();
 		openInbox(open);
 	});
-	waitsEl.replaceChildren(
-		pill,
-		el(
-			"span",
-			"ov-waits-text",
-			`${n === 1 ? "1 decisión te espera" : `${n} decisiones te esperan`}${inProjects}`,
-		),
-		open,
-	);
+	const text = el("span", "ov-waits-text");
+	if (n > 0)
+		text.append(
+			el("strong", undefined, decisionsText(n)),
+			`${n === 1 ? " te espera" : " te esperan"}${inProjects}${see}`,
+		);
+	else text.append(`Nada que decidir${see}`);
+	const pill = el("span", "psig-pill psig-waits", pillText(n));
+	pill.setAttribute("aria-hidden", "true");
+	waitsEl.replaceChildren(...(n > 0 ? [pill] : []), text, open);
 }
 
 /** Rows kept across paints, rebuilt only when what they show changed (CMP-12). */
@@ -624,8 +627,8 @@ function paintTasks(into: HTMLElement, pid: string, s: AcpTaskSummary | "error" 
 		return;
 	}
 	// What waits is the header's pill (DEC-7): the line stays muted.
-	const { text, warn } = summaryText(s);
-	into.replaceChildren(s.open === 0 && !warn ? text : `Tareas: ${text}`);
+	const text = summaryText(s);
+	into.replaceChildren(s.open === 0 ? text : `Tareas: ${text}`);
 }
 
 function looseGroup(loose: readonly AcpAgentInfo[]): HTMLElement {

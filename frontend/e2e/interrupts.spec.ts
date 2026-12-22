@@ -67,10 +67,15 @@ test.describe("readable interruptions in Pendientes", () => {
 		const { gone } = seed(backend);
 		await app.login("alice", `#/projects/${HZ}`);
 		const inbox = page.locator("#inbox-btn");
-		await expect(inbox.locator(".inbox-count")).toHaveText("4");
+		// @dev's has its report finished: only to see, not in the badge (I-15).
+		await expect(inbox.locator(".inbox-count")).toHaveText("3");
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 3 decisiones y 1 para ver");
 		await inbox.click();
 		const panel = page.locator(PANEL);
-		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 4"]);
+		await expect(panel.locator(".acp-inbox-sec")).toHaveText([
+			"Interrupciones · 4",
+			"Para ver · 1",
+		]);
 		const row = panel.locator(".acp-inbox-body > .acp-ib-item.is-interrupted");
 		await expect(row).toHaveCount(1);
 		await expect(row.locator(".acp-ib-what")).toHaveText("@dev se reinició mientras trabajaba");
@@ -104,7 +109,8 @@ test.describe("readable interruptions in Pendientes", () => {
 
 		await group.getByRole("button", { name: "Dar por revisadas las 3" }).click();
 		await expect(group).toBeHidden();
-		await expect(inbox.locator(".inbox-count")).toHaveText("1");
+		await expect(inbox.locator(".inbox-count")).toBeHidden();
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 para ver");
 		// One request for the group (#893 R-B), never a requeue.
 		expect(backend.batchCalls).toEqual([{ path: "/acp/messages/review", body: { ids: gone } }]);
 		expect(backend.reviewCalls).toEqual([]);
@@ -193,7 +199,10 @@ test.describe("readable interruptions in Pendientes", () => {
 		await batch.getByRole("button", { name: "Volver a intentar" }).click();
 		await expect(group).toBeHidden();
 		await expect(batch).toBeHidden();
-		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
+		await expect(page.locator("#inbox-btn")).toHaveAttribute(
+			"aria-label",
+			"Pendientes: 1 para ver",
+		);
 	});
 
 	test("with a report, «Dar por revisada» right from the row; nothing is resent", async ({

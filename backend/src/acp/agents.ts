@@ -26,6 +26,7 @@ import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import { WARN_CROSSED_SQL } from "./budgets.js";
 import { claimPause } from "./claimPause.js";
 import { maxContinuationsFromEnv } from "./continuation.js";
 import { closingWaits } from "./externalWaits.js";
@@ -314,6 +315,15 @@ export type AcpEvent =
 			automation: string;
 			repo: string | null;
 			read: Record<string, unknown>;
+	  }
+	/**
+	 * A root crossed 80 % of its budget (#964, acp/budgets.ts): once per root
+	 * and limit. The push says it; /inbox lists it until dismissed or raised.
+	 */
+	| {
+			type: "budget-warn";
+			projectId: string;
+			task: { id: number; title: string; used: number; limit: number };
 	  };
 
 /** A message as an agent's state names it: where it is (conversation, work). */
@@ -1257,8 +1267,13 @@ export class AcpAgents {
 				this.config.maxChain,
 			],
 		);
-		if (r.results[0])
-			return { message: this.published(r.results[0]) as MessageRow, replayed: false };
+		if (r.results[0]) {
+			const sent = this.published(r.results[0]) as MessageRow;
+			// What trg_task_request_counted counted against the root (the INSERT's own condition).
+			if (m.taskId != null && ((m.from !== "owner" && m.from !== "system") || waitId !== null))
+				await this.budgetWarnCrossed(m.ownerUserId, m.taskId);
+			return { message: sent, replayed: false };
+		}
 		const prior = m.clientId
 			? await dbQuery<MessageRow>(
 					"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
@@ -1295,6 +1310,33 @@ export class AcpAgents {
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
+	}
+
+	/**
+	 * After a counted request: did its root just cross 80 %? The statement
+	 * marks it (acp/budgets.ts WARN_CROSSED_SQL), so exactly one request per
+	 * root and limit sees the row. A failure here never fails the send, which
+	 * is already written: the next counted request of the root checks again.
+	 */
+	private async budgetWarnCrossed(ownerUserId: string, taskId: number): Promise<void> {
+		try {
+			const r = await dbQuery<{
+				id: number;
+				project_id: string;
+				title: string;
+				budget_used: number;
+				budget_warned_limit: number;
+			}>(WARN_CROSSED_SQL, [ownerUserId, taskId, this.config.goalBudget]);
+			const g = r.results[0];
+			if (g)
+				this.publish(ownerUserId, {
+					type: "budget-warn",
+					projectId: g.project_id,
+					task: { id: g.id, title: g.title, used: g.budget_used, limit: g.budget_warned_limit },
+				});
+		} catch (err) {
+			logger.warn(`[acp] budget notice check: ${(err as Error).message}`);
+		}
 	}
 
 	private async topicLive(ownerUserId: string, conversationId: string): Promise<boolean> {

@@ -1220,13 +1220,24 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// POST /tasks/:id/budget {add, scope?: "goal"|"task"} — the person only:
-	// raises the goal's budget (a root, by default) or one task's own cap.
+	// POST /tasks/:id/budget {add, scope?: "goal"|"task", also?: [{id, add, scope?}]} — the
+	// person only: raises the goal's budget (a root, by default) or one task's own cap,
+	// and with `also` other caps of the same root, all or none.
 	router.post(
 		"/tasks/:id/budget",
 		taskRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await tasks.raiseBudget(owner, req.params.id, req.body));
+		}),
+	);
+
+	// POST /tasks/:id/budget-warning/dismiss — the person only: «Está bien así»
+	// on a root's 80 % notice, for the limit in force (idempotent).
+	router.post(
+		"/tasks/:id/budget-warning/dismiss",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await tasks.dismissBudgetWarning(owner, req.params.id));
 		}),
 	);
 

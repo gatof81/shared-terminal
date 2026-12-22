@@ -1,6 +1,10 @@
 # /etc/st-ops/st-ops.conf — root:root 0644. Read (parsed, never sourced) by st-ops-root.
 # Public repository the server fetches by itself, without credentials: provenance never comes from the caller.
 REPO_URL=https://github.com/gatof81/shared-terminal.git
+# Root's clone of that repo, absolute path: the kit st-ops runs is its ops/kit, at the commit each request names
+# (kit-head: on main's first parent, CI green). This host's value, with no default: until it is set every verb
+# refuses with `ERROR conf: missing KIT_CLONE`.
+#KIT_CLONE=<absolute path of root's clone>
 # CI is read only from THIS workflow's own push run on main for the target (its check suite): a check-run name is not
 # identity, any workflow with `checks: write` can post one. Every job below must be in that run and `success`.
 REQUIRED_WORKFLOW=.github/workflows/ci.yml

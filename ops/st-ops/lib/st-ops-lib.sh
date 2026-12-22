@@ -1,7 +1,7 @@
 # st-ops-lib.sh — the st-ops dispatcher's root side (ops/st-ops/README.md). It validates, records and calls the
 # deploy kit's FIXED scripts; it never builds, backs up, restarts or rolls back anything itself.
-# The caller sets ST_OPS_ETC, ST_OPS_STATE, ST_OPS_LIB, ST_OPS_KIT and ST_OPS_LOG_BASE before sourcing; the tests
-# point them at a temp dir.
+# The caller sets ST_OPS_ETC, ST_OPS_STATE, ST_OPS_LIB, ST_OPS_KIT_ETC and ST_OPS_LOG_BASE before sourcing; the
+# tests point them at a temp dir. The kit's path comes from st-ops.conf (KIT_CLONE, load_conf).
 # shellcheck shell=bash
 # `check && check || die …` is safe here: die exits, so it never runs after a passing check.
 # shellcheck disable=SC2015
@@ -36,6 +36,7 @@ load_conf() {
 	local f="$ST_OPS_ETC/st-ops.conf" k v
 	[[ -f $f ]] || die conf "missing $f"
 	REPO_URL='' REQUIRED_WORKFLOW='' REQUIRED_CHECKS='' REQUEST_TTL='' APPROVAL_TTL='' WRITE_VERBS='' COMPOSE_PROJECT=''
+	KIT_CLONE=''
 	while IFS='=' read -r k v; do
 		[[ -z $k || $k == \#* ]] && continue
 		v=${v#\"}; v=${v%\"}
@@ -47,10 +48,24 @@ load_conf() {
 		APPROVAL_TTL) [[ $v =~ ^[0-9]{2,6}$ ]] || die conf "APPROVAL_TTL"; APPROVAL_TTL=$v ;;
 		WRITE_VERBS) [[ $v == on || $v == off ]] || die conf "WRITE_VERBS"; WRITE_VERBS=$v ;;
 		COMPOSE_PROJECT) [[ $v =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || die conf "COMPOSE_PROJECT"; COMPOSE_PROJECT=$v ;;
+		# The absolute path of root's clone of REPO_URL; the kit is its ops/kit. No default: it is this host's.
+		KIT_CLONE) [[ $v =~ ^(/[A-Za-z0-9._-]+)+$ && ! $v =~ /\.\.?(/|$) ]] || die conf "KIT_CLONE"; KIT_CLONE=$v ;;
 		*) die conf "unknown key $k" ;;
 		esac
 	done <"$f"
 	[[ -n $REPO_URL && -n $REQUIRED_WORKFLOW && -n $REQUIRED_CHECKS && -n $REQUEST_TTL && -n $APPROVAL_TTL && -n $WRITE_VERBS ]] || die conf "incomplete"
+	[[ -n $KIT_CLONE ]] || die conf "missing KIT_CLONE (the absolute path of root's clone; the kit is its ops/kit)"
+	# Before any `git -C` on the clone. kit-head binds the commit and the kit checks that ops/kit and ops/lib are as
+	# committed, but neither looks at .git/config: whoever can write the clone can set e.g. core.fsmonitor, and the
+	# `git status` the kit runs as root at the start of every step executes it — root without the owner's approval.
+	# So the clone, its .git and the path down to the kit: directories, not links, ours (root: st-ops-root runs as
+	# root; $EUID so the tests run unprivileged), not writable by group or others (#1267).
+	local d
+	for d in "$KIT_CLONE" "$KIT_CLONE/.git" "$KIT_CLONE/ops" "$KIT_CLONE/ops/kit"; do
+		[[ -d $d && ! -L $d && $(stat -c %u "$d") == "$EUID" && $((0$(stat -c %a "$d") & 022)) == 0 ]] ||
+			die conf "KIT_CLONE: $d must be a directory (not a link) of root, not writable by group or others"
+	done
+	ST_OPS_KIT=$KIT_CLONE/ops/kit
 }
 
 # identities: `<name> <SHA256:fingerprint> [<agent>]` per line. A key that is not listed gets nothing, even if sshd
@@ -269,7 +284,7 @@ exclude_args() { # $1 = step, $2 = message id or ''
 message_is_own_running() {
 	local out rc
 	set +e
-	out=$(cd "$ST_OPS_KIT" && bash bin/message-info.sh "$1" </dev/null 2>/dev/null)
+	out=$(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/message-info.sh "$1" </dev/null 2>/dev/null)
 	rc=$?
 	set -e
 	[[ $rc == 0 && $(tail -n 1 <<<"$out") == "RESULT message-info OK rc=0" ]] || return 1
@@ -322,7 +337,7 @@ owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
 	local out rc d at
 	[[ $4 =~ ^[0-9]+$ ]] || return 1
 	set +e
-	out=$(cd "$ST_OPS_KIT" && bash bin/owner-approval.sh "$1" "$2" "$3" </dev/null 2>/dev/null)
+	out=$(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/owner-approval.sh "$1" "$2" "$3" </dev/null 2>/dev/null)
 	rc=$?
 	set -e
 	[[ $rc == 0 && $(tail -n 1 <<<"$out") == "RESULT owner-approval OK rc=0" ]] || return 1
@@ -461,7 +476,7 @@ run_kit() { # $1 = request dir, $2 = step, rest = extra args; sets STEP_RC and K
 	step_argv "$s" "$d" || die usage "unknown step"
 	trap '' HUP
 	set +e
-	(cd "$ST_OPS_KIT" && ST_CHECK_MARK=$KIT_MARK "${STEP_ARGV[@]}" "$@" </dev/null 2>&1) | tee -p "$d/steps/$s.out"
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC ST_CHECK_MARK=$KIT_MARK "${STEP_ARGV[@]}" "$@" </dev/null 2>&1) | tee -p "$d/steps/$s.out"
 	STEP_RC=${PIPESTATUS[0]}
 	set -e
 	last=$(tail -n 1 "$d/steps/$s.out")
@@ -517,7 +532,8 @@ run_verify() { # $1 = request dir; sets STEP_RC and KIT_OUTCOME
 # and never enables anything. Any doubt is a refusal: a failure without id, an id not listed, one unlisted failure
 # among several, STOP or no failure line at all, a backup check missing or not ok, an id seen twice, a line with
 # another run's mark, a final rc that is not the recorded one, or a list that is missing or malformed.
-ACCEPT_LIST=bin/verify-acceptable.txt
+# From the clone's root: the kit is ops/kit of it, and `<commit>:<path>` (cat-file) is always read from the root.
+ACCEPT_LIST=ops/kit/bin/verify-acceptable.txt
 ACCEPT_REASON_MIN=30
 ACCEPT_REASON_MAX=4096
 # stdin: the list (bytes from the kit's commit); argv: verify.out, the run's mark, the recorded rc. Prints one
@@ -603,10 +619,11 @@ classify_verify() { # $1 = request dir
 	[[ -f $d/steps/verify.out ]] || die not-acceptable "no output of verify"
 	mark=$(cat "$d/steps/verify.mark" 2>/dev/null || true)
 	head=$(request_field "$d/request.txt" kit-head)
-	[[ $(git -C "$ST_OPS_KIT" ls-tree "$head" -- "$ACCEPT_LIST" 2>/dev/null | cut -c1-11) =~ ^100(644|755)\ blob$ ]] ||
+	# --full-tree: ls-tree resolves a path from the current directory otherwise; both reads name the same file.
+	[[ $(git -C "$KIT_CLONE" ls-tree --full-tree "$head" -- "$ACCEPT_LIST" 2>/dev/null | cut -c1-11) =~ ^100(644|755)\ blob$ ]] ||
 		die not-acceptable "lista ilegible: no hay $ACCEPT_LIST (un archivo) en el kit en ${head:0:12}"
 	set +e
-	out=$(git -C "$ST_OPS_KIT" cat-file blob "$head:$ACCEPT_LIST" 2>/dev/null | python3 -I -c "$CLASSIFY_PY" "$d/steps/verify.out" "$mark" "$rc")
+	out=$(git -C "$KIT_CLONE" cat-file blob "$head:$ACCEPT_LIST" 2>/dev/null | python3 -I -c "$CLASSIFY_PY" "$d/steps/verify.out" "$mark" "$rc")
 	rc=$?
 	set -e
 	((rc == 1)) && die not-acceptable "$out"
@@ -654,6 +671,7 @@ chain_note() { # $1 = request dir, $2 = text. One line, the newest wins; `result
 # A transient root unit, so the chain outlives the SSH connection and the operator's turn. It is st-ops-root again,
 # with the caller's own key fingerprint: the identity, the audit line and every check are the verb's.
 chain_spawn() { # $1 = request id
+	# shellcheck disable=SC2153 # ST_OPS_LIB is the caller's (st-ops-root), not a misspelling
 	systemd-run --quiet --collect --unit "st-ops-chain-$1" -- "$ST_OPS_LIB/st-ops-root" "$ST_OPS_FP" chain "$1"
 }
 
@@ -696,10 +714,11 @@ rd_print() {
 	printf '%s\n' "${RD_INFO[@]}"
 }
 
-# The kit's host.conf, parsed like st-ops.conf: never sourced, only the keys used here, by regex. Sets ST_DIR and
-# APP_CONTAINER (empty when absent or invalid; HOST_WHY says why).
+# The kit's host.conf (in its directory outside the tree, the one the kit's steps get), parsed like st-ops.conf:
+# never sourced, only the keys used here, by regex. Sets ST_DIR and APP_CONTAINER (empty when absent or invalid;
+# HOST_WHY says why).
 load_host_conf() {
-	local f=$ST_OPS_KIT/host.conf k v
+	local f=$ST_OPS_KIT_ETC/host.conf k v
 	ST_DIR='' APP_CONTAINER='' HOST_WHY=''
 	[[ -f $f && ! -L $f ]] || { HOST_WHY="no $f"; return 1; }
 	for k in ST_DIR APP_CONTAINER; do
@@ -992,7 +1011,7 @@ verb_status() {
 
 verb_propose() {
 	(($# == 0)) || die usage "propose   (release data on stdin)"
-	local tmp from target rel sum head ci now exp id d n line
+	local tmp from target rel sum head ci kitci now exp id d n line
 	with_lock
 	id=$(active_request) && die pending "request $id is active (cancel it or finish it first)"
 	mkdir -p "$ST_OPS_STATE/requests"
@@ -1019,6 +1038,9 @@ verb_propose() {
 	[[ $from != "$target" ]] && mirror merge-base --is-ancestor "$from" "$target" 2>/dev/null ||
 		{ rm -f "$tmp"; die provenance "$target does not descend from $from (rollbacks are not st-ops verbs)"; }
 	ci=$(ci_green "$target") || { rm -f "$tmp"; die ci "CI is not green on $target: $(tr '\n' ' ' <<<"$ci")"; }
+	# What runs as root is the kit at kit-head: it has to be as merged and as green as the target (7P·1, #1246).
+	on_main "$head" || { rm -f "$tmp"; die kit "the kit's commit $head is not on main's first-parent history"; }
+	kitci=$(ci_green "$head") || { rm -f "$tmp"; die kit "CI is not green on the kit's commit $head: $(tr '\n' ' ' <<<"$kitci")"; }
 	now=$(now_epoch)
 	exp=$((now + REQUEST_TTL))
 	id="$(date -u -d "@$now" +%Y%m%dT%H%M%SZ)-${target:0:12}"
@@ -1039,6 +1061,8 @@ verb_propose() {
 		[[ -n $accepted ]] && echo "from-accepted: $accepted"
 		echo "target: $target"
 		echo "kit-head: $head"
+		echo "kit-ci:"
+		while IFS= read -r line; do echo "  $line"; done <<<"$kitci"
 		echo "compare: ${REPO_URL%.git}/compare/$from...$target"
 		# Indented (never a `key: ` line) and printable-only: commit subjects are the operator's text.
 		echo "commits (first-parent, $(mirror rev-list --first-parent --count "$from..$target")):"

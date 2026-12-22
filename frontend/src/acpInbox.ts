@@ -11,9 +11,12 @@
 //     «Dar por revisada» is one tap) — those of agents that no longer exist
 //     (not in the registry — never guessed from a name) are one grouped row
 //     at the end, and «Dar por revisadas…» reviews them all after a summary,
-//     in ONE request (#893 R-B); nothing here ever requeues —; and per
-//     project the tasks waiting for the person's approval (/inbox's
-//     `tasksAwaiting`, counted in the header's badge too).
+//     in ONE request (#893 R-B); nothing here ever requeues —; per
+//     project the tasks waiting for the person's approval and the spent
+//     budgets («Ampliar…»); and at the end «Para ver»: what only needs a
+//     look (interruptions with a finished report, held and unreadable
+//     results). The tab and the header's badge count only decisions
+//     (waitsModel, I-15).
 //   - «Actividad»: ONE row per topic with results not seen yet (not one per
 //     result), its ⋯ «Marcar como leído» (the topic's read mark), «Silenciar
 //     tema» and «Archivar tema…»; each project's «Marcar como leído» and the
@@ -44,6 +47,7 @@ import { acpAgentsLoaded, acpEntryByName } from "./acpRegistry.js";
 import { clockTime, openReview } from "./acpReview.js";
 import {
 	type AcpInbox,
+	type AcpInboxBudget,
 	type AcpMessage,
 	type AcpQuestion,
 	acpConversations,
@@ -76,6 +80,7 @@ import {
 	waitOutcome,
 	waitWhat,
 } from "./waitModel.js";
+import { badgeName, inboxWaits, interruptionDecides } from "./waitsModel.js";
 
 /** What GET /inbox lists at most of each kind (conversations.ts INBOX_MAX). */
 const INBOX_MAX = 200;
@@ -111,39 +116,19 @@ export function mountInboxButton(): void {
 	btn.dataset.wired = "1";
 	btn.addEventListener("click", () => openInbox(btn));
 	const paint = () => {
-		const box = inboxNow();
-		const n = box?.count ?? 0;
+		// Only decisions get a badge; what is only to see is in its name (I-15).
+		const w = inboxWaits(inboxNow());
+		const n = w.decisions;
 		const badge = btn.querySelector<HTMLElement>(".inbox-count");
 		if (badge) {
 			badge.textContent = n > 99 ? "99+" : n > 0 ? String(n) : "";
 			badge.hidden = n === 0;
 		}
-		const name = n ? `Pendientes: ${badgeWords(box!)}` : "Pendientes: nada pendiente";
-		btn.setAttribute("aria-label", name);
+		btn.setAttribute("aria-label", badgeName(w));
 		btn.title = n ? `Pendientes (${n})` : "Pendientes";
 	};
 	onInbox(paint);
 	paint();
-}
-
-/** «2 preguntas, 1 interrupción, 3 tareas esperan tu aprobación»: what the badge counts, in words. */
-export function badgeWords(box: AcpInbox): string {
-	const t = box.totals;
-	const q = t?.questions ?? box.action.questions.length;
-	const i = t?.interrupted ?? box.action.interrupted.length;
-	const k = t?.tasksAwaiting ?? 0;
-	const r = t?.automation ?? 0;
-	const parts = [
-		q ? (q === 1 ? "1 pregunta" : `${q} preguntas`) : "",
-		i ? (i === 1 ? "1 interrupción" : `${i} interrupciones`) : "",
-		// The rail's and the Tablero's words (taskModel), not a second phrasing.
-		k ? (k === 1 ? "1 tarea espera tu aprobación" : `${k} tareas esperan tu aprobación`) : "",
-		r ? (r === 1 ? "1 resultado retenido" : `${r} resultados retenidos`) : "",
-	].filter(Boolean);
-	if (!parts.length) return `${box.count} te ${box.count === 1 ? "espera" : "esperan"}`;
-	// The number the badge shows is in the name (WCAG 2.5.3, axe's
-	// label-content-name-mismatch): said first when several kinds add up to it.
-	return parts.length > 1 ? `${box.count} — ${parts.join(", ")}` : parts[0]!;
 }
 
 // ── The panel ───────────────────────────────────────────────────────────────
@@ -397,11 +382,12 @@ function pickTab(t: Tab): void {
  */
 function paintTabs(
 	decide: number,
+	toSee: boolean,
 	decideCapped: boolean,
 	topics: number,
 	activityMore: boolean,
 ): void {
-	lastTabs = [decide, decideCapped, topics, activityMore];
+	lastTabs = [decide, toSee, decideCapped, topics, activityMore];
 	if (!tabEls) return;
 	// The name gives way (ellipsis), never the count: two spans (#907 M3).
 	// A narrow phone gets the short names.
@@ -418,7 +404,8 @@ function paintTabs(
 	label(
 		tabEls.decide,
 		narrow ? "Decidir" : "Requiere tu decisión",
-		decideCapped ? ` · ${INBOX_MAX}+` : decide > 0 ? ` · ${decide}` : "",
+		// Only decisions count; with only things to see it says «· 0» (I-15).
+		decideCapped ? ` · ${INBOX_MAX}+` : decide > 0 || toSee ? ` · ${decide}` : "",
 	);
 	label(
 		tabEls.activity,
@@ -470,6 +457,9 @@ function topicTitleOf(projectId: string, conversationId: string | null, agent: s
 class Groups {
 	readonly byProject = new Map<string, ProjectGroup>();
 
+	/** `prefix`: a topic can be in two lists (decisions, «Para ver»); its keys stay apart. */
+	constructor(private readonly prefix = "") {}
+
 	add(target: GoTarget, at: string, node: HTMLElement): void {
 		const pid = projectOf(target.projectId, target.conversationId, target.agent);
 		const t = Date.parse(at) || 0;
@@ -479,7 +469,7 @@ class Groups {
 			this.byProject.set(pid, p);
 		}
 		p.latest = Math.max(p.latest, t);
-		const key = target.conversationId ?? `archive:${pid}:${target.agent}`;
+		const key = `${this.prefix}${target.conversationId ?? `archive:${pid}:${target.agent}`}`;
 		let topic = p.topics.get(key);
 		if (!topic) {
 			topic = {
@@ -534,7 +524,7 @@ function tasksHead(pid: string): HTMLElement {
 	});
 }
 
-function topicHead(tabKey: Tab, topic: TopicGroup, pid: string): HTMLElement {
+function topicHead(tabKey: Tab | "see", topic: TopicGroup, pid: string): HTMLElement {
 	const canGo = !hooks.canGo || hooks.canGo(topic.go);
 	const name = projectLabel(pid);
 	return keep(`th:${tabKey}:${topic.key}`, [name, topic.title, topic.go, canGo], () => {
@@ -576,28 +566,25 @@ function render(): void {
 		if (k) byTopic.set(k, [...(byTopic.get(k) ?? []), m]);
 	}
 	const awaiting = tasksAwaiting();
-	let tasks = 0;
-	for (const n of awaiting.values()) tasks += n;
 	const t = box?.totals;
 	// The real sizes when the server says them (lists are pages of INBOX_MAX).
 	const auto = box?.automation;
 	const held = (auto?.held ?? []).filter((w) => !reviewedWaits.has(w.id));
 	const unreadable = auto?.unreadable ?? [];
-	const autoCount = Math.max(
-		(t?.automation ?? held.length + unreadable.length) - reviewedGone(auto),
-		0,
-	);
-	const decideCount = t
-		? Math.max(t.questions - answered.size, 0) + t.interrupted + t.tasksAwaiting + autoCount
-		: open.length + interrupted.length + tasks + held.length + unreadable.length;
+	// One definition with the badge, Resumen and the pills (waitsModel, I-15);
+	// what was answered or seen here and the next read still lists is taken out.
+	const waits = inboxWaits(box);
+	const decideCount = Math.max(waits.decisions - answered.size, 0);
+	const seeCount = Math.max(waits.toSee - reviewedGone(auto), 0);
 	// The first tab: what waits, if anything does; with nothing at all, «Nada pendiente».
 	if (tab === null && box !== null)
-		tab = decideCount > 0 || byTopic.size === 0 ? "decide" : "activity";
+		tab = decideCount + seeCount > 0 || byTopic.size === 0 ? "decide" : "activity";
 	// Unseen results past the page: the server's total when it says it, else
 	// the page came back full.
 	const resultsMore = t ? results.length < t.results : results.length >= INBOX_MAX;
 	paintTabs(
 		decideCount,
+		seeCount > 0,
 		!t && (open.length >= INBOX_MAX || interrupted.length >= INBOX_MAX),
 		byTopic.size,
 		resultsMore,
@@ -610,10 +597,15 @@ function render(): void {
 		nodes.push(keep("loading", 0, () => el("p", "acp-inbox-none", "Cargando…")));
 	else if ((tab ?? "decide") === "decide")
 		nodes.push(
-			...decideNodes(questions, interrupted, decideCount > 0 || answered.size > 0, awaiting, t, {
-				held,
-				unreadable,
-			}),
+			...decideNodes(
+				questions,
+				interrupted,
+				decideCount + seeCount > 0 || answered.size > 0,
+				awaiting,
+				box.budgets ?? [],
+				t,
+				{ held, unreadable, count: seeCount },
+			),
 		);
 	else nodes.push(...activityNodes(byTopic, resultsMore ? { total: t?.results } : null));
 	const focusWasIn = list.contains(document.activeElement);
@@ -630,12 +622,17 @@ function decideNodes(
 	interrupted: AcpMessage[],
 	anything: boolean,
 	awaiting: Map<string, number>,
+	budgets: AcpInboxBudget[],
 	totals: AcpInbox["totals"],
-	auto: { held: ExternalWait[]; unreadable: Unreadable[] },
+	auto: { held: ExternalWait[]; unreadable: Unreadable[]; count: number },
 ): HTMLElement[] {
 	if (!anything) return [keep("none:decide", 0, () => el("p", "acp-inbox-none", "Nada pendiente"))];
 	const nodes: HTMLElement[] = [];
+	// Decisions first; what is only to see — an interruption whose report is
+	// finished, a held or unreadable result — in «Para ver», at the end (I-15).
+	const box = inboxNow();
 	const groups = new Groups();
+	const seeGroups = new Groups("see:");
 	for (const q of questions)
 		groups.add(
 			{
@@ -649,7 +646,7 @@ function decideNodes(
 		);
 	const { live, gone } = splitByAgent(interrupted, agentExists);
 	for (const m of live)
-		groups.add(
+		(interruptionDecides(box, m.id) ? groups : seeGroups).add(
 			{
 				id: m.id,
 				conversationId: m.conversation_id ?? null,
@@ -664,22 +661,10 @@ function decideNodes(
 		nodes.push(interruptsHead(interrupted, totals?.interrupted ?? interrupted.length));
 		if (batch) nodes.push(batch.el);
 	}
-	const heldBy = new Map<string, HTMLElement[]>();
-	for (const u of auto.unreadable)
-		heldBy.set(u.projectId, [...(heldBy.get(u.projectId) ?? []), unreadableItem(u)]);
-	for (const w of auto.held)
-		heldBy.set(w.projectId, [...(heldBy.get(w.projectId) ?? []), heldItem(w)]);
-	const nHeld = auto.held.length + auto.unreadable.length;
-	if (nHeld)
-		nodes.push(
-			keep("h:held", nHeld, () => {
-				const h = el("div", "acp-inbox-sechead is-held");
-				// Results and continuations alike: what did not reach an agent (§4.5, principle 3).
-				h.append(el("h3", "acp-inbox-sec", `Retenidos · ${nHeld}`));
-				return h;
-			}),
-		);
-	for (const pid of [...awaiting.keys(), ...heldBy.keys()])
+	const budgetsBy = new Map<string, HTMLElement[]>();
+	for (const b of budgets)
+		budgetsBy.set(b.projectId, [...(budgetsBy.get(b.projectId) ?? []), budgetItem(b)]);
+	for (const pid of [...awaiting.keys(), ...budgetsBy.keys()])
 		if (!groups.byProject.has(pid))
 			groups.byProject.set(pid, { pid, latest: 0, topics: new Map() });
 	// One heading per topic, «Proyecto › Tema» (#186): not a project's and
@@ -688,11 +673,12 @@ function decideNodes(
 		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest)) {
 			nodes.push(topicHead("decide", t, p.pid), ...capped(t));
 		}
-		// After the interruptions, before the tasks that wait for approval (5C B3).
-		const h = heldBy.get(p.pid);
-		if (h) nodes.push(heldHead(p.pid), ...h);
+		// The board's: its tasks awaiting approval, then its spent budgets.
 		const n = awaiting.get(p.pid);
-		if (n) nodes.push(tasksHead(p.pid), tasksRow(p.pid, n));
+		const spent = budgetsBy.get(p.pid);
+		if (n || spent) nodes.push(tasksHead(p.pid));
+		if (n) nodes.push(tasksRow(p.pid, n));
+		if (spent) nodes.push(...spent);
 	}
 	if (gone.length) nodes.push(goneGroup(gone));
 	const listed = questions.length + interrupted.length;
@@ -706,7 +692,87 @@ function decideNodes(
 				),
 			),
 		);
+
+	const heldBy = new Map<string, HTMLElement[]>();
+	for (const u of auto.unreadable)
+		heldBy.set(u.projectId, [...(heldBy.get(u.projectId) ?? []), unreadableItem(u)]);
+	for (const w of auto.held)
+		heldBy.set(w.projectId, [...(heldBy.get(w.projectId) ?? []), heldItem(w)]);
+	for (const pid of heldBy.keys())
+		if (!seeGroups.byProject.has(pid))
+			seeGroups.byProject.set(pid, { pid, latest: 0, topics: new Map() });
+	if (auto.count > 0)
+		nodes.push(
+			keep("h:see", auto.count, () => {
+				const h = el("div", "acp-inbox-sechead is-held");
+				h.append(el("h3", "acp-inbox-sec", `Para ver · ${auto.count}`));
+				return h;
+			}),
+		);
+	for (const p of seeGroups.sorted()) {
+		for (const t of [...p.topics.values()].sort((a, b) => b.latest - a.latest))
+			nodes.push(topicHead("see", t, p.pid), ...capped(t));
+		const h = heldBy.get(p.pid);
+		if (h) nodes.push(heldHead(p.pid), ...h);
+	}
 	return nodes;
+}
+
+/**
+ * A spent budget (I-15): «Etapa 6 sin presupuesto: 150 de 150 pedidos.» and
+ * «Ampliar…». No «Dar por vista»: it goes by raising it or finishing the task.
+ */
+function budgetItem(b: AcpInboxBudget): HTMLElement {
+	return keep(`bg:${b.taskId}:${b.scope}`, [b.title, b.used, b.limit, b.state], () => {
+		const item = el("div", "acp-ib-item is-budget");
+		const face = el("span", "acp-ib-tasks-icon");
+		face.append(icon("budget"));
+		const main = el("div", "acp-ib-main");
+		const what = el("p", "acp-ib-what");
+		const nums = el("strong", undefined, `${b.used} de ${b.limit}`);
+		if (b.scope === "goal")
+			what.append(el("strong", undefined, b.title), " sin presupuesto: ", nums, " pedidos.");
+		else
+			what.append(
+				el("strong", undefined, `#${b.taskId} ${b.title}`),
+				" usó sus ",
+				nums,
+				" pedidos.",
+			);
+		main.append(
+			what,
+			el(
+				"p",
+				"acp-ib-consequence",
+				"Los agentes no pueden pedir trabajo ni recibir resultados de CI hasta que amplíes.",
+			),
+		);
+		const status = el("p", "acp-ib-status");
+		status.setAttribute("role", "status");
+		const acts = el("div", "acp-ib-acts");
+		const raise = el("button", "btn sm", "Ampliar…");
+		raise.type = "button";
+		raise.setAttribute("aria-label", `Ampliar el presupuesto de #${b.taskId}`);
+		raise.addEventListener("click", () => {
+			raise.disabled = true;
+			status.textContent = "";
+			void acpTask(b.taskId)
+				.then((show) => {
+					dialog?.close();
+					openBudget(show.task, b.scope);
+				})
+				.catch(() => {
+					status.textContent = "No se pudo leer la tarea. Volvé a intentar.";
+				})
+				.finally(() => {
+					raise.disabled = false;
+				});
+		});
+		acts.append(raise);
+		main.append(acts, status);
+		item.append(face, main);
+		return item;
+	});
 }
 
 /** A topic's first PER_TOPIC items, then «Ver N más» (all of them, in place). */

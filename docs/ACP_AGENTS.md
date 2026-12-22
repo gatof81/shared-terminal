@@ -650,8 +650,10 @@ messages ended `done` with a result and `finished_at > read_at`.
 
 ```json
 { "count": 3,
-  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "automation": 0},
+  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "budgets": 1, "automation": 0},
   "tasksAwaiting": [{"projectId": "…", "count": 1}],
+  "budgets": [{"taskId": 30, "projectId": "…", "title": "…", "scope": "goal", "state": "exhausted",
+               "used": 150, "limit": 150}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
   "results": [the person's messages done with a result, unseen, in live conversations of live projects],
@@ -660,9 +662,15 @@ messages ended `done` with a result and `finished_at > read_at`.
 ```
 
 `count` = questions + interrupted + tasks awaiting the person + `totals.automation` (held results and
-unreadable projects of §4h) — the badge, from the real `totals`.
+unreadable projects of §4h), the server's (push). The app's badge does not use it: it counts
+decisions itself (`frontend/src/waitsModel.ts`, ux-e7-especificacion §3) — an interruption whose
+report is finished and a held result are only to see, a spent budget is a decision.
 `tasksAwaiting`: per live project, its tasks in review with no reviewer (only the person can approve
-them). `results` is informative. Every project, and the Archive too (an interruption there is no less
+them). `budgets`: every spent cap of an open task of a live project, one row per cap — a root's
+(`goal`, `budget_limit`) and a task's own (`task`, `requests_limit`), a NULL limit being the configured
+default; not in `count`. `state` is `exhausted`, or `warn` (#964): a root at 80 % of its limit
+(*Messages and budgets*) the person has not dismissed for that limit — only roots, a task's own cap has
+no row. `results` is informative. Every project, and the Archive too (an interruption there is no less
 one: `conversation_id` null). Each list is a page of up to 200; `totals` are the real sizes.
 
 ### Batches (#893)
@@ -862,7 +870,7 @@ is read with it (`state`, below) and never written over it.
 | --- | --- |
 | `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, the person, or its reviewer a `bug` — below; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
-| `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt, also of one cancelled afterwards — counts in `missing`; a cancelled message is out only if it never reached the agent, `attempts` = 0), the last 200 events |
+| `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt, also of one cancelled afterwards — counts in `missing`; a cancelled message is out only if it never reached the agent, `attempts` = 0), the last 200 events, and `spend` (#964): what its budget went on — `{work, coordination, waits, other}` of a root's subtree against `budget_used` (with `top`: its three tasks that spent the most, `{id, title, used}`), of a task's own against `requests_used`. Each counted row in one category: `waits` (a delivery or a continuation, `wait_id`), `coordination` (a notice), `work` (any other agent request); a request cancelled before any attempt is out (v58 gives it back); `other` = used − the three, ≥ 0 (deleted rows, drift, the cancelled ones counted before v58) |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
 | `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?, note?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s. An agent's hand-over (`coordinator`) carries its `note` (400 `note-required`), written as by `/note` in the same statement |
 | `POST /api/acp/tasks/:id/note {note}` | **the agent's note** (v53, `st task note <id> "…" \| -f file`): what only the agent knows — decisions, what it discarded, the next step. ≤ 2 KB (413 `note-too-large`), three sections each a line starting with `Decisiones`, `Descartado` and `Próximo paso` (400 `note-sections`, `missing`), an agent's text through `redactSecrets`. Its assignee or whoever controls it, or the person. It replaces the one before and bumps no version (a note is no state change); its history is `task_events` kind `note` with the whole text (trigger `trg_task_note`). The task's view carries it as `note: {text, at, by, messageId} \| null`; `st task show` and `st status` print it marked unverified |
@@ -873,7 +881,8 @@ is read with it (`state`, below) and never written over it.
 | `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). An agent names only a post that
 reached it (its row, or another row of the same post): one addressed only to other agents is the
 same 404 — its text would reach the coordinator through the history (#295). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
-| `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
+| `POST /api/acp/tasks/:id/budget {add, scope?, also?: [{id, add, scope?}]}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version. `also` (#964) raises other caps of the **same root** in the same decision, all or none (one statement): any `add` outside 1–10000 (400 `bad-add`, with `id`), another root's task (400 `other-root`), the same cap twice (400 `duplicate`) and nothing is raised; a task moved to another root in between, 409 `other-root`. Answers the task's view, and the others' in `also`. A root raised to a limit it is already at 80 % of counts as told and dismissed for it |
+| `POST /api/acp/tasks/:id/budget-warning/dismiss` | the person only (#964): «Está bien así» on a root's 80 % notice — records the limit in force (`budget_warn_dismissed_limit`), so `/inbox` lists no `warn` row for it; idempotent; a child: 400 `not-a-root` |
 
 The person may also start a root with `budgetLimit` (0–10000) instead of `ACP_GOAL_BUDGET`.
 
@@ -977,6 +986,14 @@ requests in no task — but counts every request under the root, task requests i
 that spent its rounds inside tasks has none left outside them. That check is a read before the
 INSERT, not in it. Depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
 and the person's messages count nothing.
+
+**The 80 % notice (#964, v59).** A view's `budget` and `taskBudget` carry `warn`: `used ≥ ceil(0.8 ×
+limit)` and `used < limit` (`acp/budgets.ts`, the only place with the threshold). After each counted
+request, one UPDATE marks its root with the limit it crossed at (`budget_warned_limit`) and only the
+request that changed it emits `budget-warn` (`/ws/acp`) and the push «‹título› · 240 de 300 pedidos
+(80 %)» (kind `goal`): one per root and limit, however many cross at once, not again after a restart
+or a refunded cancel crossing back with the same limit; a raised limit is a new crossing. A task's own
+cap has its `warn` and nothing more.
 
 **One task, one work at a time per agent (#516, spec v2 §2.2).** An agent's request of task T to work W
 is refused — 409 `task-running-elsewhere` (`task`, `messageId`, `work`, `state`, `since`, and a
