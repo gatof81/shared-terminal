@@ -269,7 +269,9 @@ const knowledgeLink = pageLink("knowledge", "Conocimiento", fileIcon("book"), "r
 // ones its strip shows, and none of the project's.
 const memoryLink = pageLink("memory", "Memoria", fileIcon("book"), "rail-memory-row");
 const mgrSettingsLink = pageLink("settings", "Ajustes", fileIcon("gear"), "rail-mgr-settings-row");
-pagesNav.append(boardLink, libraryLink, savedLink, knowledgeLink, memoryLink, mgrSettingsLink);
+const PROJECT_PAGES = [boardLink, libraryLink, savedLink, knowledgeLink];
+const MANAGER_PAGES = [memoryLink, mgrSettingsLink];
+pagesNav.append(...PROJECT_PAGES);
 
 function pageLink(
 	to: "tasks" | "shared" | "saved" | "knowledge" | "memory" | "settings",
@@ -1028,8 +1030,9 @@ function paintManagerMode(): void {
 	selector.hidden = manager;
 	mgrHead.hidden = !manager;
 	pagesNav.setAttribute("aria-label", manager ? "Páginas del Manager" : "Páginas del proyecto");
-	for (const a of [boardLink, libraryLink, savedLink, knowledgeLink]) a.hidden = manager;
-	for (const a of [memoryLink, mgrSettingsLink]) a.hidden = !manager;
+	// The strip holds one set or the other, never both (a hidden link still counts as one).
+	const strip = manager ? MANAGER_PAGES : PROJECT_PAGES;
+	if (pagesNav.firstChild !== strip[0]) pagesNav.replaceChildren(...strip);
 	teamSection.hidden = manager;
 	archiveSection.hidden = manager;
 	if (manager && footNew.parentElement !== foot) foot.prepend(footNew);

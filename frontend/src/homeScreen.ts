@@ -8,13 +8,7 @@
 // shape (TYP-8), and only while the person has a Manager: without one the
 // option is not offered and the value reads «Resumen».
 
-import {
-	checkAuthStatus,
-	type HomeScreen,
-	homeScreenPref,
-	isLoggedIn,
-	setHomeScreen,
-} from "./api.js";
+import { type HomeScreen, homeScreenPref, setHomeScreen } from "./api.js";
 import { showToast } from "./components/toast.js";
 import { managerRef } from "./personalSpace.js";
 
@@ -111,21 +105,16 @@ export function homeScreenControl(): HTMLElement | null {
  * does not return to an empty address. `#/manager` then waits for the
  * agents' read, and without a Manager leads to the main level by itself
  * (projectsView.ts), so a stale preference opens what «Resumen» would.
- * After a sign-in the preference was not read yet: one status read.
+ *
+ * Only what the start's `/auth/status` already said: right after a sign-in
+ * in this tab the preference is unknown, and it is NOT read here — one more
+ * status probe after a login is what the cookie-jar tests forbid during
+ * another tab's logout (auth-cookie.spec.ts). It applies from the next load.
  */
-export async function applyHomeScreen(): Promise<void> {
+export function applyHomeScreen(): void {
 	const h = window.location.hash;
 	if (h !== "" && h !== "#" && h !== "#/") return;
-	if (homeScreenPref() === null && isLoggedIn()) {
-		try {
-			await checkAuthStatus();
-		} catch {
-			return;
-		}
-	}
-	// The address may have moved while the status was read: it decides.
-	const now = window.location.hash;
-	if (homeScreenPref() !== "manager" || (now !== "" && now !== "#" && now !== "#/")) return;
+	if (homeScreenPref() !== "manager") return;
 	history.replaceState(
 		history.state,
 		"",

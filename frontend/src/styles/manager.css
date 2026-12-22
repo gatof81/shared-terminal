@@ -256,10 +256,7 @@
 /* ── Ajustes y Memoria del Manager (8B·9, ux-manager §11.4, §11.5) ──────────
    Pages with «Ajustes del proyecto»'s shape (settings.css: .pset); only
    what they add. The project strip's four pages hide on its rail and its
-   two show (projectRail.ts): `.rail-page` sets a display of its own. */
-.rail-page[hidden] {
-  display: none;
-}
+   two show (projectRail.ts swaps them). */
 .mgr-projects {
   display: flex;
   flex-direction: column;

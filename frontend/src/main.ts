@@ -383,10 +383,9 @@ function showApp() {
 	// and consuming it earlier would misclassify every own session as
 	// unknown. The SW's one-shot #session= jump doesn't need the list
 	// but has no reason to run earlier either.
-	// «Pantalla inicial» (Etapa 8B) is read with the list and decides a bare
-	// address before any route is applied.
-	const home = applyHomeScreen();
-	void Promise.all([refreshSessions(), home]).then(() => {
+	// «Pantalla inicial» (Etapa 8B) decides a bare address before any route is applied.
+	applyHomeScreen();
+	void refreshSessions().then(() => {
 		// If the app was cold-started from a notification tap, jump to the
 		// referenced session once we're authenticated and showing the app.
 		openSessionFromHash();
