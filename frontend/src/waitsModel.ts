@@ -23,6 +23,16 @@ export function interruptionDecides(box: AcpInbox | null, messageId: number): bo
 }
 
 /**
+ * The inbox without its 80 % rows (`state: "warn"`, #964 A): until this app
+ * has their row and tone (#964 B), every screen here reads a budget row as
+ * spent — «sin presupuesto» and a decision. Applied once, where the store
+ * reads /inbox, so Pendientes, the counters and Resumen agree.
+ */
+export function withoutBudgetWarnings(box: AcpInbox): AcpInbox {
+	return { ...box, budgets: (box.budgets ?? []).filter((b) => b.state !== "warn") };
+}
+
+/**
  * What waits, over every project (`projectId` undefined) or one. Everywhere
  * the server's real totals say more than its pages list, what is not listed
  * counts as a decision: in doubt, the most urgent.
