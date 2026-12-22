@@ -292,8 +292,17 @@ export class AcpKnowledge {
 		return p ? p.archived_at === null : null;
 	}
 
-	/** One entry the caller may see, or the same 404 for missing and foreign. */
-	private async visible(ownerUserId: string, actor: TaskActor, id: unknown): Promise<KnowledgeRow> {
+	/**
+	 * One entry the caller may see, or the same 404 for missing and foreign.
+	 * `read`: also an entry of a project the Manager may read (8B, L4) — only
+	 * `show` passes it; a write keeps the agent's own project.
+	 */
+	private async visible(
+		ownerUserId: string,
+		actor: TaskActor,
+		id: unknown,
+		read = false,
+	): Promise<KnowledgeRow> {
 		const n = typeof id === "string" ? Number(id.replace(/^k/, "")) : id;
 		if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0)
 			throw new KnowledgeError(404, "not-found");
@@ -303,7 +312,15 @@ export class AcpKnowledge {
 			 AND (?3 IS NULL OR project_id IS NULL OR project_id = ?3)`,
 			[n, ownerUserId, project],
 		);
-		const k = r.results[0];
+		let k = r.results[0];
+		if (!k && read && actor.kind === "agent" && actor.agent.profile === "manager") {
+			const other = await this.row(ownerUserId, n);
+			if (
+				other?.project_id &&
+				(await this.acp.readableProject(actor.agent, other.project_id)) !== null
+			)
+				k = other;
+		}
 		if (!k) throw new KnowledgeError(404, "not-found");
 		return k;
 	}
@@ -676,7 +693,19 @@ export class AcpKnowledge {
 	 */
 	async list(ownerUserId: string, actor: TaskActor, query: Record<string, unknown>) {
 		let projectId: string | null;
-		if (actor.kind === "agent") projectId = this.agentProject(actor);
+		const named = query.project ?? query.projectId;
+		if (
+			actor.kind === "agent" &&
+			actor.agent.profile === "manager" &&
+			typeof named === "string" &&
+			named
+		) {
+			// 8B (L4, ajustes §9.4): a project on its list, by id or exact name; any
+			// other the same 404, so the list says nothing of what exists.
+			const pid = await this.acp.readableProject(actor.agent, named);
+			if (pid === null) throw new KnowledgeError(404, "project-not-found");
+			projectId = pid;
+		} else if (actor.kind === "agent") projectId = this.agentProject(actor);
 		else {
 			projectId = typeof query.projectId === "string" && query.projectId ? query.projectId : null;
 			if (projectId !== null && (await this.projectLive(ownerUserId, projectId)) === null)
@@ -831,7 +860,7 @@ export class AcpKnowledge {
 
 	/** One entry whole (ux-detalle §9 «Detalle»): its text, source, history and why it is offered. */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
-		const k = await this.visible(ownerUserId, actor, id);
+		const k = await this.visible(ownerUserId, actor, id, true);
 		const [events, next, offered, source] = await Promise.all([
 			dbQuery<EventRow>(
 				"SELECT id, actor, kind, data, created_at FROM knowledge_events WHERE owner_user_id = ? AND knowledge_id = ? ORDER BY id",

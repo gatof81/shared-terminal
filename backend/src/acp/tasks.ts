@@ -515,23 +515,39 @@ export class AcpTasks {
 		};
 	}
 
-	/** The task if the caller may see it: the person's, or one of the calling agent's project. */
-	async visible(ownerUserId: string, actor: TaskActor, id: unknown): Promise<TaskRow | null> {
+	/**
+	 * The task if the caller may see it: the person's, or one of the calling
+	 * agent's project. `read`: also one of a project the Manager may read (8B,
+	 * L2/L3) — only the read routes pass it; every write keeps the agent's own
+	 * project (N3: reading never gives writing).
+	 */
+	async visible(
+		ownerUserId: string,
+		actor: TaskActor,
+		id: unknown,
+		read = false,
+	): Promise<TaskRow | null> {
 		const n = typeof id === "string" && /^\d{1,15}$/.test(id) ? Number(id) : id;
 		if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0) return null;
 		const t = await this.row(ownerUserId, n);
 		if (!t) return null;
 		if (
 			actor.kind === "agent" &&
-			(actor.agent.project_id === null || t.project_id !== actor.agent.project_id)
+			(actor.agent.project_id === null || t.project_id !== actor.agent.project_id) &&
+			!(read && (await this.acp.readableProject(actor.agent, t.project_id)) !== null)
 		)
 			return null;
 		return t;
 	}
 
-	private async mustSee(ownerUserId: string, actor: TaskActor, id: unknown): Promise<TaskRow> {
+	private async mustSee(
+		ownerUserId: string,
+		actor: TaskActor,
+		id: unknown,
+		read = false,
+	): Promise<TaskRow> {
 		noProject(actor);
-		const t = await this.visible(ownerUserId, actor, id);
+		const t = await this.visible(ownerUserId, actor, id, read);
 		if (!t) throw new TaskError(404, "task-not-found");
 		return t;
 	}
@@ -794,6 +810,8 @@ export class AcpTasks {
 		if (actor.kind === "agent") {
 			const a = actor.agent;
 			if (a.project_id === null) throw new TaskError(409, "no-project");
+			// The Manager's space has no board (E4) and it writes nowhere else (N3).
+			if (a.profile === "manager") throw new TaskError(404, "project-not-found");
 			if (b.projectId !== undefined && b.projectId !== null && b.projectId !== a.project_id)
 				throw new TaskError(404, "project-not-found");
 			if (
@@ -1029,7 +1047,7 @@ export class AcpTasks {
 	 * tokens of its subtree (capped) and its latest history.
 	 */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
-		const t = await this.mustSee(ownerUserId, actor, id);
+		const t = await this.mustSee(ownerUserId, actor, id, true);
 		const [links, children, ancestors, incoming, events, tokens, waits] = await Promise.all([
 			this.linksOf(ownerUserId, [t.id]),
 			dbQuery<TaskRow>(
@@ -1071,9 +1089,12 @@ export class AcpTasks {
 					)
 				).results
 			: [];
+		// An agent reading a relation to another project's task gets its number
+		// only (ajustes §4.1, A9): the Manager reads this project, not that one.
 		const brief = (ids: number[]) =>
 			ids.flatMap((i) => {
 				const o = others.find((x) => x.id === i);
+				if (o && actor.kind === "agent" && o.project_id !== t.project_id) return [{ id: o.id }];
 				return o
 					? [{ id: o.id, type: o.type, title: o.title, status: o.status, resolution: o.resolution }]
 					: [];
@@ -1107,7 +1128,7 @@ export class AcpTasks {
 	 * and progress, and the subtree's tokens.
 	 */
 	async tree(ownerUserId: string, actor: TaskActor, id: unknown) {
-		const t = await this.mustSee(ownerUserId, actor, id);
+		const t = await this.mustSee(ownerUserId, actor, id, true);
 		const r = await dbQuery<TaskRow>(
 			`WITH RECURSIVE sub(id, depth) AS (SELECT ?2, 0 UNION ALL
 				SELECT c.id, sub.depth + 1 FROM sub CROSS JOIN tasks c ON c.owner_user_id = ?1 AND c.parent_id = sub.id)
@@ -2381,6 +2402,15 @@ export class AcpTasks {
 	/** The project a board read is about (`projectId` or `project`): an agent's own, or one of the person's. */
 	private async projectOf(ownerUserId: string, actor: TaskActor, want: unknown): Promise<string> {
 		noProject(actor);
+		// The Manager has no board of its own (E4): it reads one it is authorised
+		// for, by id or exact name (ajustes §9.4), or gets the same 404.
+		if (actor.kind === "agent" && actor.agent.profile === "manager") {
+			const pid =
+				typeof want === "string" ? await this.acp.readableProject(actor.agent, want) : null;
+			if (pid === null || pid === actor.agent.project_id)
+				throw new TaskError(404, "project-not-found");
+			return pid;
+		}
 		if (actor.kind === "agent") {
 			const own = actor.agent.project_id as string;
 			if (want !== undefined && want !== own) throw new TaskError(404, "project-not-found");

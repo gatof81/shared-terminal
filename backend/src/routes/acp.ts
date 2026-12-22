@@ -43,6 +43,7 @@ import {
 	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
+import { ChangesError, ManagerChanges } from "../acp/changes.js";
 import { claimPause } from "../acp/claimPause.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
 import { readyCounts, scopedTask } from "../acp/continuation.js";
@@ -190,6 +191,7 @@ export function buildAcpRouter(
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
 	const knowledge = new AcpKnowledge(acp);
+	const changes = new ManagerChanges(acp);
 	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
@@ -313,6 +315,17 @@ export function buildAcpRouter(
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
+	/**
+	 * The Manager's other door to a message (8B, L5): one of a TOPIC of a
+	 * project on its list — archived topics too (archiving is not revoking).
+	 * Never a direct message between other agents: those belong to no topic.
+	 */
+	const topicReadable = async (agent: AgentRow, msg: MessageRow) =>
+		agent.profile === "manager" &&
+		msg.conversation_id !== null &&
+		msg.project_id !== null &&
+		msg.project_id !== agent.project_id &&
+		(await acp.readableProject(agent, msg.project_id)) !== null;
 	/** A message an agent may read: to it or from it, during its life (#209). */
 	const agentsMessage = (agent: AgentRow, msg: MessageRow) =>
 		(msg.to_id === agent.name || msg.from_id === agent.name) && ofAgentLife(agent, msg);
@@ -403,7 +416,23 @@ export function buildAcpRouter(
 			// who they are and where (what `st agents` prints), never their queue,
 			// sessions or questions (#209). The Manager is nowhere (8B, E7c): its
 			// space is no project an agent may name.
-			const project = acp.current(c.agent).project_id;
+			const me = acp.current(c.agent);
+			const project = me.project_id;
+			// The Manager sees itself and the agents of its authorised projects, whole,
+			// and nobody else — not even by name (ajustes §4.1, cambia SPEC L6). The
+			// list is read now, as every authorised read (no cache: a removed project
+			// is gone from the next call).
+			if (me.profile === "manager") {
+				const allowed = new Set((await acp.managerProjects(owner)).map((p) => p.projectId));
+				return void res.json(
+					rows
+						.filter(
+							(a) =>
+								a.agent_id === me.agent_id || (a.project_id !== null && allowed.has(a.project_id)),
+						)
+						.map((a) => agentView(a, loads, open, ready, pause)),
+				);
+			}
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
@@ -411,6 +440,25 @@ export function buildAcpRouter(
 						: { name: a.name, projectId: a.profile === "manager" ? null : (a.project_id ?? null) },
 				),
 			);
+		}),
+	);
+
+	// GET /changes?project=&since=last|<ISO>&until=<ISO> — «qué cambió» (8B,
+	// ajustes §9.5); without `project`, the overview. Only the Manager's
+	// credential: it reads projects on its list, nobody else's.
+	router.get(
+		"/changes",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
+				return void res.status(403).json({ error: "manager-only" });
+			res.setHeader("Cache-Control", "no-store");
+			try {
+				res.json(await changes.read(acp.current(c.agent), c.key, req.query));
+			} catch (err) {
+				if (!(err instanceof ChangesError)) throw err;
+				res.status(err.status).json({ error: err.code });
+			}
 		}),
 	);
 
@@ -913,7 +961,10 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const c = caller(res);
 			const msg = await acp.message(ownerOf(c), Number(req.params.id));
-			if (!msg || (c.kind === "agent" && !agentsMessage(c.agent, msg)))
+			if (
+				!msg ||
+				(c.kind === "agent" && !agentsMessage(c.agent, msg) && !(await topicReadable(c.agent, msg)))
+			)
 				return void res.status(404).json({ error: "not-found" });
 			res.json(msg);
 		}),
@@ -1264,6 +1315,54 @@ export function buildAcpRouter(
 		wrap(async (_req, res) => {
 			if (!ownerOnly(res)) return;
 			res.json({ default: acp.config.defaultRuntime, available: await acp.runtimes() });
+		}),
+	);
+
+	// ── Manager (8B; the person only, ajustes §9.3) ─────────────────────────
+
+	// GET /manager — the person's Manager: its session, its space (for the topic
+	// routes of today), the projects it may read, its context epoch.
+	router.get(
+		"/manager",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const m = await acp.managerOf(owner);
+			if (!m) return void res.status(404).json({ error: "no-manager" });
+			res.json({
+				name: m.name,
+				sessionId: m.session_id,
+				spaceId: m.project_id,
+				projects: await acp.managerProjects(owner),
+				contextEpoch: m.context_epoch,
+				// Memory in files (P16): whether 8B ships with it is decided by PR 6
+				// (#1084, the N′ experiment, ajustes §7). Until then, as designed.
+				nativeMemory: true,
+			});
+		}),
+	);
+
+	// PUT /manager/projects {projectIds} — replaces the list, by difference
+	// (ajustes §5: a project that stays keeps its marker). Every id must be a
+	// live common project of the person, or nothing is written: the same 404 as
+	// one that does not exist for an archived, personal or foreign one.
+	router.put(
+		"/manager/projects",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			const ids = (req.body as { projectIds?: unknown } | undefined)?.projectIds;
+			if (
+				!Array.isArray(ids) ||
+				ids.length > 200 ||
+				!ids.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64)
+			)
+				return void res.status(400).json({ error: "bad-projects" });
+			if (!(await acp.managerOf(owner))) return void res.status(404).json({ error: "no-manager" });
+			if (!(await acp.setManagerProjects(owner, ids as string[])))
+				return void res.status(404).json({ error: "project-not-found" });
+			res.json({ projects: await acp.managerProjects(owner) });
 		}),
 	);
 
@@ -2815,12 +2914,20 @@ export function buildAcpRouter(
 			const now = acp.current(agent);
 			res.setHeader("X-ST-Model", now.model ?? acp.config.defaultModel);
 			res.setHeader("X-ST-Effort", now.effort ?? "default");
+			// 8B (ajustes §2, §9.6): the profile the runner must apply, from the row on
+			// every claim (nothing of it in the runner's memory), and the context epoch
+			// past which it opens new sessions («Reiniciar contexto»).
+			res.setHeader("X-ST-Profile", now.profile);
 			// A slot past a lowered cap claims nothing more, and any slot may take its
 			// key: it closes whatever session it keeps (idle, with no open task).
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
 			else if (typeof open === "string" && (await closedOpen()))
 				res.setHeader("X-ST-Release", open);
-			if (msg) return void res.json(await withContext(agent, msg));
+			if (msg)
+				return void res.json({
+					...(await withContext(agent, msg)),
+					contextEpoch: now.context_epoch,
+				});
 			if (running) return void res.status(409).json({ error: "running", id: running.id });
 			res.status(204).end();
 		}),

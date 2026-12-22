@@ -187,6 +187,8 @@ export interface AgentRow {
 	parallel_conversations: number;
 	/** `developer`, or `manager`: the person's Manager, in their personal space (v59, 8B). */
 	profile: string;
+	/** Raised by «Reiniciar contexto» (v59, ajustes §6): the runner opens new sessions past it. */
+	context_epoch: number;
 }
 
 export type MessageState = "pending" | "running" | "done" | "failed" | "uncertain";
@@ -1575,6 +1577,79 @@ export class AcpAgents {
 			[projectId, ownerUserId],
 		);
 		return r.results.length > 0;
+	}
+
+	/**
+	 * The project `want` (its id, or a live project's exact name) when `agent`
+	 * may READ it: its own, or — for the Manager only — a live common project
+	 * on its owner's list (8B, SPEC §4.2 «Lecturas autorizadas»). Null is the
+	 * same 404 as a project that does not exist. Writes never come here: they
+	 * stay tied to the agent's own project.
+	 *
+	 * The list is read here, on every call, in the statement that resolves the
+	 * project — never kept in `byId` or any cache: removing a project must cut
+	 * the very next read, even mid-turn (ajustes §4.2). `manager_projects` is
+	 * per owner, not per agent, so the profile gate is what keeps an ordinary
+	 * agent of the same owner from reading through the Manager's list.
+	 */
+	async readableProject(agent: AgentRow, want: string): Promise<string | null> {
+		const a = this.current(agent);
+		if (a.project_id !== null && want === a.project_id) return a.project_id;
+		if (a.profile !== "manager" || !want) return null;
+		const r = await dbQuery<{ project_id: string }>(
+			`SELECT p.project_id FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+			 WHERE mp.owner_user_id = ?1 AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'
+				AND mp.project_id = COALESCE((SELECT x.project_id FROM projects x WHERE x.project_id = ?2),
+					(SELECT x.project_id FROM projects x WHERE x.owner_user_id = ?1 AND x.name = ?2 AND x.archived_at IS NULL AND x.kind = 'project' LIMIT 1))`,
+			[a.owner_user_id, want],
+		);
+		return r.results[0]?.project_id ?? null;
+	}
+
+	/** The projects on the owner's Manager list that are still live and common, by name. */
+	async managerProjects(ownerUserId: string): Promise<Array<{ projectId: string; name: string }>> {
+		const r = await dbQuery<{ project_id: string; name: string }>(
+			`SELECT p.project_id, p.name FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+			 WHERE mp.owner_user_id = ?1 AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'
+			 ORDER BY p.name COLLATE NOCASE, p.project_id`,
+			[ownerUserId],
+		);
+		return r.results.map((x) => ({ projectId: x.project_id, name: x.name }));
+	}
+
+	/**
+	 * PUT /manager/projects: the list becomes `ids`, by difference (ajustes §5):
+	 * a project that stays keeps its row and its marker, one that leaves loses
+	 * both, one that enters starts with no marker. False = some id is not a live
+	 * common project of the owner, and nothing was written.
+	 *
+	 * `dbQuery` has no transaction across calls, so the order is what makes a
+	 * cut safe: check, then remove, then add. A death after the DELETE leaves
+	 * LESS authorised than asked, never more; and the INSERT re-checks each
+	 * project itself, so one archived after the check never enters (its
+	 * archive's trigger would remove it anyway).
+	 */
+	async setManagerProjects(ownerUserId: string, ids: string[]): Promise<boolean> {
+		const want = JSON.stringify([...new Set(ids)]);
+		const live = `p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'`;
+		const ok = await dbQuery<{ n: number }>(
+			`SELECT COUNT(*) AS n FROM json_each(?2) j CROSS JOIN projects p ON p.project_id = j.value WHERE ${live}`,
+			[ownerUserId, want],
+		);
+		if (Number(ok.results[0]?.n ?? 0) !== new Set(ids).size) return false;
+		await dbQuery(
+			`DELETE FROM manager_projects WHERE owner_user_id = ?1
+			 AND project_id NOT IN (SELECT value FROM json_each(?2))`,
+			[ownerUserId, want],
+		);
+		await dbQuery(
+			`INSERT INTO manager_projects (owner_user_id, project_id)
+			 SELECT ?1, p.project_id FROM json_each(?2) j CROSS JOIN projects p ON p.project_id = j.value
+			 WHERE ${live} ON CONFLICT DO NOTHING`,
+			[ownerUserId, want],
+		);
+		this.publish(ownerUserId, { type: "agents" });
+		return true;
 	}
 
 	/** The message running with one session key of this agent (at most one: the claim's guard). */

@@ -1779,6 +1779,16 @@ const MANAGER_8B_DDL: readonly string[] = [
 		pending_attempt        INTEGER,
 		PRIMARY KEY (owner_user_id, project_id)
 	)`,
+	// Archiving is revoking (ajustes §4.2): the authorisation goes in the
+	// archive's own statement, whatever code archives, so no read and no PUT
+	// ever sees a row of an archived project. Unarchiving gives nothing back —
+	// the person authorises it again, and its marker starts from zero (M6).
+	`CREATE TRIGGER IF NOT EXISTS trg_manager_project_archived
+	AFTER UPDATE OF archived_at ON projects
+	WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL
+	BEGIN
+		DELETE FROM manager_projects WHERE project_id = NEW.project_id AND owner_user_id = NEW.owner_user_id;
+	END`,
 	// The confirmation below runs on every message that ends `done`: by this
 	// index it touches nothing unless a marker waits on exactly that message.
 	`CREATE INDEX IF NOT EXISTS idx_manager_projects_pending
