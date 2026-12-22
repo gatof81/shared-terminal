@@ -301,6 +301,12 @@ let managerExists: HTMLElement | null = null;
 let managerAsk = 0;
 /** The agent's name the backend gets for the Manager (its field is hidden). */
 const MANAGER_AGENT_NAME = "manager";
+/**
+ * A common agent already has that name (409 `agent-name-taken`): the field
+ * shows, as «Nombre interno», for another one. The interface still calls it
+ * «Manager» everywhere: personalSpace.ts knows it by its profile, not its name.
+ */
+let managerNamed = false;
 
 function managerOn(): boolean {
 	return managerCheck?.checked === true && managerField?.hidden === false;
@@ -316,6 +322,11 @@ function applyManager(on: boolean): void {
 	if (on) setActiveSessionTab("basics");
 	saveTemplateBtn.hidden = on;
 	acpAgentLabel.hidden = on;
+	// Back from «Nombre interno» to what applyAgentMode set.
+	managerNamed = false;
+	acpAgentInput.required = agentMode;
+	const cap = acpAgentLabel.querySelector(".session-field-label");
+	if (cap) cap.textContent = agentMode ? "Nombre del agente" : "Agente (opcional)";
 	clearFieldError(acpAgentInput, acpAgentError);
 	acpAgentInput.value = "";
 	// The session is named «Manager» until the person writes one of their own.
@@ -324,6 +335,24 @@ function applyManager(on: boolean): void {
 	else if (!on && name === "Manager") newSessionInput.value = "";
 	clearFieldError(newSessionInput, sessionNameError);
 	acpSyncFields();
+}
+
+/** The 409 with the Manager checked: its internal name, written by the person. */
+function askManagerName(): void {
+	if (!acpAgentInput || !acpAgentLabel || !acpAgentError) return;
+	managerNamed = true;
+	acpAgentLabel.hidden = false;
+	const cap = acpAgentLabel.querySelector(".session-field-label");
+	if (cap) cap.textContent = "Nombre interno";
+	acpAgentInput.required = true;
+	acpAgentInput.value = "";
+	setFieldError(
+		acpAgentInput,
+		acpAgentError,
+		`Ya hay un agente @${MANAGER_AGENT_NAME} que no es tu Manager. Elegí otro nombre interno para el Manager; en la interfaz igual se llama «Manager».`,
+	);
+	setActiveSessionTab("basics");
+	acpAgentInput.focus();
 }
 
 /** Shows the option when the person has no Manager (and this open still wants it). */
@@ -445,7 +474,7 @@ function validateBasics(): boolean {
 	const bad: HTMLInputElement[] = [];
 	const agent = acpAgentInput && editingTemplateId === null ? acpAgentInput.value.trim() : "";
 	if (acpAgentInput && acpAgentError && editingTemplateId === null) {
-		if (agentMode && agent === "") {
+		if ((agentMode || (managerNamed && managerOn())) && agent === "") {
 			setFieldError(acpAgentInput, acpAgentError, "Escribí el nombre del agente.");
 			bad.push(acpAgentInput);
 		} else if (agent !== "" && !AGENT_NAME_RE.test(agent)) {
@@ -528,7 +557,7 @@ async function acpAgentForCreate(): Promise<
 		const model = acpModelSelect?.value || undefined;
 		const effort = acpEffortSelect?.value;
 		return {
-			name: MANAGER_AGENT_NAME,
+			name: managerNamed ? (acpAgentInput?.value.trim() ?? "") : MANAGER_AGENT_NAME,
 			profile: "manager",
 			...(model ? { model } : {}),
 			...(effort && effort !== "default" ? { effort } : {}),
@@ -1603,13 +1632,9 @@ newSessionForm.addEventListener("submit", async (e) => {
 		newSessionSubmitBtn.disabled = false;
 		// The backend's 409: that name is taken. Said where the name is,
 		// like the checks above; what was written stays.
-		// The Manager's name is not on screen: a common agent already called
-		// @manager is said in words (its field cannot take another name).
+		// A common agent already has the Manager's name: the person picks another.
 		if ((err as Error).message === "agent-name-taken" && managerOn()) {
-			showToast(
-				`Ya hay un agente @${MANAGER_AGENT_NAME} que no es tu Manager: cambiale el nombre y volvé a intentar.`,
-				true,
-			);
+			askManagerName();
 			return;
 		}
 		if ((err as Error).message === "agent-name-taken" && acpAgentInput && acpAgentError) {

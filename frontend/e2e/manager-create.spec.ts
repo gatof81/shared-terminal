@@ -11,12 +11,23 @@ import { MANAGER_IDS } from "./mockBackend.js";
  */
 test.describe("Manager create", () => {
 	let posts: Array<Record<string, unknown>> = [];
+	/** Agent names a common agent already has: the backend's 409 `agent-name-taken`. */
+	let taken: string[] = [];
 	test.beforeEach(({ backend }) => {
 		posts = [];
+		taken = [];
 		backend.override = async (method: string, path: string, route: Route) => {
 			if (method !== "POST" || path !== "/sessions") return false;
 			const body = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
 			posts.push(body);
+			if (taken.includes((body.acpAgent as { name?: string }).name ?? "")) {
+				await route.fulfill({
+					status: 409,
+					contentType: "application/json",
+					body: '{"error":"agent-name-taken"}',
+				});
+				return true;
+			}
 			// The backend's answer: a Manager already there is its session, replayed.
 			const replayed = backend.manager;
 			if (!replayed) backend.enableManager();
@@ -107,6 +118,41 @@ test.describe("Manager create", () => {
 		// Wide, its page opens its last conversation.
 		await expect(page).toHaveURL(/#\/manager(\/c\/[^/]+)?$/);
 		await expect(page.locator("#new-session-modal")).not.toHaveClass(/open/);
+	});
+
+	test("@manager taken by a common agent: its internal name is asked, then it is created", async ({
+		app,
+		page,
+	}) => {
+		taken = ["manager"];
+		await app.login("alice");
+		await openDialog(page, app);
+		await option(page).check();
+		await page.click("#new-session-submit");
+		const agent = page.locator("#new-session-acp-agent");
+		await expect(agent).toBeVisible();
+		await expect(agent).toBeFocused();
+		await expect(agent).toHaveValue("");
+		await expect(page.locator("label", { has: agent })).toContainText("Nombre interno");
+		await expect(page.locator("#new-session-acp-agent-error")).toHaveText(
+			"Ya hay un agente @manager que no es tu Manager. Elegí otro nombre interno para el Manager; en la interfaz igual se llama «Manager».",
+		);
+		// The same checks as ever, the choices kept.
+		await expect(option(page)).toBeChecked();
+		await expect(page.locator("#new-session-acp-project")).toBeHidden();
+		await agent.fill("Mi_Manager");
+		await page.click("#new-session-submit");
+		await expect(page.locator("#new-session-acp-agent-error")).toHaveText(
+			/Minúsculas, números y guiones/,
+		);
+		expect(posts).toHaveLength(1);
+		await agent.fill("asistente");
+		await page.click("#new-session-submit");
+		await expect(page).toHaveURL(/#\/manager$/);
+		expect(posts[1]).toEqual({
+			name: "Manager",
+			acpAgent: { name: "asistente", profile: "manager", model: "claude-sonnet-5-5" },
+		});
 	});
 
 	test("unchecking it gives the ordinary dialog back", async ({ app, page }) => {
