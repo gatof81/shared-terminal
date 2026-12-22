@@ -70,11 +70,11 @@ gc -m $'three \e[31mred\a'; three=$(git -C "$up" rev-parse HEAD)
 # The kit is ops/kit of root's clone (st-ops.conf KIT_CLONE). Here the clone is the upstream repo itself, so a kit
 # commit is on main's first parent (propose requires it); its host data lives outside, in ST_OPS_KIT_ETC.
 export ST_OPS_ETC="$T/etc" ST_OPS_STATE="$T/state" ST_OPS_LIB="$here/lib" ST_OPS_KIT_ETC="$T/kit-etc" ST_OPS_LOG_BASE="$T/root"
-ST_OPS_KIT=$up/ops/kit
-mkdir -p "$ST_OPS_ETC" "$ST_OPS_STATE" "$ST_OPS_KIT/bin" "$ST_OPS_KIT_ETC" "$ST_OPS_LOG_BASE"
+KITDIR=$up/ops/kit   # the library derives its ST_OPS_KIT from KIT_CLONE
+mkdir -p "$ST_OPS_ETC" "$ST_OPS_STATE" "$KITDIR/bin" "$ST_OPS_KIT_ETC" "$ST_OPS_LOG_BASE"
 ln -s "$here/../lib/checks.sh" "$T/checks.sh"
 kit_script() { # $1 = file, $2 = body before the RESULT line
-	cat >"$ST_OPS_KIT/bin/$1" <<EOF
+	cat >"$KITDIR/bin/$1" <<EOF
 #!/bin/bash
 T=$T
 n=$1
@@ -86,7 +86,7 @@ if [[ -e \$T/fail-\${n%%-*} ]]; then echo "RESULT \${n%.sh} FAIL rc=1"; exit 1; 
 if [[ -e \$T/noresult-\${n%%-*} ]]; then echo "something went wrong"; exit 0; fi
 echo "RESULT \${n%.sh} OK rc=0"
 EOF
-	chmod +x "$ST_OPS_KIT/bin/$1"
+	chmod +x "$KITDIR/bin/$1"
 }
 kit_script 01-preflight.sh '
 [[ $1 == --release-file && $2 == /* ]] || { echo "RESULT 01-preflight USAGE rc=2"; exit 2; }
@@ -120,7 +120,7 @@ kit_script 05-verify.sh '[[ -f $T/v05.sh ]] && { source "$T/checks.sh"; FAIL=0; 
 kit_script 06-acp-acceptance.sh ''
 kit_script 07-mint-ui-token.sh 'touch "$T/07-ran"'
 # message-info.sh answers from $T/msg/<id> (its stdout) and $T/msg/<id>.rc; no file = not found.
-cat >"$ST_OPS_KIT/bin/message-info.sh" <<EOF
+cat >"$KITDIR/bin/message-info.sh" <<EOF
 #!/bin/bash
 echo "message-info.sh \$*" >>"$T/kit.log"
 [[ -f $T/msg/\$1 ]] || { echo "RESULT message-info FAIL rc=1"; exit 1; }
@@ -128,7 +128,7 @@ cat "$T/msg/\$1"; exit "\$(cat "$T/msg/\$1.rc" 2>/dev/null || echo 0)"
 EOF
 mkdir -p "$T/msg"
 # owner-approval.sh answers from $T/appr/<id> the same way.
-cat >"$ST_OPS_KIT/bin/owner-approval.sh" <<EOF
+cat >"$KITDIR/bin/owner-approval.sh" <<EOF
 #!/bin/bash
 echo "owner-approval.sh \$*" >>"$T/kit.log"
 [[ -f $T/appr/\$1 ]] || { echo "RESULT owner-approval FAIL rc=1"; exit 1; }
@@ -145,7 +145,7 @@ msg() { # $1 = id, $2 = TO, $3 = STATE, $4 = AGENT_EXISTS, $5 = OWNER_IS_TOKEN_O
 	rm -f "$T/msg/$1.rc"
 }
 git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -q -m kit
-kit_move() { git -C "$ST_OPS_KIT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved; }
+kit_move() { git -C "$KITDIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved; }
 
 # ── Config ──
 printf 'qa %s qa\nops2 %s\narq-ops %s arq\n' "$fp_qa" "$fp_ops2" "$(fp arq)" >"$ST_OPS_ETC/identities"
@@ -291,7 +291,7 @@ id=$(new_id)
 expect_out "^requested-by: qa$" "text: requester"
 expect_out "^release: r7$" "text: release"
 expect_out "^release-conf-sha256: $(release "$base" "$three" | sha256sum | cut -d' ' -f1)$" "text: data hash"
-expect_out "^kit-head: $(git -C "$ST_OPS_KIT" rev-parse HEAD)$" "text: kit head"
+expect_out "^kit-head: $(git -C "$KITDIR" rev-parse HEAD)$" "text: kit head"
 expect_out "^compare: https://github.com/example/shared-terminal/compare/$base...$three$" "text: compare"
 expect_out "^  [0-9a-f]+ three \?\[31mred\?$" "text: commit subjects printable-only"
 expect_out "^  ci: run 10 of .github/workflows/ci.yml: completed/success$" "text: CI run"
@@ -326,7 +326,7 @@ conf on
 # ── The owner's approval (a chat message) ──
 expect_out "^LOG=$T/root/st-deploy-r7-" "preflight prints the LOG"
 grep -qx "01-preflight.sh --release-file $ST_OPS_STATE/requests/$id/r7.conf" "$T/kit.log" && ok || ko "01 argv: $(grep 01- "$T/kit.log")"
-[[ -z $(git -C "$ST_OPS_KIT" status --porcelain) ]] && ok || ko "st-ops wrote into the kit"
+[[ -z $(git -C "$KITDIR" status --porcelain) ]] && ok || ko "st-ops wrote into the kit"
 expect_out "^RESULT 01-preflight OK rc=0$" "preflight passes the RESULT line"
 grep -qx "01-preflight.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "01 gets the kit's data dir: $(cat "$T/kit-etc.log")"
 expect_rc 2 "preflight runs once" st qa preflight "$id"
@@ -417,7 +417,7 @@ cp "$T/keep" "$log/release.conf"
 kit_move
 expect_rc 2 "kit moved after signing" st qa step "$idA" rollback-proof
 expect_out "ERROR kit" "kit"
-git -C "$ST_OPS_KIT" reset -q --hard HEAD~1
+git -C "$KITDIR" reset -q --hard HEAD~1
 [[ ! -e $ST_OPS_STATE/requests/$idA/steps/rollback-proof.started ]] && ok || ko "refused steps are not consumed"
 expect_rc 0 "rollback-proof" st qa step "$idA" rollback-proof
 
@@ -691,9 +691,9 @@ expect_out "^chain: stopped: request is closed failed deploy$" "chain stopped on
 # from git): $1 = kit commit, $2 = mark, $3 = recorded rc; verify.out is $T/vo. Output in $T/out.
 cancel_active
 klist() { # $1 = the list's content ('-' = no file); prints the kit commit that has it
-	if [[ $1 == - ]]; then rm -f "$ST_OPS_KIT/bin/verify-acceptable.txt"; else printf '%s' "$1" >"$ST_OPS_KIT/bin/verify-acceptable.txt"; fi
-	git -C "$ST_OPS_KIT" add -A && git -C "$ST_OPS_KIT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m list
-	git -C "$ST_OPS_KIT" rev-parse HEAD
+	if [[ $1 == - ]]; then rm -f "$KITDIR/bin/verify-acceptable.txt"; else printf '%s' "$1" >"$KITDIR/bin/verify-acceptable.txt"; fi
+	git -C "$KITDIR" add -A && git -C "$KITDIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m list
+	git -C "$KITDIR" rev-parse HEAD
 }
 LIST=$'# acceptable failures of 05 (7P-2)\nrunner-log requires=runner-hash\nbanner requires=runner-hash,ledger\n'
 kgood=$(klist "$LIST")
@@ -706,23 +706,23 @@ kempty=$(klist $'# nothing is acceptable yet\n')
 kreqdup=$(klist $'runner-log requires=runner-hash,runner-hash\n')
 kbig=$(klist "$(printf 'runner-log requires=runner-hash\n'; for ((i = 0; i < 2200; i++)); do echo '# padding padding padding padding'; done)")
 # Not a regular file: a directory, a symlink (to a valid list).
-kcommit() { git -C "$ST_OPS_KIT" add -A && git -C "$ST_OPS_KIT" -c user.name=t -c user.email=t@t commit -q -m list && git -C "$ST_OPS_KIT" rev-parse HEAD; }
-rm -f "$ST_OPS_KIT/bin/verify-acceptable.txt"
-mkdir "$ST_OPS_KIT/bin/verify-acceptable.txt"; printf '%s' "$LIST" >"$ST_OPS_KIT/bin/verify-acceptable.txt/x"
+kcommit() { git -C "$KITDIR" add -A && git -C "$KITDIR" -c user.name=t -c user.email=t@t commit -q -m list && git -C "$KITDIR" rev-parse HEAD; }
+rm -f "$KITDIR/bin/verify-acceptable.txt"
+mkdir "$KITDIR/bin/verify-acceptable.txt"; printf '%s' "$LIST" >"$KITDIR/bin/verify-acceptable.txt/x"
 kdir=$(kcommit)
-rm -rf "$ST_OPS_KIT/bin/verify-acceptable.txt"
-printf '%s' "$LIST" >"$ST_OPS_KIT/bin/real-list.txt"; ln -s real-list.txt "$ST_OPS_KIT/bin/verify-acceptable.txt"
+rm -rf "$KITDIR/bin/verify-acceptable.txt"
+printf '%s' "$LIST" >"$KITDIR/bin/real-list.txt"; ln -s real-list.txt "$KITDIR/bin/verify-acceptable.txt"
 klink=$(kcommit)
-[[ $(git -C "$ST_OPS_KIT" ls-tree "$kdir" -- bin/verify-acceptable.txt | cut -c1-11) == "040000 tree" &&
-	$(git -C "$ST_OPS_KIT" ls-tree "$klink" -- bin/verify-acceptable.txt | cut -c1-11) == "120000 blob" ]] && ok ||
+[[ $(git -C "$KITDIR" ls-tree "$kdir" -- bin/verify-acceptable.txt | cut -c1-11) == "040000 tree" &&
+	$(git -C "$KITDIR" ls-tree "$klink" -- bin/verify-acceptable.txt | cut -c1-11) == "120000 blob" ]] && ok ||
 	ko "the directory and symlink fixtures are what they claim"
-[[ $(git -C "$ST_OPS_KIT" show "$kbig:ops/kit/bin/verify-acceptable.txt" | wc -c) -gt 65536 ]] && ok || ko "the big list is over 64 KiB"
+[[ $(git -C "$KITDIR" show "$kbig:ops/kit/bin/verify-acceptable.txt" | wc -c) -gt 65536 ]] && ok || ko "the big list is over 64 KiB"
 # A valid list at the clone's root (bin/, outside ops/kit) and none in the kit: it is not the kit's list.
-rm -rf "$ST_OPS_KIT/bin/verify-acceptable.txt" "$ST_OPS_KIT/bin/real-list.txt"
+rm -rf "$KITDIR/bin/verify-acceptable.txt" "$KITDIR/bin/real-list.txt"
 mkdir -p "$up/bin"; printf '%s' "$LIST" >"$up/bin/verify-acceptable.txt"
 kroot=$(kcommit)
 rm -rf "${up:?}/bin"
-git -C "$ST_OPS_KIT" reset -q --hard "$kgood"
+git -C "$KITDIR" reset -q --hard "$kgood"
 M=0123456789abcdef0123456789abcdef
 cls() {
 	local u=$T/cls
@@ -806,12 +806,12 @@ KH=$kreqentry expect_cls 2 "a backup that is also an entry" 'lista inválida: ru
 KH=$kcrlf expect_cls 2 "a CRLF list" 'lista ilegible: línea 1 mal formada'
 KH=$kempty expect_cls 2 "an empty list accepts nothing" 'runner-log: no está en la lista'
 KH=$(klist $'# lista \xc2\xb7 7P\nrunner-log requires=runner-hash\n') expect_cls 2 "a comment that is not ASCII" 'lista ilegible: línea 1 mal formada'
-git -C "$ST_OPS_KIT" reset -q --hard "$kgood"
+git -C "$KITDIR" reset -q --hard "$kgood"
 # The working tree does not count: only the request's commit.
-printf 'panes requires=runner-hash\n' >>"$ST_OPS_KIT/bin/verify-acceptable.txt"
+printf 'panes requires=runner-hash\n' >>"$KITDIR/bin/verify-acceptable.txt"
 vo "$(okl runner-hash)" "$(fl panes)" "$R"
 expect_cls 2 "an entry only in the kit's working tree" 'panes: no está en la lista'
-git -C "$ST_OPS_KIT" checkout -q -- bin/verify-acceptable.txt
+git -C "$KITDIR" checkout -q -- bin/verify-acceptable.txt
 
 # ── Accepting a failed verify: the verbs ──
 # 05 prints through the real chk; the mark comes from st-ops.
@@ -904,7 +904,7 @@ grep -qx "owner-approval.sh 6002 qa $codeK" "$T/kit.log" && ok || ko "accept ask
 kit_move
 expect_rc 2 "accept: the kit moved" st qa accept "$idK" 6001
 expect_out "ERROR kit" "kit moved"
-git -C "$ST_OPS_KIT" reset -q --hard "$kgood"
+git -C "$KITDIR" reset -q --hard "$kgood"
 # The approval lapsed: neither verb runs (state expired (approval)).
 echo $(($(date -u +%s) + $(cat "$T/tick") + 21700)) >"$T/now"
 expect_rc 2 "accept-request: approval lapsed" ar 546
@@ -1263,7 +1263,7 @@ conf off   # stage 1: release-data is read-only
 snapshot() { # everything release-data could touch: names, sizes, modes, mtimes and contents
 	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -printf '%p %s %m %T@\n' | sort
 	find "$RD_STATE" "$H" "$ST_OPS_LOG_BASE" "$ST_OPS_ETC" -type f -exec sha256sum {} + | sort
-	git -C "$ST_OPS_KIT" status --porcelain
+	git -C "$KITDIR" status --porcelain
 }
 before=$(snapshot)
 : >"$T/docker.log"
@@ -1282,7 +1282,7 @@ PINS_PROTECTION=enabled
 PINS_EXCEPTED=2
 PINS_STALE=5be0a71740b7,d4ac5ecf74db
 PINS_EXCEPTIONS_SHA256=$(sha256sum <"$H/ws/.st-image-pins/exceptions.json" | cut -d' ' -f1)
-# KIT_HEAD=$(git -C "$ST_OPS_KIT" rev-parse HEAD)
+# KIT_HEAD=$(git -C "$KITDIR" rev-parse HEAD)
 # P_DIST_MATCHES_RUNNING=yes
 # DB_BYTES=$(stat -c %s "$H/db/db.sqlite")
 # DB_WAL_BYTES=$(stat -c %s "$H/db/db.sqlite-wal")
@@ -1438,9 +1438,9 @@ expect_out "^LEDGER_VERSION=unknown$" "stopped app: ledger unknown"
 expect_out "^# KIT_HEAD=[0-9a-f]{40}$" "stopped app: kit still read"
 rm "$T/rd-stopped"
 mv "$ST_OPS_KIT_ETC/host.conf" "$T/host.conf"
-cp "$T/host.conf" "$ST_OPS_KIT/host.conf"   # the old place, inside the kit's tree: not read
+cp "$T/host.conf" "$KITDIR/host.conf"   # the old place, inside the kit's tree: not read
 expect_rc 1 "release-data without host.conf" st qa release-data
-rm "$ST_OPS_KIT/host.conf"
+rm "$KITDIR/host.conf"
 expect_out "release-data: FROM: no $ST_OPS_KIT_ETC/host.conf$" "no host.conf: names the kit's data dir"
 expect_out "release-data: FROM: no .*host.conf" "no host.conf: FROM reason"
 expect_out "^FROM_IMAGE=unknown$" "no host.conf: no container"
