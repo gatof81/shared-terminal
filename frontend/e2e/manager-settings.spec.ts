@@ -15,7 +15,9 @@ const PAGE = ".mp-page";
 /** Its pages, from the strip of its list (a phone: its screen; wide: beside). */
 async function openPage(page: Page, name: "Memoria" | "Ajustes"): Promise<void> {
 	await page.locator(".rail-pages a.rail-page", { hasText: name }).click();
-	await expect(page).toHaveURL(name === "Memoria" ? /#\/manager\/memory$/ : /#\/manager\/settings$/);
+	await expect(page).toHaveURL(
+		name === "Memoria" ? /#\/manager\/memory$/ : /#\/manager\/settings$/,
+	);
 }
 
 test.describe("Manager · Ajustes", () => {
@@ -54,6 +56,12 @@ test.describe("Manager · Ajustes", () => {
 		// Modelo y Esfuerzo (the rows of an agent's settings), its session, the start screen.
 		await expect(page.locator(`${PAGE} .acp-chat-model select`)).toHaveValue("claude-sonnet-5-5");
 		await expect(page.locator(`${PAGE} .acp-chat-effort select`)).toBeVisible();
+		// It speaks of «el Manager», with one help line for both, no id nor adapter (#1087 review).
+		await expect(page.locator(PAGE)).toContainText("Se aplica desde su próximo mensaje.");
+		await expect(page.locator(PAGE)).not.toContainText("Se aplica cuando");
+		await expect(page.locator(PAGE)).not.toContainText("@manager");
+		await expect(page.locator(PAGE)).not.toContainText("adaptador");
+		await expect(page.locator(PAGE)).not.toContainText("el agente");
 		await expect(page.locator(PAGE)).toContainText("Cuenta del modelo: conectada");
 		await expect(page.locator(PAGE)).toContainText("Sesión: en marcha");
 		await expect(page.getByRole("link", { name: "Abrir su sesión ›" })).toHaveAttribute(
@@ -86,9 +94,7 @@ test.describe("Manager · Ajustes", () => {
 		await expect(said).toHaveCount(0);
 		// Authorising another one is one tap as well.
 		await page.getByRole("checkbox", { name: "Proyecto B" }).check();
-		await expect
-			.poll(() => backend.managerProjectWrites.at(-1))
-			.toEqual([PROJECT_IDS.hz, B]);
+		await expect.poll(() => backend.managerProjectWrites.at(-1)).toEqual([PROJECT_IDS.hz, B]);
 		// «Ir a Memoria ›» from the note.
 		await hz.uncheck();
 		await page.getByRole("link", { name: "Ir a Memoria ›" }).click();
@@ -155,7 +161,9 @@ test.describe("Manager · Memoria", () => {
 	}) => {
 		await app.login("alice", "#/manager/memory");
 		const sent = backend.acpMessages.length;
-		await page.getByRole("button", { name: "Corregir «Prefiere listas cortas, primero lo trabado.»" }).click();
+		await page
+			.getByRole("button", { name: "Corregir «Prefiere listas cortas, primero lo trabado.»" })
+			.click();
 		await page.getByRole("button", { name: "Crear" }).click();
 		await expect(page).toHaveURL(/#\/manager\/c\/[^/]+$/);
 		await expect(page.locator(".ps-topic textarea")).toHaveValue(
@@ -175,7 +183,9 @@ test.describe("Manager · Memoria", () => {
 		await expect(dialog).toContainText(
 			"El Manager empieza cada conversación sin recordar lo conversado.",
 		);
-		await expect(dialog).toContainText("Se conserva: tus conversaciones, su memoria y lo que anotó.");
+		await expect(dialog).toContainText(
+			"Se conserva: tus conversaciones, su memoria y lo que anotó.",
+		);
 		await dialog.getByRole("button", { name: "Reiniciar contexto" }).click();
 		await expect(dialog).toHaveCount(0);
 		expect(backend.managerResets).toEqual(["context"]);

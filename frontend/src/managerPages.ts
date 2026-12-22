@@ -213,16 +213,22 @@ function settingsSections(): HTMLElement[] {
 	return [
 		projectsSection(info.projects),
 		section(
-			"Modelo",
+			"Modelo y esfuerzo",
 			"mp-set-model-h",
 			...(a
-				? [modelRow(a), effortRow(a), el("p", "pset-help", "Rige desde su próximo mensaje.")]
+				? [
+						modelRow(a, MANAGER_VOICE),
+						effortRow(a, MANAGER_VOICE),
+						el("p", "pset-help", "Se aplica desde su próximo mensaje."),
+					]
 				: [stateBox("loading", "Cargando…")]),
 		),
 		sessionSection(a),
 		homeLine(),
 	];
 }
+
+const MANAGER_VOICE = { who: "el Manager", plain: true } as const;
 
 function managerAgent(): AcpAgentInfo | null {
 	const m = managerRef();
