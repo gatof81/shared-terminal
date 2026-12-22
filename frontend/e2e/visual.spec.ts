@@ -487,7 +487,11 @@ test.describe("visual", () => {
 	test("Pendientes", async ({ app, backend, page }) => {
 		topicStates(backend);
 		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
-		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
+		// The interruption has its report: only to see, no badge (I-15).
+		await expect(page.locator("#inbox-btn")).toHaveAttribute(
+			"aria-label",
+			"Pendientes: 1 para ver",
+		);
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(".acp-inbox-card");
 		await expect(
