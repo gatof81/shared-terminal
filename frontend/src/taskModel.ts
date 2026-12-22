@@ -744,17 +744,15 @@ export function budgetText(b: TaskBudget | null): { text: string; spent: boolean
 }
 
 /**
- * A project's line of tasks (#893 R-A §1): its decisions (`waits`, the
- * same number as its pill — waitsModel, I-15), in warn; else the open and
- * blocked counts, muted.
+ * A project's line of tasks in Resumen (#893 R-A §1): the open and blocked
+ * counts, muted. What waits for the person is the project's pill beside it
+ * (its decisions, waitsModel — I-15), not this line.
  */
-export function summaryText(s: AcpTaskSummary, waits: number): { text: string; warn: boolean } {
-	if (waits > 0)
-		return { text: `${waits} ${waits === 1 ? "te espera" : "te esperan"}`, warn: true };
-	if (s.open === 0) return { text: "Sin tareas abiertas", warn: false };
+export function summaryText(s: AcpTaskSummary): string {
+	if (s.open === 0) return "Sin tareas abiertas";
 	const parts = [`${s.open} ${s.open === 1 ? "abierta" : "abiertas"}`];
 	if (s.blocked) parts.push(`${s.blocked} ${s.blocked === 1 ? "bloqueada" : "bloqueadas"}`);
-	return { text: parts.join(" · "), warn: false };
+	return parts.join(" · ");
 }
 
 // ── A task's detail ─────────────────────────────────────────────────────────

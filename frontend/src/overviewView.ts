@@ -627,8 +627,8 @@ function paintTasks(into: HTMLElement, pid: string, s: AcpTaskSummary | "error" 
 		return;
 	}
 	// What waits is the header's pill (DEC-7): the line stays muted.
-	const { text, warn } = summaryText(s, inboxWaits(inboxNow(), pid).decisions);
-	into.replaceChildren(s.open === 0 && !warn ? text : `Tareas: ${text}`);
+	const text = summaryText(s);
+	into.replaceChildren(s.open === 0 ? text : `Tareas: ${text}`);
 }
 
 function looseGroup(loose: readonly AcpAgentInfo[]): HTMLElement {
