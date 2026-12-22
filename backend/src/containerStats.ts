@@ -193,13 +193,13 @@ export interface RawDockerStats {
 	memory_stats?: {
 		usage?: number;
 		limit?: number;
-		// cgroup-v2 puts file-cache + inactive_file under `stats` and Docker
-		// adds those into `usage` — subtracting `cache` gives the "real"
-		// RSS-ish number `docker stats` displays. We honour that subtraction
-		// when present; cgroup-v2 deployments without `stats.cache` get the
-		// raw `usage` and the user sees a slightly inflated number, which
-		// is the documented `docker stats` behaviour on those kernels.
-		stats?: { cache?: number };
+		// The file cache the kernel can drop at once, as the Docker CLI
+		// subtracts it (`calculateMemUsageUnixNoCache`): `inactive_file` on
+		// cgroup v2, `total_inactive_file` on v1. Not `cache`: cgroup v2
+		// does not report it (0 of 25 containers on the host had it), so
+		// subtracting it showed the whole page cache as used (#985: 2.42 GiB
+		// shown where `docker stats` said 1.56).
+		stats?: { inactive_file?: number; total_inactive_file?: number };
 	};
 }
 
@@ -237,10 +237,11 @@ export function computeStats(raw: RawDockerStats): ContainerStats {
 	const cpuPercent = sysDelta > 0 ? Math.max(0, (cpuDelta / sysDelta) * onlineCpus * 100) : 0;
 
 	const memUsage = raw.memory_stats?.usage ?? 0;
-	const memCache = raw.memory_stats?.stats?.cache ?? 0;
-	// `usage - cache` matches `docker stats`. Clamp at 0 so a quirky
-	// kernel reporting cache > usage doesn't yield a negative number.
-	const memBytes = Math.max(0, memUsage - memCache);
+	const memStats = raw.memory_stats?.stats;
+	const inactive = memStats?.total_inactive_file ?? memStats?.inactive_file ?? 0;
+	// The CLI subtracts only when inactive < usage: a quirky sample with more
+	// inactive cache than usage shows the raw usage, never 0 or negative.
+	const memBytes = inactive < memUsage ? memUsage - inactive : memUsage;
 	const memLimitBytes = raw.memory_stats?.limit ?? 0;
 	const memPercent = memLimitBytes > 0 ? (memBytes / memLimitBytes) * 100 : 0;
 

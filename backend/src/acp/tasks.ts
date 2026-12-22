@@ -705,7 +705,14 @@ export class AcpTasks {
 				if (b[k] !== undefined && b[k] !== null && b[k] !== false)
 					throw new TaskError(400, "child-field", { field: k });
 			const parent = await this.mustSee(ownerUserId, actor, b.parentId);
-			const type = wanted ?? (parent.type === "task" ? "bug" : "task");
+			const me = actor.kind === "agent" ? actor.agent.name : null;
+			const ctl = me === null || (await this.controls(ownerUserId, me, parent.id, rootOf(parent)));
+			// The reviewer of an element opens a bug under it (#1097): what it
+			// found goes on the board where it was found, not in a message. Only
+			// a bug (its default there), only under what it reviews; nothing else
+			// of the subtree.
+			const reviews = !ctl && parent.reviewer === me;
+			const type = wanted ?? (reviews || parent.type === "task" ? "bug" : "task");
 			if (RANK[parent.type] <= RANK[type])
 				throw new TaskError(409, "hierarchy", {
 					reason: "parent",
@@ -713,21 +720,28 @@ export class AcpTasks {
 					type,
 				});
 			this.checkParentOpen(parent);
-			const me = actor.kind === "agent" ? actor.agent.name : null;
-			if (me !== null && !(await this.controls(ownerUserId, me, parent.id, rootOf(parent))))
+			const asReviewer = reviews && type === "bug";
+			if (!ctl && !asReviewer)
 				throw new TaskError(403, "not-coordinator", {
 					coordinator: (await this.row(ownerUserId, rootOf(parent)))?.coordinator ?? null,
 				});
+			// A reviewer's bug goes by default to whoever does the reviewed element,
+			// and comes back to the reviewer.
 			const assignee =
 				b.assignee === undefined
-					? null
+					? asReviewer
+						? parent.assignee
+						: null
 					: await this.member(ownerUserId, parent.project_id, b.assignee, "assignee");
 			const reviewer =
 				b.reviewer === undefined
-					? null
+					? asReviewer
+						? me
+						: null
 					: await this.member(ownerUserId, parent.project_id, b.reviewer, "reviewer");
-			// The rank, an open parent and the caller's authority, in the statement:
-			// all three still hold when the child lands.
+			// The rank, an open parent and the caller's authority (control, or a
+			// bug by the parent's reviewer), in the statement: all three still hold
+			// when the child lands.
 			const r = await dbQuery<TaskRow>(
 				`INSERT INTO tasks (owner_user_id, project_id, parent_id, root_id, type, title, description, assignee, reviewer,
 					priority, conversation_id, created_by, updated_by)
@@ -735,7 +749,8 @@ export class AcpTasks {
 					p.conversation_id, ?8, ?8
 				 FROM tasks p WHERE p.id = ?1 AND p.owner_user_id = ?2 AND p.status != 'done'
 					AND ${RANK_SQL("p.type")} > ${RANK_SQL("?10")}
-					AND (?9 = 0 OR ${ctlSql("p.id", "COALESCE(p.root_id, p.id)", "?8", "?2")})
+					AND (?9 = 0 OR ${ctlSql("p.id", "COALESCE(p.root_id, p.id)", "?8", "?2")}
+						OR (?10 = 'bug' AND p.reviewer = ?8))
 				 RETURNING *`,
 				[
 					parent.id,
@@ -1133,18 +1148,25 @@ export class AcpTasks {
 	 * element, so nothing counts twice.
 	 */
 	private async tokensOf(ownerUserId: string, id: number) {
-		const r = await dbQuery<{ usage_json: string }>(
+		// An interrupted run (`uncertain`, or each one the person requeued:
+		// a requeue clears its usage) spent tokens nobody reported: it is
+		// `missing`, «sin dato», never left out as if it cost nothing (#986).
+		// Its real usage cannot be recovered: the runner died mid-turn.
+		// A cancelled message is left out only if it never reached the agent
+		// (`attempts = 0`, the v58 refund's rule): one requeued and then
+		// cancelled while pending did run before, so its requeues still count.
+		const r = await dbQuery<{ usage_json: string | null; state: string; requeues: number }>(
 			`WITH RECURSIVE sub(id) AS (SELECT ?2 UNION ALL
 				SELECT c.id FROM sub CROSS JOIN tasks c ON c.owner_user_id = ?1 AND c.parent_id = sub.id LIMIT ${SUBTREE_MAX})
-			 SELECT m.usage_json FROM sub CROSS JOIN agent_messages m ON m.owner_user_id = ?1 AND m.task_id = sub.id
-			 WHERE m.usage_json IS NOT NULL AND m.cancelled_at IS NULL LIMIT ?3`,
+			 SELECT m.usage_json, m.state, m.requeues FROM sub CROSS JOIN agent_messages m ON m.owner_user_id = ?1 AND m.task_id = sub.id
+			 WHERE (m.usage_json IS NOT NULL OR m.state = 'uncertain' OR m.requeues > 0)
+			   AND NOT (m.cancelled_at IS NOT NULL AND m.attempts = 0) LIMIT ?3`,
 			[ownerUserId, id, TOKEN_ROWS_MAX + 1],
 		);
 		const rows = r.results.slice(0, TOKEN_ROWS_MAX);
-		return {
-			...sumTokens(rows.map((x) => x.usage_json)),
-			truncated: r.results.length > TOKEN_ROWS_MAX,
-		};
+		const sum = sumTokens(rows.flatMap((x) => (x.usage_json === null ? [] : [x.usage_json])));
+		for (const x of rows) sum.missing += (x.state === "uncertain" ? 1 : 0) + x.requeues;
+		return { ...sum, truncated: r.results.length > TOKEN_ROWS_MAX };
 	}
 
 	/**

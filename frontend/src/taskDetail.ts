@@ -14,6 +14,7 @@ import {
 	type AcpTask,
 	type AcpTaskShow,
 	acpTask,
+	acpTaskTree,
 	type ExternalWait,
 	type TaskBrief,
 	type TaskLink,
@@ -23,6 +24,8 @@ import { markdownBlock } from "./chatMarkdown.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { nowReasonText } from "./continuationModel.js";
 import { libraryDate } from "./format.js";
+import { type BugCount, bugCount, bugsText, openedText, tokensText } from "./goalBalance.js";
+import { TOKENS_NOTE } from "./metricsModel.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import {
@@ -125,6 +128,8 @@ let opener: "board" | "topic" | "other" = "other";
 /** The detail's own read (null: not read yet). */
 let shown: AcpTaskShow | null = null;
 let failed: "" | "missing" | "error" = "";
+/** A goal's bugs for its Balance (I-16), read with its subtree; per goal id. */
+let bugs: { id: number; count: BugCount | "loading" | "error" } | null = null;
 let allHistory = false;
 /** «N esperas anteriores» unfolded. */
 let pastWaits = false;
@@ -234,6 +239,7 @@ async function load(): Promise<void> {
 				task: newest(written, r.task) ?? r.task,
 			};
 			failed = "";
+			if (r.task.type === "epic" && r.task.parentId === null) void readBugs(r.task.id, g);
 		}
 	} catch (err) {
 		if (g !== gen) return;
@@ -246,6 +252,21 @@ async function load(): Promise<void> {
 	}
 	paint();
 	if (readAgain) void load();
+}
+
+/** The goal's subtree, for its corrections and findings: the rest of the detail does not wait. */
+async function readBugs(goalId: number, g: number): Promise<void> {
+	if (bugs?.id !== goalId) bugs = { id: goalId, count: "loading" };
+	try {
+		const tree = await acpTaskTree(goalId);
+		if (g !== gen) return;
+		bugs = { id: goalId, count: bugCount(tree.tasks, tree.truncated) };
+	} catch {
+		if (g !== gen) return;
+		// A count read before stays; only with none it says it failed.
+		if (bugs?.id !== goalId || bugs.count === "loading") bugs = { id: goalId, count: "error" };
+	}
+	paint();
 }
 
 function soon(): void {
@@ -721,6 +742,12 @@ function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
 		t.taskBudget,
 		t.budget,
 		t.progress?.requestsUsed,
+		t.createdAt,
+		t.doneAt,
+		goal && t.parentId === null && shown?.task.id === t.id ? shown.tokens : null,
+		bugs?.id === t.id ? bugs.count : null,
+		// «Abierta hace…» moves on by the minute.
+		goal && Math.floor(Date.now() / 60_000),
 	];
 	return part("fields", sig, () => {
 		const dl = el("dl", "tb-fields");
@@ -777,9 +804,54 @@ function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
 				el("span", "tb-alert", `${rb.used} de ${rb.limit}`),
 				act("Ampliar", "tb-link", "budget-goal", (now) => openBudget(now, "goal")),
 			);
+		if (goal && t.parentId === null) {
+			add("Balance", balance(t));
+			dl.append(balanceNotes());
+		}
 		void p;
 		return section("Datos", dl);
 	});
+}
+
+/**
+ * A goal's Balance (I-16, ux-e7-especificacion §5.1): time open, the tokens
+ * its adapters reported (never a cost) and its bugs as corrections and
+ * findings. Lines of text in «Datos»: no chart.
+ */
+function balance(t: AcpTask): HTMLElement {
+	const box = el("div", "tb-balance");
+	box.append(el("p", undefined, openedText(t, Date.now())));
+	const tk = tokensText(shown?.task.id === t.id ? shown.tokens : undefined);
+	const line = el("p", undefined, tk.main);
+	if (tk.missing) line.append(" ", el("span", "tb-balance-sub", `· ${tk.missing}`));
+	box.append(line);
+	const c = bugs?.id === t.id ? bugs.count : "loading";
+	box.append(
+		el(
+			"p",
+			undefined,
+			c === "loading"
+				? "Contando bugs…"
+				: c === "error"
+					? "No se pudieron contar los bugs."
+					: bugsText(c),
+		),
+	);
+	return box;
+}
+
+/** The Balance's notes: a row of their own, the whole width (the value's column is ~200 px at 360). */
+function balanceNotes(): HTMLElement {
+	const dd = el("dd", "tb-balance-notes");
+	dd.append(
+		el(
+			"p",
+			"tb-balance-sub",
+			"Corrección: un bug que abrió quien revisaba o coordinaba. No ve los cambios pedidos en GitHub.",
+		),
+		el("p", "tb-balance-sub", TOKENS_NOTE),
+	);
+	return dd;
 }
 
 /** A root's budget of agent requests (everything under it spends it). */

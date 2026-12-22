@@ -24,6 +24,7 @@ import {
 	PERIOD_WORDS,
 	type SortKey,
 	sortRows,
+	TOKENS_NOTE,
 	tokenLine,
 } from "./metricsModel.js";
 import { projectName, projects, projectsLoaded } from "./projectDirectory.js";
@@ -41,9 +42,6 @@ import {
 import { setTitlePage } from "./tabTitle.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, serverErrorText, stateBox, syncChildren } from "./ui.js";
-
-const TOKENS_NOTE =
-	"Tokens procesados: lo que informó el adaptador de cada agente por turno. No es el límite de tu suscripción, ni un costo, ni la ocupación del contexto. «Sin dato» = el adaptador no lo informó; nunca se cuenta como 0.";
 
 const host = document.getElementById("metrics-view");
 const terminalArea = document.getElementById("terminal-area");
@@ -383,7 +381,7 @@ function timeCell(s: MetricsRow["waitMs"], why: string): { main: Node; sub: Node
 	const sub = few(s)
 		? el("span", "mx-sub", "pocos datos")
 		: s.max !== null
-			? el("span", "mx-sub", `máx. ${duration(s.max)}`)
+			? el("span", "mx-sub mx-nowrap", `máx. ${duration(s.max)}`)
 			: null;
 	const main = el("span", undefined, duration(m));
 	if (s.max !== null)

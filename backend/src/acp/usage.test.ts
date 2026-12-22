@@ -53,6 +53,21 @@ describe("usageJson (#142)", () => {
 		expect(JSON.parse(out ?? "")).toEqual([{ usage: { cachedReadTokens: 3 } }]);
 	});
 
+	it("keeps the effort the turn ran with beside its counters (#984)", () => {
+		const counted = { quota: { model_usage: [{ model: "m", token_count: { outputTokens: 3 } }] } };
+		expect(JSON.parse(usageJson([{ ...counted, effort: "xhigh" }]) ?? "")).toEqual([
+			{ ...counted, effort: "xhigh" },
+		]);
+		// null = the model offers no effort; absent = a runner that did not say.
+		expect(JSON.parse(usageJson([{ ...counted, effort: null }]) ?? "")).toEqual([
+			{ ...counted, effort: null },
+		]);
+		expect(JSON.parse(usageJson([{ ...counted, effort: "Not A Level" }]) ?? "")).toEqual([counted]);
+		expect(JSON.parse(usageJson([{ ...counted, effort: 3 }]) ?? "")).toEqual([counted]);
+		// An effort alone is no usage.
+		expect(usageJson([{ usage: null, quota: null, effort: "high" }])).toBeNull();
+	});
+
 	it("nothing reported is NULL", () => {
 		expect(usageJson(undefined)).toBeNull();
 		expect(usageJson(null)).toBeNull();

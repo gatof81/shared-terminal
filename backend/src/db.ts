@@ -1602,6 +1602,44 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of KNOWLEDGE_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// #987 (Etapa 7, D-4): a request cancelled before it ran gives back what
+		// its INSERT spent — see CANCEL_REFUND_DDL.
+		version: 58,
+		description: "ACP: a request cancelled before it ran gives its task's and goal's budget back",
+		apply: async () => {
+			for (const sql of CANCEL_REFUND_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v58 (#987). `trg_task_request_counted` spends the task's and the goal's
+ * budget in the INSERT; a request cancelled while still `pending` and never
+ * attempted (`attempts = 0`: nothing of it reached the agent) gives that back,
+ * in the cancel's own UPDATE (`AcpAgents.cancel`), with the same condition
+ * the counter used. One that had an attempt keeps its cost: it may have run.
+ * The transition `cancelled_at` NULL → set happens once, so a repeated cancel
+ * refunds nothing more; `> 0` keeps a counter a reparent already moved
+ * (tasks.ts) from going negative.
+ *
+ * Cancelling cannot get around a limit: a refunded request never ran, and the
+ * next one is checked against the cap in its INSERT like any other. Nor the
+ * loop guard: `ACP_MAX_CHAIN` counts the chain's request ROWS, cancelled
+ * ones included, not these counters.
+ */
+const CANCEL_REFUND_DDL: readonly string[] = [
+	`CREATE TRIGGER IF NOT EXISTS trg_task_request_refunded
+	AFTER UPDATE OF cancelled_at ON agent_messages
+	WHEN OLD.cancelled_at IS NULL AND NEW.cancelled_at IS NOT NULL AND NEW.attempts = 0
+		AND NEW.task_id IS NOT NULL AND NEW.kind = 'request' AND (NEW.from_id NOT IN ('owner', 'system') OR NEW.wait_id IS NOT NULL)
+	BEGIN
+		UPDATE tasks SET requests_used = requests_used - 1
+		WHERE id = NEW.task_id AND owner_user_id = NEW.owner_user_id AND requests_used > 0;
+		UPDATE tasks SET budget_used = budget_used - 1
+		WHERE owner_user_id = NEW.owner_user_id AND budget_used > 0
+			AND id = (SELECT COALESCE(t.root_id, t.id) FROM tasks t WHERE t.id = NEW.task_id AND t.owner_user_id = NEW.owner_user_id);
+	END`,
 ];
 
 /**

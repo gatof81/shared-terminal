@@ -4845,6 +4845,44 @@ describe("ACP tasks: inheritance, budgets, derived state (PR 3)", () => {
 		await drain();
 	});
 
+	it("a request cancelled before it ran gives its budget back; one with an attempt does not (#987)", async () => {
+		const goal = (
+			await call(owner, "POST", "/tasks", { projectId: P3, title: "Cancelados", coordinator: "ta" })
+		).body;
+		const child = (
+			await call(as("ta"), "POST", "/tasks", { parentId: goal.id, title: "Hija", assignee: "tb" })
+		).body;
+		const cfg = acp.config as { taskBudget: number };
+		const before = cfg.taskBudget;
+		cfg.taskBudget = 2;
+		try {
+			await call(owner, "POST", "/messages", { to: "tb", body: "hacé la hija", task: child.id });
+			const run = await claim("tb");
+			const ask = async (body: string) => call(as("tb"), "POST", "/messages", { to: "tc", body });
+			const q1 = (await ask("c1")).body;
+			const q2 = (await ask("c2")).body;
+			expect((await ask("c3")).body.error).toBe("task-budget");
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([2, 2]);
+			// Cancelled while pending, never attempted: both counters back, in the cancel itself.
+			expect((await call(as("tb"), "POST", `/messages/${q2.id}/cancel`, {})).status).toBe(200);
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([1, 1]);
+			// Again: already cancelled, nothing more back.
+			await call(as("tb"), "POST", `/messages/${q2.id}/cancel`, {});
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([1, 1]);
+			// The freed request is spent again; the cap still holds past it.
+			expect((await ask("c3")).status).toBe(201);
+			expect((await ask("c4")).body.error).toBe("task-budget");
+			// One that had an attempt (requeued back to pending) may have run: it keeps its cost.
+			db.prepare("UPDATE agent_messages SET attempts = 1 WHERE id = ?").run(q1.id);
+			expect((await call(as("tb"), "POST", `/messages/${q1.id}/cancel`, {})).status).toBe(200);
+			expect([taskRow(child.id).requests_used, taskRow(goal.id).budget_used]).toEqual([2, 2]);
+			await settle("tb", run.id);
+		} finally {
+			cfg.taskBudget = before;
+		}
+		await drain();
+	});
+
 	it("a recipient outside the task's project gets no task: its request spends nothing", async () => {
 		const goal = (
 			await call(owner, "POST", "/tasks", { projectId: P3, title: "Fuera", coordinator: "ta" })
@@ -5392,6 +5430,45 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		expect(bad.body.error).toBe("bad-type");
 	});
 
+	it("the reviewer opens a bug under what it reviews, and nothing else (#1097)", async () => {
+		const epic = await mk(owner, { title: "Revisión", type: "epic", coordinator: "harq" });
+		const story = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Historia",
+			type: "story",
+			assignee: "hdev",
+			reviewer: "hqa",
+		});
+		const task = await mk(as("hdev"), {
+			parentId: story.id,
+			title: "Tarea",
+			assignee: "hdev",
+			reviewer: "hqa",
+		});
+		const other = await mk(as("hdev"), { parentId: story.id, title: "Otra", assignee: "hdev" });
+		const post = (parentId: number, extra: Record<string, unknown> = {}) =>
+			call(as("hqa"), "POST", "/tasks", { parentId, title: "Falla", ...extra });
+		// Under the task it reviews: a bug, to the task's assignee, back to the reviewer.
+		const bug = await post(task.id);
+		expect(bug.status).toBe(201);
+		expect(bug.body).toMatchObject({
+			type: "bug",
+			parentId: task.id,
+			assignee: "hdev",
+			reviewer: "hqa",
+			createdBy: "hqa",
+		});
+		// Another assignee if it says so; under a story it reviews, a bug too.
+		expect((await post(task.id, { assignee: "harq" })).body.assignee).toBe("harq");
+		expect((await post(story.id)).body).toMatchObject({ type: "bug", parentId: story.id });
+		// Never a common task; under a task it neither reviews nor controls, still 403.
+		expect((await post(story.id, { type: "task" })).body.error).toBe("not-coordinator");
+		const foreign = await post(other.id, { type: "bug" });
+		expect([foreign.status, foreign.body.error]).toEqual([403, "not-coordinator"]);
+		// It opens the bug; it does not run the task.
+		expect((await patch(as("hqa"), task.id, { priority: "high" })).status).toBe(403);
+	});
+
 	it("delegation: the assignee of a story runs its subtree — create, assign, prioritize, link — and loses it when reassigned; done never on its own", async () => {
 		const epic = await mk(owner, { title: "Pagos", type: "epic", coordinator: "harq" });
 		const story = await mk(as("harq"), {
@@ -5850,10 +5927,42 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 			missing: 0,
 			truncated: false,
 		});
+		// An interrupted run is «sin dato», not absent: the one still
+		// `uncertain` (no usage) and each requeued attempt of one that finished.
+		db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, usage_json, requeues)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', ?, ?, ?, ?)`,
+		).run(OWNER, "uncertain", b.id, null, 0);
+		db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, usage_json, requeues)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', ?, ?, ?, ?)`,
+		).run(OWNER, "done", t.id, usage, 2);
+		// A pending one has not run: it is in no figure.
+		db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', 'pending', ?)`,
+		).run(OWNER, b.id);
+		// Cancelled: out only if it never reached the agent. One interrupted,
+		// requeued and then cancelled while pending ran once: «sin dato» (#1142).
+		const cancelled = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, attempts, requeues, cancelled_at)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', 'failed', ?, ?, ?, datetime('now'))`,
+		);
+		cancelled.run(OWNER, b.id, 1, 1);
+		// attempts = 0 decides it, whatever else the row carries.
+		cancelled.run(OWNER, b.id, 0, 1);
+		expect((await get(s.id)).tokens).toEqual({
+			input: 30,
+			output: 15,
+			reported: 3,
+			missing: 4,
+			truncated: false,
+		});
 		const tree = (await call(owner, "GET", `/tasks/${s.id}/tree`)).body;
 		expect(tree.tasks.map((x: T) => x.id)).toEqual([s.id, t.id, b.id]);
 		expect(tree.ancestors.map((a: T) => a.id)).toEqual([e.id]);
-		expect(tree.tokens.input).toBe(20);
+		expect(tree.tokens.input).toBe(30);
+		expect(tree.tokens.missing).toBe(4);
 		expect((await call(as("hfar"), "GET", `/tasks/${s.id}/tree`)).status).toBe(404);
 	});
 

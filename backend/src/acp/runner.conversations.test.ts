@@ -237,10 +237,24 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		const b2 = await settled((await post("rc", "dos", B)).id);
 		expect([a1, b1, a2, b2].map((m) => m.state)).toEqual(["done", "done", "done", "done"]);
 		expect([count(a1), count(b1), count(a2), count(b2)]).toEqual([1, 1, 2, 2]);
+		// session/new carries promptSuggestions: false (#1171); the fake adapter says when it is on.
+		for (const m of [a1, b1]) expect(m.result_text).not.toContain("sugerencias de prompt activas");
 		expect(readdirSync(path.join(stateOf("rc"), "conv")).sort()).toEqual(
 			[`${A}.json`, `${B}.json`].sort(),
 		);
 		expect(existsSync(path.join(stateOf("rc"), "session.json"))).toBe(false);
+	}, 60_000);
+
+	it("each turn's usage carries the effort the adapter ran it with (#984)", async () => {
+		const efforts = (m: Msg) =>
+			(JSON.parse(m.usage_json ?? "[]") as { effort?: string | null }[]).map((e) => e.effort);
+		const plain = await settled((await post("rc", "sin esfuerzo", A)).id);
+		expect(efforts(plain)).toEqual(["default"]);
+		await acp.setModelEffort(OWNER, "rc", { effort: "high" });
+		const pinned = await settled((await post("rc", "con esfuerzo", A)).id);
+		expect(efforts(pinned)).toEqual(["high"]);
+		await acp.setModelEffort(OWNER, "rc", { effort: null });
+		expect(efforts(await settled((await post("rc", "de vuelta", A)).id))).toEqual(["default"]);
 	}, 60_000);
 
 	it("a message to an agent busy in another conversation waits pending and runs after", async () => {
@@ -367,6 +381,8 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		);
 		expect(report).toMatchObject({ from_id: "system", conversation_id: A, project_id: PID });
 		const r = await settled(report.id);
+		// The new runner reopened A with session/resume: the option travels there too (#1171).
+		expect(r.result_text).not.toContain("sugerencias de prompt activas");
 		// A's session: the interrupted prompt and the report both counted there.
 		expect(count(r)).toBe(before + 2);
 		expect(msg(long.id).attempts).toBe(1);

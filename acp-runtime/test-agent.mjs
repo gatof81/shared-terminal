@@ -188,7 +188,7 @@ const load = (params, sessionId) => {
 	const other = holderOf(sessionId);
 	if (other) violation("opened while open in another adapter", sessionId, other);
 	writeFileSync(openOf(sessionId), ME_PROC);
-	loaded.set(sessionId, { env: params._meta?.claudeCode?.options?.env ?? {}, cwd: params.cwd, timers: new Set(), procs: new Set() });
+	loaded.set(sessionId, { env: params._meta?.claudeCode?.options?.env ?? {}, suggestions: params._meta?.claudeCode?.options?.promptSuggestions !== false, cwd: params.cwd, timers: new Set(), procs: new Set() });
 };
 /** What a session left running stops with it (close or resume), like the real adapter. */
 const unload = (sessionId) => {
@@ -299,7 +299,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;
@@ -529,7 +529,11 @@ async function prompt(sessionId, text) {
 	} else {
 		await say(`Recibido por @${ME}: ${body.split("\n")[0].slice(0, 200)} ${ctx}`);
 	}
-	return { stopReason: "end_turn" };
+	// A minimal usage, shaped like claude-agent-acp's, so the runner's report reaches usage_json.
+	return {
+		stopReason: "end_turn",
+		_meta: { quota: { model_usage: [{ model: modelOf(s) ?? "default", token_count: { inputTokens: 1, outputTokens: 1 } }] } },
+	};
 }
 
 createInterface({ input: process.stdin }).on("close", quit).on("line", async (line) => {
