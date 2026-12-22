@@ -550,6 +550,9 @@ export function openTopicMenu(
 	// with the reason in sight; the rest (an open task) the server's 409 says.
 	const busy = topicInUse(c);
 	const reason = busy ? `${capitalised(reasonText(busy))}.` : undefined;
+	// The Manager has no Actividad (silencing would mean nothing) and no Archivo:
+	// its archived topics are under «Ver archivadas» (ux-manager §11.1).
+	const manager = isPersonalSpace(c.projectId);
 	openActionMenu({
 		title: c.title,
 		opener,
@@ -561,19 +564,23 @@ export function openTopicMenu(
 			...((c.unread ?? 0) > 0 ? [{ id: "read", label: "Marcar como leída" }] : []),
 			c.pinnedAt ? { id: "unpin", label: "Desfijar" } : { id: "pin", label: "Fijar arriba" },
 			{ id: "rename", label: "Renombrar…" },
-			c.mutedAt
-				? { id: "unmute", label: "Dejar de silenciar" }
-				: {
-						id: "mute",
-						label: "Silenciar",
-						hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
-					},
+			...(manager
+				? []
+				: [
+						c.mutedAt
+							? { id: "unmute", label: "Dejar de silenciar" }
+							: {
+									id: "mute",
+									label: "Silenciar",
+									hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
+								},
+					]),
 			{
 				id: "archive",
 				label: "Archivar…",
 				kind: "danger",
 				sepBefore: true,
-				hint: "Sale de la lista; su historial sigue legible en Archivo.",
+				hint: `Sale de la lista; su historial sigue legible en ${manager ? "«Ver archivadas»" : "Archivo"}.`,
 				enabled: !busy,
 				reason,
 			},
@@ -687,8 +694,11 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
 	const ok = await confirmDialog({
 		cancelLabel: "Cancelar",
 		title: `Archivar «${c.title}»`,
-		message:
-			"Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible en Archivo, en el panel del proyecto.",
+		message: `Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible en ${
+			isPersonalSpace(c.projectId)
+				? "«Ver archivadas», en la lista del Manager"
+				: "Archivo, en el panel del proyecto"
+		}.`,
 		confirmLabel: "Archivar",
 		danger: true,
 	}).catch(() => false);

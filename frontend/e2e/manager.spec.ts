@@ -89,7 +89,10 @@ test.describe("Manager", () => {
 		// No selector, project pages, Equipo, Trabajos nor Archivo of agents
 		// (ux-manager §2): its strip has its own two pages only (8B·9).
 		await expect(page.locator(".rail-project")).toBeHidden();
-		await expect(page.locator(".rail-pages a.rail-page:visible")).toHaveText(["Memoria", "Ajustes"]);
+		await expect(page.locator(".rail-pages a.rail-page:visible")).toHaveText([
+			"Memoria",
+			"Ajustes",
+		]);
 		await expect(page.locator(".rail-section-team")).toBeHidden();
 		await expect(page.locator(".rail-archive-row")).toBeHidden();
 		if (app.mobile) {
@@ -113,6 +116,32 @@ test.describe("Manager", () => {
 			"Escribile al Manager…",
 		);
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-manager-thread.png` });
+	});
+
+	test("#1241 · a conversation's ⋯: no «Silenciar», archiving names «Ver archivadas»", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice");
+		await app.openSidebar();
+		await openManager(page);
+		const title = "Qué cambió en Educación HZ";
+		await page.getByRole("button", { name: `Más acciones de «${title}»` }).click();
+		// No Actividad in the Manager, so nothing to silence (ux-manager §11.1).
+		await expect(page.locator(".action-menu .actions-menu-item-title")).toContainText([
+			"Renombrar…",
+			"Archivar…",
+			"Eliminar…",
+		]);
+		await expect(page.getByRole("menuitem", { name: /silenciar/i })).toHaveCount(0);
+		const archive = page.getByRole("menuitem", { name: /^Archivar/ });
+		await expect(archive).toContainText("su historial sigue legible en «Ver archivadas».");
+		await archive.click();
+		const dialog = page.getByRole("alertdialog", { name: `Archivar «${title}»` });
+		await expect(dialog).toContainText("legible en «Ver archivadas», en la lista del Manager.");
+		await expect(dialog).not.toContainText("Archivo,");
+		await dialog.getByRole("button", { name: "Cancelar" }).click();
+		await expect(dialog).toBeHidden();
 	});
 });
 
