@@ -164,8 +164,9 @@ export class BrowserTunnel {
 		// A session's credential of a work: not the runner's, not the main checkout's.
 		if (!v || v.key === null || !v.key.startsWith("w:")) return refuse();
 		if (!(await this.deps.runningIn(v.agent, v.key))) return refuse();
-		const b = await this.deps.browsers.find(v.agent.agent_id, id);
-		if (!b || b.work !== v.key.slice(2) || !b.running) return refuse();
+		// That agent's AND that work's, not expired (find): anything else is the same close.
+		const b = await this.deps.browsers.find(v.agent.agent_id, v.key.slice(2), id);
+		if (!b || !b.running) return refuse();
 		if (this.count(b.id) >= MAX_TUNNELS_PER_BROWSER) return void ws.close(1013, "too many tunnels");
 		if (ws.readyState !== ws.OPEN) return;
 
@@ -215,12 +216,23 @@ export class BrowserTunnel {
 			pipe.destroy();
 			ws.terminate();
 		});
+		// Its expiry ends what is open too, not only new connections: the sweep
+		// that removes the container may come up to a minute later (#983, D).
+		const expiry = setTimeout(
+			() => {
+				pipe.destroy();
+				ws.close(1000, "browser expired");
+			},
+			Math.max(0, Date.parse(b.expiresAt) - Date.now()),
+		);
+		expiry.unref();
 		pipe.onClose(() => {
 			release();
 			ws.close(1000, "browser closed the connection");
 		});
 		ws.on("close", () => {
 			release();
+			clearTimeout(expiry);
 			// stdin EOF ends the relay; destroy is the backstop for a stuck exec.
 			pipe.end();
 			setTimeout(() => pipe.destroy(), 5_000).unref();

@@ -308,7 +308,14 @@ export class BrowserManager {
 		ttlMs: number,
 	): Promise<BrowserView> {
 		if (!this.enabled) throw new BrowserError(503, "browser-disabled");
-		const live = await this.deps.docker.list();
+		// An expired browser no longer exists for anyone (find/list): it must
+		// not hold its work's slot or the total until the next sweep either.
+		const all = await this.deps.docker.list();
+		const live: BrowserContainer[] = [];
+		for (const c of all) {
+			if (this.expired(c)) await this.deps.docker.remove(c.id).catch(() => live.push(c));
+			else live.push(c);
+		}
 		const mine = live.find(
 			(c) =>
 				c.labels[BROWSER_LABELS.owner] === owner.ownerUserId &&
@@ -370,18 +377,46 @@ export class BrowserManager {
 		throw new BrowserError(503, "browser-failed-to-start");
 	}
 
-	/** The agent's browsers. */
-	async list(agentId: string): Promise<BrowserView[]> {
+	/** Past its expiry a browser does not exist, whether or not the sweep has removed it yet. */
+	private expired(c: BrowserContainer): boolean {
+		const v = viewOf(c);
+		return v !== null && Date.parse(v.expiresAt) <= this.now();
+	}
+
+	/**
+	 * Is `c` the browser of this agent IN this work, and alive? The one
+	 * predicate behind list, find (tunnel, close, pull): «that agent and that
+	 * work» (design §4.1) — every work of an agent shares its container, so a
+	 * session in another work, or in the main checkout, must not see, close or
+	 * pull it (#983, A).
+	 */
+	private ownedBy(c: BrowserContainer, agentId: string, work: string): boolean {
+		return (
+			c.labels[BROWSER_LABELS.agent] === agentId &&
+			c.labels[BROWSER_LABELS.work] === work &&
+			!this.expired(c)
+		);
+	}
+
+	/** The agent's browsers in this work (one at most). */
+	async list(agentId: string, work: string): Promise<BrowserView[]> {
 		return (await this.deps.docker.list())
-			.filter((c) => c.labels[BROWSER_LABELS.agent] === agentId)
+			.filter((c) => this.ownedBy(c, agentId, work))
 			.flatMap((c) => viewOf(c) ?? []);
 	}
 
-	/** The agent's browser `id`, or nothing: another agent's is the same 404 as a missing one. */
-	async find(agentId: string, id: string): Promise<(BrowserView & { containerId: string }) | null> {
+	/**
+	 * The agent's browser `id` in this work, or nothing: another agent's,
+	 * another work's and an expired one are the same 404 as a missing one.
+	 */
+	async find(
+		agentId: string,
+		work: string,
+		id: string,
+	): Promise<(BrowserView & { containerId: string }) | null> {
 		if (!isBrowserId(id)) return null;
 		const c = (await this.deps.docker.list()).find(
-			(x) => x.name === browserName(id) && x.labels[BROWSER_LABELS.agent] === agentId,
+			(x) => x.name === browserName(id) && this.ownedBy(x, agentId, work),
 		);
 		const v = c && viewOf(c);
 		return c && v ? { ...v, containerId: c.id } : null;
@@ -394,8 +429,8 @@ export class BrowserManager {
 	 * the download directories, capped in count and size; the caps are checked
 	 * again here, the script being the browser's side.
 	 */
-	async pull(agentId: string, id: string): Promise<PulledFiles> {
-		const b = await this.find(agentId, id);
+	async pull(agentId: string, work: string, id: string): Promise<PulledFiles> {
+		const b = await this.find(agentId, work, id);
 		if (!b) throw new BrowserError(404, "browser-not-found");
 		const r = await this.deps.docker.run(b.containerId, PULL_SCRIPT);
 		let got: PulledFiles;
@@ -416,8 +451,8 @@ export class BrowserManager {
 		return { files: got.files, skipped: Number(got.skipped) || 0 };
 	}
 
-	async close(agentId: string, id: string): Promise<void> {
-		const b = await this.find(agentId, id);
+	async close(agentId: string, work: string, id: string): Promise<void> {
+		const b = await this.find(agentId, work, id);
 		if (!b) throw new BrowserError(404, "browser-not-found");
 		await this.deps.docker.remove(b.containerId);
 	}

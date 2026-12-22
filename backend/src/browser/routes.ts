@@ -89,13 +89,26 @@ export function registerBrowserRoutes(
 		}),
 	);
 
-	// GET /browsers — the agent's own.
+	// The work a browser route acts in: the credential's (`w:<work>`). Every
+	// route asks it, not only open: a browser is «that agent's and that work's»
+	// (design §4.1), and another work of the same agent, or its main checkout,
+	// is somebody else as far as the browser goes (#983, A).
+	const workOf = (res: Response, c: { key: string }): string | null => {
+		if (c.key.startsWith("w:")) return c.key.slice(2);
+		res.status(409).json({ error: "browser-needs-work" });
+		return null;
+	};
+
+	// GET /browsers — the agent's own in this work. No live run asked: the
+	// local tunnel of `st browser open` asks it to know when to end.
 	router.get(
 		"/browsers",
 		wrap(async (_req, res) => {
 			const c = agentOf(res);
 			if (!c) return;
-			res.json(await browsers.list(c.agent.agent_id));
+			const work = workOf(res, c);
+			if (work === null) return;
+			res.json(await browsers.list(c.agent.agent_id, work));
 		}),
 	);
 
@@ -105,21 +118,25 @@ export function registerBrowserRoutes(
 		wrap(async (req, res) => {
 			const c = agentOf(res);
 			if (!c) return;
+			const work = workOf(res, c);
+			if (work === null) return;
 			if (!(await acp.runningIn(c.agent, c.key)))
 				return void res.status(409).json({ error: "execution-ended" });
-			res.json(await browsers.pull(c.agent.agent_id, String(req.params.id)));
+			res.json(await browsers.pull(c.agent.agent_id, work, String(req.params.id)));
 		}),
 	);
 
-	// DELETE /browsers/:id — the agent's own; another's is the same 404 as a missing one.
+	// DELETE /browsers/:id — the agent's own in this work; any other is the same 404 as a missing one.
 	router.delete(
 		"/browsers/:id",
 		wrap(async (req, res) => {
 			const c = agentOf(res);
 			if (!c) return;
+			const work = workOf(res, c);
+			if (work === null) return;
 			if (!(await acp.runningIn(c.agent, c.key)))
 				return void res.status(409).json({ error: "execution-ended" });
-			await browsers.close(c.agent.agent_id, String(req.params.id));
+			await browsers.close(c.agent.agent_id, work, String(req.params.id));
 			res.status(204).end();
 		}),
 	);

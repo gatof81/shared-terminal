@@ -132,6 +132,40 @@ describe("/browsers routes", () => {
 		expect(await r.json()).toEqual({ error: "browser-not-found" });
 	});
 
+	it("from another work of the same agent, or its main checkout, the browser is not there (#983, A)", async () => {
+		const call = await start({ works: [work("w1", "a1"), work("w2", "a1")] });
+		const b = (await (await call("POST", "/browsers", as("a1", "w1"), {})).json()) as {
+			id: string;
+		};
+		const main = { "x-agent": "a1", "x-key": "c:" };
+		// Another work: empty list, and the same 404 as a missing browser.
+		expect(await (await call("GET", "/browsers", as("a1", "w2"))).json()).toEqual([]);
+		for (const [m, path] of [
+			["GET", `/browsers/${b.id}/downloads`],
+			["DELETE", `/browsers/${b.id}`],
+		] as const) {
+			const r = await call(m, path, as("a1", "w2"));
+			expect(r.status, `${m} ${path}`).toBe(404);
+			expect(await r.json()).toEqual({ error: "browser-not-found" });
+		}
+		// The main checkout: refused like open.
+		for (const [m, path] of [
+			["GET", "/browsers"],
+			["GET", `/browsers/${b.id}/downloads`],
+			["DELETE", `/browsers/${b.id}`],
+		] as const) {
+			const r = await call(m, path, main);
+			expect(r.status, `${m} ${path}`).toBe(409);
+			expect(await r.json()).toEqual({ error: "browser-needs-work" });
+		}
+		// Its own work still has it.
+		expect(
+			((await (await call("GET", "/browsers", as("a1", "w1"))).json()) as unknown[]).length,
+		).toBe(1);
+		expect((await call("GET", `/browsers/${b.id}/downloads`, as("a1", "w1"))).status).toBe(200);
+		expect((await call("DELETE", `/browsers/${b.id}`, as("a1", "w1"))).status).toBe(204);
+	});
+
 	it("says why at the cap: one per work", async () => {
 		const call = await start({ works: [work("w1", "a1")] });
 		await call("POST", "/browsers", as("a1", "w1"), {});

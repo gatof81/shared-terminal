@@ -47,7 +47,7 @@ function echoPipe() {
 let server: http.Server | null = null;
 afterEach(() => server?.close());
 
-async function start(o: { running?: boolean; pipeDelayMs?: number } = {}) {
+async function start(o: { running?: boolean; pipeDelayMs?: number; expiresInMs?: number } = {}) {
 	const pipes: Array<ReturnType<typeof echoPipe>> = [];
 	const opened: Array<{ containerId: string; port: number }> = [];
 	const tunnel = new BrowserTunnel({
@@ -58,9 +58,17 @@ async function start(o: { running?: boolean; pipeDelayMs?: number } = {}) {
 		},
 		runningIn: async () => o.running !== false,
 		browsers: {
-			find: async (agentId, id) =>
-				agentId === "a1" && id === ID
-					? { id, work: "w1", ports: [], expiresAt: "", running: true, containerId: "c1" }
+			// As the manager answers: that agent's AND that work's (and not expired).
+			find: async (agentId, work, id) =>
+				agentId === "a1" && work === "w1" && id === ID
+					? {
+							id,
+							work: "w1",
+							ports: [],
+							expiresAt: new Date(Date.now() + (o.expiresInMs ?? 3_600_000)).toISOString(),
+							running: true,
+							containerId: "c1",
+						}
 					: null,
 		},
 		openPipe: async (containerId, port) => {
@@ -191,6 +199,18 @@ describe("BrowserTunnel — the backend holds at most MAX_BUFFERED_BYTES per dir
 			t.pipes[0].output.write(chunk);
 			await new Promise((r) => setImmediate(r));
 		}
+		expect(t.pipes[0].destroyed).toBe(true);
+		await until(() => t.tunnel.count(ID) === 0);
+	});
+});
+
+describe("BrowserTunnel — expiry (#983, D)", () => {
+	it("closes an open tunnel when its browser expires, before any sweep", async () => {
+		const t = await start({ expiresInMs: 300 });
+		const c = t.connect("a1|w:w1");
+		await c.opened;
+		await until(() => t.pipes.length === 1);
+		expect(await c.closed).toBe(1000);
 		expect(t.pipes[0].destroyed).toBe(true);
 		await until(() => t.tunnel.count(ID) === 0);
 	});
