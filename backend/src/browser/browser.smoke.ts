@@ -115,7 +115,9 @@ const owner = (work: string, agentId = "smoke-agent"): BrowserOwner => ({
 
 /**
  * The "agent's container": the session image, no network, serving on its
- * loopback only — 20601 (authorised to the browser) and 20602 (not).
+ * loopback only — 20601 (authorised to the browser) and 20602 (not); 20604
+ * (authorised) is an app that ignores the client's close: it never ends its
+ * side, so only the relay's own exit takes its process away (#1274).
  */
 const SESSION_IMAGE = process.env.SESSION_IMAGE ?? "shared-terminal-session";
 const AGENT_NAME = "browser-smoke-agent";
@@ -125,6 +127,9 @@ const http = require("node:http");
 http.createServer((_q, r) => r.end("authorised-app")).listen(20601, "127.0.0.1");
 http.createServer((_q, r) => r.end("UNAUTHORISED")).listen(20602, "127.0.0.1");
 http.createServer((_q, r) => r.end("UNAUTHORISED")).listen(20602, "::1");
+require("node:net")
+	.createServer({ allowHalfOpen: true }, (s) => { s.on("data", () => {}); s.write("hello"); })
+	.listen(20604, "127.0.0.1");
 `;
 async function startAgentContainer(): Promise<void> {
 	await docker
@@ -242,7 +247,7 @@ async function main(): Promise<void> {
 
 	phase("open: Chromium starts with its sandbox (fail-closed otherwise)");
 	const t0 = Date.now();
-	const b = await m.open(owner("smoke-w1"), [20601], 10 * 60_000);
+	const b = await m.open(owner("smoke-w1"), [20601, 20604], 10 * 60_000);
 	console.log(`  ready in ${Date.now() - t0} ms`);
 	const [c] = (await dockerodeBrowserDocker(docker).list()).filter((x) => x.name === `stb-${b.id}`);
 	check("the container exists and runs", c?.running === true, c);
@@ -304,7 +309,10 @@ async function main(): Promise<void> {
 		info.AppArmorProfile,
 	);
 	check("runs as pwuser", info.Config.User === "pwuser");
-	check("labelled with its owner and ports", info.Config.Labels[BROWSER_LABELS.ports] === "20601");
+	check(
+		"labelled with its owner and ports",
+		info.Config.Labels[BROWSER_LABELS.ports] === "20601,20604",
+	);
 
 	phase("control tunnel (design final §4.1): only that agent and that work reach CDP");
 	await tunnelChecks(m, b.id);
@@ -371,6 +379,45 @@ async function main(): Promise<void> {
 		"another agent does not see it",
 		!(await m.list("smoke-agent", "smoke-w2")).some((x) => x.id === second.id),
 	);
+
+	phase(
+		"closing the browser leaves no relay in the agent's container, even to an app that ignores the close (#1274)",
+	);
+	// The relays in the agent's container, by their cmdline ([a] so this grep does not count itself).
+	const relays = async () =>
+		Number(
+			(
+				await execIn(agentContainerId, [
+					"sh",
+					"-c",
+					"grep -l '[a]utoSelectFamily' /proc/[0-9]*/cmdline 2>/dev/null | wc -l",
+				])
+			).out.trim(),
+		);
+	// A page-side client: connects to the stubborn app, reads its hello, half-closes, then holds on.
+	const holder = await docker.getContainer(id).exec({
+		Cmd: [
+			"node",
+			"-e",
+			`const s = require("node:net").connect(20604, "localhost");
+			s.on("data", () => s.end()); s.on("error", () => {}); setTimeout(() => {}, 120000);`,
+		],
+	});
+	await holder.start({ Detach: true });
+	let open = 0;
+	for (let i = 0; i < 50 && open === 0; i++) {
+		open = await relays();
+		if (open === 0) await new Promise((r) => setTimeout(r, 200));
+	}
+	check("the forwarded connection has its relay in the agent's container", open >= 1, open);
+	await m.close("smoke-agent", "smoke-w1", b.id);
+	let left0 = open;
+	const t1 = Date.now();
+	for (let i = 0; i < 60 && left0 > 0; i++) {
+		await new Promise((r) => setTimeout(r, 250));
+		left0 = await relays();
+	}
+	check(`0 relays left after closing the browser (${Date.now() - t1} ms)`, left0 === 0, left0);
 
 	phase("a new backend process removes every browser (0 leftovers)");
 	const reborn = newManager();
