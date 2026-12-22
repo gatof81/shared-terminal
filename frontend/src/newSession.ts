@@ -222,7 +222,7 @@ function ensureAcpAgentField(): void {
 	const managerText = document.createElement("span");
 	managerText.textContent = "Crear mi Manager";
 	const managerCheckLabel = document.createElement("label");
-	managerCheckLabel.className = "modal-field modal-field-checkbox";
+	managerCheckLabel.className = "modal-field modal-field-checkbox manager-create-check";
 	managerCheckLabel.append(managerCheck, managerText);
 	const managerHint = document.createElement("p");
 	managerHint.className = "modal-hint";

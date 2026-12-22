@@ -156,6 +156,20 @@ test.describe("Manager create", () => {
 		});
 	});
 
+	// MOB-4: 44 px for a finger; @designer measured its row at 16–20 px.
+	test("MOB-4 · on a phone the option's row is 44 px tall", async ({ app, page }) => {
+		test.skip(!app.mobile, "a phone");
+		await app.login("alice");
+		await openDialog(page, app);
+		await expect(option(page)).toBeVisible();
+		const row = await page.locator("label.manager-create-check").boundingBox();
+		expect(row?.height ?? 0).toBeGreaterThanOrEqual(44);
+		// The help line starts where its label's words do.
+		const words = await page.locator("label.manager-create-check span").boundingBox();
+		const help = await page.locator("#new-session-manager-hint").boundingBox();
+		expect(Math.abs((help?.x ?? 0) - (words?.x ?? 99))).toBeLessThan(1.5);
+	});
+
 	test("unchecking it gives the ordinary dialog back", async ({ app, page }) => {
 		await app.login("alice");
 		await openDialog(page, app);
