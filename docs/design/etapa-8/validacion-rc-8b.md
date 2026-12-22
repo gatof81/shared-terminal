@@ -33,14 +33,14 @@ las fuentes son el GO de la persona (#9993, knowledge k76–k79), [`spec-8b.md`]
 | Revocación (RV, RL) | RV1, RV4, RV5, RV7 · RL1 | **PASS**: el proyecto quitado sigue negado tras reiniciar el backend y tras reiniciar el runner; archivar un proyecto autorizado lo saca de la lista en la misma sentencia (sobre `b7353b26`) |
 | Memoria y reinicios (M; pedido c) | M3 con subcarpeta, M7, RL4, N′ | **PASS**: «Reiniciar memoria completa» borra los archivos, la subcarpeta incluida, archiva (`invalidated`) el conocimiento del espacio sin borrarlo y sube la época; en la sesión nueva no recuerda nada |
 | Recuperación (RC) | RC1 · RC3 | **PASS**: ningún evento perdido ni repetido entre dos consultas con el backend reiniciado en el medio. Si el runner muere después de leer y antes de entregar, el turno de recuperación (`[st-recovery]`) relee y le entrega el evento a la persona; el marcador se mueve recién con esa entrega |
-| Backup y restore (RC8, MK8) | parte de laboratorio | **PASS**: `npm run backup` y `restore` hacia una base y un `WORKSPACE_ROOT` nuevos. Vuelven iguales, fila por fila y por hash: el espacio, 2 conversaciones (54 mensajes) con sus adjuntos, el conocimiento, la lista con su marcador, la pantalla inicial, 8 archivos de memoria y de sesión, y `.shared`. El backend restaurado arranca; el Manager responde con su perfil y recuerda la preferencia anotada antes del backup; MK8 se cumple. Parte de contenedor: OPS (§6) |
+| Backup y restore (RC8, MK8) | parte de laboratorio | **PASS** en la parte de laboratorio; la de contenedor, **sin medir todavía** (§6): `npm run backup` y `restore` hacia una base y un `WORKSPACE_ROOT` nuevos. Vuelven iguales, fila por fila y por hash: el espacio, 2 conversaciones (54 mensajes) con sus adjuntos, el conocimiento, la lista con su marcador, la pantalla inicial, 8 archivos de memoria y de sesión, y `.shared`. El backend restaurado arranca; el Manager responde con su perfil y recuerda la preferencia anotada antes del backup; MK8 se cumple. Parte de contenedor: OPS (§6) |
 | Rollback (RB) | RB0–RB6 sobre `b7353b26` | **PASS** (§4) |
 | Rollback del frontend (RB8) | frontend de R46 contra el candidato | **PASS con observación** (§5, hallazgo H1) |
 | Contexto (ME1; pedido a) | sobre `5ca60d8` (con #1289) | **PASS**: el protocolo vale **1 375–1 382 tokens** (3 439 B) y la llamada **7 392–7 397** (tope 1 500). Antes del ajuste: 1 283–1 288 y 7 301–7 303 |
 | Tiempos (ME5) | 10 consultas | Sonnet medio con #1289: p50 **6,1 s**, p90 **8,2 s** hasta la respuesta completa |
 | Precisión (ME6) | batería AD §5.3 | **PASS** sobre `5ca60d8` (§3) |
-| Consumo (ME2, ME3) | `usage_json` de la batería | Con caché caliente: el primer turno con `st changes` usa ~18,7 k de contexto y suma ~1 k por turno (~33 k al décimo). En 10 turnos: 228 k leídos de caché, 11,8 k escritos a caché y 5,1 k de salida (Sonnet medio). Pendiente el turno con caché fría (§7). El costo equivalente espera la tabla de precios confirmada |
-| Memoria del contenedor (ME4) | — | **Pendiente**: OPS-REQUEST E8B-Q2 (§6) |
+| Consumo (ME2, ME3) | `usage_json` de la batería y dos turnos con caché fría | **Medido**. Turno mínimo «Respondé solo: ok» con el perfil, frío (más de 1 h sin llamadas): 0 leído de caché y 7 393 escritos; tibio: 3 597 leídos y 3 795 escritos. Turno real con `st changes` + `st overview` en una sesión con historia: frío 34,8 k de contexto (20,8 k leídos de caché, 14,0 k escritos), 6,7 s; tibio 36,3 k (35,5 k leídos, 0,7 k escritos), 5,5 s. En la batería (Sonnet medio), el primer turno con `st changes` usa ~18,7 k y suma ~1 k por turno (~33 k al décimo); en 10 turnos, 228 k leídos de caché, 11,8 k escritos y 5,1 k de salida. El costo equivalente espera la tabla de precios confirmada |
+| Memoria del contenedor (ME4) | — | **Sin medir todavía** (§6) |
 | Activaciones vacías (ME7) | — | 0: 8B no tiene activaciones propias |
 
 ## 3. Precisión (ME6)
@@ -109,7 +109,11 @@ bajo #1090 le corresponde al coordinador.
   solo trae las tres empaquetadas (§8.1 de lab-herramientas).
 - El backup del Manager lleva su login de Claude, como cualquier sesión (DEPLOYMENT lo advierte).
 
-## 6. Lo que depende de un contenedor real
+## 6. Sin medir todavía
+
+Dependen de un contenedor real y, por lo tanto, del **OPS-RESULT E8B-Q2**. Se agregan en un PR
+aparte cuando llegue.
+
 
 OPS-REQUEST **E8B-Q2**, en el issue #1274 (comentario 7965383957), para un laboratorio con Docker
 real (no producción):
@@ -121,12 +125,12 @@ real (no producción):
   y escribible, `/opt/st-acp` de solo lectura con el hook, y `/tmp/st-attach`; y el Manager tiene que
   recordar la preferencia anotada.
 
-Hasta el OPS-RESULT, RC8 no se da por validado entero: la parte de laboratorio pasó y la de
-contenedor está pendiente.
+Hasta ese resultado, RC8 no se da por validado entero: la parte de laboratorio pasó y la de
+contenedor no se midió todavía. ME4 sigue siendo [H]: «menos que un agente con repo» se confirma
+solo con esa medición.
 
 ## 7. Pendiente
 
-- **ME2 con caché fría:** un turno después de más de una hora sin llamadas.
 - **OPS-RESULT E8B-Q2** (§6).
 - **H1:** la corrección de DEPLOYMENT, si @architect la abre como bug.
 

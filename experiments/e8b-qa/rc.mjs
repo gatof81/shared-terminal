@@ -936,6 +936,16 @@ C.revive = async () => {
 	check("every runner is back", !!ok, ok?.map((a) => [a.name, a.runnerSeenAt]));
 };
 
+C.me2 = async () => {
+	CASE = "ME2 per-turn context, cold then warm cache";
+	const sum = (u) => (u?.[0]?.quota?.model_usage ?? []).filter((m) => /sonnet/.test(m.model)).map((m) => m.token_count)[0];
+	for (const tag of ["cold (>1 h without calls)", "warm"]) {
+		const t = await ask("¿Qué cambió en Proyecto A desde la última vez? Después dame el panorama de mis proyectos.");
+		const u = sum(t.usage);
+		note(`${tag}: ${t.ms} ms, tools ${JSON.stringify(t.tools)}, context ${u ? u.inputTokens + u.cachedInputTokens + u.cachedWriteTokens : "?"} (in ${u?.inputTokens}, cache read ${u?.cachedInputTokens}, cache write ${u?.cachedWriteTokens}, out ${u?.outputTokens})`);
+	}
+};
+
 const wanted = process.argv.slice(2);
 for (const w of wanted) {
 	if (!C[w]) {
