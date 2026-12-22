@@ -38,13 +38,19 @@ test.describe("a goal's Balance (I-16)", () => {
 			/^Abierta hace \d/,
 			"2,8\u00a0M tokens de salida en 358\u00a0mensajes · sin dato en\u00a012",
 			"2\u00a0bugs: 1\u00a0corrección · 1\u00a0hallazgo",
+		]);
+		// The notes: a row of their own, the whole width of «Datos».
+		const notes = page.locator(".tb-fields .tb-balance-notes");
+		await expect(notes.locator("p")).toHaveText([
 			"Corrección: un bug que abrió quien revisaba o coordinaba. No ve los cambios pedidos en GitHub.",
 			/^Tokens procesados: lo que informó el adaptador/,
 		]);
+		const width = async (sel: string) => (await page.locator(sel).boundingBox())?.width ?? 0;
+		expect(await width(".tb-fields .tb-balance-notes")).toBeCloseTo(await width(".tb-fields"), -1);
 		// Under «Pedidos», in «Datos».
 		const fields = page.locator(".tb-fields dt");
 		await expect(fields.last()).toHaveText("Balance");
-		await expect(balance).not.toContainText(/gasto|[$€]/i);
+		await expect(page.locator(".tb-fields")).not.toContainText(/gasto|[$€]/i);
 		// A task is not a goal: no Balance.
 		await app.login("alice", `#/projects/${HZ}/tasks/32`);
 		await expect(page.locator(".tb-fields")).toBeVisible();

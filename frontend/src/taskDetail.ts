@@ -804,7 +804,10 @@ function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
 				el("span", "tb-alert", `${rb.used} de ${rb.limit}`),
 				act("Ampliar", "tb-link", "budget-goal", (now) => openBudget(now, "goal")),
 			);
-		if (goal && t.parentId === null) add("Balance", balance(t));
+		if (goal && t.parentId === null) {
+			add("Balance", balance(t));
+			dl.append(balanceNotes());
+		}
 		void p;
 		return section("Datos", dl);
 	});
@@ -833,6 +836,14 @@ function balance(t: AcpTask): HTMLElement {
 					? "No se pudieron contar los bugs."
 					: bugsText(c),
 		),
+	);
+	return box;
+}
+
+/** The Balance's notes: a row of their own, the whole width (the value's column is ~200 px at 360). */
+function balanceNotes(): HTMLElement {
+	const dd = el("dd", "tb-balance-notes");
+	dd.append(
 		el(
 			"p",
 			"tb-balance-sub",
@@ -840,7 +851,7 @@ function balance(t: AcpTask): HTMLElement {
 		),
 		el("p", "tb-balance-sub", TOKENS_NOTE),
 	);
-	return box;
+	return dd;
 }
 
 /** A root's budget of agent requests (everything under it spends it). */

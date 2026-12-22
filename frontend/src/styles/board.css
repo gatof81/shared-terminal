@@ -867,6 +867,13 @@
 .tb-fields dt:has(+ dd > .tb-balance) {
   align-self: start;
 }
+.tb-fields .tb-balance-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}
 .tb-balance-sub {
   font-size: var(--fs-s);
   color: var(--c-text-2);
