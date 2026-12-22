@@ -14,6 +14,7 @@ import { acpReadTicket, setAcpAgents } from "./acpRegistry.js";
 import {
 	type AcpAgentInfo,
 	acpListAgents,
+	acpManager,
 	acpRuntimes,
 	createProject,
 	createSession,
@@ -40,6 +41,8 @@ import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
 import { setManageTemplates, showMessagePanel } from "./messageTemplates.js";
+import { managerRef } from "./personalSpace.js";
+import { MANAGER_PENDING, navigateProject } from "./router.js";
 import { addCreatedSession, openSession, refreshSessions } from "./sessionCore.js";
 
 // ── DOM (re-queried locally) — added below after tsc enumerates them ──────
@@ -212,22 +215,34 @@ function ensureAcpAgentField(): void {
 	acpEffortLabel.hidden = true;
 	fillAcpEffort();
 	acpModelSelect.addEventListener("change", fillAcpEffort);
+	managerCheck = document.createElement("input");
+	managerCheck.type = "checkbox";
+	managerCheck.id = "new-session-manager";
+	const managerText = document.createElement("span");
+	managerText.textContent = "Es tu Manager (asistente personal)";
+	managerLabel = document.createElement("label");
+	managerLabel.className = "modal-field modal-field-checkbox";
+	managerLabel.append(managerCheck, managerText);
+	managerLabel.hidden = true;
+	managerCheck.addEventListener("change", () => applyManager(managerCheck!.checked));
 	const sync = () => {
 		const on = acpAgentInput?.value.trim() !== "";
-		projectLabel.hidden = !on;
+		// The Manager's project is its personal space, created with it; its runtime the default.
+		const manager = managerOn();
+		projectLabel.hidden = !on || manager;
 		if (acpModelLabel) acpModelLabel.hidden = !on;
 		if (acpEffortLabel) acpEffortLabel.hidden = !on;
 		if (acpRuntimeLabel)
-			acpRuntimeLabel.hidden = !on || (acpRuntimeSelect?.options.length ?? 0) < 2;
+			acpRuntimeLabel.hidden = !on || manager || (acpRuntimeSelect?.options.length ?? 0) < 2;
 		if (acpNewProjectInput)
-			acpNewProjectInput.hidden = !on || acpProjectSelect?.value !== NEW_PROJECT;
+			acpNewProjectInput.hidden = !on || manager || acpProjectSelect?.value !== NEW_PROJECT;
 	};
 	acpAgentInput.addEventListener("input", () => {
 		sync();
 		clearFieldError(acpAgentInput!, acpAgentError!);
 		// Agent mode: the session takes the agent's name until the person
 		// writes one of their own.
-		if (agentMode && sessionNameFollows) {
+		if ((agentMode || managerOn()) && sessionNameFollows) {
 			newSessionInput.value = acpAgentInput!.value.trim();
 			clearFieldError(newSessionInput, sessionNameError);
 		}
@@ -236,7 +251,63 @@ function ensureAcpAgentField(): void {
 	acpSyncFields = sync;
 	newSessionInput
 		.closest("label")
-		?.after(agentLabel, projectLabel, acpModelLabel, acpEffortLabel, acpRuntimeLabel);
+		?.after(managerLabel, agentLabel, projectLabel, acpModelLabel, acpEffortLabel, acpRuntimeLabel);
+}
+
+// ── The Manager's create (Etapa 8B, spec-8b §5, ajustes §9.2) ───────────────
+// The ordinary dialog offers it only while `GET /api/acp/manager` answers
+// 404 `no-manager`: a backend before 8B has no such route (another 404), so
+// the option never shows against it. Checked, the dialog is about the
+// Manager: the name proposed is `manager`, model and effort stay, and what
+// does not apply to it (project, runtime, the other tabs, templates) goes.
+let managerCheck: HTMLInputElement | null = null;
+let managerLabel: HTMLLabelElement | null = null;
+/** Each open's number: an answer from an earlier open shows nothing. */
+let managerAsk = 0;
+
+function managerOn(): boolean {
+	return managerCheck?.checked === true && managerLabel?.hidden === false;
+}
+
+function applyManager(on: boolean): void {
+	if (!managerCheck || !acpAgentInput || !acpAgentLabel || !acpAgentError) return;
+	managerCheck.checked = on;
+	const tabs = newSessionModal.querySelector<HTMLElement>(".session-tabs");
+	if (tabs) tabs.hidden = on;
+	if (on) setActiveSessionTab("basics");
+	saveTemplateBtn.hidden = on;
+	newSessionModalTitle.textContent = on ? "Manager nuevo" : "Sesión nueva";
+	newSessionSubmitBtn.textContent = on ? "Crear Manager" : "Crear sesión";
+	const cap = acpAgentLabel.querySelector(".session-field-label");
+	if (cap) cap.textContent = on ? "Nombre del Manager" : "Agente (opcional)";
+	acpAgentInput.required = on;
+	clearFieldError(acpAgentInput, acpAgentError);
+	acpAgentInput.value = on ? "manager" : "";
+	// The session follows the Manager's name, unless the person wrote one.
+	sessionNameFollows = on && newSessionInput.value.trim() === "";
+	if (sessionNameFollows) {
+		newSessionInput.value = acpAgentInput.value;
+		clearFieldError(newSessionInput, sessionNameError);
+	}
+	acpSyncFields();
+}
+
+/** Shows the option when the person has no Manager (and this open still wants it). */
+function offerManager(): void {
+	const ask = ++managerAsk;
+	if (managerLabel) managerLabel.hidden = true;
+	if (managerCheck) managerCheck.checked = false;
+	const tabs = newSessionModal.querySelector<HTMLElement>(".session-tabs");
+	if (tabs) tabs.hidden = false;
+	if (!managerLabel || agentMode) return;
+	acpManager().then(
+		() => {},
+		(err: { status?: number; code?: string }) => {
+			if (ask !== managerAsk || agentMode || editingTemplateId !== null) return;
+			if (err.status === 404 && err.code === "no-manager" && managerLabel)
+				managerLabel.hidden = false;
+		},
+	);
 }
 
 /**
@@ -408,11 +479,28 @@ async function loadAcpChoices(): Promise<void> {
 
 /** The ACP part of the create request; creates the new project first when asked. */
 async function acpAgentForCreate(): Promise<
-	| { name: string; projectId?: string; runtime?: string; model?: string; effort?: string }
+	| {
+			name: string;
+			projectId?: string;
+			runtime?: string;
+			model?: string;
+			effort?: string;
+			profile?: "manager";
+	  }
 	| undefined
 > {
 	const name = acpAgentInput?.value.trim() ?? "";
 	if (!name) return undefined;
+	if (managerOn()) {
+		const model = acpModelSelect?.value || undefined;
+		const effort = acpEffortSelect?.value;
+		return {
+			name,
+			profile: "manager",
+			...(model ? { model } : {}),
+			...(effort && effort !== "default" ? { effort } : {}),
+		};
+	}
 	let projectId = acpProjectSelect?.value || undefined;
 	if (projectId === NEW_PROJECT) {
 		const pname = acpNewProjectInput?.value.trim() ?? "";
@@ -471,6 +559,7 @@ function openNewSessionModal(opener: HTMLElement, opts: { agent?: boolean } = {}
 	// After the ordinary mode's texts: agent mode only for this open (a
 	// later open from the sidebar is the ordinary dialog again).
 	applyAgentMode(opts.agent === true && acpAgentInput !== null);
+	offerManager();
 	// `resetEnvTab` no longer fires here — `closeNewSessionModal`
 	// already wiped state on the previous close, and the initial
 	// declaration of `envRows = []` covers the very first open.
@@ -1436,10 +1525,25 @@ newSessionForm.addEventListener("submit", async (e) => {
 	}
 
 	try {
-		showToast(agentMode ? "Creando agente…" : "Creando la sesión…");
-		const config = buildSessionConfigPayload();
+		const manager = managerOn();
+		showToast(
+			manager ? "Creando el Manager…" : agentMode ? "Creando agente…" : "Creando la sesión…",
+		);
+		// The Manager takes nothing of the other tabs (they are hidden while it is checked).
+		const config = manager ? undefined : buildSessionConfigPayload();
 		const acpAgent = await acpAgentForCreate();
 		const session = await createSession(name, undefined, config, acpAgent);
+		if (manager) {
+			// The agents' read names the Manager and its space, which `#/manager` opens.
+			await acpListAgents().then(setAcpAgents, () => {});
+			// A replay is the session already listed: read again, not added twice.
+			if (session.replayed) void refreshSessions();
+			else addCreatedSession(session);
+			closeNewSessionModal();
+			navigateProject({ projectId: managerRef()?.spaceId ?? MANAGER_PENDING });
+			showToast(session.replayed ? "Ya tenías un Manager: es este" : "Manager creado");
+			return;
+		}
 		// The sidebar files an agent session under its project from this list.
 		if (acpAgent) await acpListAgents().then(setAcpAgents, () => {});
 		addCreatedSession(session);
