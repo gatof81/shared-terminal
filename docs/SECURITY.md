@@ -525,6 +525,10 @@ backend create a container through the Docker socket. The boundary is the code, 
   browser listens only on the authorised ports; the backend checks the port again per connection and
   relays to the agent's OWN container loopback by exec — the browser gains no route. Chrome refuses a CDP
   WebSocket whose Origin is a page (no `--remote-allow-origins`), so a page cannot drive its browser.
+- **Work boundary:** every route and the tunnel act only on the browser of the credential's agent in
+  the credential's work, and not past its expiry. What it does not cover: the local CDP port of `st
+  browser open` listens unauthenticated on the agent's container loopback, and every work of an agent
+  shares that container — any of its processes can use it. Agents do not share containers.
 - **What it does not protect:** what the agent's app reaches (a dev proxy), and the agent's judgement
   over what it reads.
 - **Off without a deploy:** `BROWSER_MAX_TOTAL=0`. Leftovers of a backend that died without its

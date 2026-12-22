@@ -339,7 +339,7 @@ async function main(): Promise<void> {
 		"-c",
 		"mkdir -p ~/Downloads && printf hello > ~/Downloads/report.txt && ln -s /etc/passwd ~/Downloads/link",
 	]);
-	const pulled = await m.pull("smoke-agent", b.id);
+	const pulled = await m.pull("smoke-agent", "smoke-w1", b.id);
 	check(
 		"report.txt comes back with its bytes",
 		pulled.files.length === 1 &&
@@ -348,8 +348,14 @@ async function main(): Promise<void> {
 		pulled.files.map((f) => f.name),
 	);
 	check("the symlink is left out", pulled.skipped === 1, pulled.skipped);
-	const foreign = await m.pull("smoke-agent-2", b.id).catch((e) => e);
+	const foreign = await m.pull("smoke-agent-2", "smoke-w1", b.id).catch((e) => e);
 	check("another agent cannot pull it", foreign?.code === "browser-not-found", foreign?.code);
+	const otherWork = await m.pull("smoke-agent", "smoke-w9", b.id).catch((e) => e);
+	check(
+		"the same agent from another work cannot pull it",
+		otherWork?.code === "browser-not-found",
+		otherWork?.code,
+	);
 
 	phase("caps");
 	const again = await m.open(owner("smoke-w1"), [], 60_000).catch((e) => e);
@@ -363,7 +369,7 @@ async function main(): Promise<void> {
 	check("past the total (2) is refused", third?.code === "browser-total-limit", third?.code);
 	check(
 		"another agent does not see it",
-		!(await m.list("smoke-agent")).some((x) => x.id === second.id),
+		!(await m.list("smoke-agent", "smoke-w2")).some((x) => x.id === second.id),
 	);
 
 	phase("a new backend process removes every browser (0 leftovers)");

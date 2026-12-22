@@ -173,8 +173,9 @@ describe("BrowserManager.pull — the downloads, capped", () => {
 		d.run = async () => ({ code: 0, out: JSON.stringify({ files, skipped: 1 }) });
 		const m = manager(d);
 		const b = await m.open(owner("w1"), [], 60_000);
-		expect(await m.pull("a1", b.id)).toEqual({ files, skipped: 1 });
-		await expect(m.pull("a2", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
+		expect(await m.pull("a1", "w1", b.id)).toEqual({ files, skipped: 1 });
+		await expect(m.pull("a2", "w1", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
+		await expect(m.pull("a1", "w2", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
 	});
 
 	it("refuses what the browser's side sends past the caps or malformed", async () => {
@@ -191,7 +192,9 @@ describe("BrowserManager.pull — the downloads, capped", () => {
 			JSON.stringify({ files: [{ name: 1, data: "" }] }),
 		]) {
 			d.run = async () => ({ code: 0, out });
-			await expect(m.pull("a1", b.id)).rejects.toMatchObject({ code: "browser-pull-failed" });
+			await expect(m.pull("a1", "w1", b.id)).rejects.toMatchObject({
+				code: "browser-pull-failed",
+			});
 		}
 	});
 });
@@ -202,12 +205,55 @@ describe("BrowserManager.list / close — only the agent's own", () => {
 		const m = manager(d);
 		const mine = await m.open(owner("w1", "a1"), [], 60_000);
 		const theirs = await m.open(owner("w2", "a2"), [], 60_000);
-		expect((await m.list("a1")).map((b) => b.id)).toEqual([mine.id]);
-		await expect(m.close("a1", theirs.id)).rejects.toMatchObject({ code: "browser-not-found" });
-		await expect(m.close("a1", "../etc")).rejects.toMatchObject({ code: "browser-not-found" });
-		await m.close("a1", mine.id);
-		expect((await m.list("a1")).length).toBe(0);
-		expect((await m.list("a2")).length).toBe(1);
+		expect((await m.list("a1", "w1")).map((b) => b.id)).toEqual([mine.id]);
+		await expect(m.close("a1", "w2", theirs.id)).rejects.toMatchObject({
+			code: "browser-not-found",
+		});
+		await expect(m.close("a1", "w1", "../etc")).rejects.toMatchObject({
+			code: "browser-not-found",
+		});
+		await m.close("a1", "w1", mine.id);
+		expect((await m.list("a1", "w1")).length).toBe(0);
+		expect((await m.list("a2", "w2")).length).toBe(1);
+	});
+
+	it("another work of the same agent neither sees, closes nor pulls it (#983, A)", async () => {
+		const d = fakeDocker();
+		const m = manager(d);
+		const b = await m.open(owner("w1", "a1"), [], 60_000);
+		expect(await m.list("a1", "w2")).toEqual([]);
+		expect(await m.find("a1", "w2", b.id)).toBeNull();
+		await expect(m.close("a1", "w2", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
+		await expect(m.pull("a1", "w2", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
+		expect(d.containers.size).toBe(1);
+		expect(await m.find("a1", "w1", b.id)).not.toBeNull();
+	});
+});
+
+describe("BrowserManager — past its expiry a browser does not exist (#983, D)", () => {
+	it("find and list stop returning it at its expiry, before the sweep", async () => {
+		let now = T0;
+		const d = fakeDocker();
+		const m = manager(d, { now: () => now });
+		const b = await m.open(owner("w1"), [], 60_000);
+		now = T0 + 59_999;
+		expect(await m.find("a1", "w1", b.id)).not.toBeNull();
+		now = T0 + 60_000;
+		expect(await m.find("a1", "w1", b.id)).toBeNull();
+		expect(await m.list("a1", "w1")).toEqual([]);
+		await expect(m.close("a1", "w1", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
+		expect(d.containers.size).toBe(1);
+	});
+
+	it("an expired browser holds neither its work's slot nor the total: open removes it", async () => {
+		let now = T0;
+		const d = fakeDocker();
+		const m = manager(d, { now: () => now, maxTotal: 1 });
+		await m.open(owner("w1"), [], 60_000);
+		now = T0 + 61_000;
+		const again = await m.open(owner("w1"), [], 60_000);
+		expect(d.containers.size).toBe(1);
+		expect([...d.containers.values()][0].name).toBe(`stb-${again.id}`);
 	});
 });
 
