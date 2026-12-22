@@ -88,16 +88,12 @@ vacía en este escenario. En cambio sí deja crear una tarea en el espacio, y la
 
 ## 5. Hallazgos
 
-**H1 · RB8: con el frontend anterior el Manager sí se ve** (documentación; sin defecto de código).
-DEPLOYMENT, en la tabla «What goes back», fila «The frontend (R-8B·2)», dice «its row is no longer
-seen». En el ensayo, el frontend de R46 contra el backend candidato muestra a **@manager en «Agentes
-sin proyecto»**, con el menú de su sesión (Detener, Terminar, Eliminar definitivamente, la
-terminal). Su conversación abre como «Proyecto archivado o inexistente · solo lectura» y la consola
-registra un 404 de `GET /api/acp/tasks/summary?project=<espacio>`. No hay `pageerror`, no se rompe
-nada y el backend sigue negando lo que debe (mover al Manager, etc.). Capturas: `shared:1661` y
-`shared:1662`. Arreglo: que la fila diga lo que se ve y advierta que no se use «Eliminar
-definitivamente» (borra su memoria nativa) mientras dure. #1088 está terminada, y crear el bug
-bajo #1090 le corresponde al coordinador.
+**H1 · RB8: con el frontend anterior el Manager sí se ve** (documentación; sin defecto de código):
+**bug #1306, corregido por el PR #1354** (`d86bd3ce`). DEPLOYMENT decía «its row is no longer seen».
+En el ensayo, el frontend de R46 contra el backend candidato muestra a @manager en «Agentes sin
+proyecto», con el menú de su sesión. Su conversación abre de solo lectura y hay un 404 de
+`tasks/summary` en la consola. No hay `pageerror` ni se rompe nada. Capturas: `shared:1661` y
+`shared:1662`.
 
 **H2 · resuelto por #1289:** las inferencias sin marcar y la tarea sin eventos que no encontraba
 (§3). Bug #1289, done; PR #1349 mergeado.
@@ -108,6 +104,25 @@ bajo #1090 le corresponde al coordinador.
   adaptador. El Manager no las puede invocar: no tiene la herramienta `Skill`, y su `system/init`
   solo trae las tres empaquetadas (§8.1 de lab-herramientas).
 - El backup del Manager lleva su login de Claude, como cualquier sesión (DEPLOYMENT lo advierte).
+
+## 5b. Alta del Manager desde la interfaz (#1321, PR #1358)
+
+El PR #1358 (`bef6a8e7`) entró después de la validación, probado solo contra el backend simulado.
+Se le hizo una pasada corta contra el backend real del laboratorio en ese commit, con el frontend
+del mismo commit (vite) y Chromium, en escritorio (1280 px) y en teléfono (390 px, táctil). Usa
+cuentas nuevas por caso: [`experiments/e8b-qa/manager-ui.mjs`](../../../experiments/e8b-qa/manager-ui.mjs).
+
+| Caso | Escritorio | Teléfono |
+| --- | --- | --- |
+| Sin Manager aparece «Crear mi Manager»; marcada, la sesión se llama «Manager» y se ocultan agente, proyecto y runtime | PASS | PASS |
+| Crear: lleva a `#/manager`; en la base queda **un agente** (`profile = manager`), **un espacio** (`kind = personal`) y una sesión; **ningún proyecto nuevo**; la fila Manager está en el riel | PASS | PASS |
+| Con el Manager creado, la casilla no aparece | PASS | PASS |
+| Repetir el alta: el backend responde 200 `replayed`, sin filas nuevas; si otra pestaña lo creó con el diálogo abierto, el formulario dice «Ya tenés un Manager. Abrir ›», oculta la casilla y «Abrir ›» lleva a `#/manager` | PASS | PASS |
+| Ya hay un agente común `@manager`: el 409 pide «Nombre interno», vacío y con el foco, con el texto de @designer. Con «asistente» se crea el Manager `@asistente` en su espacio, el común queda intacto, no hay proyecto nuevo, y la fila igual se llama «Manager» | PASS | PASS |
+| Sin `pageerror` en ninguna vista | PASS | PASS |
+
+Nota del laboratorio: el registro de cuentas tiene un tope por IP (429), así que la segunda tanda
+corre con el backend reiniciado.
 
 ## 6. Sin medir todavía
 
@@ -132,7 +147,6 @@ solo con esa medición.
 ## 7. Pendiente
 
 - **OPS-RESULT E8B-Q2** (§6).
-- **H1:** la corrección de DEPLOYMENT, si @architect la abre como bug.
 
 ## 8. Riesgo residual
 
