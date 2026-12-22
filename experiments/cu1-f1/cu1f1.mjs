@@ -317,10 +317,16 @@ async function main() {
 	check("[A-work] A1 from WA2 does not list WA1's browser", !lw2.body.some((b) => b.id === b1), ev(lw2));
 	const pw2 = await as(hA1w2.token)("GET", `/api/acp/browsers/${b1}/downloads`);
 	check("[A-work] A1 from WA2 cannot pull WA1's downloads", pw2.status === 404, ev(pw2));
+	const cw2 = await as(hA1w2.token)("DELETE", `/api/acp/browsers/${b1}`);
+	check("[A-work] A1 from WA2 cannot close WA1's browser (404)", cw2.status === 404 && cw2.body?.error === "browser-not-found", ev(cw2));
+	check("[A-work] A1 from WA2: list empty, pull 404", Array.isArray(lw2.body) && lw2.body.length === 0 && pw2.body?.error === "browser-not-found", `${ev(lw2)} | ${ev(pw2)}`);
 	const pm = await as(hm.token)("GET", `/api/acp/browsers/${b1}/downloads`);
-	check("[A-work] A1 from its main checkout cannot pull WA1's downloads", pm.status === 404 || pm.status === 409, ev(pm));
+	check("[A-work] A1 from its main checkout: pull → 409 browser-needs-work", pm.status === 409 && pm.body?.error === "browser-needs-work", ev(pm));
 	const lm = await as(hm.token)("GET", "/api/acp/browsers");
-	check("[A-work] A1 from its main checkout does not list WA1's browser", !lm.body.some((b) => b.id === b1), ev(lm));
+	check("[A-work] A1 from its main checkout: list → 409 browser-needs-work", lm.status === 409 && lm.body?.error === "browser-needs-work", ev(lm));
+	const dm = await as(hm.token)("DELETE", `/api/acp/browsers/${b1}`);
+	check("[A-work] A1 from its main checkout: delete → 409 browser-needs-work", dm.status === 409 && dm.body?.error === "browser-needs-work", ev(dm));
+	check("[A-work] …and WA1's browser is still there", (await browsersInDocker()).some((c) => c.Names[0] === `/stb-${b1}`));
 
 	SCEN = "C tunnel";
 	const own = await tunnel(b1, { token: tA1, send: HTTPV });
@@ -346,7 +352,8 @@ async function main() {
 	const evil = await tunnel(b1, { token: tA1, headers: { origin: "https://evil.example" }, send: HTTPV });
 	check("a page's Origin (not allowed) → 403 at the upgrade", evil.status === 403, JSON.stringify(evil));
 	const txt = await tunnel(b1, { token: tA1, sendText: "GET / HTTP/1.1\r\n\r\n" });
-	check("a text frame sent at open (before the checks end) closes the tunnel (1009)", txt.code === 1009, JSON.stringify({ code: txt.code, reason: txt.reason }));
+	// Accepted observation, no bug (@architect #10749): a frame that arrives while the checks run is buffered as bytes.
+	console.log(`OBS [text frame before the checks end] ${JSON.stringify({ code: txt.code, reason: txt.reason })}`);
 	const txt2 = await new Promise((ok) => { const w = new WS(`${WSURL}/ws/browser/${b1}`, { headers: { authorization: `Bearer ${tA1}` } }); w.on("open", () => setTimeout(() => w.send("GET / HTTP/1.1\r\n\r\n"), 1500)); w.on("close", (c) => ok(c)); setTimeout(() => w.close(), 5000); });
 	check("a text frame once the tunnel is up closes it (1009)", txt2 === 1009, String(txt2));
 	const big = await tunnel(b1, { early: Buffer.alloc(17 * 1024 * 1024) });
@@ -419,7 +426,8 @@ async function main() {
 	const late = await tunnel(b1, { token: tA1, send: HTTPV });
 	const lateList = await as(tA1)("GET", "/api/acp/browsers");
 	console.log(`  after expiry: tunnel ${late.opened && reachedCdp(late) ? "still reaches CDP" : `refused ${late.code}`}; list ${JSON.stringify(lateList.body.map((b) => b.id))}`);
-	check("[D] past its expiry the tunnel is refused", !reachedCdp(late), JSON.stringify({ code: late.code, n: late.body.length }));
+	check("[D] past its expiry the tunnel is refused (1008, 0 bytes)", refused(late), JSON.stringify({ code: late.code, n: late.body.length }));
+	check("[D] past its expiry the list does not show it", Array.isArray(lateList.body) && !lateList.body.some((b) => b.id === b1), ev(lateList));
 	const gone = await waitFor(async () => !(await browsersInDocker()).some((c) => c.Names[0] === `/stb-${b1}`), 70_000, 1000);
 	const lifetime = Math.round((Date.now() - openedAt) / 1000);
 	check(`[D] removed by the sweep after its 1 min TTL (lifetime ${lifetime}s ≤ 125)`, gone && lifetime <= 125, `${lifetime}s`);
