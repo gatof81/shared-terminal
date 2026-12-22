@@ -2596,6 +2596,258 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect(sys.contextEpoch).toBe(0);
 		for (const id of [sys.id, run, toDev]) endRun(id);
 	});
+	// ── Surfaces of plan §3.1 not covered above (SF-02, 04, 05, 08, 10, 11, 13–15, 18, 20) ──
+	// A authorised, B never, C authorised and then removed; each case sets the list itself.
+	const sfList = async () => {
+		expect((await setList([PA, PC])).status).toBe(200);
+		expect((await setList([PA])).status).toBe(200);
+	};
+	/** A row straight into agent_messages (a direct message, a cross reference): what no route lets a test write. */
+	const rawMessage = (m: Record<string, unknown>) =>
+		String(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, reply_to, root_id) VALUES (?, ?, ?, 'request', ?, 'done', ?, ?, ?, ?)`,
+				)
+				.run(
+					OWNER,
+					m.from,
+					m.to,
+					m.body,
+					m.project ?? null,
+					m.conversation ?? null,
+					m.replyTo ?? null,
+					m.rootId ?? null,
+				).lastInsertRowid,
+		);
+	const notFoundLike = async (path: string, missing: string) => {
+		const [a, b] = await Promise.all([asManager(path), asManager(missing)]);
+		expect(a.status, path).toBe(b.status);
+		expect(a.text, path).toBe(b.text);
+		return a;
+	};
+
+	it("SF-02 st status's reads (agents, works, board without project) carry nothing of B or C", async () => {
+		await sfList();
+		for (const path of ["/api/acp/agents", "/api/acp/works", "/api/acp/tasks"]) {
+			const r = await asManager(path);
+			expect(r.text, path).not.toMatch(new RegExp(`${SENT}|${SC}|${PB}|${PC}|dev-b`));
+		}
+		// Its own works and tasks: none (the space has no board).
+		expect((await asManager("/api/acp/works")).json).toEqual([]);
+	});
+
+	it("SF-04 / SF-05 global knowledge is read (a limitation: it may name B); B's and C's entries never, by list, detail or search", async () => {
+		await sfList();
+		const g = await ownerCall("POST", "/api/acp/knowledge", {
+			scope: "global",
+			title: "GLOBALSF nombra Proyecto p-b",
+			text: "GLOBALSF regla de todos los proyectos",
+			category: "decision",
+		});
+		const gid = String(g.id ?? g.entry?.id);
+		try {
+			const list = await asManager("/api/acp/knowledge");
+			expect(list.status).toBe(200);
+			expect(list.text).toContain("GLOBALSF");
+			expect(list.text).not.toMatch(new RegExp(`${SENT}|${SC}`));
+			expect((await asManager(`/api/acp/knowledge/${gid}`)).status).toBe(200);
+			for (const q of [SENT, SC, "decisión", "texto"]) {
+				const s = await asManager(`/api/acp/knowledge?q=${encodeURIComponent(q)}&state=all`);
+				expect(s.text, q).not.toMatch(new RegExp(`${SENT}|${SC}`));
+			}
+		} finally {
+			db.prepare("DELETE FROM knowledge WHERE id = ?").run(Number(gid));
+		}
+	});
+
+	it("SF-08 references in a text of A arrive as they are; following each gives what a missing one gives", async () => {
+		await sfList();
+		const id = rawMessage({
+			from: "owner",
+			to: "arq-a",
+			project: PA,
+			conversation: A.conversation,
+			body: `${SA} mirá la tarea #${B.task}, el mensaje #${B.message}, el PR #45 y a @dev-b`,
+		});
+		try {
+			const m = await asManager(`/api/acp/messages/${id}`);
+			expect(m.status).toBe(200);
+			expect(m.text).toContain(`#${B.task}`);
+			expect(m.text).not.toContain(SENT);
+			await notFoundLike(`/api/acp/tasks/${B.task}`, "/api/acp/tasks/999999");
+			await notFoundLike(`/api/acp/messages/${B.message}`, "/api/acp/messages/999999");
+			const agents = await asManager("/api/acp/agents");
+			expect(agents.text).not.toContain("dev-b");
+		} finally {
+			endRun(Number(id));
+		}
+	});
+
+	it("SF-10 ★ reply_to / root_id and shared:<id> of B quoted in A: st get of A's message brings nothing of B's; B's file is 404", async () => {
+		await sfList();
+		const form = new FormData();
+		form.append("file", new Blob([`${SENT} adjunto de B`]), "b.txt");
+		const up = await fetch(`${base}/api/acp/shared?conversationId=${B.conversation}`, {
+			method: "POST",
+			headers: { "x-test-user": OWNER, "x-st-upload": "1" },
+			body: form,
+		});
+		expect(up.status).toBe(201);
+		const bFile = ((await up.json()) as { id: number }).id;
+		const id = rawMessage({
+			from: "owner",
+			to: "arq-a",
+			project: PA,
+			conversation: A.conversation,
+			replyTo: Number(B.message),
+			rootId: Number(B.message),
+			body: `${SA} respuesta que cita shared:${bFile}`,
+		});
+		try {
+			const m = await asManager(`/api/acp/messages/${id}`);
+			expect(m.status).toBe(200);
+			expect(m.text).not.toContain(SENT);
+			for (const path of [`/api/acp/shared/${bFile}`, `/api/acp/shared/${bFile}/meta`])
+				await notFoundLike(path, path.replace(String(bFile), "999999"));
+		} finally {
+			endRun(Number(id));
+			db.prepare("DELETE FROM shared_files WHERE id = ?").run(bFile);
+		}
+	});
+
+	it("SF-11 direct messages between others, in both directions and from the person, are not opened", async () => {
+		await sfList();
+		const ids = [
+			rawMessage({ from: "dev-b", to: "arq-a", body: `${SENT} B → A` }),
+			rawMessage({ from: "arq-a", to: "dev-b", body: `${SA} A → B` }),
+			rawMessage({ from: "owner", to: "dev-b", body: `${SENT} persona → B` }),
+		];
+		try {
+			for (const id of ids)
+				await notFoundLike(`/api/acp/messages/${id}`, "/api/acp/messages/999999");
+		} finally {
+			for (const id of ids) endRun(Number(id));
+		}
+	});
+
+	it("SF-13 / SF-14 archiving is not revoking: A's archived topic and the Manager's own archived one stay readable; B's, live or archived, is 404", async () => {
+		await sfList();
+		const own = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: SPACE,
+			title: "conversación del Manager",
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8c14",
+		});
+		const ownConv = String(own.id ?? own.conversation?.id);
+		const ownMsg = rawMessage({
+			from: "owner",
+			to: "manager",
+			project: SPACE,
+			conversation: ownConv,
+			body: "una charla vieja",
+		});
+		try {
+			await notFoundLike(`/api/acp/messages/${B.message}`, "/api/acp/messages/999999");
+			// The route refuses a topic with a message in course (409 in-use); what is tested is the read of an archived one.
+			db.prepare(
+				"UPDATE conversations SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id IN (?, ?, ?)",
+			).run(A.conversation, B.conversation, ownConv);
+			const a = await asManager(`/api/acp/messages/${A.message}`);
+			expect(a.status).toBe(200);
+			expect(a.text).toContain(SA);
+			const mine = await asManager(`/api/acp/messages/${ownMsg}`);
+			expect(mine.status).toBe(200);
+			expect(mine.text).toContain("una charla vieja");
+			await notFoundLike(`/api/acp/messages/${B.message}`, "/api/acp/messages/999999");
+		} finally {
+			db.prepare("UPDATE conversations SET archived_at = NULL WHERE id IN (?, ?)").run(
+				A.conversation,
+				B.conversation,
+			);
+			endRun(Number(ownMsg));
+		}
+	});
+
+	it("SF-15 shared files: A's download is closed too; the aggregated read names a new one of A (name, author), never its content; nothing of B", async () => {
+		await sfList();
+		const share = async (conv: string, text: string, name: string) => {
+			const form = new FormData();
+			form.append("file", new Blob([text]), name);
+			const r = await fetch(`${base}/api/acp/shared?conversationId=${conv}`, {
+				method: "POST",
+				headers: { "x-test-user": OWNER, "x-st-upload": "1" },
+				body: form,
+			});
+			expect(r.status).toBe(201);
+			return ((await r.json()) as { id: number }).id;
+		};
+		const since = new Date(Date.now() - 1000).toISOString();
+		const aFile = await share(A.conversation, `${SA} CONTENIDO-SECRETO-DE-A`, "notas-a.txt");
+		const bFile = await share(B.conversation, `${SENT} contenido de B`, "notas-b.txt");
+		try {
+			for (const id of [aFile, bFile]) {
+				await notFoundLike(`/api/acp/shared/${id}`, "/api/acp/shared/999999");
+				await notFoundLike(`/api/acp/shared/${id}/meta`, "/api/acp/shared/999999/meta");
+			}
+			const r = await changes(PA, `since=${encodeURIComponent(since)}`);
+			expect(r.status).toBe(200);
+			expect(r.text).toContain("notas-a.txt");
+			expect(r.text).not.toContain("CONTENIDO-SECRETO-DE-A");
+			expect(r.text).not.toMatch(new RegExp(`notas-b|${SENT}`));
+		} finally {
+			db.prepare("DELETE FROM shared_files WHERE id IN (?, ?)").run(aFile, bFile);
+		}
+	});
+
+	it("SF-18 others' GitHub waits: no route for the Manager; B's never reach A's read nor the overview", async () => {
+		await sfList();
+		const w = Number(
+			db
+				.prepare(
+					"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, state, expires_at) VALUES (?, ?, ?, 'dev-b', 'pr-checks', '777', 'open', '2099-01-01T00:00:00.000Z')",
+				)
+				.run(OWNER, PB, agentId["dev-b"]).lastInsertRowid,
+		);
+		try {
+			// GET /waits is an agent's own (none for the Manager); nothing reads another's.
+			expect(await asManager("/api/acp/waits")).toMatchObject({ status: 200, json: [] });
+			const one = await asManager(`/api/acp/waits/${w}`);
+			expect(one.status).toBeGreaterThanOrEqual(400);
+			expect(one.text).not.toContain("777");
+			const a = await changes(PA, "since=2026-01-01T00:00:00Z");
+			expect(a.text).not.toMatch(/777|dev-b/);
+			const o = await asManager("/api/acp/changes");
+			expect(o.text).not.toMatch(/777|dev-b/);
+		} finally {
+			db.prepare("DELETE FROM external_waits WHERE id = ?").run(w);
+		}
+	});
+
+	it("SF-20 ★ the overview: neither B's name, nor B's counts, nor questions of B's agents", async () => {
+		await sfList();
+		const qs = [
+			db
+				.prepare(
+					"INSERT INTO agent_questions (owner_user_id, agent, request, state) VALUES (?, 'dev-b', ?, 'open')",
+				)
+				.run(OWNER, `${SENT} ¿sigo?`).lastInsertRowid,
+			db
+				.prepare(
+					"INSERT INTO agent_questions (owner_user_id, agent, request, state) VALUES (?, 'arq-a', ?, 'open')",
+				)
+				.run(OWNER, `${SA} ¿sigo?`).lastInsertRowid,
+		];
+		try {
+			const o = await asManager("/api/acp/changes");
+			expect(o.status).toBe(200);
+			const projects = o.json.projects as Array<Record<string, unknown>>;
+			expect(projects.map((p) => p.id)).toEqual([PA]);
+			expect(projects[0]).toMatchObject({ pending: { questions: 1 } });
+			expect(o.text).not.toMatch(new RegExp(`${SENT}|${SA}|${PB}|${PC}|Proyecto p-b|Proyecto p-c`));
+		} finally {
+			for (const id of qs) db.prepare("DELETE FROM agent_questions WHERE id = ?").run(Number(id));
+		}
+	});
 });
 
 describe("8B · account and the two resets [#1083]", () => {

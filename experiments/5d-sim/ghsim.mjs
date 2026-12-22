@@ -200,10 +200,16 @@ function read(req, res, body) {
 	const r = S.repos[repo];
 	let out;
 	let x;
-	if (rest === "") out = { full_name: repo, private: true };
+	if (rest === "") out = { full_name: repo, private: true, default_branch: "main" };
+	// What «Probar acceso» (#335) reads besides: a token that sees the repo sees these too.
+	else if (rest === "pulls") out = [];
+	else if (rest === "actions/runs") out = { total_count: 0, workflow_runs: [] };
+	else if (/^commits\/[0-9a-f]{40}\/check-runs$/.test(rest)) out = { total_count: 0, check_runs: [] };
+	else if (/^commits\/[0-9a-f]{40}\/status$/.test(rest)) out = { state: "pending", statuses: [] };
 	else if ((x = /^branches\/(.+)$/.exec(rest)))
 		out = {
 			name: x[1],
+			commit: { sha: "0".repeat(40) },
 			protection: { required_status_checks: { checks: r.required[x[1]] ?? [] } },
 		};
 	else if ((x = /^rules\/branches\/(.+)$/.exec(rest))) out = r.rules[x[1]] ?? [];
