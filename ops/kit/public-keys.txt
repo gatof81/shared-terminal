@@ -1,0 +1,47 @@
+# ops/kit/public-keys.txt — the host.conf (and release conf) keys whose VALUES are public, by name.
+#
+# tools/leak-check.sh looks for the value of every key NOT listed here, so a key added to host.conf
+# is private until someone lists it on purpose, in a reviewed PR. Key names only: a line that is not a
+# KEY name makes leak-check stop, so a value can never be written down here.
+# List a key when its value is the product's, already public, or too generic to be a host datum
+# (a word of the format, a port the product documents), with the reason in a comment.
+
+# Format version of the file: a single digit, the same on every host.
+HOST_CONF_VERSION
+# Names the product's own docker-compose.yml and Dockerfiles give (project, service, container, image names).
+COMPOSE_PROJECT
+APP_SERVICE
+APP_CONTAINER
+APP_IMAGE_REPO
+SESSION_IMAGE
+# Key NAMES of the backend's .env, as .env.example documents them (never values).
+ENV_KEY
+# Feature names /api/auth/status reports, from the product's code.
+FEATURE_ON
+# A plain word of the backup layout and two small thresholds (minutes, GiB): numbers and a word, not host data.
+NAS_MANUAL_DIR
+RECENT_SESSION_MINUTES
+MIN_FREE_GIB
+# Release conf keys (#972, the operator's table in #1246). Values of the format or of the product, not of the host.
+# Format version of the release conf: a small integer, the same on every host.
+KIT_CONF_VERSION
+# The release number and the repo's migration number: public in the issues and the repo.
+RELEASE
+LEDGER_VERSION
+# A value from a closed list of the format (migration kind, image change, pins gate result, pins protection).
+MIGRATION
+NEW_IMAGE
+PINS_GATE
+PINS_PROTECTION
+# Runtime names of the product, fixed in the repo.
+ACP_DEFAULT_RUNTIME
+ACP_RUNTIME
+# Build file names and file|text markers from the product's code, and a file name of this repo.
+BACKEND_FILE
+BACKEND_TEXT
+PAGES_TEXT
+BUILD_FILE_CHANGED
+# Counts of a release's state (lines of the dist listing, pins exceptions): small integers that do not
+# identify the host, already published in the release data blocks; private, they only match stray digits.
+P_DIST_LINES
+PINS_EXCEPTED

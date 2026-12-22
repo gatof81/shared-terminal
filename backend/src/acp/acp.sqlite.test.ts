@@ -5942,18 +5942,27 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id)
 			 VALUES (?, 'owner', 'hdev', 'request', 'x', 'pending', ?)`,
 		).run(OWNER, b.id);
+		// Cancelled: out only if it never reached the agent. One interrupted,
+		// requeued and then cancelled while pending ran once: «sin dato» (#1142).
+		const cancelled = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, task_id, attempts, requeues, cancelled_at)
+			 VALUES (?, 'owner', 'hdev', 'request', 'x', 'failed', ?, ?, ?, datetime('now'))`,
+		);
+		cancelled.run(OWNER, b.id, 1, 1);
+		// attempts = 0 decides it, whatever else the row carries.
+		cancelled.run(OWNER, b.id, 0, 1);
 		expect((await get(s.id)).tokens).toEqual({
 			input: 30,
 			output: 15,
 			reported: 3,
-			missing: 3,
+			missing: 4,
 			truncated: false,
 		});
 		const tree = (await call(owner, "GET", `/tasks/${s.id}/tree`)).body;
 		expect(tree.tasks.map((x: T) => x.id)).toEqual([s.id, t.id, b.id]);
 		expect(tree.ancestors.map((a: T) => a.id)).toEqual([e.id]);
 		expect(tree.tokens.input).toBe(30);
-		expect(tree.tokens.missing).toBe(3);
+		expect(tree.tokens.missing).toBe(4);
 		expect((await call(as("hfar"), "GET", `/tasks/${s.id}/tree`)).status).toBe(404);
 	});
 
