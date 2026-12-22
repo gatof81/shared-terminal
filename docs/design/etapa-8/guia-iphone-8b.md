@@ -253,6 +253,8 @@ Captura:
   **Su sesión** (si está en marcha y si su cuenta está conectada). Modelo y Esfuerzo se ven igual que en
   cualquier agente y se eligen tocando la fila.
 - **No** muestra configuración avanzada: ni slots, ni herramientas, ni perfil, ni topes.
+- En **Proyectos que puede leer** figuran solo proyectos activos: ninguno archivado, ni siquiera atenuado.
+  Si el equipo desarchivó uno para la prueba, aparece **destildado**, aunque antes estuviera autorizado.
 
 ☐ OK · ☐ Falla — nota:
 

@@ -185,13 +185,9 @@ button { font: inherit; color: inherit; }
 .chk { display: flex; align-items: center; gap: var(--s-3); min-height: 40px; font-size: var(--fs-m); }
 .chk input { width: 18px; height: 18px; accent-color: var(--c-accent); margin: 0; }
 .chk .s { color: var(--c-muted); font-size: var(--fs-s); }
-.arch { display: flex; align-items: center; gap: var(--s-3); min-height: 32px; font-size: var(--fs-m); color: var(--c-muted); }
-.arch .gap { width: 18px; flex: none; }
-.phone .arch { min-height: 40px; }
 .result { border-left: 2px solid var(--c-border-control); padding: var(--s-1) var(--s-3); font-size: var(--fs-m); color: var(--c-text-2); display: flex; flex-direction: column; gap: var(--s-1); }
 .result .acts { display: flex; gap: var(--s-4); flex-wrap: wrap; }
 .result .acts a { font-size: var(--fs-s); min-height: 28px; display: inline-flex; align-items: center; }
-.placeholder { border: 1px dashed var(--c-border-control); border-radius: var(--radius-s); padding: var(--s-1) var(--s-2); font-size: var(--fs-s); color: var(--c-muted); }
 .frow { display: grid; grid-template-columns: 9rem 1fr; gap: var(--s-2) var(--s-3); align-items: center; min-height: 40px; }
 .frow .lbl { font-size: var(--fs-s); color: var(--c-text-2); }
 .sel-box { height: 36px; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-bg); padding: 0 var(--s-3); display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-m); max-width: 18rem; }
@@ -653,12 +649,9 @@ button { font: inherit; color: inherit; }
    <label class="chk"><input type="checkbox" checked> Proyecto A</label>
    <label class="chk"><input type="checkbox"> Proyecto B</label>
    <div class="result" role="status">
-    <span>Quitaste Proyecto B. El Manager ya no puede leerlo ni lo usa en sus respuestas. Lo que ya leyó puede seguir en su memoria hasta que la reinicies.</span>
+    <span>Quitaste Proyecto B. Desde ahora el Manager no puede leerlo. <b>No olvida lo que ya leyó:</b> puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.</span>
     <span class="acts"><a class="ref">Deshacer</a><a class="ref">Ir a Memoria ›</a></span>
-    <span class="placeholder">Detalle de qué deja de leer y qué pasa con un pedido en curso: adenda #930</span>
    </div>
-   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto C · Archivado · deja de leerse</span></div>
-   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto D · Archivado</span></div>
   </div>
   <div class="card">
    <h2>Modelo</h2>
