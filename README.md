@@ -12,7 +12,7 @@ them, is stored on your server and visible in the conversation. Underneath is a 
 same container's terminal, files and Git diff are one click away, from a laptop or a phone.
 
 <p align="center">
-  <img src="docs/images/readme/topic-desktop.png" alt="A project conversation: the project's rail with its conversations and team on the left; a message to the whole team, one agent's answer and the other agent still working" width="820">
+  <img src="docs/images/readme/topic-desktop.png" alt="A project conversation: the rail with the project's conversations and its team of four agents on the left; a message to the whole team with each recipient's state (working, queued, answered), a consult between two agents answered inline, and the replies" width="820">
 </p>
 
 > Screenshots come from the end-to-end test suite's mock backend: the data is fictional. The
@@ -132,9 +132,14 @@ The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./
   installable as a PWA.
 
 <p align="center">
-  <img src="docs/images/readme/board-desktop.png" alt="The task board: «Te esperan» with items to answer, approve or review, and goals as stripes across the columns" width="560">
+  <img src="docs/images/readme/board-desktop.png" alt="The task board: «Te esperan» (waiting for you) with a question to answer and a task to approve, and goals as stripes across the columns" width="560">
   &nbsp;
-  <img src="docs/images/readme/topic-mobile.png" alt="The same conversation on a phone" width="220">
+  <img src="docs/images/readme/topic-mobile.png" alt="The same conversation on a phone: each recipient's state under the message to the team" width="220">
+</p>
+<p align="center">
+  <img src="docs/images/readme/inbox-desktop.png" alt="«Pendientes» (inbox) over a conversation: a task awaiting approval, two request budgets used up, and an interrupted run with its report" width="400">
+  &nbsp;
+  <img src="docs/images/readme/tools-desktop.png" alt="«Herramientas» (tools): an agent's terminal opened from the project, with a test run, next to its Files and Git tabs" width="400">
 </p>
 
 ## Getting started
@@ -184,7 +189,11 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
   token counts miss what an agent does after a background task's notification. All of them:
   [ACP_AGENTS.md → Known limitations](./docs/ACP_AGENTS.md#10-known-limitations).
 
-<!-- Case study (docs/CASE_STUDY.md): one link with one or two cited figures goes here. -->
+## Case study
+
+[docs/CASE_STUDY.md](./docs/CASE_STUDY.md) measures how this repository was built by its own agent
+team: 626 of 659 pull requests merged between 2026-11-17 and 2026-12-22, and 102 of 103 commits on
+`main` since 2026-12-11 credited to an agent.
 
 ## Roadmap (unreleased)
 

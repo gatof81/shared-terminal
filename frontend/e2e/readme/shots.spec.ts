@@ -208,17 +208,6 @@ test.describe("desktop", () => {
 		await expect(page.locator(".acp-inbox-card .acp-ib-item").first()).toBeVisible();
 		await shot(page, "inbox-desktop");
 	});
-
-	test("git-desktop", async ({ app, backend, page }) => {
-		backend.enableConversations();
-		backend.enableWorks();
-		team(backend);
-		fictionalize(backend);
-		await app.login("alice", `#/projects/${hz}/c/${CONV_IDS.ci}/tools/developer/ci-cache/git`);
-		await page.locator("#git-list .git-row", { hasText: "ci.yml" }).click();
-		await expect(page.locator("#git-diff")).toContainText("actions/cache@v4");
-		await shot(page, "git-desktop");
-	});
 });
 
 test.describe("mobile", () => {
@@ -230,15 +219,5 @@ test.describe("mobile", () => {
 		await app.login("alice", topic);
 		await expect(page.locator("#project-view .acp-post .acp-rs")).toHaveCount(4);
 		await shot(page, "topic-mobile");
-	});
-
-	test("board-mobile", async ({ app, backend, page }) => {
-		backend.enableConversations();
-		backend.enableTasks();
-		team(backend);
-		fictionalize(backend);
-		await app.login("alice", `#/projects/${hz}/tasks`);
-		await expect(page.locator(".tb-wait-row").first()).toBeVisible();
-		await shot(page, "board-mobile");
 	});
 });
