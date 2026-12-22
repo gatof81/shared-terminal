@@ -25,6 +25,10 @@ flowchart LR
   BE -- "docker exec / attach" --> C2
   C1 -- "message API (claim, results, st)" --> BE
   C1 -. "bind mounts" .- FS
+  M["Model provider"]
+  GH["GitHub"]
+  C1 -- "ACP adapter → model API" --> M
+  BE -- "PR / run state (polling)" --> GH
 ```
 
 - A **session** is a Docker container plus a persistent workspace on the host. Every session has a
@@ -99,6 +103,20 @@ The rules are checked by the database, not by the agents' good behaviour:
   coordinator can, so the author cannot approve its own work;
 - every agent request inside a task counts against the task's and the goal's **request budget**,
   checked in the same statement that writes it; past it nothing is sent and the person decides.
+
+```mermaid
+stateDiagram-v2
+  [*] --> todo: created by the person or a coordinator
+  todo --> doing: the assignee starts
+  doing --> review: the assignee hands it in
+  review --> doing: changes asked
+  review --> done: approved by its reviewer, a coordinator or the person
+  done --> doing: reopened, never by the assignee
+  done --> [*]
+  note right of review
+    The assignee moves its task among todo, doing and review, never to done. Closing needs every dependency and child done. Blocked is a reason, not a status.
+  end note
+```
 
 → [ACP_AGENTS.md §4c Tasks](./ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45),
 [Messages and budgets](./ACP_AGENTS.md#messages-and-budgets)

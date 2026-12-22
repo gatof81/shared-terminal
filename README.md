@@ -42,12 +42,12 @@ messages, a shared task board, isolated workspaces and a person who decides what
 ```mermaid
 sequenceDiagram
   actor P as Person
-  participant B as Backend (SQLite)
+  participant B as Backend
   participant A as Architect agent
   participant D as Developer agent
   participant G as GitHub
   P->>B: message to the team
-  B-->>P: 201 (stored before the answer)
+  B-->>P: stored before the server answers
   A->>B: claim when a slot is free
   A->>B: create tasks, st send @developer --work … --task …
   D->>B: claim (runs in its own worktree, branch and port range)
@@ -71,52 +71,52 @@ The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./
 ## Key capabilities
 
 **Collaboration**
-- **Multi-agent projects and roles.** A project groups agents; a role (architect, developer,
+- **[Multi-agent projects and roles](./docs/ACP_AGENTS.md#5-agent--agent-the-st-cli).** A project groups agents; a role (architect, developer,
   designer, QA) is just the agent's instructions and skills. Agents message each other, consults show
-  in the same conversation, and a reply comes back automatically. [→](./docs/ACP_AGENTS.md#5-agent--agent-the-st-cli)
-- **Tasks, hierarchy and dependencies.** Epics, stories, tasks and bugs with an assignee, a
-  reviewer, dependencies and links to PRs; one goal per request. [→](./docs/ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45)
-- **Independent review.** A task's assignee can move it to review but never mark it done: only its
-  reviewer or a coordinator can. The reviewer is woken when the task goes to review. [→](./docs/ACP_AGENTS.md#who-may-do-what)
+  in the same conversation, and a reply comes back automatically.
+- **[Tasks, hierarchy and dependencies](./docs/ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45).** Epics, stories, tasks and bugs with an assignee, a
+  reviewer, dependencies and links to PRs; one goal per request.
+- **[Independent review](./docs/ACP_AGENTS.md#who-may-do-what).** A task's assignee can move it to review but never mark it done: only its
+  reviewer or a coordinator can. The reviewer is woken when the task goes to review.
 
 **Execution and continuity**
-- **Sessions and containers.** One Docker container per session, with a persistent workspace,
-  repo clone, lifecycle hooks, CPU/memory/process caps and idle auto-stop. [→](./docs/ARCHITECTURE.md#persistence-model)
-- **Parallelism.** Up to 4 messages at once per agent, each in its own work (or conversation, when
-  enabled); a work is a git worktree with its own branch and port range, created by the backend. [→](./docs/ACP_AGENTS.md#3c-works-v26)
-- **Event-driven wake-ups** (opt-in per project). Waits on a PR's checks or merge, a workflow run or
+- **[Sessions and containers](./docs/ARCHITECTURE.md#persistence-model).** One Docker container per session, with a persistent workspace,
+  repo clone, lifecycle hooks, CPU/memory/process caps and idle auto-stop.
+- **[Parallelism](./docs/ACP_AGENTS.md#3c-works-v26).** Up to 4 messages at once per agent, each in its own work (or conversation, when
+  enabled); a work is a git worktree with its own branch and port range, created by the backend.
+- **[Event-driven wake-ups](./docs/ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47)** (opt-in per project). Waits on a PR's checks or merge, a workflow run or
   a deploy, read from GitHub by the backend; continuations hand an idle agent its next authorised
-  task. Never on a timer. [→](./docs/ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47)
-- **Skills and MCP.** Shared skills installed by the runtime and per-agent skills from a pinned
-  GitHub commit [→](./docs/ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a); agents use Claude Code's own
-  MCP support, registrations persist with the workspace, and an MCP form question reaches the person
-  like any other question. [→](./docs/ACP_AGENTS.md#6-questions-from-an-agent)
-- **Memory across sessions.** A note per task (decisions, what was discarded, next step), a project
-  knowledge base with verification, and the agent's own Claude memory, readable from the UI. [→](./docs/ACP_AGENTS.md#4i-knowledge-523-v57)
+  task. Never on a timer.
+- **[Skills](./docs/ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) and MCP.** Shared skills installed by the
+  runtime and per-agent skills from a pinned GitHub commit; agents use Claude Code's own MCP support,
+  registrations persist with the workspace, and an MCP form question reaches the person like any
+  other question ([questions](./docs/ACP_AGENTS.md#6-questions-from-an-agent)).
+- **[Memory across sessions](./docs/ACP_AGENTS.md#4i-knowledge-523-v57).** A note per task (decisions, what was discarded, next step), a project
+  knowledge base with verification, and the agent's own Claude memory, readable from the UI.
 
 **Control and safety**
-- **Human in the loop.** An agent's question becomes a form in the conversation; scope approval,
-  request budgets per task and goal, and interrupted runs that only you can requeue. [→](./docs/ACP_AGENTS.md#6-questions-from-an-agent)
-- **Security.** The container is the sandbox; project secrets are used by name, injected only into a
+- **[Human in the loop](./docs/ACP_AGENTS.md#6-questions-from-an-agent).** An agent's question becomes a form in the conversation; scope approval,
+  request budgets per task and goal, and interrupted runs that only you can requeue.
+- **[Security](./docs/SECURITY.md#acp-agents).** The container is the sandbox; project secrets are used by name, injected only into a
   command's environment and masked in agent text; read (observe) and write (operate) are separate
-  permissions. [→](./docs/SECURITY.md#acp-agents)
-- **Recovery.** A run cut by a restart is marked `uncertain` and never resent automatically;
-  container teardown is fail-closed; backup and restore of the database and workspaces. [→](./docs/ACP_AGENTS.md#9-operation-and-recovery) · [teardown](./docs/ARCHITECTURE.md#delete-semantics)
-- **Metrics.** Per agent and period: messages finished, failed or interrupted, queue wait, run time
-  and the tokens the adapter reported. [→](./docs/ACP_AGENTS.md#3-messages)
+  permissions.
+- **[Recovery](./docs/ACP_AGENTS.md#9-operation-and-recovery).** A run cut by a restart is marked `uncertain` and never resent automatically;
+  container [teardown is fail-closed](./docs/ARCHITECTURE.md#delete-semantics); backup and restore of the database and workspaces.
+- **[Metrics](./docs/ACP_AGENTS.md#3-messages).** Per agent and period: messages finished, failed or interrupted, queue wait, run time
+  and the tokens the adapter reported.
 
 ## Engineering decisions
 
-- **One SQLite file, a stateless backend.** One process, one database file, nothing else to run;
-  every claim and budget check is a single conditional statement; migrations are append-only. [→](./docs/ARCHITECTURE.md#notes-on-the-database)
-- **ACP, not terminal scraping.** Agents are driven over the [Agent Client Protocol](https://agentclientprotocol.com):
-  structured messages, questions and usage instead of parsing a TTY. [→](./docs/ACP_AGENTS.md#1-model)
-- **The container is the sandbox.** Agents run without permission prompts inside an unprivileged
-  container; the boundary is the container, stated as such. [→](./docs/SECURITY.md#acp-agents)
-- **Git runs only inside the container.** A repository's config can turn `git status` into code
-  execution, so the host never runs git on a workspace. [→](./docs/SECURITY.md#git-changes-view)
-- **No frontend framework.** Vanilla TypeScript, Vite and xterm.js; the DOM is built with
-  `textContent`, never `innerHTML`. [→](./DESIGN.md)
+- **[One SQLite file, a stateless backend](./docs/ARCHITECTURE.md#notes-on-the-database).** One process, one database file, nothing else to run;
+  every claim and budget check is a single conditional statement; migrations are append-only.
+- **[ACP, not terminal scraping](./docs/ACP_AGENTS.md#1-model).** Agents are driven over the [Agent Client Protocol](https://agentclientprotocol.com):
+  structured messages, questions and usage instead of parsing a TTY.
+- **[The container is the sandbox](./docs/SECURITY.md#acp-agents).** Agents run without permission prompts inside an unprivileged
+  container; the boundary is the container, stated as such.
+- **[Git runs only inside the container](./docs/SECURITY.md#git-changes-view).** A repository's config can turn `git status` into code
+  execution, so the host never runs git on a workspace.
+- **[No frontend framework](./DESIGN.md).** Vanilla TypeScript, Vite and xterm.js; the DOM is built with
+  `textContent`, never `innerHTML`.
 
 ## The interface
 
