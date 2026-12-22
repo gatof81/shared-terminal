@@ -55,6 +55,16 @@ load_conf() {
 	done <"$f"
 	[[ -n $REPO_URL && -n $REQUIRED_WORKFLOW && -n $REQUIRED_CHECKS && -n $REQUEST_TTL && -n $APPROVAL_TTL && -n $WRITE_VERBS ]] || die conf "incomplete"
 	[[ -n $KIT_CLONE ]] || die conf "missing KIT_CLONE (the absolute path of root's clone; the kit is its ops/kit)"
+	# Before any `git -C` on the clone. kit-head binds the commit and the kit checks that ops/kit and ops/lib are as
+	# committed, but neither looks at .git/config: whoever can write the clone can set e.g. core.fsmonitor, and the
+	# `git status` the kit runs as root at the start of every step executes it — root without the owner's approval.
+	# So the clone, its .git and the path down to the kit: directories, not links, ours (root: st-ops-root runs as
+	# root; $EUID so the tests run unprivileged), not writable by group or others (#1267).
+	local d
+	for d in "$KIT_CLONE" "$KIT_CLONE/.git" "$KIT_CLONE/ops" "$KIT_CLONE/ops/kit"; do
+		[[ -d $d && ! -L $d && $(stat -c %u "$d") == "$EUID" && $((0$(stat -c %a "$d") & 022)) == 0 ]] ||
+			die conf "KIT_CLONE: $d must be a directory (not a link) of root, not writable by group or others"
+	done
 	ST_OPS_KIT=$KIT_CLONE/ops/kit
 }
 

@@ -291,7 +291,11 @@ eso st-ops no acepta nada: falta la lista):
 
 1. **Solo lectura.** Desde un checkout revisado de `main`: `sudo bash ops/st-ops/install.sh`. En
    `/etc/st-ops/st-ops.conf`, `KIT_CLONE=<ruta absoluta del clon de root>` (sin valor por defecto: es de este host;
-   sin ella, o con una ruta relativa o con `.`/`..`, todo verbo responde `ERROR conf` e `install.sh` lo avisa).
+   sin ella, o con una ruta relativa o con `.`/`..`, todo verbo responde `ERROR conf` e `install.sh` lo avisa). El
+   clon, su `.git`, `ops` y `ops/kit` tienen que ser directorios (no enlaces) de root sin escritura de grupo ni otros:
+   si no, `ERROR conf` antes de cualquier `git` sobre el clon (`.git/config` no lo cubren ni `kit-head` ni el control
+   de árbol limpio del kit, y el kit corre `git` como root). Un laboratorio usa su propia copia de `st-ops-root` con
+   las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
    El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
    `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result` y `cancel`.
@@ -389,7 +393,7 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
 `bash ops/st-ops/test/run.sh` — sin root, sin Docker, sin red: repos git reales, un kit falso (repo git con scripts
 que imprimen `RESULT … rc=`; su `message-info.sh` y su `owner-approval.sh` responden desde archivos del test), API de
 GitHub simulada. Cubre: dispatcher (metacaracteres, palabras, login sin clave), identidad desconocida, verbo y
-palabras inválidas, `KIT_CLONE` (ausente, relativa, con `.` o `..`, sin clon; `st-ops-root` sin ruta del kit y con el
+palabras inválidas, `KIT_CLONE` (ausente, relativa, con `.` o `..`, sin clon; el clon, `.git`, `ops` u `ops/kit` con escritura de grupo u otros o como enlace; `st-ops-root` sin ruta del kit y con el
 mismo directorio de datos que el kit; los pasos reciben `ST_KIT_ETC`), `propose` (fuera de main, no descendiente, CI
 rojo, check falsificado de otra suite, `kit-head` fuera de `main`, en una rama mergeada pero no en el primer padre o
 con CI rojo, datos

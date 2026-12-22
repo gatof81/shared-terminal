@@ -1079,8 +1079,31 @@ for bad in relative/clone "$up/../x" "$up/./x" "$up/" '/srv/$(id)' '/a b'; do
 done
 conf on; sed -i "s|^KIT_CLONE=.*|KIT_CLONE=$T/other-clone|" "$ST_OPS_ETC/st-ops.conf"
 expect_rc 2 "propose with KIT_CLONE naming no clone" propose "$base" "$three"
-expect_out "^ERROR kit: cannot read the kit's commit" "no clone: no kit commit"
+expect_out "^ERROR conf: KIT_CLONE: $T/other-clone must be a directory" "no clone refused by conf"
 conf on
+# The clone, its .git, ops and ops/kit: directories (not links) of root, not writable by group or others (#1267):
+# .git/config is covered neither by kit-head nor by the kit's clean-tree check, and the kit runs git as root.
+# Every refusal comes before any git on the clone: nothing reaches the kit.
+nreq=$(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l)
+for d in "$up" "$up/.git" "$up/ops" "$KITDIR"; do
+	for m in 0770 0702; do
+		chmod "$m" "$d"; : >"$T/kit.log"
+		expect_rc 2 "KIT_CLONE refused: ${d#"$T"/} $m" propose "$base" "$three"
+		expect_out "^ERROR conf: KIT_CLONE: $d must be a directory \(not a link\) of root" "${d#"$T"/} $m said as such"
+		[[ ! -s $T/kit.log ]] && ok || ko "${d#"$T"/} $m: the kit ran"
+		chmod 0755 "$d"
+	done
+done
+[[ $(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l) == "$nreq" ]] && ok || ko "a refused clone leaves no request"
+ln -s "$up" "$T/clone-link"
+conf on; sed -i "s|^KIT_CLONE=.*|KIT_CLONE=$T/clone-link|" "$ST_OPS_ETC/st-ops.conf"
+expect_rc 2 "KIT_CLONE that is a link" st qa status
+expect_out "^ERROR conf: KIT_CLONE: $T/clone-link must be a directory \(not a link\)" "link refused"
+conf on
+mv "$KITDIR" "$up/ops/kit-real"; ln -s kit-real "$KITDIR"
+expect_rc 2 "ops/kit that is a link" st qa status
+expect_out "^ERROR conf: KIT_CLONE: $KITDIR must be a directory" "ops/kit link refused"
+rm "$KITDIR"; mv "$up/ops/kit-real" "$KITDIR"; rm "$T/clone-link"
 expect_rc 0 "status reads the kit at KIT_CLONE/ops/kit" st qa status
 expect_out "^kit-head: $(git -C "$up" rev-parse HEAD)$" "kit-head is the clone's"
 grep -q 'ST_OPS_KIT=' "$here/bin/st-ops-root" && ko "st-ops-root still fixes a kit path" || ok
