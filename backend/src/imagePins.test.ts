@@ -102,7 +102,7 @@ const sessionC = (name: string, image: string, state = "running", labels = {}): 
 });
 
 /** The host before the rebuild: B, C running on eb4b; D's N running and its O retained. */
-function vm100(): FakeDocker {
+function hostBeforeRebuild(): FakeDocker {
 	const d = new FakeDocker();
 	d.addImage(id("e"), "shared-terminal-session:latest"); // eb4b427…
 	d.addImage(id("4"), "some-old:tag"); // D O's image keeps one stray tag in this fixture
@@ -123,7 +123,7 @@ const gate = (d: PinDocker, exceptions: PinException[] = [], pins = true) =>
 
 describe("the incident: a tag rebuild removes the in-use image", () => {
 	it("WITHOUT pins: building the session tag again deletes the image B/C/D run on", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		const g0 = await gate(d);
 		expect(g0.gate).toBe("NO-GO"); // the preflight gate would have stopped here
 		expect(g0.rows.filter((r) => r.result === "unpinned")).toHaveLength(4);
@@ -133,7 +133,7 @@ describe("the incident: a tag rebuild removes the in-use image", () => {
 	});
 
 	it("WITH the boot pass first: the same rebuild leaves every in-use image in place", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		const r = await pinSessionImages(d, REPO);
 		expect(r.pinned.sort()).toEqual([id("4"), id("e")].sort());
 		d.build("shared-terminal-session:latest", id("c"));
@@ -145,7 +145,7 @@ describe("the incident: a tag rebuild removes the in-use image", () => {
 	});
 
 	it("the retained O's image is protected even when its stray tag is moved too", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		await pinSessionImages(d, REPO);
 		d.build("some-old:tag", id("9"));
 		expect(await d.inspectImage(id("4"))).not.toBeNull();
@@ -167,7 +167,7 @@ describe("pinSessionImages (boot pass)", () => {
 	});
 
 	it("is idempotent: a second pass changes nothing", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		await pinSessionImages(d, REPO);
 		const tags = JSON.stringify(await d.listImages());
 		const r = await pinSessionImages(d, REPO);
@@ -177,7 +177,7 @@ describe("pinSessionImages (boot pass)", () => {
 	});
 
 	it("an image already gone is reported with its containers (the state of B/C/D today)", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.build("shared-terminal-session:latest", id("c"));
 		const r = await pinSessionImages(d, REPO);
 		expect(r.missing).toEqual([
@@ -186,7 +186,7 @@ describe("pinSessionImages (boot pass)", () => {
 	});
 
 	it("a container on a non-image id is skipped, and one failing image does not stop the others", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers.push(sessionC("st-11111111-222", "not-an-id"));
 		const real = d.tagImage.bind(d);
 		d.tagImage = async (img, repo, tag) => {
@@ -201,14 +201,14 @@ describe("pinSessionImages (boot pass)", () => {
 
 describe("protectImage / protectContainerImage", () => {
 	it("pins by tag or by id, verified by reading the pin back", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		expect(await protectImage(d, "shared-terminal-session:latest", REPO)).toBe("pinned");
 		expect((await d.inspectImage(pinRef(id("e"), REPO)))?.Id).toBe(id("e"));
 		expect(await protectImage(d, id("e"), REPO)).toBe("already");
 	});
 
 	it("an image removed between the inspect and the tag (racing rebuild) is image-missing, not an error", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		const realTag = d.tagImage.bind(d);
 		d.tagImage = async (img, repo, tag) => {
 			d.build("shared-terminal-session:latest", id("c"));
@@ -218,13 +218,13 @@ describe("protectImage / protectContainerImage", () => {
 	});
 
 	it("a pin that does not land on the image is an error (never reported as protected)", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.tagImage = async () => undefined;
 		await expect(protectImage(d, id("e"), REPO)).rejects.toThrow(/did not land/);
 	});
 
 	it("a pin moved by hand is pointed back WITHOUT removing the image it was moved to", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.addImage(id("7"), `${REPO}:${"e".repeat(64)}`); // pin of e moved onto 7, its only tag
 		expect(await protectImage(d, id("e"), REPO)).toBe("pinned");
 		expect((await d.inspectImage(pinRef(id("e"), REPO)))?.Id).toBe(id("e"));
@@ -233,7 +233,7 @@ describe("protectImage / protectContainerImage", () => {
 	});
 
 	it("the image a container actually runs; a gone container is null", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		expect(await protectContainerImage(d, "st-0665fa5a-3eb-id", REPO)).toBe("pinned");
 		expect(await protectContainerImage(d, "nope", REPO)).toBeNull();
 	});
@@ -241,7 +241,7 @@ describe("protectImage / protectContainerImage", () => {
 
 describe("cleanup is never automatic and never takes an image in use", () => {
 	async function withOrphan(): Promise<FakeDocker> {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		await pinSessionImages(d, REPO);
 		d.addImage(id("5"));
 		await protectImage(d, id("5"), REPO); // pin of an image no container uses
@@ -305,7 +305,7 @@ describe("cleanup is never automatic and never takes an image in use", () => {
 	});
 
 	it("a mismatched pin (tag not naming its image) is never removed", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.addImage(id("6"), `${REPO}:${"0".repeat(64)}`);
 		const pins = await listPins(d, REPO);
 		expect(pins.find((p) => p.imageId === id("6"))?.mismatched).toBe(true);
@@ -315,7 +315,7 @@ describe("cleanup is never automatic and never takes an image in use", () => {
 	});
 
 	it("an orphan pin on the current session image only untags it", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = [];
 		await protectImage(d, id("e"), REPO);
 		await pruneOrphanPins(d, { write: true }, REPO);
@@ -351,13 +351,13 @@ const fullId = (c: string) => c.repeat(64).slice(0, 64);
 
 describe("P1/P2 — strict pin before a create", () => {
 	it("resolves the tag to an id and pins THAT id (verified)", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		const img = await ensurePinned(d, "shared-terminal-session:latest", REPO);
 		expect(img).toBe(id("e"));
 		expect((await d.inspectImage(pinRef(id("e"), REPO)))?.Id).toBe(id("e"));
 	});
 	it("a rebuild deletes the resolved image between resolve and pin ⇒ throws; never another id, never the moved tag", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = []; // nothing keeps e alive
 		const realTag = d.tagImage.bind(d);
 		d.tagImage = async (img, repo, tag) => {
@@ -370,7 +370,7 @@ describe("P1/P2 — strict pin before a create", () => {
 		expect(await d.inspectImage(pinRef(id("c"), REPO))).toBeNull(); // the new image was not pinned instead
 	});
 	it("the tag moves between resolve and pin but the old image survives (other tag) ⇒ the OLD id is pinned and returned", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.images.get(id("e"))?.add("keep:me");
 		const realInspect = d.inspectImage.bind(d);
 		let first = true;
@@ -386,22 +386,24 @@ describe("P1/P2 — strict pin before a create", () => {
 		expect((await d.inspectImage(pinRef(id("e"), REPO)))?.Id).toBe(id("e"));
 	});
 	it("a daemon error on the tag is an ImagePinError (never best-effort)", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.tagImage = async () => {
 			throw Object.assign(new Error("daemon busy"), { statusCode: 500 });
 		};
 		await expect(ensurePinned(d, id("e"), REPO)).rejects.toThrow(/pin of .* failed: daemon busy/);
 	});
 	it("a pin that does not land is an ImagePinError", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.tagImage = async () => undefined;
 		await expect(ensurePinned(d, id("e"), REPO)).rejects.toBeInstanceOf(ImagePinError);
 	});
 	it("an unknown ref is an ImagePinError", async () => {
-		await expect(ensurePinned(vm100(), "nope:latest", REPO)).rejects.toThrow(/not found/);
+		await expect(ensurePinned(hostBeforeRebuild(), "nope:latest", REPO)).rejects.toThrow(
+			/not found/,
+		);
 	});
 	it("verifyCreated: the container must run exactly the pinned id, and the pin must still name it", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		await ensurePinned(d, id("e"), REPO);
 		await expect(
 			verifyCreated(d, "st-0665fa5a-3eb-id", id("e"), { pins: true, repo: REPO }),
@@ -419,7 +421,7 @@ describe("P1/P2 — strict pin before a create", () => {
 		);
 	});
 	it("a crash after the pin and before the create leaves only an orphan pin: harmless, gate GO, reported, prunable on request", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = [];
 		d.addImage(id("5"), "shared-terminal-session:latest");
 		await ensurePinned(d, "shared-terminal-session:latest", REPO); // …process dies here
@@ -431,7 +433,7 @@ describe("P1/P2 — strict pin before a create", () => {
 		expect(await ensurePinned(d, "shared-terminal-session:latest", REPO)).toBe(id("5"));
 	});
 	it("a rebuild racing a create after the pin cannot take the image the container gets", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = [];
 		d.addImage(id("5"), "shared-terminal-session:latest");
 		const img = await ensurePinned(d, "shared-terminal-session:latest", REPO);
@@ -447,7 +449,7 @@ describe("P1/P2 — strict pin before a create", () => {
 
 describe("fail closed on a session container whose image cannot be named (review of #521)", () => {
 	it.each([[undefined], [""], ["not-an-id"]])("ImageID %j ⇒ NO-GO with a reason", async (bad) => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		await pinSessionImages(d, REPO);
 		d.containers.push({
 			...sessionC("st-99999999-999", id("e")),
@@ -461,7 +463,7 @@ describe("fail closed on a session container whose image cannot be named (review
 
 describe("P1 — protection disabled", () => {
 	it("SESSION_IMAGE_PINS=off ⇒ the gate is NO-GO, whatever else is true", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		await pinSessionImages(d, REPO);
 		const g = await gate(d, [], false);
 		expect(g).toMatchObject({ gate: "NO-GO", protection: "disabled" });
@@ -472,7 +474,7 @@ describe("P1 — protection disabled", () => {
 describe("P3 — historical exceptions: exact pairs, strict, fail-closed", () => {
 	/** After the incident: e and 4 are gone; B, C, D-N run e, D-O runs 4. */
 	function afterIncident() {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = d.containers.map((c) => ({ ...c, Id: fullId(c.Id.slice(3, 4) || "a") }));
 		d.containers.forEach((c, i) => {
 			c.Id = fullId("abcd"[i] ?? "f");
@@ -647,7 +649,7 @@ describe("P3 — the exceptions file", () => {
 		).rejects.toThrow(/writable/);
 	});
 	it("an altered file (an id changed by one character) no longer excepts the real pair", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.images.delete(id("e"));
 		d.containers = [{ ...sessionC("st-0665fa5a-3eb", id("e")), Id: fullId("a") }];
 		const altered = ex(fullId("a").replace(/a$/, "b"), id("e"));
@@ -676,7 +678,7 @@ describe("prune --write is disabled in the CLI (owner review of #521)", () => {
 		[["prune", "--write", "--backend-stopped"]],
 		[["prune", "--force"]],
 	])("%j ⇒ exit 2, nothing removed", async (argv) => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = [];
 		d.addImage(id("5"), "shared-terminal-session:latest");
 		await protectImage(d, id("5"), "shared-terminal-session-pin");
@@ -688,7 +690,7 @@ describe("prune --write is disabled in the CLI (owner review of #521)", () => {
 	});
 
 	it("backend active: a spawn's fresh pin (no container yet) shows as an orphan in the dry run, and nothing can remove it", async () => {
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		d.containers = [];
 		d.addImage(id("5")); // only reachable through the pin: an untag would delete it
 		await ensurePinned(d, id("5"), "shared-terminal-session-pin"); // the spawn pinned; its create is in flight
@@ -710,7 +712,7 @@ describe("prune --write is disabled in the CLI (owner review of #521)", () => {
 
 	it("the extracted CLI keeps status / pin / list / usage and their exit codes", async () => {
 		const noFile = { SESSION_IMAGE_PIN_EXCEPTIONS: "/nonexistent/st-image-pins/exceptions.json" };
-		const d = vm100();
+		const d = hostBeforeRebuild();
 		const { o, io: cli } = io();
 		// status: NO-GO (unpinned in-use images) = 1 …
 		expect(await runImagePinsCli([], d, noFile, cli)).toBe(1);
