@@ -333,6 +333,24 @@ async function main(): Promise<void> {
 	);
 	check("8 parallel requests all arrive", parallel.out.trim().endsWith("all-ok"), parallel.out);
 
+	phase("pull: the downloads come back, only regular files");
+	await execIn(id, [
+		"sh",
+		"-c",
+		"mkdir -p ~/Downloads && printf hello > ~/Downloads/report.txt && ln -s /etc/passwd ~/Downloads/link",
+	]);
+	const pulled = await m.pull("smoke-agent", b.id);
+	check(
+		"report.txt comes back with its bytes",
+		pulled.files.length === 1 &&
+			pulled.files[0].name === "report.txt" &&
+			Buffer.from(pulled.files[0].data, "base64").toString() === "hello",
+		pulled.files.map((f) => f.name),
+	);
+	check("the symlink is left out", pulled.skipped === 1, pulled.skipped);
+	const foreign = await m.pull("smoke-agent-2", b.id).catch((e) => e);
+	check("another agent cannot pull it", foreign?.code === "browser-not-found", foreign?.code);
+
 	phase("caps");
 	const again = await m.open(owner("smoke-w1"), [], 60_000).catch((e) => e);
 	check(

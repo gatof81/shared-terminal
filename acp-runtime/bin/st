@@ -8,7 +8,7 @@
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st know search|show|add|verify|supersede|invalidate …
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
-//   st browser open [--ports P,Q] [--ttl 30m]   st browser list   st browser close <id>
+//   st browser open [--ports P,Q] [--ttl 30m]   st browser list   st browser close <id>   st browser pull <id> [dir]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait comment <issue> <marca>   st wait list   st wait cancel <id>
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -131,6 +131,7 @@ const REASONS = {
 	"browser-failed-to-start": "el navegador no arrancó con su sandbox: no hay navegador (nunca se abre sin sandbox)",
 	"browser-forward-failed": "no se pudo reenviar los puertos a tu contenedor: no se abrió nada",
 	"browser-not-found": "no hay un navegador tuyo con ese id",
+	"browser-pull-failed": "no se pudieron leer las descargas del navegador",
 	"port-outside-work": "ese puerto no es de tu trabajo (ST_PORT_BASE … +99)",
 	"bad-ports": "--ports espera puertos separados por comas",
 	"bad-ttl": "--ttl va de 1m a 2h",
@@ -249,7 +250,7 @@ function usage(asked = false) {
                                                   el conocimiento del proyecto (st know --help para el detalle)
   st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait comment <issue> <marca> | st wait list | st wait cancel <id>
   st share <archivo> [--alt "texto"] | st shared get <id> [directorio]
-  st browser open [--ports P,Q] [--ttl 30m] | st browser list | st browser close <id>
+  st browser open [--ports P,Q] [--ttl 30m] | st browser list | st browser close <id> | st browser pull <id> [dir]
                                                   un Chromium aislado que ve solo tu app (st browser --help para el detalle)
   st secret list | st secret run [--only A,B] -- <comando> [args…]`);
 	process.exit(asked ? 0 : 2);
@@ -396,6 +397,7 @@ function browserUsage(asked = false) {
                                               o --cdp-endpoint en Playwright MCP / CLI
   st browser list                             tus navegadores, sus puertos y su vencimiento
   st browser close <id>                       cerrarlo (se borra con todo lo que tenga)
+  st browser pull <id> [dir]                  traer sus descargas (hasta 20 archivos y 25 MiB) a dir (./browser-downloads/<id>)
   Qué ve: solo los puertos autorizados de tu contenedor. Sin Internet, sin el backend, sin otras sesiones.
   Si tu app reenvía pedidos (un proxy de desarrollo hacia un backend), la página llega hasta donde llegue ese proxy.
   Solo Chromium; una app que carga recursos de un CDN se ve incompleta. Safari y Firefox siguen siendo de CI.
@@ -506,6 +508,24 @@ async function browser(list) {
 		rmSync(browserState(id), { force: true });
 		if (!res.ok) fail(res, await res.text());
 		console.log(`navegador ${id} cerrado`);
+	} else if (sub === "pull" && /^[0-9a-f]{12}$/.test(rest0[0] ?? "") && rest0.length <= 2) {
+		const id = rest0[0];
+		const got = await call("GET", `/browsers/${id}/downloads`);
+		const dir = rest0[1] ?? `browser-downloads/${id}`;
+		if (!got.files.length) {
+			console.log(`el navegador ${id} no tiene descargas${got.skipped ? ` (${got.skipped} fuera de los topes)` : ""}`);
+			return;
+		}
+		mkdirSync(dir, { recursive: true });
+		for (const f of got.files) {
+			// The name comes from the browser (a page chose it): only its base, safe characters, never hidden.
+			const base = basename(String(f.name)).replace(/[^\w.-]+/g, "_").replace(/^\.+/, "").slice(0, 100) || "descarga";
+			let target = `${dir}/${base}`;
+			for (let n = 1; existsSync(target); n++) target = `${dir}/${n}-${base}`;
+			writeFileSync(target, Buffer.from(f.data, "base64"), { flag: "wx" });
+			console.log(`${target} (${f.size} bytes)`);
+		}
+		if (got.skipped) console.log(`${got.skipped} archivo(s) quedaron afuera por los topes (20 archivos, 25 MiB) o por no ser archivos regulares`);
 	} else if (sub === "_tunnel" && /^[0-9a-f]{12}$/.test(rest0[0] ?? "") && /^\d+$/.test(rest0[1] ?? "")) {
 		await browserTunnel(rest0[0], Number(rest0[1]));
 	} else browserUsage();

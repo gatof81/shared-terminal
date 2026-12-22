@@ -37,6 +37,7 @@ function fakeDocker(opts: { image?: boolean; ready?: boolean; dies?: boolean } =
 			removed.push(id);
 		},
 		logTail: async () => "",
+		run: async () => ({ code: 0, out: '{"files":[],"skipped":0}' }),
 		memoryBytes: async () => 200 * 1024 * 1024,
 	};
 	return d;
@@ -162,6 +163,36 @@ describe("BrowserManager.open — the ports' setup", () => {
 			code: "browser-forward-failed",
 		});
 		expect(d.containers.size).toBe(1);
+	});
+});
+
+describe("BrowserManager.pull — the downloads, capped", () => {
+	it("returns the agent's browser's files; another's is not found", async () => {
+		const d = fakeDocker();
+		const files = [{ name: "a.pdf", size: 3, data: Buffer.from("pdf").toString("base64") }];
+		d.run = async () => ({ code: 0, out: JSON.stringify({ files, skipped: 1 }) });
+		const m = manager(d);
+		const b = await m.open(owner("w1"), [], 60_000);
+		expect(await m.pull("a1", b.id)).toEqual({ files, skipped: 1 });
+		await expect(m.pull("a2", b.id)).rejects.toMatchObject({ code: "browser-not-found" });
+	});
+
+	it("refuses what the browser's side sends past the caps or malformed", async () => {
+		const d = fakeDocker();
+		const m = manager(d);
+		const b = await m.open(owner("w1"), [], 60_000);
+		const big = Buffer.alloc(26 * 1024 * 1024).toString("base64");
+		for (const out of [
+			"not json",
+			JSON.stringify({
+				files: Array.from({ length: 21 }, () => ({ name: "x", size: 1, data: "" })),
+			}),
+			JSON.stringify({ files: [{ name: "big", size: 1, data: big }] }),
+			JSON.stringify({ files: [{ name: 1, data: "" }] }),
+		]) {
+			d.run = async () => ({ code: 0, out });
+			await expect(m.pull("a1", b.id)).rejects.toMatchObject({ code: "browser-pull-failed" });
+		}
 	});
 });
 

@@ -9,6 +9,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { PassThrough } from "node:stream";
 import type Dockerode from "dockerode";
 import { isNotFound } from "../dockerErrors.js";
 import { demuxDockerOutputAll } from "../dockerManager.js";
@@ -74,6 +75,8 @@ export interface BrowserDocker {
 	memoryBytes(id: string): Promise<number | null>;
 	/** The container's last log lines (Chromium's stderr): why it did not start. */
 	logTail(id: string): Promise<string>;
+	/** Runs a fixed command in the container; its exit code and stdout. */
+	run(id: string, cmd: string[]): Promise<{ code: number; out: string }>;
 }
 
 /**
@@ -153,6 +156,33 @@ export function dockerodeBrowserDocker(docker: Dockerode): BrowserDocker {
 				if (!isNotFound(err)) throw err;
 			}
 		},
+		async run(id, cmd) {
+			const exec = await docker.getContainer(id).exec({
+				Cmd: cmd,
+				AttachStdout: true,
+				AttachStderr: true,
+				Tty: false,
+			});
+			const stream = await exec.start({ hijack: false, stdin: false });
+			// stdout only (Tty:false frames it): stderr is not the answer.
+			const out = new PassThrough();
+			const chunks: Buffer[] = [];
+			out.on("data", (c: Buffer) => chunks.push(c));
+			docker.modem.demuxStream(stream, out, new PassThrough().resume());
+			await new Promise<void>((resolve, reject) => {
+				stream.on("end", resolve);
+				stream.on("close", resolve);
+				stream.on("error", reject);
+			});
+			// What the demuxer wrote may still be in flight through `out`.
+			const drained = new Promise<void>((resolve) => out.on("end", resolve));
+			out.end();
+			await drained;
+			return {
+				code: (await exec.inspect()).ExitCode ?? -1,
+				out: Buffer.concat(chunks).toString("utf8"),
+			};
+		},
 		async logTail(id) {
 			const raw = (await docker
 				.getContainer(id)
@@ -171,6 +201,40 @@ export function dockerodeBrowserDocker(docker: Dockerode): BrowserDocker {
 		},
 	};
 }
+
+// ── Downloads ───────────────────────────────────────────────────────────
+
+export const PULL_MAX_FILES = 20;
+export const PULL_MAX_BYTES = 25 * 1024 * 1024;
+export interface PulledFiles {
+	files: Array<{ name: string; size: number; data: string }>;
+	/** Files left out: over the caps, or not regular files. */
+	skipped: number;
+}
+
+/**
+ * Where downloads land in the browser: Playwright's client sets
+ * /tmp/playwright-artifacts-*; Chromium's default (MCP) is ~/Downloads.
+ */
+const PULL_SCRIPT = [
+	"node",
+	"-e",
+	`const fs = require("node:fs"), path = require("node:path");
+const dirs = ["/home/pwuser/Downloads", ...fs.readdirSync("/tmp").filter((d) => d.startsWith("playwright-artifacts-")).map((d) => "/tmp/" + d)];
+const files = []; let skipped = 0, total = 0;
+for (const dir of dirs) {
+	let names = [];
+	try { names = fs.readdirSync(dir); } catch { continue; }
+	for (const name of names) {
+		const p = path.join(dir, name);
+		const st = fs.lstatSync(p);
+		if (!st.isFile() || files.length >= ${PULL_MAX_FILES} || total + st.size > ${PULL_MAX_BYTES}) { skipped++; continue; }
+		total += st.size;
+		files.push({ name, size: st.size, data: fs.readFileSync(p).toString("base64") });
+	}
+}
+process.stdout.write(JSON.stringify({ files, skipped }));`,
+];
 
 // ── The manager ─────────────────────────────────────────────────────────
 
@@ -321,6 +385,35 @@ export class BrowserManager {
 		);
 		const v = c && viewOf(c);
 		return c && v ? { ...v, containerId: c.id } : null;
+	}
+
+	/**
+	 * The browser's downloads (`st browser pull`, design §2): they stay in its
+	 * tmpfs — `docker cp` cannot read a tmpfs — so a fixed script lists and
+	 * reads them inside. Only regular files (lstat: no symlink, no device) in
+	 * the download directories, capped in count and size; the caps are checked
+	 * again here, the script being the browser's side.
+	 */
+	async pull(agentId: string, id: string): Promise<PulledFiles> {
+		const b = await this.find(agentId, id);
+		if (!b) throw new BrowserError(404, "browser-not-found");
+		const r = await this.deps.docker.run(b.containerId, PULL_SCRIPT);
+		let got: PulledFiles;
+		try {
+			got = JSON.parse(r.out) as PulledFiles;
+		} catch {
+			throw new BrowserError(502, "browser-pull-failed");
+		}
+		if (r.code !== 0 || !Array.isArray(got.files) || got.files.length > PULL_MAX_FILES)
+			throw new BrowserError(502, "browser-pull-failed");
+		let total = 0;
+		for (const f of got.files) {
+			if (typeof f.name !== "string" || typeof f.data !== "string")
+				throw new BrowserError(502, "browser-pull-failed");
+			total += Buffer.byteLength(f.data, "base64");
+		}
+		if (total > PULL_MAX_BYTES) throw new BrowserError(502, "browser-pull-failed");
+		return { files: got.files, skipped: Number(got.skipped) || 0 };
 	}
 
 	async close(agentId: string, id: string): Promise<void> {
