@@ -54,7 +54,7 @@ not read `.env`). Open [http://localhost:5173](http://localhost:5173).
 
 - **Backend**: TypeScript, CommonJS output, Express handlers, async/await
 - **Frontend**: TypeScript, ES modules (Vite), vanilla DOM (no framework)
-- **Formatting**: The repo uses editor auto-formatting — keep it consistent
+- **Formatting**: Biome formats both workspaces; `npm run lint` (`biome check`) fails on unformatted code
 - **Comments**: Use `// ── Section ───` dividers for readability
 
 ## Commit Messages
