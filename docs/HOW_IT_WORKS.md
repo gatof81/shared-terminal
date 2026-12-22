@@ -208,8 +208,7 @@ survives that:
   rules of the team's instructions and the repository's branch protection, not something a task
   status grants.
 - **Interruptions.** An `uncertain` run is reviewed or requeued by the person, never by an agent.
-- **Budgets.** A notice at 80 % of a goal's request budget; past a task's or a goal's budget, only the
-  person raises it.
+- **Budgets.** Past a task's or a goal's budget, only the person raises it.
 
 → [ACP_AGENTS.md §6 Questions](./ACP_AGENTS.md#6-questions-from-an-agent),
 [Inbox](./ACP_AGENTS.md#inbox)
