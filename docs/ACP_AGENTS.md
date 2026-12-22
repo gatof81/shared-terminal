@@ -1625,6 +1625,51 @@ addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: 
 | `POST /api/acp/knowledge/:id/verify {version}` / `…/invalidate {version, reason?}` | verify; invalidate (reason ≤ 300) |
 | `DELETE /api/acp/knowledge/:id` | the person's purge; 204 |
 
+## 4j. Isolated browser (#576, phase 1: local)
+
+An agent sees its own change in a real Chromium before the PR: `st browser open --ports P,Q` gives it a
+browser in a container of its own — **no network, no workspace, no tokens, Chromium's sandbox on** —
+where `localhost:<P>` reaches port `P` of the agent's own container, and nothing else. It does not browse
+the Internet (phase 2, not approved). Design: issue #1240, comment «diseño final de la fase 1».
+
+| Endpoint | Who | Does |
+| --- | --- | --- |
+| `POST /api/acp/browsers {ports?, ttlMs?}` | agent, with a **work's** session credential, while its message runs | `201 {id, work, ports, expiresAt, running}`. `ports`: of the work's range (`400 port-outside-work`); `ttlMs` 1 min–2 h, 30 min by default. One per work (`409 browser-work-limit`), `BROWSER_MAX_TOTAL` on the server (`409 browser-total-limit`; 0 = `503 browser-disabled`). It answers once CDP answers inside the container and the ports' forwarding runs: a browser whose Chromium cannot start with its sandbox, or whose ports cannot be forwarded, is removed (`503 browser-failed-to-start` / `browser-forward-failed`) — never one without its sandbox. The image is never pulled (`503 browser-image-missing`). The main checkout's credential gets `409 browser-needs-work` |
+| `GET /api/acp/browsers` | agent, with a work's credential | its browser in THAT work (at most one) |
+| `GET /api/acp/browsers/:id/downloads` | agent, with a work's credential, while its message runs | `{files: [{name, size, data (base64)}], skipped}`: the regular files of the browser's download directories (Playwright's `/tmp/playwright-artifacts-*`, `~/Downloads`), at most 20 and 25 MiB; symlinks and the rest are `skipped` |
+| `DELETE /api/acp/browsers/:id` | agent, with a work's credential, while its message runs | `204` |
+| `WS /ws/browser/<id>` | agent (`Authorization: Bearer acp1…` of the browser's work, its message running) | the control tunnel: one WebSocket = one TCP connection to Chromium's CDP, bytes as binary frames. Checked on every connection before any byte; refused = close 1008 |
+
+**`st browser`** (§5): `open` leaves a local CDP port in the agent's container — the first free one of the
+work's range — served by a detached `st browser _tunnel` (one WebSocket per connection); the agent points
+`chromium.connectOverCDP("http://127.0.0.1:<port>")`, or Playwright MCP / CLI `--cdp-endpoint`, at it.
+The local tunnel ends by itself when the browser is gone. `list`, `close <id>`, and `pull <id> [dir]`:
+the downloads into `dir` (`./browser-downloads/<id>`), each under a sanitised base name, never over an
+existing file.
+
+**That agent and that work.** Every route and the tunnel act only on the browser of the credential's
+agent **in the credential's work**: another agent's, the same agent's from another work, and an expired
+one are the same `404 browser-not-found` (tunnel: close 1008) as a missing one; the main checkout's
+credential gets `409 browser-needs-work` on every route. **Past its expiry a browser does not exist**:
+it leaves the list, refuses new connections and its open tunnels are closed at that moment, and an
+`open` removes it instead of counting it against the caps; the sweep removes the container afterwards.
+
+**What the work boundary does not cover.** Every work of an agent runs in the agent's ONE container,
+and the local CDP port that `st browser open` leaves listens on that container's loopback without a
+credential of its own (it forwards with the credential of the work that opened it). Any process of that
+container — of another work of the same agent too — can connect to it. Between agents it does not hold:
+each agent has its own container.
+
+**Lifecycle.** Docker is the source of truth: no table. A browser is removed when it expires, when its
+work stops being active, when its agent's session stops, when its Chromium dies, and **every browser at
+the backend's shutdown and at its start** (a deploy leaves none; one in use during a deploy is lost — it
+is disposable). Sweep every minute. `GET /api/admin/stats` → `browsers: {count, memoryBytes, maxTotal}`.
+
+**Limits** (the help says them): what the page reaches is what the agent's app serves — an app that
+proxies requests (a dev proxy to a backend) takes the page as far as that proxy goes; only Chromium;
+an app that loads from a CDN looks incomplete; screenshots and PDF come back over CDP, video is the
+client's.
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
@@ -1744,6 +1789,7 @@ st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
 st know search|show|add|verify|supersede|invalidate …                            (§4i)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
+st browser open [--ports P,Q] [--ttl 30m] | list | close <id> | pull <id> [dir]  (§4j)
 ```
 
 The runner's protocol tells the agent that the answer to its request arrives later as a new message,

@@ -513,6 +513,28 @@ session-image rebuild. Runners reach the backend over `SESSIONS_NETWORK` at `ACP
   state.
 - **Stopping an agent:** stop its session; nothing of it runs while the container is down.
 
+### Isolated browser image (#576)
+
+`st browser` creates its containers from the Playwright image pinned by digest in
+`backend/src/browser/spec.ts` (`BROWSER_IMAGE`, today the one CI's e2e job runs). The backend never
+pulls it: it must already be on the host (`docker image inspect <BROWSER_IMAGE>`), or `open` answers
+`browser-image-missing`. It is not covered by the session image pins: a manual `docker image prune -a`
+with no browser alive can remove it, and the feature then fails closed until it is pulled again.
+
+**Updating it** (a reviewed version only; a PR, then a normal backend release with the owner's GO):
+
+1. Pick the version (the same one as CI's e2e image when possible) and note its digest.
+2. Vendor that version's `utils/docker/seccomp_profile.json` from microsoft/playwright as
+   `backend/src/browser/playwright-seccomp-v<version>.json`, update the import, `UPSTREAM_SECCOMP_SHA256`
+   and `CHROME_PATH` (the `chromium-<build>` directory of that image); `spec.test.ts` must still find
+   exactly the one `CAP_SYS_CHROOT`-gated `chroot` rule to derive.
+3. The Session Image workflow's smoke must pass: «adequately sandboxed», network none, the tunnel and
+   the ports.
+4. Before the release, pull the new digest on the host (operation, with the owner's OK); after the
+   deploy, @qa repeats the production check (open one, `chrome://sandbox` over CDP, the app, the network
+   negatives, 0 leftovers). If the sandbox does not start, `open` fails: set `BROWSER_MAX_TOTAL=0` and
+   go back to the previous digest.
+
 ## Web Push (optional)
 
 Notifications (a question waiting, an interrupted run, a finished goal, a session's bell) need a VAPID

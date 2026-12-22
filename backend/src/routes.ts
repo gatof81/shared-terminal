@@ -48,7 +48,7 @@ export function buildRouter(
 	// across the backend's lifetime.
 	idleSweeper?: RouteIdleSweeper,
 	// Projects and ACP agents; optional for the same reason.
-	extras: Pick<RouteContext, "projects" | "acp" | "portProxyBaseDomain"> = {},
+	extras: Pick<RouteContext, "projects" | "acp" | "portProxyBaseDomain" | "browsers"> = {},
 ): Router {
 	const router = Router();
 

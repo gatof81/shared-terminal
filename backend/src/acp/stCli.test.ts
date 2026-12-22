@@ -1,13 +1,20 @@
 import { execFile } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect as netConnect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { WebSocketServer } from "ws";
 
 // `st` (acp-runtime/bin/st) against a server that records every request: a
 // help flag must print the usage and reach no route (#302: `st task new
 // --help` created a task titled «--help», three times).
 let server: Server;
 let url = "";
+// st browser (#576): the browsers the fake backend holds, and what its tunnel saw.
+const browsers: Array<{ id: string; work: string; ports: number[]; expiresAt: string }> = [];
+const tunnelAuth: Array<string | undefined> = [];
 const seen: string[] = [];
 const closingTries = new Map<string, number>();
 const sentKeys = new Map<string, number>();
@@ -68,10 +75,47 @@ beforeAll(async () => {
 			});
 			return;
 		}
+		if (req.url === "/api/acp/browsers" && req.method === "POST") {
+			const b = {
+				id: "0123456789ab",
+				work: "w1",
+				ports: [],
+				expiresAt: "2026-12-21T21:00:00.000Z",
+			};
+			browsers.push(b);
+			return void res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify(b));
+		}
+		if (req.url === "/api/acp/browsers" && req.method === "GET")
+			return void res
+				.writeHead(200, { "content-type": "application/json" })
+				.end(JSON.stringify(browsers));
+		if (req.url === "/api/acp/browsers/0123456789ab/downloads")
+			return void res.writeHead(200, { "content-type": "application/json" }).end(
+				JSON.stringify({
+					files: [
+						{ name: "informe.pdf", size: 3, data: Buffer.from("pdf").toString("base64") },
+						{ name: "../../.bashrc", size: 4, data: Buffer.from("evil").toString("base64") },
+						{ name: "informe.pdf", size: 3, data: Buffer.from("two").toString("base64") },
+					],
+					skipped: 1,
+				}),
+			);
+		if (req.url?.startsWith("/api/acp/browsers/") && req.method === "DELETE") {
+			browsers.length = 0;
+			return void res.writeHead(204).end();
+		}
 		// The refusal an agent with no live project gets from tasks, secrets and waits.
 		if (/^\/api\/acp\/(tasks|secrets|waits)/.test(req.url ?? ""))
 			res.writeHead(409, { "content-type": "application/json" }).end('{"error":"no-project"}');
 		else res.writeHead(500).end();
+	});
+	// /ws/browser/<id>: echoes the bytes back, as a TCP peer answering would.
+	const wss = new WebSocketServer({ noServer: true });
+	server.on("upgrade", (req, socket, head) => {
+		tunnelAuth.push(req.headers.authorization);
+		wss.handleUpgrade(req, socket, head, (ws) =>
+			ws.on("message", (d, isBinary) => ws.send(d, { binary: isBinary })),
+		);
 	});
 	await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
 	url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -82,7 +126,8 @@ beforeEach(() => {
 	fixtures.clear();
 });
 
-const st = (...args: string[]) =>
+const st = (...args: string[]) => stEnv({}, ...args);
+const stEnv = (env: Record<string, string>, ...args: string[]) =>
 	new Promise<{ code: number; out: string; err: string }>((resolve) =>
 		execFile(
 			process.execPath,
@@ -94,6 +139,7 @@ const st = (...args: string[]) =>
 					ST_TOKEN: "t",
 					ST_AGENT: "dev",
 					ST_CLEAN_RETRY_MS: "10",
+					...env,
 				},
 			},
 			(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
@@ -198,6 +244,10 @@ describe("st usage (#323)", () => {
 			"know verify",
 			"know supersede",
 			"know invalidate",
+			"browser open",
+			"browser list",
+			"browser close",
+			"browser pull",
 		])
 			expect(out, c).toContain(`st ${c}`);
 		for (const t of [
@@ -517,5 +567,80 @@ describe("st know (#524) and the lesson at st task done", () => {
 		const r = await st("task", "done", "7");
 		expect(r.code).toBe(0);
 		expect(r.out).toContain('st know add "título" --category … --source task:7 -f texto.md');
+	});
+});
+
+// ── st browser (#576) ───────────────────────────────────────────────────────
+
+describe("st browser", () => {
+	it("a bad --ports, --ttl or id is a usage error before any request", async () => {
+		for (const args of [
+			["browser", "open", "--ports", "abc"],
+			["browser", "open", "--ttl", "3d"],
+			["browser", "close", "../x"],
+			["browser", "nope"],
+		]) {
+			const r = await st(...args);
+			expect(r.code, args.join(" ")).toBe(2);
+		}
+		expect(seen).toEqual([]);
+	});
+
+	it("pull writes the downloads under safe names, never outside the directory nor over a file", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "st-pull-"));
+		try {
+			const r = await st("browser", "pull", "0123456789ab", dir);
+			expect(r.code, r.err).toBe(0);
+			expect(readdirSync(dir).sort()).toEqual(["1-informe.pdf", "bashrc", "informe.pdf"]);
+			expect(readFileSync(join(dir, "informe.pdf"), "utf8")).toBe("pdf");
+			expect(readFileSync(join(dir, "1-informe.pdf"), "utf8")).toBe("two");
+			expect(r.out).toContain("1 archivo(s) quedaron afuera");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("outside a work it refuses before opening anything", async () => {
+		const r = await stEnv({ ST_PORT_BASE: "" }, "browser", "open");
+		expect(r.code).toBe(1);
+		expect(r.err).toMatch(/desde un trabajo/);
+		expect(seen).toEqual([]);
+	});
+
+	it("open leaves a local port whose bytes reach /ws/browser/<id> with the bearer; close stops it", async () => {
+		// This work's range when there is one (the local port is the first free one).
+		const base = (Number(process.env.ST_PORT_BASE) || 41000) + 90;
+		const env = { ST_PORT_BASE: String(base), ST_BROWSER_POLL_MS: "200" };
+		const open = await stEnv(env, "browser", "open", "--ttl", "45m");
+		expect(open.code, open.err).toBe(0);
+		const port = Number(/CDP http:\/\/127\.0\.0\.1:(\d+)/.exec(open.out)?.[1]);
+		expect(port).toBeGreaterThanOrEqual(base);
+		const echoed = await new Promise<string>((resolve, reject) => {
+			const s = netConnect(port, "127.0.0.1", () => s.write("GET /json/version"));
+			s.on("data", (d) => {
+				resolve(d.toString());
+				s.destroy();
+			});
+			s.on("error", reject);
+		});
+		expect(echoed).toBe("GET /json/version");
+		expect(tunnelAuth.at(-1)).toBe("Bearer t");
+		expect((await st("browser", "list")).out).toContain(
+			`0123456789ab · trabajo w1 · CDP http://127.0.0.1:${port}`,
+		);
+		const close = await st("browser", "close", "0123456789ab");
+		expect(close.out).toContain("navegador 0123456789ab cerrado");
+		let up = true;
+		for (let i = 0; i < 50 && up; i++) {
+			up = await new Promise<boolean>((ok) => {
+				const s = netConnect(port, "127.0.0.1", () => {
+					s.destroy();
+					ok(true);
+				});
+				s.on("error", () => ok(false));
+			});
+			if (up) await new Promise((ok) => setTimeout(ok, 50));
+		}
+		expect(up).toBe(false);
 	});
 });
