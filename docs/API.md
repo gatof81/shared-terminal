@@ -10,6 +10,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | POST   | /api/auth/register | Create account (invite code required after first user)   |
 | POST   | /api/auth/login    | Set the auth cookie                                      |
 | POST   | /api/auth/logout   | Clear the auth cookie                                    |
+| PUT    | /api/auth/home-screen | Signed in: `{homeScreen: "overview" \| "manager"}` — the account's start screen (8B), returned as `homeScreen` by `/api/auth/status`. 400 `bad-home-screen`, 409 `no-manager` (`manager` without a Manager) |
 
 ## Sessions (cookie-authed)
 
@@ -53,7 +54,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | GET    | /api/sessions/:id/exec/:execId | Exec status: `running` / `exited` / `unknown`                  |
 | POST   | /api/sessions/:id/exec/:execId/kill | Kill the exec's process group (race-free, idempotent)     |
 
-`POST /api/sessions` accepts a typed `body.config` mirroring `SessionConfigSchema` in `backend/src/sessionConfig.ts`: `envVars` (typed entries with `plain` / `secret` discriminator), `repo` + `auth`, `ports[]` + `allowPrivilegedPorts`, `gitIdentity`, `dotfiles`, `agentSeed`, `postCreateCmd`, `postStartCmd`, `cpuLimit`, `memLimit`, `idleTtlSeconds`. Every field is optional; a bare `POST` (no `config`) creates a default session. A top-level `acpAgent: {name, model?, effort?, runtime?, projectId?}` makes the session an ACP agent session — see [ACP_AGENTS.md](./ACP_AGENTS.md).
+`POST /api/sessions` accepts a typed `body.config` mirroring `SessionConfigSchema` in `backend/src/sessionConfig.ts`: `envVars` (typed entries with `plain` / `secret` discriminator), `repo` + `auth`, `ports[]` + `allowPrivilegedPorts`, `gitIdentity`, `dotfiles`, `agentSeed`, `postCreateCmd`, `postStartCmd`, `cpuLimit`, `memLimit`, `idleTtlSeconds`. Every field is optional; a bare `POST` (no `config`) creates a default session. A top-level `acpAgent: {name, model?, effort?, runtime?, projectId?}` makes the session an ACP agent session — see [ACP_AGENTS.md](./ACP_AGENTS.md); a name another agent of the owner has is 409 `agent-name-taken`. With `profile: "manager"` (8B) it creates the person's Manager and its personal space: `projectId` is 400 `manager-no-project`, and if the person already has a Manager (any name) the answer is 200 with that session and `replayed: true` — also when that session is `terminated` (it is not reactivated; read `status`), nothing created, the request's name, model and effort ignored ([ACP_AGENTS.md §4j](./ACP_AGENTS.md#4j-the-manager-8b-v59)).
 
 **What can change on an existing session.** Its id, container name (`st-<sid[:12]>`) and workspace path derive from the id, so none of these edits touches them:
 
@@ -146,7 +147,7 @@ Web Push needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | POST   | /api/projects | `{name, clientRequestId}` — idempotent create (409 `project-limit`, 503 `outcome-unknown`: retry with the same id) |
-| GET    | /api/projects | Live projects with `agentCount` |
+| GET    | /api/projects | Live projects with `agentCount` (never the person's personal space, 8B) |
 | PATCH  | /api/projects/:pid | `{name}` — rename a live project (same rules as create; archived or foreign ⇒ 404); returns the project with `agentCount`. Agents and messages reference the id, so nothing else changes |
 | DELETE | /api/projects/:pid | Archive (its agents leave it) |
 
@@ -158,12 +159,16 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 
 | Method | Path | Caller | Description |
 | ------ | ---- | ------ | ----------- |
-| GET    | /api/acp/agents | both | The owner's agents with their state (`running`, `runningIn`, `queue` with `wait`, `waitingFor`, `heldBy`, `waitingInput`, `skills`, …) — [ACP_AGENTS.md → Agents' state](./ACP_AGENTS.md#agents-state) |
-| POST   | /api/acp/messages | both | `{to, body, conversationId?, team?, work?, task?, projectId?, clientId?, attachments?}` — stored before the 201 (200 `replayed` for a retried `clientId`). Errors include 400 `empty-body` / `unknown-recipient` / `not-in-project` / `self` / `bad-client-id`, 404 `project-not-found`, 409 `depth-limit` / `chain-budget` / `client-id-reused`, 413 `too-large` ([ACP_AGENTS.md §3](./ACP_AGENTS.md#3-messages)) |
+| GET    | /api/acp/agents | both | The owner's agents with their state (`running`, `runningIn`, `queue` with `wait`, `waitingFor`, `heldBy`, `waitingInput`, `skills`, `profile`, …) — [ACP_AGENTS.md → Agents' state](./ACP_AGENTS.md#agents-state). The Manager's credential: itself and the agents of its authorised projects only; any other agent sees the Manager as `{name, projectId: null}` |
+| POST   | /api/acp/messages | both | `{to, body, conversationId?, team?, work?, task?, projectId?, clientId?, attachments?}` — stored before the 201 (200 `replayed` for a retried `clientId`). Errors include 400 `empty-body` / `unknown-recipient` / `not-in-project` / `self` / `bad-client-id`, 404 `project-not-found`, 409 `depth-limit` / `chain-budget` / `client-id-reused`, 413 `too-large` ([ACP_AGENTS.md §3](./ACP_AGENTS.md#3-messages)); 403 `manager-no-send` (the Manager to an agent), 403 `manager-owner-only` (an agent to the Manager) |
 | GET    | /api/acp/messages[?agent=&before=] | both | Messages, newest page first returned oldest-first (an agent sees its own) |
-| GET    | /api/acp/messages/:id | both | One message with its result |
+| GET    | /api/acp/messages/:id | both | One message with its result (the Manager: also one of a topic of an authorised project; else 404 `not-found`) |
 | GET    | /api/acp/runtimes | person | `{default, available}` — installed adapter runtimes |
-| PATCH  | /api/acp/agents/:name | person | any of `{projectId \| null}` — join or leave a project; `{model}`, `{effort \| null}`; `{maxConcurrency}` 1–4; `{parallelConversations: boolean}` — conversations at once in the main checkout |
+| GET    | /api/acp/manager | person | The Manager: `{name, sessionId, spaceId, projects: [{projectId, name}], contextEpoch, nativeMemory}`; 404 `no-manager`. With `spaceId` the topic routes of today serve its conversations — [ACP_AGENTS.md §4j](./ACP_AGENTS.md#4j-the-manager-8b-v59) |
+| PUT    | /api/acp/manager/projects | person | `{projectIds}` — replaces the projects it may read, by difference (one that stays keeps its marker) → `{projects}`; 404 `project-not-found` if any is not a live common project of the person (nothing written), 404 `no-manager`, 400 `bad-projects` |
+| POST   | /api/acp/manager/reset | person | `{scope: "context"}` or `{scope: "memory", confirm: "reiniciar"}` → `{scope, contextEpoch, memoryFilesDeleted, knowledgeArchived}`; 400 `bad-scope` / `confirm-required`, 404 `no-manager`, 409 `busy` / `session-stopped`, 502 `memory-delete-failed`, 500 `knowledge-archive-failed` (with the step) — §4j |
+| GET    | /api/acp/changes[?project=&since=last\|<ISO>&until=<ISO>] | Manager | «Qué cambió» of an authorised project (`project` = id or exact name), labelled lines, at most 100 per section with what was cut declared; without `project`, the overview of every authorised one (counts only; reads no marker). UTC instants; `since=last` = since the last delivered answer that read it. 403 `manager-only`, 404 `project-not-found`, 400 `bad-since` — §4j |
+| PATCH  | /api/acp/agents/:name | person | any of `{projectId \| null}` — join or leave a project (the Manager: 409 `manager-project-fixed`); `{model}`, `{effort \| null}`; `{maxConcurrency}` 1–4; `{parallelConversations: boolean}` — conversations at once in the main checkout. The runtime is not changeable |
 | GET    | /api/acp/conversations/:id/feed[?before= \| ?around= \| ?after=] | person | A topic: messages, its agents, questions, activity, saved ids |
 | GET    | /api/acp/agents/:name/feed[?before=] | person | The Archive's direct chat of an agent (messages with no topic, any scope) |
 | GET    | /api/acp/projects/:pid/feed[?before=] | person | The Archive's old Project Chat (messages posted there with no topic) |
@@ -171,13 +176,13 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | GET    | /api/acp/inbox | person | Pendientes: open questions, unreviewed interruptions, tasks awaiting review, unseen results |
 | POST   | /api/acp/messages/:id/review · /api/acp/messages/review | person | «Dar por revisada» one interruption, or a batch `{ids}` \| `{all: true}` |
 | *      | /api/acp/works… | both | `POST /works {agent, id, base?}`, `GET /works`, `POST /works/:id/close\|clean` — [ACP_AGENTS.md §3c](./ACP_AGENTS.md#3c-works-v26) |
-| *      | /api/acp/knowledge… | both | `GET`/`POST /knowledge`, `GET`/`PATCH`/`DELETE /knowledge/:id` (`DELETE` = the person's purge), `POST /knowledge/:id/verify\|invalidate` — [ACP_AGENTS.md §4i](./ACP_AGENTS.md#4i-knowledge-523-v57) |
-| *      | /api/acp/tasks… | both | `POST`/`GET /tasks`, `GET /tasks/summary`, `GET`/`PATCH /tasks/:id`, `GET /tasks/:id/tree`, `POST /tasks/:id/parent\|archive\|links\|links/remove\|scope-approved`, `POST /tasks/:id/budget` (person), `GET /tasks/next[?agent=]` (#520, read only) — [ACP_AGENTS.md §4c](./ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45), [§4f-bis](./ACP_AGENTS.md#4f-bis-continuity-protections-and-reading-6b-520-v54) |
+| *      | /api/acp/knowledge… | both | `GET`/`POST /knowledge`, `GET`/`PATCH`/`DELETE /knowledge/:id` (`DELETE` = the person's purge), `POST /knowledge/:id/verify\|invalidate` — [ACP_AGENTS.md §4i](./ACP_AGENTS.md#4i-knowledge-523-v57). The Manager: `?project=` of an authorised project too |
+| *      | /api/acp/tasks… | both | `POST`/`GET /tasks`, `GET /tasks/summary`, `GET`/`PATCH /tasks/:id`, `GET /tasks/:id/tree`, `POST /tasks/:id/parent\|archive\|links\|links/remove\|scope-approved`, `POST /tasks/:id/budget` (person), `GET /tasks/next[?agent=]` (#520, read only); the Manager reads list, detail and tree of an authorised project with `?project=` — [ACP_AGENTS.md §4c](./ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45), [§4f-bis](./ACP_AGENTS.md#4f-bis-continuity-protections-and-reading-6b-520-v54) |
 | GET | /api/acp/agents/:name/memory | person | The agent's native memory, read only, from the host bind mount (#525) — [ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) |
 | GET/PUT | /api/acp/agents/:name/instructions | person | The agent's `~/.claude/CLAUDE.md`; `PUT {content, baseHash}` (409 `stale`) — [ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) |
 | GET/POST/DELETE | /api/acp/agents/:name/skills[/:skill] | person | List, read, install from a pinned GitHub commit (`dryRun` = the review), remove an own skill — §2a |
 | *      | /api/acp/projects/:pid/secrets[/:name] | person | Project secrets: list names, create, replace, delete — never a value ([ACP_AGENTS.md §4d](./ACP_AGENTS.md#4d-project-secrets-892-v34)) |
-| GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs (never `ST_GITHUB_TOKEN`) |
+| GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs (never `ST_GITHUB_TOKEN`; the Manager: always 404 `no-project`) |
 | *      | /api/acp/waits[/:id/cancel\|review] | both | External waits: `POST /waits {kind, ref}` and `GET /waits` (agent), cancel (its agent or the person), review a held one (person) — [ACP_AGENTS.md §4h](./ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47) |
 | GET/PATCH | /api/acp/projects/:pid/automation | person | `{automation: off\|observe\|active, repo}` (only `active` delivers results), read state, open waits, the record — §4h |
 | *      | /api/acp/shared… | both | Shared files: `POST /shared` (multipart; the person with `X-ST-Upload: 1`), `GET /shared/:id[/meta]`, the library `GET /projects/:pid/shared[/facets]`, `POST /projects/:pid/shared/delete\|restore\|purge`, `GET\|POST /projects/:pid/shared/collect` — [ACP_AGENTS.md §4e](./ACP_AGENTS.md#4e-shared-files-894-r-c-v35) |
@@ -190,7 +195,7 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | POST   | /api/acp/questions/:id/answer | person | `{action: accept\|decline\|cancel, content?}` — once (409 `not-open`) |
 | GET    | /api/acp/search?q=[&projectId=][&archived=1][&type=&cursor=&limit=] | person | Grouped search (topics, tasks, messages, files) with ranges on the original text — [ACP_AGENTS.md §4f](./ACP_AGENTS.md#4f-search-saved-messages-pinned-topics-147-v40) |
 | PUT/DELETE | /api/acp/messages/:id/saved | person | Save / unsave a message; `GET /api/acp/saved`; `POST /api/acp/conversations/:id/pin\|unpin`; `GET /api/acp/conversations/:id/search` — §4f |
-| *      | /api/acp/runner/… | runner | Runner protocol (the runner's own token; a session's gets 403, and the runner's gets 403 anywhere else) — internal: `running`, `claim`, `messages/:id/interrupted`, `messages/:id/result`, `messages/:id/release`, `model`, `effort`, `skills`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
+| *      | /api/acp/runner/… | runner | Runner protocol (the runner's own token; a session's gets 403, and the runner's gets 403 anywhere else) — internal: `running`, `claim` (contract 3: `{contract: 3}` or 204 and nothing else; the answer carries `X-ST-Profile` and the message's `contextEpoch`), `messages/:id/interrupted`, `messages/:id/result`, `messages/:id/release`, `model`, `effort`, `skills`, `auth-methods`, `questions`, `questions/:id`, `questions/:id/{delivered,withdrawn}`, `questions-orphan`, `activity` |
 
 ## WebSocket
 

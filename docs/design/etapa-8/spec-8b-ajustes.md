@@ -453,7 +453,7 @@ Para #1085 (CLI), #1086 y #1087 (frontend) y el backend simulado del e2e. Prefij
 
 | Ruta | Cambio |
 |---|---|
-| `POST /api/sessions` · `acpAgent: { "name", "profile": "manager", "model"?, "effort"? }` | Crea sesión, agente y espacio personal. 201 como hoy. Si la persona **ya tiene un Manager** (con cualquier nombre): 200 con la sesión existente y `"replayed": true`; no se crea nada y `name`, `model` y `effort` del pedido se ignoran (F1). 400 `manager-no-project` si trae `projectId` · 409 `name-taken` |
+| `POST /api/sessions` · `acpAgent: { "name", "profile": "manager", "model"?, "effort"? }` | Crea sesión, agente y espacio personal. 201 como hoy. Si la persona **ya tiene un Manager** (con cualquier nombre): 200 con la sesión existente y `"replayed": true`, también si esa sesión está terminada (no se reactiva; la interfaz mira `status`); no se crea nada y `name`, `model` y `effort` del pedido se ignoran (F1). 400 `manager-no-project` si trae `projectId` · 409 `agent-name-taken` (el código que ya existía para un nombre tomado; corrige el `name-taken` de la primera versión de esta adenda) |
 
 ### 9.3 Manager (solo la persona; un token de agente: 403 `owner-only`)
 
