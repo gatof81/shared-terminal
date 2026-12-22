@@ -10,6 +10,8 @@ Every number carries a tag and a source:
 - **MEASURED**: counted from data (GitHub, the project's own database, CI logs, the task board) by the method
   in the linked source.
 - **ESTIMATED**: derived with a named heuristic; the heuristic is said next to it.
+- **CONFIRMED BY THE OPERATOR**: stated by the person who runs the instance; it does not come from repository
+  data.
 
 Numbers that could not be backed with data today are not here; [Not measured](#not-measured) lists them.
 
@@ -21,6 +23,26 @@ from then on the same platform hosts the team that builds it. The four agents wo
 approves scope, deploys and anything that could lose data. Agents run on Claude models: the architect on
 `claude-fable-5-2`, the other three on `claude-opus-5-5`. The period covered is **2026-11-17 to 2026-12-22**;
 the finest-grained measurements cover two windows of about four days each in December, named by their dates.
+
+## Beyond this repository
+
+The same instance also coordinates other projects of the same operator: **at least two**, CONFIRMED BY THE
+OPERATOR. What an agent of this project can see of them, without names or content:
+
+- **15 agents** are registered besides this project's four. By their names, 14 of them form three teams of four
+  or five agents and one stands alone; the listing does not say which project an agent belongs to, so the team
+  count rests on that naming. MEASURED (`st agents`, run by QA on 2026-12-22).
+- Beyond architect, developer, designer and QA, those teams have separate backend and frontend agents,
+  infrastructure, automation, product and marketing. No role name appears in `backend/src`: an agent is a named
+  identity with its instructions and skills ([ACP_AGENTS.md §1](./ACP_AGENTS.md#1-model),
+  [§2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a)), so a role is configuration, not a type in the code.
+- A project's secrets are read only inside a chain of messages of that project, so an agent of another project
+  cannot get a command run with them, directly or through a second agent ([SECURITY.md](./SECURITY.md#project-secrets-892)).
+- The data script behind the numbers below reads only this project. Its first version counted a direct message
+  from another project's agent as a human intervention; that was fixed before publication
+  ([E7-DATOS v2 §0, row 8](./design/etapa-7/e7-datos-v2.md#0-qué-se-corrigió)).
+
+No measurement of those projects is published: every number in this document is about this repository.
 
 ## How the work flows
 
@@ -46,7 +68,6 @@ verification and acceptance. The full flow is in [HOW_IT_WORKS.md](./HOW_IT_WORK
 | … created by an agent / by the person | 563 / 1 | MEASURED | same, `createdBy` |
 | Bugs opened by an agent other than the one assigned to fix them | 102 of 139 (31 self-reported, 6 unassigned) | MEASURED | same, `createdBy` vs `assignee` |
 | Commits on `main` crediting an agent, since per-agent git identities (2026-12-11 18:29Z → `7daf8f62`, 2026-12-22) | 102 of 103 (the other is a Dependabot bump): developer 57, QA 33, designer 8, architect 4 | MEASURED | `Co-authored-by` trailers of the squash merges (`git log origin/main`) |
-| Other projects of the same operator with an agent team on the platform | 3 (13 agents); their activity is not measured here | MEASURED | the agent list of the instance, 2026-12-22 |
 
 ### Coordination: two windows in December
 
