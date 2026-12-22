@@ -220,7 +220,8 @@ En un laboratorio con datos de prueba primero; en producción solo después del 
 
 1. **Crear.** «Sesión nueva» › marcar **Crear mi Manager** › elegir modelo (Sonnet 5.5) y esfuerzo
    (medio) › crear. Aparece la fila **Manager** en el inicio y ningún proyecto nuevo. La casilla solo
-   está si todavía no tenés un Manager; si ya existe, dice «Ya tenés un Manager. Abrir ›».
+   aparece si todavía no tenés un Manager; si se creó mientras tanto (otra pestaña u otro dispositivo),
+   el formulario dice «Ya tenés un Manager. Abrir ›».
 2. **Conectar su cuenta.** La primera vez dice «esperando login»: **Conectar cuenta**.
 3. **Autorizar un proyecto.** Manager › **Ajustes** › «Proyectos que puede leer» › tildar uno.
 4. **Preguntar.** Conversación nueva: «¿Qué cambió en ‹proyecto›?». La respuesta dice desde cuándo
