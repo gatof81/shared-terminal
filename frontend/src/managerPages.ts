@@ -556,7 +556,7 @@ function noteRow(k: KnowledgeEntry): HTMLElement {
 }
 
 async function archiveNote(k: KnowledgeEntry): Promise<void> {
-	await confirmDialog({
+	const archived = await confirmDialog({
 		title: `Archivar «${k.title}»`,
 		message:
 			"Deja de usarse: el Manager ya no la encuentra al buscar. Queda en el historial; la fila no se borra.",
@@ -573,7 +573,8 @@ async function archiveNote(k: KnowledgeEntry): Promise<void> {
 			}
 		},
 	});
-	void readMemory();
+	// A cancel changed nothing: no re-read (and no loading flash) for it.
+	if (archived) void readMemory();
 }
 
 /** «Reiniciar la memoria»: the two resets (spec-8b-ajustes §6.2), each with its confirmation. */
