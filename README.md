@@ -76,8 +76,8 @@ The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./
   in the same conversation, and a reply comes back automatically. [→](./docs/ACP_AGENTS.md#5-agent--agent-the-st-cli)
 - **Tasks, hierarchy and dependencies.** Epics, stories, tasks and bugs with an assignee, a
   reviewer, dependencies and links to PRs; one goal per request. [→](./docs/ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45)
-- **Independent review.** A task's reviewer is another agent than its author, woken when the task
-  goes to review. [→](./docs/ACP_AGENTS.md#continuations-6b-521-v56)
+- **Independent review.** A task's assignee can move it to review but never mark it done: only its
+  reviewer or a coordinator can. The reviewer is woken when the task goes to review. [→](./docs/ACP_AGENTS.md#who-may-do-what)
 
 **Execution and continuity**
 - **Sessions and containers.** One Docker container per session, with a persistent workspace,
@@ -87,8 +87,10 @@ The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./
 - **Event-driven wake-ups** (opt-in per project). Waits on a PR's checks or merge, a workflow run or
   a deploy, read from GitHub by the backend; continuations hand an idle agent its next authorised
   task. Never on a timer. [→](./docs/ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47)
-- **Skills and MCP.** Shared skills installed by the runtime; per-agent skills installed from a
-  pinned GitHub commit; MCP servers configured in the agent's own Claude Code. [→](./docs/ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a)
+- **Skills and MCP.** Shared skills installed by the runtime and per-agent skills from a pinned
+  GitHub commit [→](./docs/ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a); agents use Claude Code's own
+  MCP support, registrations persist with the workspace, and an MCP form question reaches the person
+  like any other question. [→](./docs/ACP_AGENTS.md#6-questions-from-an-agent)
 - **Memory across sessions.** A note per task (decisions, what was discarded, next step), a project
   knowledge base with verification, and the agent's own Claude memory, readable from the UI. [→](./docs/ACP_AGENTS.md#4i-knowledge-523-v57)
 
@@ -187,8 +189,8 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
 ## Roadmap (unreleased)
 
 Not features yet: other ACP agents (Codex, OpenCode and others); an isolated browser for agents to
-check their own UI changes (phase 1 merged, not released); a manager agent that keeps a team's
-work moving; context and request-budget tuning from measured runs.
+check their own UI changes (phase 1 merged, not released); a personal manager agent: a read-only
+assistant across the person's projects that reports what changed and what waits for them; context and request-budget tuning from measured runs.
 
 ## Documentation
 
