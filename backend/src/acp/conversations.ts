@@ -23,6 +23,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DbStatementError, dbQuery } from "../db.js";
 import { logger } from "../logger.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
+import { budgetWarn, budgetWarnSql } from "./budgets.js";
 
 export const TITLE_MAX = 120;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -694,7 +695,8 @@ export class AcpConversations {
 	 * can approve them. `count` (the badge) = questions + interruptions + those.
 	 * `budgets`: every spent budget of an open task of a live project, one row
 	 * per spent cap — a root's (`goal`) and a task's own (`task`), so a root can
-	 * have two. Only the person raises one; not in `count`, which stays the
+	 * have two — and each root at 80 % (`state: "warn"`, #964) not dismissed for
+	 * its limit in force. Only the person raises one; not in `count`, which stays the
 	 * server's (push) — the app counts decisions itself (ux-e7-especificacion §3.3).
 	 */
 	async inbox(ownerUserId: string) {
@@ -750,11 +752,14 @@ export class AcpConversations {
 				requests_limit: number | null;
 				budget_used: number;
 				budget_limit: number | null;
+				budget_warn_dismissed_limit: number | null;
 			}>(
 				`SELECT t.id, t.project_id, t.title, t.parent_id, t.requests_used, t.requests_limit,
-					t.budget_used, t.budget_limit FROM tasks t
+					t.budget_used, t.budget_limit, t.budget_warn_dismissed_limit FROM tasks t
 				 WHERE t.owner_user_id = ?1 AND t.status != 'done'
-				 AND ((t.parent_id IS NULL AND t.budget_used >= COALESCE(t.budget_limit, ?2))
+				 AND ((t.parent_id IS NULL AND (t.budget_used >= COALESCE(t.budget_limit, ?2)
+						OR (${budgetWarnSql("t.budget_used", "COALESCE(t.budget_limit, ?2)")}
+							AND t.budget_warn_dismissed_limit IS NOT COALESCE(t.budget_limit, ?2))))
 					OR t.requests_used >= COALESCE(t.requests_limit, ?3))
 				 AND EXISTS (SELECT 1 FROM projects p WHERE p.project_id = t.project_id
 					AND p.owner_user_id = t.owner_user_id AND p.archived_at IS NULL)
@@ -787,6 +792,19 @@ export class AcpConversations {
 					...base,
 					scope: "goal",
 					state: "exhausted",
+					used: x.budget_used,
+					limit: goalLimit,
+				});
+			// Only a root's 80 % has a row (§4.1); a task's own cap has its tone only.
+			else if (
+				x.parent_id === null &&
+				budgetWarn(x.budget_used, goalLimit) &&
+				x.budget_warn_dismissed_limit !== goalLimit
+			)
+				budgets.push({
+					...base,
+					scope: "goal",
+					state: "warn",
 					used: x.budget_used,
 					limit: goalLimit,
 				});
