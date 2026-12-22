@@ -725,6 +725,15 @@ test.describe("visual", () => {
 		await shot(page, "new-session");
 	});
 
+	test("new session dialog: «Crear mi Manager» checked", async ({ app, page }) => {
+		await app.login("alice");
+		await app.openSidebar();
+		await page.click("#new-session-btn");
+		await page.locator("#new-session-manager").check();
+		await expect(page.locator("#new-session-acp-model")).toBeVisible();
+		await shot(page, "new-session-manager");
+	});
+
 	// ── The Manager (Etapa 8B, #1086): only screens that did not exist ──
 
 	test("Manager: a conversation, provenance closed", async ({ app, backend, page }) => {

@@ -24,9 +24,8 @@
   flex-wrap: wrap;
 }
 /* `display: flex` wins over the UA rule for [hidden]: the Manager's create
-   hides the tabs and offers its option only when it applies (newSession.ts). */
-.session-tabs[hidden],
-.modal-field[hidden] {
+   hides the tabs (newSession.ts). */
+.session-tabs[hidden] {
   display: none;
 }
 .session-tab {

@@ -218,17 +218,41 @@ function ensureAcpAgentField(): void {
 	managerCheck = document.createElement("input");
 	managerCheck.type = "checkbox";
 	managerCheck.id = "new-session-manager";
+	managerCheck.setAttribute("aria-describedby", "new-session-manager-hint");
 	const managerText = document.createElement("span");
-	managerText.textContent = "Es tu Manager (asistente personal)";
-	managerLabel = document.createElement("label");
-	managerLabel.className = "modal-field modal-field-checkbox";
-	managerLabel.append(managerCheck, managerText);
-	managerLabel.hidden = true;
+	managerText.textContent = "Crear mi Manager";
+	const managerCheckLabel = document.createElement("label");
+	managerCheckLabel.className = "modal-field modal-field-checkbox";
+	managerCheckLabel.append(managerCheck, managerText);
+	const managerHint = document.createElement("p");
+	managerHint.className = "modal-hint";
+	managerHint.id = "new-session-manager-hint";
+	managerHint.textContent =
+		"Tu asistente personal: lee los proyectos que le autorices y no escribe en ellos. Hay uno por cuenta.";
+	managerField = document.createElement("div");
+	managerField.id = "new-session-manager-field";
+	managerField.append(managerCheckLabel, managerHint);
+	managerField.hidden = true;
+	managerExists = document.createElement("p");
+	managerExists.className = "modal-field-error";
+	managerExists.id = "new-session-manager-exists";
+	managerExists.setAttribute("role", "alert");
+	const open = document.createElement("a");
+	open.href = "#/manager";
+	open.textContent = "Abrir ›";
+	open.addEventListener("click", (e) => {
+		// Closing the dialog goes Back over its own history entry: the address is written after.
+		e.preventDefault();
+		closeNewSessionModal();
+		navigateProject({ projectId: managerRef()?.spaceId ?? MANAGER_PENDING });
+	});
+	managerExists.append("Ya tenés un Manager. ", open);
+	managerExists.hidden = true;
 	managerCheck.addEventListener("change", () => applyManager(managerCheck!.checked));
 	const sync = () => {
-		const on = acpAgentInput?.value.trim() !== "";
 		// The Manager's project is its personal space, created with it; its runtime the default.
 		const manager = managerOn();
+		const on = manager || acpAgentInput?.value.trim() !== "";
 		projectLabel.hidden = !on || manager;
 		if (acpModelLabel) acpModelLabel.hidden = !on;
 		if (acpEffortLabel) acpEffortLabel.hidden = !on;
@@ -242,7 +266,7 @@ function ensureAcpAgentField(): void {
 		clearFieldError(acpAgentInput!, acpAgentError!);
 		// Agent mode: the session takes the agent's name until the person
 		// writes one of their own.
-		if ((agentMode || managerOn()) && sessionNameFollows) {
+		if (agentMode && sessionNameFollows) {
 			newSessionInput.value = acpAgentInput!.value.trim();
 			clearFieldError(newSessionInput, sessionNameError);
 		}
@@ -251,22 +275,35 @@ function ensureAcpAgentField(): void {
 	acpSyncFields = sync;
 	newSessionInput
 		.closest("label")
-		?.after(managerLabel, agentLabel, projectLabel, acpModelLabel, acpEffortLabel, acpRuntimeLabel);
+		?.after(
+			managerField,
+			managerExists,
+			agentLabel,
+			projectLabel,
+			acpModelLabel,
+			acpEffortLabel,
+			acpRuntimeLabel,
+		);
 }
 
 // ── The Manager's create (Etapa 8B, spec-8b §5, ajustes §9.2) ───────────────
-// The ordinary dialog offers it only while `GET /api/acp/manager` answers
-// 404 `no-manager`: a backend before 8B has no such route (another 404), so
-// the option never shows against it. Checked, the dialog is about the
-// Manager: the name proposed is `manager`, model and effort stay, and what
-// does not apply to it (project, runtime, the other tabs, templates) goes.
+// The ordinary dialog offers «Crear mi Manager» only while `GET /api/acp/manager`
+// answers 404 `no-manager`: a backend before 8B has no such route (another
+// 404), so the option never shows against it. Checked, the agent's name,
+// project and runtime go (the backend's Manager is `manager`, its space
+// personal); model and effort stay. The other tabs and templates go too:
+// the Manager's session takes no repo, env or ports.
+let managerField: HTMLDivElement | null = null;
 let managerCheck: HTMLInputElement | null = null;
-let managerLabel: HTMLLabelElement | null = null;
+/** «Ya tenés un Manager. Abrir ›»: the create answered with the one already there. */
+let managerExists: HTMLElement | null = null;
 /** Each open's number: an answer from an earlier open shows nothing. */
 let managerAsk = 0;
+/** The agent's name the backend gets for the Manager (its field is hidden). */
+const MANAGER_AGENT_NAME = "manager";
 
 function managerOn(): boolean {
-	return managerCheck?.checked === true && managerLabel?.hidden === false;
+	return managerCheck?.checked === true && managerField?.hidden === false;
 }
 
 function applyManager(on: boolean): void {
@@ -278,38 +315,32 @@ function applyManager(on: boolean): void {
 	if (hint) hint.hidden = on;
 	if (on) setActiveSessionTab("basics");
 	saveTemplateBtn.hidden = on;
-	newSessionModalTitle.textContent = on ? "Manager nuevo" : "Sesión nueva";
-	newSessionSubmitBtn.textContent = on ? "Crear Manager" : "Crear sesión";
-	const cap = acpAgentLabel.querySelector(".session-field-label");
-	if (cap) cap.textContent = on ? "Nombre del Manager" : "Agente (opcional)";
-	acpAgentInput.required = on;
+	acpAgentLabel.hidden = on;
 	clearFieldError(acpAgentInput, acpAgentError);
-	acpAgentInput.value = on ? "manager" : "";
-	// The session follows the Manager's name, unless the person wrote one.
-	sessionNameFollows = on && newSessionInput.value.trim() === "";
-	if (sessionNameFollows) {
-		newSessionInput.value = acpAgentInput.value;
-		clearFieldError(newSessionInput, sessionNameError);
-	}
+	acpAgentInput.value = "";
+	// The session is named «Manager» until the person writes one of their own.
+	const name = newSessionInput.value.trim();
+	if (on && name === "") newSessionInput.value = "Manager";
+	else if (!on && name === "Manager") newSessionInput.value = "";
+	clearFieldError(newSessionInput, sessionNameError);
 	acpSyncFields();
 }
 
 /** Shows the option when the person has no Manager (and this open still wants it). */
 function offerManager(): void {
 	const ask = ++managerAsk;
-	if (managerLabel) managerLabel.hidden = true;
-	if (managerCheck) managerCheck.checked = false;
-	const tabs = newSessionModal.querySelector<HTMLElement>(".session-tabs");
-	if (tabs) tabs.hidden = false;
-	const hint = document.getElementById("new-session-tabs-hint");
-	if (hint) hint.hidden = false;
-	if (!managerLabel || agentMode) return;
+	if (managerExists) managerExists.hidden = true;
+	if (managerField) managerField.hidden = true;
+	applyManager(false);
+	if (!managerField || agentMode) return;
+	// After applyAgentMode, which puts the agent's field right after the session's name.
+	acpAgentLabel?.before(managerField, managerExists!);
 	acpManager().then(
 		() => {},
 		(err: { status?: number; code?: string }) => {
 			if (ask !== managerAsk || agentMode || editingTemplateId !== null) return;
-			if (err.status === 404 && err.code === "no-manager" && managerLabel)
-				managerLabel.hidden = false;
+			if (err.status === 404 && err.code === "no-manager" && managerField)
+				managerField.hidden = false;
 		},
 	);
 }
@@ -493,18 +524,18 @@ async function acpAgentForCreate(): Promise<
 	  }
 	| undefined
 > {
-	const name = acpAgentInput?.value.trim() ?? "";
-	if (!name) return undefined;
 	if (managerOn()) {
 		const model = acpModelSelect?.value || undefined;
 		const effort = acpEffortSelect?.value;
 		return {
-			name,
+			name: MANAGER_AGENT_NAME,
 			profile: "manager",
 			...(model ? { model } : {}),
 			...(effort && effort !== "default" ? { effort } : {}),
 		};
 	}
+	const name = acpAgentInput?.value.trim() ?? "";
+	if (!name) return undefined;
 	let projectId = acpProjectSelect?.value || undefined;
 	if (projectId === NEW_PROJECT) {
 		const pname = acpNewProjectInput?.value.trim() ?? "";
@@ -1530,9 +1561,7 @@ newSessionForm.addEventListener("submit", async (e) => {
 
 	try {
 		const manager = managerOn();
-		showToast(
-			manager ? "Creando el Manager…" : agentMode ? "Creando agente…" : "Creando la sesión…",
-		);
+		if (!manager) showToast(agentMode ? "Creando agente…" : "Creando la sesión…");
 		// The Manager takes nothing of the other tabs (they are hidden while it is checked).
 		const config = manager ? undefined : buildSessionConfigPayload();
 		const acpAgent = await acpAgentForCreate();
@@ -1540,12 +1569,19 @@ newSessionForm.addEventListener("submit", async (e) => {
 		if (manager) {
 			// The agents' read names the Manager and its space, which `#/manager` opens.
 			await acpListAgents().then(setAcpAgents, () => {});
-			// A replay is the session already listed: read again, not added twice.
-			if (session.replayed) void refreshSessions();
-			else addCreatedSession(session);
+			if (session.replayed) {
+				// One was already there (another tab, another device): said here,
+				// with the way to it; the option goes, the dialog stays.
+				void refreshSessions();
+				if (managerField) managerField.hidden = true;
+				applyManager(false);
+				if (managerExists) managerExists.hidden = false;
+				newSessionSubmitBtn.disabled = false;
+				return;
+			}
+			addCreatedSession(session);
 			closeNewSessionModal();
 			navigateProject({ projectId: managerRef()?.spaceId ?? MANAGER_PENDING });
-			showToast(session.replayed ? "Ya tenías un Manager: es este" : "Manager creado");
 			return;
 		}
 		// The sidebar files an agent session under its project from this list.
@@ -1567,6 +1603,15 @@ newSessionForm.addEventListener("submit", async (e) => {
 		newSessionSubmitBtn.disabled = false;
 		// The backend's 409: that name is taken. Said where the name is,
 		// like the checks above; what was written stays.
+		// The Manager's name is not on screen: a common agent already called
+		// @manager is said in words (its field cannot take another name).
+		if ((err as Error).message === "agent-name-taken" && managerOn()) {
+			showToast(
+				`Ya hay un agente @${MANAGER_AGENT_NAME} que no es tu Manager: cambiale el nombre y volvé a intentar.`,
+				true,
+			);
+			return;
+		}
 		if ((err as Error).message === "agent-name-taken" && acpAgentInput && acpAgentError) {
 			setFieldError(
 				acpAgentInput,
