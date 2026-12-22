@@ -44,10 +44,11 @@
 //   own, so a session that missed it speaks for nobody.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { AUTH_NOTE, authReleases, authRetryMs } from "./authWait.mjs";
 import { marker as headerOf } from "./header.mjs";
+import { MANAGER_ADAPTERS, managerOptions, managerProtocol, memoryDirOf, PROFILES } from "./manager.mjs";
 import { pruneOld } from "./prune.mjs";
 
 const env = process.env;
@@ -86,14 +87,22 @@ const AUTH_REQUIRED = -32000; // ACP RequestError.authRequired()
 // died", which evicts the session). The turn never ran.
 const SESSION_NOT_FOUND = -32002;
 const API_TIMEOUT_MS = 30_000;
-const CONTRACT = 2; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts)
+const CONTRACT = 3; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts); 3 = with the profile (8B)
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
-// What the runner loads at start: itself and its local modules (header.mjs, prune.mjs).
+// What the runner loads at start: itself and its local modules (header.mjs, prune.mjs, manager.mjs).
 // A release that changes only one of them must restart it too, or the old
 // code keeps running with no sign of it (#519).
-const LOADED = [SELF, new URL("./authWait.mjs", import.meta.url).pathname, new URL("./header.mjs", import.meta.url).pathname, new URL("./prune.mjs", import.meta.url).pathname];
+const LOADED = [
+	SELF,
+	new URL("./authWait.mjs", import.meta.url).pathname,
+	new URL("./header.mjs", import.meta.url).pathname,
+	new URL("./manager.mjs", import.meta.url).pathname,
+	new URL("./prune.mjs", import.meta.url).pathname,
+];
+// The Manager's PreToolUse hook: run by Claude Code at each tool call, not loaded here.
+const MANAGER_HOOK = new URL("./manager-hook.mjs", import.meta.url).pathname;
 const selfMtime = () =>
 	Math.max(
 		...LOADED.map((f) => {
@@ -153,7 +162,9 @@ const PROTOCOL = [
 // 2026-11-26). So each session file records the protocol it was given, and a
 // resumed session whose protocol differs gets the current text once, as a
 // block of its next prompt (`protocolBlock`).
-const PROTOCOL_HASH = createHash("sha256").update(PROTOCOL).digest("hex").slice(0, 12);
+// One per profile (8B): a Manager's sessions get its own protocol (manager.mjs).
+const PROTOCOLS = { developer: PROTOCOL, manager: managerProtocol(AGENT) };
+const protocolHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 // ── The agent's instructions (~/.claude/CLAUDE.md) ─────────────────────────
 // Unlike the system prompt, Claude Code re-reads its CLAUDE.md files at every
@@ -318,6 +329,7 @@ async function api(method, path, body) {
 				model: res.headers.get("x-st-model"),
 				effort: res.headers.get("x-st-effort"),
 				release: res.headers.get("x-st-release"),
+				profile: res.headers.get("x-st-profile"),
 				waited: res.headers.get("x-st-waited") === "1",
 			};
 		} catch (err) {
@@ -588,6 +600,9 @@ adapter.on("exit", (code, signal) => {
 // protocolStale, instructions }; null before the first message.
 let open = null;
 let initialized = false;
+// `<name>@<version>` of the adapter, as its `initialize` answered (agentInfo): a
+// Manager's session opens only on one of MANAGER_ADAPTERS.
+let adapterId = null;
 
 async function initialize() {
 	const init = await request("initialize", {
@@ -602,6 +617,7 @@ async function initialize() {
 			_meta: { "terminal-auth": true, jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } },
 		},
 	});
+	adapterId = init.agentInfo?.name && init.agentInfo?.version ? `${init.agentInfo.name}@${init.agentInfo.version}` : null;
 	const air = init._meta?.jetbrains?.air?.capabilities ?? [];
 	if (!air.includes("asyncTasks")) throw new Error(`adapter does not offer asyncTasks (offers: ${air.join(",")})`);
 	const methods = (init.authMethods ?? [])
@@ -617,18 +633,18 @@ function saveSession(file, data) {
 }
 
 // The current protocol for a resumed session that was given another one (see
-// PROTOCOL_HASH), as a second block of the prompt — the first stays the
+// PROTOCOLS), as a second block of the prompt — the first stays the
 // message with its header. Recorded once the prompt is answered: one that never
 // reached the session is offered again.
 function protocolBlock(sessionId) {
 	if (open?.sessionId !== sessionId || !open.protocolStale) return [];
-	return [{ type: "text", text: `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las del inicio de la sesión: ${PROTOCOL}` }];
+	return [{ type: "text", text: `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las del inicio de la sesión: ${PROTOCOLS[open.profile]}` }];
 }
 function protocolGiven(sessionId) {
 	if (open?.sessionId !== sessionId || !open.protocolStale) return;
 	open.protocolStale = false;
 	try {
-		saveSession(open.file, { ...readSession(open.file), protocol: PROTOCOL_HASH });
+		saveSession(open.file, { ...readSession(open.file), protocol: protocolHash(PROTOCOLS[open.profile]) });
 	} catch (err) {
 		log(`protocol mark ${open.file}: ${err.message}`);
 	}
@@ -797,14 +813,60 @@ async function closedElsewhere(file) {
 	log(`${file}: still marked open by another slot`);
 }
 
+// ── The profile (8B, ajustes §2) ──────────────────────────────────────────
+// A message runs only if the runner can apply its agent's profile (X-ST-Profile
+// of the claim, read from the agent's row on every claim): else openSession
+// throws, which fails the message with nothing sent to the model — never a
+// fallback to the developer profile. For a Manager: its hook is on the runtime
+// mount and the adapter is one the battery ran on (MANAGER_ADAPTERS). What is
+// NOT checked per session is that the adapter obeyed the options: a probe would
+// cost a model call per turn; the list is what stands for it (GO §4.4).
+function profileOf(profile, epoch) {
+	if (!PROFILES.has(profile)) throw new Error(`perfil no aplicable: desconocido («${profile ?? ""}»)`);
+	// Contract 3 sends it with every message: one without it is a backend this runner does not know.
+	if (!Number.isSafeInteger(epoch) || epoch < 0) throw new Error("perfil no aplicable: el mensaje no trae contextEpoch");
+	if (profile === "developer") return { protocol: PROTOCOLS.developer, options: {} };
+	if (!existsSync(MANAGER_HOOK)) throw new Error(`perfil del Manager no aplicable: falta el hook ${MANAGER_HOOK}`);
+	if (!MANAGER_ADAPTERS.has(adapterId)) throw new Error(`perfil del Manager no aplicable: adaptador ${adapterId ?? "sin versión"} fuera de la lista probada`);
+	// The memory dir exists before the session (the hook compares real paths, and
+	// a missing one would make its first write a refusal): Claude Code's own
+	// place for this cwd, pinned (autoMemoryDirectory) to the same path.
+	const dir = memoryDirOf(env.CLAUDE_CONFIG_DIR ?? `${env.HOME}/.claude`, CWD);
+	mkdirSync(dir, { recursive: true });
+	// Where fetchAttachments puts the person's attachments: the hook lets Read (only) there.
+	mkdirSync(ATTACH_DIR, { recursive: true });
+	return {
+		protocol: PROTOCOLS.manager,
+		options: managerOptions({ node: process.execPath, hook: MANAGER_HOOK, memoryDir: realpathSync(dir), attachDir: realpathSync(ATTACH_DIR) }),
+	};
+}
+
+// A Manager never gets the packaged skills (`coordinar` is the development
+// protocol's): slot 1 installed them at start, before any claim said whose
+// runner this is. Removed here — only ours (the mark), once — and reported again.
+async function dropSkillsFor(profile) {
+	if (profile !== "manager" || !skills?.names.length) return;
+	for (const name of skills.names) if (existsSync(`${SKILLS_DEST}/${name}/${SKILL_MARK}`)) rmSync(`${SKILLS_DEST}/${name}`, { recursive: true, force: true });
+	log(`skills removed for the Manager profile: ${skills.names.join(", ")}`);
+	skills = { hash: null, names: [], error: null };
+	await api("POST", "/runner/skills", skills);
+}
+
 // Opens (new or resumed) the ACP session of a message, closing the one this slot
 // had open — never one with an open task: the claim keeps such a slot on its
-// key (see the header).
-async function openSession(msg) {
+// key (see the header). `profile`: the X-ST-Profile of the answer that brought it.
+async function openSession(msg, profile) {
 	if (!initialized) await initialize();
+	const epoch = msg.contextEpoch;
+	const { protocol, options } = profileOf(profile, epoch);
+	await dropSkillsFor(profile);
 	const { ctx, conv } = sessionOf(msg);
 	const key = keyOf(ctx, conv);
 	const instructions = instructionsHash();
+	// Another profile or context epoch («Reiniciar contexto», ajustes §6.2) closes
+	// the session ALWAYS, an open task included — unlike an instructions change,
+	// which waits: the reset is the person's explicit act.
+	if (open && (open.profile !== profile || open.epoch !== epoch)) await closeSession("context reset or profile changed: closed");
 	if (open?.key === key && (holding() || !openedElsewhere())) {
 		// A task the agent left running keeps the session as it is: closing it
 		// would end the process. The change waits for a later message.
@@ -813,7 +875,7 @@ async function openSession(msg) {
 	} else if (open) await closeSession("closed");
 	else forgetSession();
 	if (conv !== null && !CONV_RE.test(conv)) throw new Error(`conversación inválida: ${conv}`);
-	const systemPrompt = { mode: "append", content: [{ type: "text", text: PROTOCOL }] };
+	const systemPrompt = { mode: "append", content: [{ type: "text", text: protocol }] };
 	const cwd = cwdOf(ctx);
 	// A context is a work: its worktree is made by the backend before its
 	// first message. Never created here — a missing one fails the message.
@@ -823,20 +885,30 @@ async function openSession(msg) {
 		ST_TOKEN: msg.sessionToken,
 		ST_KEEP: KEEP_FILE,
 		...(msg.work ? { ST_WORK: msg.work.id, ST_PORT_BASE: String(msg.work.portBase) } : {}),
+		...options.env,
 	};
 	// promptSuggestions off (#1171): the adapter turns it on by default, and each
 	// turn then ends with one more model call that rereads the whole context to
 	// guess the person's next prompt — nobody reads it here (E-2, measured in
 	// docs/design/etapa-7/medicion-e5-e2.md §2). Sent on new AND resume: the
-	// adapter takes its options from each request.
-	const _meta = { claudeCode: { options: { env: sessionEnv, promptSuggestions: false } } };
+	// adapter takes its options from each request — the profile's too (measured
+	// on resume against claude-agent-acp 0.108.0, #1084).
+	const _meta = { claudeCode: { options: { ...options, env: sessionEnv, promptSuggestions: false } } };
+	const hash = protocolHash(protocol);
 	let sessionId;
-	if (existsSync(file)) {
+	let saved = existsSync(file) ? readSession(file) : null;
+	// A file of before 8B has neither field: a developer's, at epoch 0 — the
+	// deploy resets nobody. Another profile or epoch: not resumed, a new session.
+	if (saved && ((saved.profile ?? "developer") !== profile || (saved.epoch ?? 0) !== epoch)) {
+		log(`session ${saved.sessionId} (${key}) is of profile ${saved.profile ?? "developer"}, epoch ${saved.epoch ?? 0}: not resumed, a new one`);
+		saved = null;
+	}
+	if (saved) {
 		await closedElsewhere(file);
-		const saved = readSession(file);
+		saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		open = { ctx, conv, key, sessionId, file, protocolStale: saved.protocol !== PROTOCOL_HASH, instructions, contextDue: "resume", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocolStale: saved.protocol !== hash, instructions, contextDue: "resume", contextSeq: 0 };
 		saveSession(file, { ...saved, slot: SLOT, instructions });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})`);
@@ -844,10 +916,10 @@ async function openSession(msg) {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, protocolStale: false, instructions, contextDue: "new", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocolStale: false, instructions, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: PROTOCOL_HASH, instructions, slot: SLOT });
-		log(`new session ${sessionId} (${key})`);
+		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, instructions, profile, epoch, slot: SLOT });
+		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}`);
 	}
 	// The ACP equivalent of --dangerously-skip-permissions, for this session only.
 	await request("session/set_mode", { sessionId, modeId: "bypassPermissions" });
@@ -1328,7 +1400,7 @@ async function recover(msg, questionsOrphaned) {
 		return;
 	}
 	try {
-		await openSession(sys.body);
+		await openSession(sys.body, sys.profile);
 	} catch (err) {
 		log(`report #${sys.body.id}: cannot open the session: ${err.message}`);
 		await api("POST", `/runner/messages/${sys.body.id}/result`, {
@@ -1446,7 +1518,7 @@ async function main() {
 		}
 		if (want) {
 			try {
-				await openSession(r.body);
+				await openSession(r.body, r.profile);
 			} catch (err) {
 				// Nothing was sent to the agent: the message failed, it did not run.
 				const what = want.ctx !== null ? `del trabajo ${want.ctx}` : `de la conversación ${want.conv ?? "(ninguna)"}`;

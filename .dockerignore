@@ -14,6 +14,8 @@
 !backend/src/
 !acp-runtime/authWait.mjs
 !acp-runtime/header.mjs
+!acp-runtime/manager-hook.mjs
+!acp-runtime/manager.mjs
 !acp-runtime/prune.mjs
 !acp-runtime/runner.mjs
 !acp-runtime/bin/st

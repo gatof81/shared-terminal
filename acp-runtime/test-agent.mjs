@@ -188,7 +188,18 @@ const load = (params, sessionId) => {
 	const other = holderOf(sessionId);
 	if (other) violation("opened while open in another adapter", sessionId, other);
 	writeFileSync(openOf(sessionId), ME_PROC);
-	loaded.set(sessionId, { env: params._meta?.claudeCode?.options?.env ?? {}, suggestions: params._meta?.claudeCode?.options?.promptSuggestions !== false, cwd: params.cwd, timers: new Set(), procs: new Set() });
+	const o = params._meta?.claudeCode?.options ?? {};
+	loaded.set(sessionId, { env: o.env ?? {}, suggestions: o.promptSuggestions !== false, profile: profileOf(o, params.systemPrompt), cwd: params.cwd, timers: new Set(), procs: new Set() });
+};
+/**
+ * What a restricting profile put in the session (8B, acp-runtime/manager.mjs),
+ * said in every answer: null for a session with the full preset (developer).
+ */
+const profileOf = (o, systemPrompt) => {
+	if (!Array.isArray(o.tools)) return null;
+	const hook = o.settings?.hooks?.PreToolUse?.[0]?.hooks?.[0]?.command ?? "";
+	const protocol = String(systemPrompt?.content?.[0]?.text ?? "").includes("el Manager de la persona") ? "Manager" : "otro";
+	return `herramientas ${o.tools.join(",")} · mcp ${o.strictMcpConfig ? "estricto" : "abierto"} · hook ${hook.includes("manager-hook.mjs") ? "sí" : "no"} · memoria ${o.settings?.autoMemoryDirectory ?? "-"} · protocolo ${protocol} · skills empaquetadas ${o.env?.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS === "1" ? "no" : "sí"}`;
 };
 /** What a session left running stops with it (close or resume), like the real adapter. */
 const unload = (sessionId) => {
@@ -299,7 +310,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;
@@ -565,6 +576,9 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 					},
 				],
 				_meta: { jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } },
+				// TEST_AGENT_INFO (JSON): the name and version to report — a test of the
+				// runner's list of adapters a Manager may run on (MANAGER_ADAPTERS).
+				agentInfo: process.env.TEST_AGENT_INFO ? JSON.parse(process.env.TEST_AGENT_INFO) : { name: "st-test-agent", version: "0" },
 			};
 		else if (method === "session/new") {
 			const sessionId = randomUUID();

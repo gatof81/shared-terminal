@@ -16,6 +16,9 @@ con Shared Terminal: quita `ST_*` del entorno y pone un `st` falso primero en el
 | `only-st.mjs` | Hook `PreToolUse` para Bash: solo `st …` sin metacaracteres; `ST_HOOK_ALLOW=agents,status,…` limita los subcomandos |
 | `mcp-probe.mjs` | Servidor MCP stdio con una herramienta (`echo`) |
 | `protocol-short.txt` | `PROTOCOL` de prueba del agente liviano |
+| `profile.mjs init <dir> [adaptador]` | El `system/init` del **perfil del Manager tal como lo arma el runner** (`acp-runtime/manager.mjs`): B7, sin llamar al modelo (#1084) |
+| `profile.mjs acp <caso.json> <dir>` | Turnos ACP con ese perfil (hook real, carpeta de memoria fijada, protocolo del Manager o `"protocol": "none"`), en sesión nueva o con `resumeId` + `world` (la reanudación). Un `CLAUDE_CONFIG_DIR` nuevo por corrida con un `canary.txt` junto a la credencial enlazada, un enlace y una carpeta vecina; antes y después, el hash de `settings.json` y `canary.txt` |
+| `hook-log.mjs` | Con `LAB_HOOK_LOG=1`, `profile.mjs` pone este envoltorio delante del hook real: registra cada llamada y su código de salida (la prueba de que Claude Code llamó al hook) |
 
 Un caso es un JSON:
 

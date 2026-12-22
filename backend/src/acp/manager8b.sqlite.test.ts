@@ -1692,9 +1692,6 @@ describe("8B · personal space and profile [#1081]", () => {
 			auth.__resetJwtSecretForTests();
 		}
 	});
-	// The runner's contract (ajustes §2) is PR 6's: plan B10e/B10g, task #1084.
-	it.todo("B10e new backend + runner on contract 2 → 204 for every agent");
-	it.todo("B10g a developer agent claims as today on contract 3");
 });
 
 describe("8B · authorized reads, marker and revocation [#1082]", () => {
@@ -2536,8 +2533,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 					"content-type": "application/json",
 					authorization: `Bearer ${acp.tokenFor(agentId[agent])}`,
 				},
-				// The runner's contract today; PR 6 (#1084) raises both sides to 3.
-				body: JSON.stringify({ contract: 2, slot: 1 }),
+				body: JSON.stringify({ contract: 3, slot: 1 }),
 			});
 		const idle = await claim("manager");
 		expect(idle.headers.get("x-st-profile")).toBe("manager");
@@ -2550,6 +2546,55 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const msg = (await r.json()) as { id: number; contextEpoch: number };
 		expect(msg.contextEpoch).toBe(0);
 		endRun(msg.id);
+	});
+
+	it("contract 3 (ajustes §2): a runner of before gets 204 for any agent and claims nothing (B10e); a developer claims as today (B10g); the interruption report carries the profile and the epoch", async () => {
+		const runner = (agent: string, p: string, body: unknown) =>
+			fetch(`${base}/api/acp/runner${p}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${acp.tokenFor(agentId[agent])}`,
+				},
+				body: JSON.stringify(body),
+			});
+		const pending = (to: string) =>
+			Number(
+				db
+					.prepare(
+						"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state) VALUES (?, 'owner', ?, 'request', '(e8b contract)', 'pending')",
+					)
+					.run(OWNER, to).lastInsertRowid,
+			);
+		const row = (id: number) =>
+			db.prepare("SELECT state, attempts FROM agent_messages WHERE id = ?").get(id);
+		const [toManager, toDev] = [pending("manager"), pending("dev-b")];
+		for (const [agent, id] of [
+			["manager", toManager],
+			["dev-b", toDev],
+		] as const)
+			for (const contract of [2, undefined]) {
+				const r = await runner(agent, "/claim", { contract, slot: 1 });
+				expect(r.status, `${agent} contract ${contract}`).toBe(204);
+				expect(row(id)).toEqual({ state: "pending", attempts: 0 });
+			}
+		endRun(toManager);
+		const claimed = await runner("dev-b", "/claim", { contract: 3, slot: 1 });
+		expect(claimed.status).toBe(200);
+		expect(claimed.headers.get("x-st-profile")).toBe("developer");
+		// The oldest pending of dev-b (an earlier test may have left one): claimed on contract 3.
+		const { id: run } = (await claimed.json()) as { id: number };
+		expect(row(run)).toEqual({ state: "running", attempts: 1 });
+		const report = await runner("dev-b", `/messages/${run}/interrupted`, {
+			slot: 1,
+			note: "runner restarted",
+			body: "(e8b report)",
+		});
+		expect(report.status).toBe(200);
+		expect(report.headers.get("x-st-profile")).toBe("developer");
+		const sys = (await report.json()) as { id: number; contextEpoch: number };
+		expect(sys.contextEpoch).toBe(0);
+		for (const id of [sys.id, run, toDev]) endRun(id);
 	});
 });
 
