@@ -131,7 +131,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 	// Creating the Manager (8B, ajustes §9.2) is idempotent per owner: one at a
 	// time per owner in this process, so a second create (a double click, two
 	// devices) waits for the first and answers its session as a replay instead
-	// of racing it to v59's unique index and failing after a container spawned.
+	// of racing it to v60's unique index and failing after a container spawned.
 	const managerCreates = new Map<string, Promise<void>>();
 	router.post("/sessions", (req: Request, res: Response) => {
 		const run = () => createSession(req, res).catch((err) => handleSessionError(err, res));

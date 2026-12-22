@@ -1097,6 +1097,12 @@ h3.acp-inbox-proj {
 	font-size: var(--fs-s);
 	color: var(--c-text);
 }
+/* A spent budget's consequence (I-15): read, not a footnote. */
+.acp-ib-consequence {
+	margin: 4px 0 0;
+	font-size: var(--fs-s);
+	color: var(--c-text-2);
+}
 .acp-ib-help {
 	margin: 4px 0 0;
 	font-size: var(--fs-xs);

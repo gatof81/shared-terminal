@@ -1,11 +1,13 @@
 # ops/st-ops — operar el kit de deploy del host sin root general
 
 `st-ops` no construye, no hace backup ni reinicia: **solo valida, registra y llama a los scripts fijos del kit**
-de deploy instalado en el host (`<kit>`: privado del host, no está en este repo).
+de deploy del host. El kit es [`ops/kit`](../kit/README.md) de un clon de este repo que tiene root en el host
+(`<kit>` = `<clon>/ops/kit`; `<clon>` es `KIT_CLONE` de `st-ops.conf`).
 
-Los valores de la instalación real — nombre del host, ruta del kit (`<kit>`) y de sus LOG (`<log-root>`), subred de
+Los valores de la instalación real — nombre del host, ruta del clon (`<clon>`) y de los LOG (`<log-root>`), subred de
 `sessions-net` (`<sessions-subnet>`), ventana del backup nocturno (`<backup-window>`), el agente operador — no están en
-este repo: viven en el `host.conf` del kit privado.
+este repo: viven en `st-ops.conf` y en el `host.conf` del kit, en su directorio de datos fuera del árbol
+(`/etc/st-deploy-kit`, el `KIT_ETC` del kit).
 
 ## Modelo
 
@@ -21,8 +23,9 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | Cuenta `st-ops` | sistema, sin contraseña, sin home, **fuera de `docker`/`sudo`/`adm`** (install.sh se detiene si no) |
 | `/etc/st-ops/authorized_keys` | root 0644: la cuenta no puede añadir claves |
 | `/etc/st-ops/identities` | `<nombre> <SHA256:huella> [<agente ACP>]`: una clave no listada no ejecuta nada |
-| `/etc/st-ops/st-ops.conf` | repo, workflow y checks de CI requeridos, vencimiento, `WRITE_VERBS=off\|on` |
-| Programas | root 0755 en `/usr/local/lib/st-ops/`; `st-ops-root` fija todas las rutas (el kit incluido) y revalida cada palabra |
+| `/etc/st-ops/st-ops.conf` | repo, clon del kit (`KIT_CLONE`), workflow y checks de CI requeridos, vencimiento, `WRITE_VERBS=off\|on` |
+| Programas | root 0755 en `/usr/local/lib/st-ops/`; `st-ops-root` fija las rutas (salvo el clon, de `st-ops.conf`) y revalida cada palabra |
+| Datos del kit | `/etc/st-deploy-kit/` (`host.conf`…): `st-ops-root` lo fija igual que el valor por defecto del kit y se lo pasa a cada paso como `ST_KIT_ETC`, así st-ops y el kit leen el mismo |
 | Estado | `/var/lib/st-ops/` root 0700: espejo git propio, pedidos (`requests/<id>/`) |
 | Auditoría | `journalctl -t st-ops`: identidad, verbo, argumentos, código de salida y de error, por cada verbo |
 
@@ -32,7 +35,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | --- | --- | --- |
 | `help`, `status` | commit del kit, `app` desplegado, último pedido y su estado | no |
 | `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
-| `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
+| `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; el commit del kit (`kit-head`) también en la cadena first-parent de `main` y con CI verde (si no, `ERROR kit`); imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
 | `preflight <id> [<mensaje>]` | `01 --release-file <ruta absoluta de esos datos>`, una vez; registra su `LOG` | no |
 | `approve <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <código>`, escrito después del `propose`, sin vencer, una sola vez | **es la aprobación** |
@@ -64,7 +67,7 @@ tal cual en `rNN.conf`: primero las claves de los datos de la release (las de r3
 grupos deja el verbo en exit 1; nunca se completa ni se adivina. Cada método es el del kit (respuesta de quien lo mantiene en [#896](https://github.com/gatof81/shared-terminal/issues/896#issuecomment-7424272282)), con menos permiso donde
 da lo mismo.
 
-Del `host.conf` del kit (`<kit>/host.conf`) se leen `ST_DIR` y `APP_CONTAINER`, como `st-ops.conf`:
+Del `host.conf` del kit (`/etc/st-deploy-kit/host.conf`, nunca uno dentro del árbol) se leen `ST_DIR` y `APP_CONTAINER`, como `st-ops.conf`:
 por regex, nunca con `source`, y solo valores simples (ruta absoluta; nombre de contenedor).
 
 | Clave | Cómo se obtiene | Confirmado por quien mantiene el kit |
@@ -113,7 +116,7 @@ sudoedit /etc/st-ops/github-token     # una sola línea: el token (fine-grained,
 
 ### Lo que se verifica antes de cada paso (preflight, approve, step y verify)
 
-1. `git -C <kit> rev-parse HEAD` == `kit-head` del pedido (la ruta es una constante de `st-ops-root`).
+1. `git -C <kit> rev-parse HEAD` == `kit-head` del pedido (`<kit>` = `KIT_CLONE/ops/kit`).
 2. sha256 de los datos guardados == `release-conf-sha256` del pedido; y, una vez que preflight los congeló, también
    `<LOG>/release.conf` y que `<LOG>/run.conf` diga `KIT_HEAD=<kit-head>` y `RELEASE_CONF_SHA256=<el del pedido>`.
 3. Orden, un solo uso y aprobación: `approve` se consume una vez; cada paso corre a lo sumo una vez (`mkdir`
@@ -156,6 +159,9 @@ release-conf-sha256: <sha256 de los datos>
 from: <sha40>
 target: <sha40>
 kit-head: <commit de <kit>>
+kit-ci:
+  ci: run <id> of .github/workflows/ci.yml: completed/success   (el CI del commit del kit)
+  ci: ok <cada check requerido> (completed/success)
 compare: https://github.com/gatof81/shared-terminal/compare/<from>...<target>
 commits (first-parent, N):
   <sha7> <asunto, solo imprimibles>
@@ -250,8 +256,8 @@ operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
   (`ops/lib/checks.sh`) los imprime dentro del id y en ningún otro lado, y con id reemplaza todo byte de control de
   la etiqueta y los valores por `?`: un valor (una línea de log, el nombre de un contenedor) no puede empezar una
   línea propia con forma de `ok[<id>@<marca>]`. Los demás pasos reciben `ST_CHECK_MARK` vacío.
-- **La lista** es `bin/verify-acceptable.txt` del kit **en el commit del pedido** (`kit-head`, leída con
-  `git cat-file`; el árbol de trabajo no cuenta y nunca se ejecuta): una línea por comprobación aceptable,
+- **La lista** es `ops/kit/bin/verify-acceptable.txt` del clon **en el commit del pedido** (`kit-head`, leída con
+  `git cat-file` desde la raíz del clon; el árbol de trabajo no cuenta y nunca se ejecuta): una línea por comprobación aceptable,
   `<id> requires=<id>[,<id>…]`; ids `[a-z0-9][a-z0-9._-]{0,63}`; se admiten líneas vacías y comentarios `#` ASCII.
   Vacía (solo comentarios) no acepta nada. Qué puede entrar: #1246, agregado de clases aceptables (c.7924288794 y
   su corrección c.7924469737).
@@ -283,7 +289,14 @@ eso st-ops no acepta nada: falta la lista):
 
 ## Instalación (owner, como root, en dos etapas)
 
-1. **Solo lectura.** Desde un checkout revisado de `main`: `sudo bash ops/st-ops/install.sh`. No concede nada:
+1. **Solo lectura.** Desde un checkout revisado de `main`: `sudo bash ops/st-ops/install.sh`. En
+   `/etc/st-ops/st-ops.conf`, `KIT_CLONE=<ruta absoluta del clon de root>` (sin valor por defecto: es de este host;
+   sin ella, o con una ruta relativa o con `.`/`..`, todo verbo responde `ERROR conf` e `install.sh` lo avisa). El
+   clon, su `.git`, `ops` y `ops/kit` tienen que ser directorios (no enlaces) de root sin escritura de grupo ni otros:
+   si no, `ERROR conf` antes de cualquier `git` sobre el clon (`.git/config` no lo cubren ni `kit-head` ni el control
+   de árbol limpio del kit, y el kit corre `git` como root). Un laboratorio usa su propia copia de `st-ops-root` con
+   las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
+   El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
    `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result` y `cancel`.
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
@@ -292,6 +305,10 @@ eso st-ops no acepta nada: falta la lista):
 2. **Escritura**, tras probar la etapa 1: `WRITE_VERBS=on` en `/etc/st-ops/st-ops.conf`. La identidad del operador
    tiene que nombrar su agente (`<operador> SHA256:… <operador>`): la aprobación es un mensaje del owner a ESE agente. El kit
    instalado tiene que traer `bin/owner-approval.sh`.
+
+**Desde el kit privado (antes de 7P·1, fuera de este repo):** reinstalar con `install.sh` y agregar `KIT_CLONE` a
+`st-ops.conf`; el `host.conf` pasa a `/etc/st-deploy-kit/`. Un pedido abierto con el kit viejo no pasa la comprobación
+de `kit-head`: se cierra con `cancel` y se propone de nuevo.
 
 **Desde la firma (antes del 2026-11-23):** reinstalar con `install.sh` (no toca `st-ops.conf` ni las claves; avisa
 que `allowed_signers` ya no se usa, y se puede borrar). En `/etc/st-ops/st-ops.conf`: renombrar `SIGNED_VERBS` a
@@ -366,7 +383,7 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
   al entrar a bash no se puede re-atrapar, así que el `trap … HUP` del kit no actúa); la salida sigue en
   `requests/<id>/steps/<paso>.out`. Un reinicio del host sí lo mata: queda `RUNNING`.
 - El kit hereda `LC_ALL=C` y el `PATH` fijo de `st-ops-root`.
-- La integridad del kit (repo limpio + `SHA256SUMS`) la verifica cada script del kit; st-ops solo ata el commit.
+- La integridad del kit (`ops/kit` y `ops/lib` tal como el commit, sin datos del host) la verifica cada script del kit; st-ops solo ata el commit.
 - El kit no tiene un modo "solo validar datos": `propose` lee solo `RELEASE`, `FROM`, `TARGET` y `P_DIST_FILE`, y la
   validación completa de los datos ocurre en `preflight` (01). Un dato inválido cierra el pedido allí.
 - `from="<sessions-subnet>"` admite cualquier contenedor de `sessions-net`: identifica la clave, no la IP.
@@ -376,7 +393,10 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
 `bash ops/st-ops/test/run.sh` — sin root, sin Docker, sin red: repos git reales, un kit falso (repo git con scripts
 que imprimen `RESULT … rc=`; su `message-info.sh` y su `owner-approval.sh` responden desde archivos del test), API de
 GitHub simulada. Cubre: dispatcher (metacaracteres, palabras, login sin clave), identidad desconocida, verbo y
-palabras inválidas, `propose` (fuera de main, no descendiente, CI rojo, check falsificado de otra suite, datos
+palabras inválidas, `KIT_CLONE` (ausente, relativa, con `.` o `..`, sin clon; el clon, `.git`, `ops` u `ops/kit` con escritura de grupo u otros o como enlace; `st-ops-root` sin ruta del kit y con el
+mismo directorio de datos que el kit; los pasos reciben `ST_KIT_ETC`), `propose` (fuera de main, no descendiente, CI
+rojo, check falsificado de otra suite, `kit-head` fuera de `main`, en una rama mergeada pero no en el primer padre o
+con CI rojo, datos
 sin/duplicado TARGET, bytes de control, tamaño, código de aprobación), etapa 1, la aprobación (mensaje de un agente,
 a otro agente, una respuesta, sin `OK <código>`, anterior al pedido, de otro dueño, agente borrado, rc ≠ 0, salida
 alterada, identidad sin agente o de otro agente, mensaje ya usado por otro pedido, pedido vencido o anterior a la
@@ -387,7 +407,7 @@ que escriben y su rechazo con un paso `RUNNING`, `verify` sobre un pedido cerrad
 La aceptación de un `verify` en FAIL: la clasificación contra listas commiteadas en el kit falso (una y dos fallas
 aceptables; respaldo en FAIL o ausente; falla sin id, fuera de la lista o mezclada con una aceptable; `STOP`; sin
 líneas de falla; última línea o rc distintos del registrado; sin marca, con otra marca o sin ella; línea falsificada
-junto a la real; id repetido; lista ausente, directorio, línea mal formada, CRLF, comentario no ASCII, id repetido,
+junto a la real; id repetido; lista ausente, directorio, en la raíz del clon y no en `ops/kit`, línea mal formada, CRLF, comentario no ASCII, id repetido,
 respaldo que es entrada, vacía; una entrada solo en el árbol de trabajo) y los verbos de punta a punta con el `chk`
 real en 05: la marca llega y un valor con salto de línea queda en su línea; rechazos sin rastro (etapa 1, identidad
 sin agente, bug, motivo ausente, corto, largo, con bytes de control o no ASCII; sin verify, verify OK; el mismo motivo
@@ -405,4 +425,4 @@ completo, que no escribe nada (estado, host, LOGs, etc y kit idénticos; ni `-sh
 y los tres exec; nunca el `Env`), que el script del ledger es de solo lectura, `PINS_STALE=none`, el dist `yes`/`no`,
 y cada dato ilegible ⇒ `unknown` con motivo y exit 1 (excepciones, checkout adelante
 del último pedido o escribible por otros, dist ilegible, ledger con huecos o ilegible, gate roto, app detenida, sin
-`host.conf` o con un valor que no es simple, token rechazado o mal instalado).
+`host.conf` en el directorio de datos del kit (uno dentro del árbol no cuenta) o con un valor que no es simple, token rechazado o mal instalado).

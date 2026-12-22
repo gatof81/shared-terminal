@@ -126,6 +126,8 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				automation: await automationSummary().catch(() => null),
 				// #513: the deploy's claim pause, while it holds (null: none).
 				claimPause: claimPause(),
+				// #576: the agents' isolated browsers (null: not wired or Docker failed).
+				browsers: (await ctx.browsers?.stats().catch(() => null)) ?? null,
 			});
 		} catch (err) {
 			logger.error(`[admin] stats failed: ${(err as Error).message}`);

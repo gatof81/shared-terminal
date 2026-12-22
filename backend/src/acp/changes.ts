@@ -25,7 +25,7 @@
  *
  * The marker (ajustes §5) lives in the project's `manager_projects` row, never
  * in a file: `since=last` leaves the new bound in `pending_cursor` with the id
- * and attempt of the Manager's running message, and v59's trigger turns it
+ * and attempt of the Manager's running message, and v60's trigger turns it
  * into `cursor` in the statement that marks that message `done` (M2, M3). A
  * read with no running message writes nothing. A period or the overview never
  * reads nor writes it (M5). The person's read marks are never touched (M1).

@@ -2131,7 +2131,7 @@ export class WaitReader {
 					.join(", ")}
 				 FROM (SELECT DISTINCT project_id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open') w
 				 CROSS JOIN projects p ON p.project_id = w.project_id
-				 -- The personal space (8B, E12): its automation is held 'off' by v59's
+				 -- The personal space (8B, E12): its automation is held 'off' by v60's
 				 -- trigger already; named here too so 8D's waits there never depend on it.
 				 WHERE p.archived_at IS NULL AND p.automation != 'off' AND p.kind = 'project'`,
 			);

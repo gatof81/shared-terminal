@@ -15,6 +15,7 @@ import type { Duplex } from "node:stream";
 import type { WebSocketServer } from "ws";
 import { ACP_WS_PREFIX } from "./acp/ws.js";
 import { isAllowedWsOrigin } from "./auth.js";
+import { BROWSER_WS_PREFIX } from "./browser/tunnel.js";
 import { logger } from "./logger.js";
 import { newRequestId, runWithRequestId } from "./requestContext.js";
 import type { TrustProxyValue } from "./trustProxy.js";
@@ -31,6 +32,7 @@ export const WS_PATH_PREFIXES: readonly string[] = [
 	"/ws/sessions/",
 	"/ws/bootstrap/",
 	ACP_WS_PREFIX,
+	BROWSER_WS_PREFIX,
 ];
 
 /** Does `url` (the raw request-target of an upgrade) name an app WebSocket? */

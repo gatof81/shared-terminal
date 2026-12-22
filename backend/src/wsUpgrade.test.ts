@@ -79,6 +79,7 @@ let broadcaster: BootstrapBroadcaster;
 async function start(
 	overrides: Partial<WsUpgradeDeps> = {},
 	acpWs?: Parameters<typeof handleWsConnection>[6],
+	browserTunnel?: Parameters<typeof handleWsConnection>[7],
 ) {
 	wss = new WebSocketServer({ noServer: true });
 	broadcaster = new BootstrapBroadcaster();
@@ -105,7 +106,7 @@ async function start(
 		}),
 	);
 	wss.on("connection", (ws, req) => {
-		handleWsConnection(ws, req, sessions, docker, broadcaster, undefined, acpWs);
+		handleWsConnection(ws, req, sessions, docker, broadcaster, undefined, acpWs, browserTunnel);
 	});
 	await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
 	port = (server.address() as AddressInfo).port;
@@ -167,8 +168,14 @@ afterEach(async () => {
 // ── Admission predicate ──────────────────────────────────────────────────────
 
 describe("isWsPath", () => {
-	it("admits exactly the three app prefixes", () => {
-		expect(WS_PATH_PREFIXES).toEqual(["/ws/sessions/", "/ws/bootstrap/", "/ws/acp"]);
+	it("admits exactly the four app prefixes", () => {
+		expect(WS_PATH_PREFIXES).toEqual([
+			"/ws/sessions/",
+			"/ws/bootstrap/",
+			"/ws/acp",
+			"/ws/browser/",
+		]);
+		expect(isWsPath("/ws/browser/0123456789ab")).toBe(true);
 		expect(isWsPath("/ws/sessions/abc?tab=t1")).toBe(true);
 		expect(isWsPath("/ws/bootstrap/abc")).toBe(true);
 		expect(isWsPath("/ws/acp")).toBe(true);
@@ -207,6 +214,33 @@ describe("WS /ws/acp through server.on('upgrade')", () => {
 		await c.close;
 		const anon = await connect("/ws/acp", { origin: ALLOWED_ORIGIN });
 		expect((await anon.close).code).toBe(1008);
+	});
+});
+
+// ── /ws/browser/<id> (agents' isolated browsers, #576) ──────────────────────
+
+describe("WS /ws/browser/<id> through server.on('upgrade')", () => {
+	it("admitted without a cookie and handed to the tunnel, which authenticates it", async () => {
+		await new Promise<void>((r) => server.close(() => r()));
+		const seen: Array<string | undefined> = [];
+		await start({}, undefined, {
+			serve: (ws, req) => {
+				seen.push(req.headers.authorization);
+				ws.close(1008, "Unauthorized");
+			},
+		});
+		// An agent's client sends no Origin and no cookie: the Bearer goes to the tunnel.
+		const c = await connect("/ws/browser/0123456789ab", { authorization: "Bearer acp1.x" });
+		expect(c.status).toBeNull();
+		expect((await c.close).code).toBe(1008);
+		expect(seen).toEqual(["Bearer acp1.x"]);
+	});
+
+	it("is refused when no tunnel is wired, and a browser Origin is refused before it", async () => {
+		const c = await connect("/ws/browser/0123456789ab", {});
+		expect((await c.close).code).toBe(1008);
+		const bad = await connect("/ws/browser/0123456789ab", { origin: "https://evil.example" });
+		expect(bad.status).toBe(403);
 	});
 });
 

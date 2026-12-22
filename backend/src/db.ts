@@ -1612,10 +1612,22 @@ export const MIGRATIONS: readonly Migration[] = [
 		},
 	},
 	{
+		// #964 (Etapa 7, I-14): a root's 80 % notice — which limit its push went
+		// out for (`budget_warned_limit`: once per root and limit, across
+		// restarts) and which limit the person said «Está bien así» to
+		// (`budget_warn_dismissed_limit`). Both NULL until then; acp/budgets.ts.
+		version: 59,
+		description: "ACP: a root's 80 % budget notice, sent and dismissed per limit",
+		apply: async () => {
+			await addColumnIfMissing("tasks", "budget_warned_limit INTEGER");
+			await addColumnIfMissing("tasks", "budget_warn_dismissed_limit INTEGER");
+		},
+	},
+	{
 		// Etapa 8B (#1079; spec-8b.md §4.1 and spec-8b-ajustes.md §3, §5, §6): the
 		// Manager's persistence — see MANAGER_8B_DDL. Additive only: every new
 		// column's default is what the existing rows already were.
-		version: 59,
+		version: 60,
 		description:
 			"ACP: the Manager (8B) — agent profile, personal space, authorised projects with their marker, home screen",
 		apply: async () => {
@@ -1659,7 +1671,7 @@ const CANCEL_REFUND_DDL: readonly string[] = [
 ];
 
 /**
- * v59 (Etapa 8B, #1079). The Manager is an ACP agent with `profile = 'manager'`
+ * v60 (Etapa 8B, #1079). The Manager is an ACP agent with `profile = 'manager'`
  * living in its owner's personal space, a `projects` row with
  * `kind = 'personal'`; `manager_projects` is the list of common projects it may
  * read, each row with its "what changed" marker. `profile` and `kind` carry no

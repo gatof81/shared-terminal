@@ -39,10 +39,11 @@ test.describe("task board", () => {
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const row = page.locator(".rail-body .rail-board-row");
 		await expect(row).toContainText("Tablero");
-		// Only what waits for the person's approval: an amber number, said in words.
-		await expect(row.locator(".rail-page-pill")).toHaveText("1");
+		// The project's decisions (I-15): one task to approve and two spent
+		// budgets — an amber number, said in words.
+		await expect(row.locator(".rail-page-pill")).toHaveText("3");
 		await expect(row.locator(".rail-page-pill")).toHaveClass(/psig-waits/);
-		await expect(row).toHaveAccessibleName("Tablero 1 espera tu aprobación");
+		await expect(row).toHaveAccessibleName("Tablero 3 te esperan");
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}$`));
 		await expect(page.locator("#ps-board-title")).toHaveText("Tablero");
@@ -64,15 +65,16 @@ test.describe("task board", () => {
 		backend.enableTasks();
 		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const pill = page.locator(".rail-board-row .rail-page-pill");
-		await expect(pill).toHaveText("1");
+		await expect(pill).toHaveText("3");
 		const summaries = () =>
 			backend.requests.filter((r) => r.path.startsWith("/acp/tasks/summary")).length;
 		const before = summaries();
 		backend.updateTask(41, { status: "done", doneAt: at(1700) });
 		backend.updateTask(24, { blockedReason: null });
-		// Nothing to approve: no number (open or blocked tasks are not the person's decision).
-		await expect(pill).toBeHidden();
-		await expect(page.locator(".rail-board-row")).toHaveAccessibleName("Tablero");
+		// Nothing to approve: the two spent budgets stay (open or blocked tasks
+		// are not the person's decision).
+		await expect(pill).toHaveText("2");
+		await expect(page.locator(".rail-board-row")).toHaveAccessibleName("Tablero 2 te esperan");
 		expect(summaries() - before).toBe(1);
 	});
 
@@ -428,9 +430,12 @@ test.describe("task board", () => {
 			finished_at: at(360),
 		});
 		await app.login("alice", BOARD);
-		// The question, the interruption and the task waiting for the person's approval (R-B: in the badge).
-		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("3");
+		// The question, the interruption, the task waiting for the person's
+		// approval and the two spent budgets (R-B, I-15: in the badge), the
+		// same number as «Te esperan»'s.
+		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("5");
 		const strip = page.locator(".tb-wait");
+		await expect(strip.locator(".tb-wait-head .psig-pill")).toHaveText("5");
 		// «Te esperan» folds to two rows: the third is behind «Ver N más».
 		await strip.locator(".tb-wait-more").click();
 		await strip.getByRole("button", { name: "Revisar «Dividir la suite e2e en shards»" }).click();

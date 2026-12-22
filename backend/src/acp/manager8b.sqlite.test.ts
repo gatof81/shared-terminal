@@ -271,7 +271,7 @@ function startRun(agent: string, owner = OWNER): number {
 		db
 			.prepare(
 				// `profile_attempt`: what the claim leaves, so the Manager's run passes
-				// v59's profile guard too (a developer's ignores it).
+				// v60's profile guard too (a developer's ignores it).
 				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot) VALUES (?, 'owner', ?, 'request', '(e8b sweep)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4)",
 			)
 			.run(owner, agent).lastInsertRowid,
@@ -490,7 +490,7 @@ describe("busy-day generator (plan C8)", () => {
 
 // P1 (a v58 backup with data migrates with every existing row intact, the new
 // columns at their defaults) runs through the release gate itself, on a real
-// backup directory: migrateCheck.test.ts, "v59 (8B #1079, plan P1)".
+// backup directory: migrateCheck.test.ts, "v59 + v60 (#964 budget notice, 8B #1079 plan P1)".
 describe("8B · PR 1 persistence [#1079]", () => {
 	// Owners of their own: nothing here touches Proyecto A or B, which the sweep watches.
 	const U = "u-p1";
@@ -1148,7 +1148,7 @@ describe("8B · personal space and profile [#1081]", () => {
 		} catch {}
 		return { status: res.status, error: json.error, json, text };
 	};
-	/** A run of the Manager as its claim leaves it: v59's profile guard wants `profile_attempt`. */
+	/** A run of the Manager as its claim leaves it: v60's profile guard wants `profile_attempt`. */
 	const managerRun = () =>
 		Number(
 			db
@@ -1742,7 +1742,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		db
 			.prepare("SELECT * FROM manager_projects WHERE owner_user_id = ? AND project_id = ?")
 			.get(OWNER, pid) as Record<string, unknown> | undefined;
-	/** A turn of the Manager as its claim leaves it (v59's profile guard wants `profile_attempt`). */
+	/** A turn of the Manager as its claim leaves it (v60's profile guard wants `profile_attempt`). */
 	const managerRun = (conversation: string | null = null) =>
 		Number(
 			db

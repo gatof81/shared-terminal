@@ -500,9 +500,44 @@ Always available; a session is an agent only when created with `acpAgent`
 - **Network.** Runners reach the backend over `SESSIONS_NETWORK`; the backend authenticates them by
   token, not by source address.
 
+## Agents' isolated browsers (#576, phase 1)
+
+`st browser open` ([ACP_AGENTS.md §4j](./ACP_AGENTS.md#4j-isolated-browser-576-phase-1-local)) makes the
+backend create a container through the Docker socket. The boundary is the code, so:
+
+- **The create spec is fixed** (`backend/src/browser/spec.ts`): the Playwright image by digest, user
+  `pwuser`, `CapDrop: ALL`, `no-new-privileges`, init, read-only root with tmpfs `/tmp` and home, network
+  `none`, 0 binds, no variable of ours, 1.5 GiB / 512 pids / 2 CPU. From the agent come only the ports
+  (validated against its work's range) and a lifetime (1 min–2 h, a label). The host's AppArmor
+  (`docker-default`) applies: never `apparmor=unconfined`, which besides dropping the confinement breaks
+  Chromium's sandbox on this host.
+- **Seccomp:** Playwright's profile (vendored, hash-pinned) with ONE rule changed — `chroot` without the
+  `CAP_SYS_CHROOT` condition — so Chromium's zygote can chroot inside its own user namespace while the
+  container holds no capability. A test fails if the derivation changes anything else. The profile does
+  allow creating user namespaces in that container (residual risk: hostile content served by the
+  agent's own app + a Chromium sandbox escape + a kernel bug).
+- **Sandbox always on, fail-closed.** There is no `--no-sandbox` path: a Chromium that cannot start its
+  sandbox aborts, the browser is removed and `open` fails. The final check is in production after the
+  deploy (the CI runner's AppArmor is not the host's).
+- **Two paths in, both ours, both through the backend.** Control: `/ws/browser/<id>` ⇄ `docker exec` ⇄
+  CDP on the container's loopback; the target port is fixed, and every connection checks the work's
+  credential, its run, and that the browser is that agent's and that work's. Ports: a mux exec in the
+  browser listens only on the authorised ports; the backend checks the port again per connection and
+  relays to the agent's OWN container loopback by exec — the browser gains no route. Chrome refuses a CDP
+  WebSocket whose Origin is a page (no `--remote-allow-origins`), so a page cannot drive its browser.
+- **Work boundary:** every route and the tunnel act only on the browser of the credential's agent in
+  the credential's work, and not past its expiry. What it does not cover: the local CDP port of `st
+  browser open` listens unauthenticated on the agent's container loopback, and every work of an agent
+  shares that container — any of its processes can use it. Agents do not share containers.
+- **What it does not protect:** what the agent's app reaches (a dev proxy), and the agent's judgement
+  over what it reads.
+- **Off without a deploy:** `BROWSER_MAX_TOTAL=0`. Leftovers of a backend that died without its
+  shutdown are removed at its next start; by hand: `docker rm -f $(docker ps -aq --filter
+  label=io.shared-terminal.browser=1)`.
+
 ## The Manager (8B)
 
-The Manager ([ACP_AGENTS.md §4j](./ACP_AGENTS.md#4j-the-manager-8b-v59)) reads across the projects the
+The Manager ([ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b)) reads across the projects the
 person authorised. Every limit on it belongs to one of three classes, and only the last is a boundary:
 
 | Class | What | For the Manager |

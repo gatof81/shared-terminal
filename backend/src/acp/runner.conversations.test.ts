@@ -1135,7 +1135,7 @@ describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", ()
 		).run(sid, OWNER);
 		const a = await acp.create(sid, OWNER, "rk", { projectId: PID, runtime: "st-test-agent" });
 		tokens.rk = acp.tokenFor(a.agent_id);
-		// What a backend of after 8B could name: v59's triggers keep the column fixed, so by hand.
+		// What a backend of after 8B could name: v60's triggers keep the column fixed, so by hand.
 		db.exec("DROP TRIGGER IF EXISTS trg_agent_profile_fixed");
 		db.prepare("UPDATE acp_agents SET profile = 'Manager' WHERE agent_id = ?").run(a.agent_id);
 		acp.current(a).profile = "Manager";

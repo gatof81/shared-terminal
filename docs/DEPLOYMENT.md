@@ -513,11 +513,33 @@ session-image rebuild. Runners reach the backend over `SESSIONS_NETWORK` at `ACP
   state.
 - **Stopping an agent:** stop its session; nothing of it runs while the container is down.
 
-## Rolling back a release with the Manager (Etapa 8B, v59)
+### Isolated browser image (#576)
+
+`st browser` creates its containers from the Playwright image pinned by digest in
+`backend/src/browser/spec.ts` (`BROWSER_IMAGE`, today the one CI's e2e job runs). The backend never
+pulls it: it must already be on the host (`docker image inspect <BROWSER_IMAGE>`), or `open` answers
+`browser-image-missing`. It is not covered by the session image pins: a manual `docker image prune -a`
+with no browser alive can remove it, and the feature then fails closed until it is pulled again.
+
+**Updating it** (a reviewed version only; a PR, then a normal backend release with the owner's GO):
+
+1. Pick the version (the same one as CI's e2e image when possible) and note its digest.
+2. Vendor that version's `utils/docker/seccomp_profile.json` from microsoft/playwright as
+   `backend/src/browser/playwright-seccomp-v<version>.json`, update the import, `UPSTREAM_SECCOMP_SHA256`
+   and `CHROME_PATH` (the `chromium-<build>` directory of that image); `spec.test.ts` must still find
+   exactly the one `CAP_SYS_CHROOT`-gated `chroot` rule to derive.
+3. The Session Image workflow's smoke must pass: «adequately sandboxed», network none, the tunnel and
+   the ports.
+4. Before the release, pull the new digest on the host (operation, with the owner's OK); after the
+   deploy, @qa repeats the production check (open one, `chrome://sandbox` over CDP, the app, the network
+   negatives, 0 leftovers). If the sandbox does not start, `open` fails: set `BROWSER_MAX_TOTAL=0` and
+   go back to the previous digest.
+
+## Rolling back a release with the Manager (Etapa 8B)
 
 Migrations are additive and are not undone: a rollback is of **code**, over the database already
-migrated to v59. The source is spec-8b §7 and spec-8b-ajustes §3; what the Manager is:
-[ACP_AGENTS.md §4j](./ACP_AGENTS.md#4j-the-manager-8b-v59). The kit on the host is private and
+migrated to v60. The source is spec-8b §7 and spec-8b-ajustes §3; what the Manager is:
+[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). The kit on the host is private and
 rollback is not a verb of `st-ops` ([ops/README.md](../ops/README.md)): operation runs it, as root,
 like every rollback. What the repository gives is this procedure and the tested gate
 `manager_rollback_gate` (`ops/lib/checks.sh`, its cases in `ops/test/checks.test.sh`); having the kit
@@ -526,9 +548,9 @@ call it is asked by OPS-REQUEST with the release proposal.
 | What goes back | How | Data |
 |---|---|---|
 | The frontend (R-8B·2) | Publish the previous frontend | Nothing changes: the Manager and its conversations stay in the database; its row is no longer seen. Never publish the 8B frontend over a backend without 8B |
-| The backend (R-8B·1) | The steps below, then the usual rollback of the image | The v59 columns, table and triggers stay, unused by the old code except the triggers |
+| The backend (R-8B·1) | The steps below, then the usual rollback of the image | The v60 columns, table and triggers stay, unused by the old code except the triggers |
 
-**What a backend that predates 8B does with v59's data.** It knows none of the new columns, so:
+**What a backend that predates 8B does with v60's data.** It knows none of the new columns, so:
 
 - the personal space shows as one more project in its list and counts in its cap of 50 projects;
 - the Manager is an ordinary agent to it: the development protocol, every tool, sends open. What keeps
@@ -613,9 +635,9 @@ and recovery has to undo what it lets through).
 
 **In a lab, start from a v58 database.** The rollback rehearsal (QA, RB1–RB8 of the 8B test plan)
 runs both backends over one database migrated by the candidate. Migrate it from a **v58** database
-every time: v59's DDL grew while 8B was being built (the trigger that revokes an archived project,
+every time: v60's DDL grew while 8B was being built (the trigger that revokes an archived project,
 `trg_manager_project_archived`, came with #1336), and a migration that is already recorded never runs
-again — a lab database migrated to v59 before that is missing it and rehearses something production
+again — a lab database migrated to v60 before that is missing it and rehearses something production
 will not be.
 
 **Turning the Manager off without touching any project**, from least to most:

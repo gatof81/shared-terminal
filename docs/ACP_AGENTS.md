@@ -47,7 +47,7 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   created with; `GET /api/acp/runtimes` lists the installed ones and the new-session form offers them.
   Before offering a new version, check that its compaction still shows as §10 says (the
   `[st-contexto]` re-send depends on it). The Manager runs only on a version of `MANAGER_ADAPTERS`
-  (§4j): a new one is added after its battery, and an existing agent cannot change runtime without
+  (§4k): a new one is added after its battery, and an existing agent cannot change runtime without
   being re-created.
 - A backend upgrade replaces `st/`; a running runner restarts into the new version as soon as it is idle.
 - The session image still ships the Claude Code CLI, used for the Terminal (and for logging in from
@@ -652,8 +652,10 @@ messages ended `done` with a result and `finished_at > read_at`.
 
 ```json
 { "count": 3,
-  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "automation": 0},
+  "totals": {"questions": 1, "interrupted": 1, "results": 0, "tasksAwaiting": 1, "budgets": 1, "automation": 0},
   "tasksAwaiting": [{"projectId": "…", "count": 1}],
+  "budgets": [{"taskId": 30, "projectId": "…", "title": "…", "scope": "goal", "state": "exhausted",
+               "used": 150, "limit": 150}],
   "action": { "questions": [question rows + conversation_id, project_id],
               "interrupted": [uncertain message rows without reviewed_at] },
   "results": [the person's messages done with a result, unseen, in live conversations of live projects],
@@ -662,9 +664,15 @@ messages ended `done` with a result and `finished_at > read_at`.
 ```
 
 `count` = questions + interrupted + tasks awaiting the person + `totals.automation` (held results and
-unreadable projects of §4h) — the badge, from the real `totals`.
+unreadable projects of §4h), the server's (push). The app's badge does not use it: it counts
+decisions itself (`frontend/src/waitsModel.ts`, ux-e7-especificacion §3) — an interruption whose
+report is finished and a held result are only to see, a spent budget is a decision.
 `tasksAwaiting`: per live project, its tasks in review with no reviewer (only the person can approve
-them). `results` is informative. Every project, and the Archive too (an interruption there is no less
+them). `budgets`: every spent cap of an open task of a live project, one row per cap — a root's
+(`goal`, `budget_limit`) and a task's own (`task`, `requests_limit`), a NULL limit being the configured
+default; not in `count`. `state` is `exhausted`, or `warn` (#964): a root at 80 % of its limit
+(*Messages and budgets*) the person has not dismissed for that limit — only roots, a task's own cap has
+no row. `results` is informative. Every project, and the Archive too (an interruption there is no less
 one: `conversation_id` null). Each list is a page of up to 200; `totals` are the real sizes.
 
 ### Batches (#893)
@@ -864,7 +872,7 @@ is read with it (`state`, below) and never written over it.
 | --- | --- |
 | `POST /api/acp/tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?, priority?}` (an agent in no project: 409 `no-project` here and on every task route) | a child of `parentId` (whoever controls it, the person, or its reviewer a `bug` — below; `type` default `task`, `bug` under a task; 409 `hierarchy` / `parent-done`) or a root in the caller's project (default `task`; a goal is an `epic`). The person adds `projectId`, `originMessageId?`, `coordinator?` |
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
-| `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt, also of one cancelled afterwards — counts in `missing`; a cancelled message is out only if it never reached the agent, `attempts` = 0), the last 200 events |
+| `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt, also of one cancelled afterwards — counts in `missing`; a cancelled message is out only if it never reached the agent, `attempts` = 0), the last 200 events, and `spend` (#964): what its budget went on — `{work, coordination, waits, other}` of a root's subtree against `budget_used` (with `top`: its three tasks that spent the most, `{id, title, used}`), of a task's own against `requests_used`. Each counted row in one category: `waits` (a delivery or a continuation, `wait_id`), `coordination` (a notice), `work` (any other agent request); a request cancelled before any attempt is out (v58 gives it back); `other` = used − the three, ≥ 0 (deleted rows, drift, the cancelled ones counted before v58) |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
 | `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?, note?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s. An agent's hand-over (`coordinator`) carries its `note` (400 `note-required`), written as by `/note` in the same statement |
 | `POST /api/acp/tasks/:id/note {note}` | **the agent's note** (v53, `st task note <id> "…" \| -f file`): what only the agent knows — decisions, what it discarded, the next step. ≤ 2 KB (413 `note-too-large`), three sections each a line starting with `Decisiones`, `Descartado` and `Próximo paso` (400 `note-sections`, `missing`), an agent's text through `redactSecrets`. Its assignee or whoever controls it, or the person. It replaces the one before and bumps no version (a note is no state change); its history is `task_events` kind `note` with the whole text (trigger `trg_task_note`). The task's view carries it as `note: {text, at, by, messageId} \| null`; `st task show` and `st status` print it marked unverified |
@@ -875,7 +883,8 @@ is read with it (`state`, below) and never written over it.
 | `POST /api/acp/tasks/:id/scope-approved {version, questionId? \| messageId?}` | the goal's scope approved by the person (#794 precisions §4): no state of its own — the coordinator asks with a question (`AskUserQuestion` → `agent_questions`, in Pendientes) and, once the person answered it, records a `scope-approved` event on the goal naming it and keeping the answer (`data.answer`, ≤ 1000 chars). The backend verifies that the person ANSWERED (ACP `accept` = the form was submitted, whatever the option — «ajustar» too), not that they approved: the coordinator declares it, and the history shows what was answered (`st task scope-approved <id> [--question <id>]`, alias `approve`; without it, its own answered question on the message it runs). The question must be the coordinator's, on a message of the goal's request (`question-other-request` otherwise); declined or open: 409 `question-not-accepted`. Once per question; the person may name any of theirs. **By message** (`messageId`, `st task scope-approved <id> --message <id>`; not both): the person approved in a message of theirs. The backend verifies that it is the person's (an agent's or `system`'s: 409 `message-not-person`), of the goal's project (another's, a direct one or a missing one: 404 `message-not-found`) and, when the goal has a conversation, of that one (409 `message-other-conversation`); the event keeps `{message, answer}` with its text (≤ 1000 chars). An agent names only a post that
 reached it (its row, or another row of the same post): one addressed only to other agents is the
 same 404 — its text would reach the coordinator through the history (#295). Once per message — the rows of one post to several agents are one message. The same coordinator declares it |
-| `POST /api/acp/tasks/:id/budget {add, scope?}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version |
+| `POST /api/acp/tasks/:id/budget {add, scope?, also?: [{id, add, scope?}]}` | the person only: `goal` (a root's default) raises the goal's budget, `task` (a child's default) that task's own cap; additive, no version. `also` (#964) raises other caps of the **same root** in the same decision, all or none (one statement): any `add` outside 1–10000 (400 `bad-add`, with `id`), another root's task (400 `other-root`), the same cap twice (400 `duplicate`) and nothing is raised; a task moved to another root in between, 409 `other-root`. Answers the task's view, and the others' in `also`. A root raised to a limit it is already at 80 % of counts as told and dismissed for it |
+| `POST /api/acp/tasks/:id/budget-warning/dismiss` | the person only (#964): «Está bien así» on a root's 80 % notice — records the limit in force (`budget_warn_dismissed_limit`), so `/inbox` lists no `warn` row for it; idempotent; a child: 400 `not-a-root` |
 
 The person may also start a root with `budgetLimit` (0–10000) instead of `ACP_GOAL_BUDGET`.
 
@@ -979,6 +988,14 @@ requests in no task — but counts every request under the root, task requests i
 that spent its rounds inside tasks has none left outside them. That check is a read before the
 INSERT, not in it. Depth (`ACP_MAX_DEPTH`) applies to both. Creating tasks spends nothing; replies
 and the person's messages count nothing.
+
+**The 80 % notice (#964, v59).** A view's `budget` and `taskBudget` carry `warn`: `used ≥ ceil(0.8 ×
+limit)` and `used < limit` (`acp/budgets.ts`, the only place with the threshold). After each counted
+request, one UPDATE marks its root with the limit it crossed at (`budget_warned_limit`) and only the
+request that changed it emits `budget-warn` (`/ws/acp`) and the push «‹título› · 240 de 300 pedidos
+(80 %)» (kind `goal`): one per root and limit, however many cross at once, not again after a restart
+or a refunded cancel crossing back with the same limit; a raised limit is a new crossing. A task's own
+cap has its `warn` and nothing more.
 
 **One task, one work at a time per agent (#516, spec v2 §2.2).** An agent's request of task T to work W
 is refused — 409 `task-running-elsewhere` (`task`, `messageId`, `work`, `state`, `since`, and a
@@ -1610,6 +1627,51 @@ addendum 1, `ux-detalle.md` §9; `acp/knowledge.ts`). An entry is shown `k<N>`: 
 | `POST /api/acp/knowledge/:id/verify {version}` / `…/invalidate {version, reason?}` | verify; invalidate (reason ≤ 300) |
 | `DELETE /api/acp/knowledge/:id` | the person's purge; 204 |
 
+## 4j. Isolated browser (#576, phase 1: local)
+
+An agent sees its own change in a real Chromium before the PR: `st browser open --ports P,Q` gives it a
+browser in a container of its own — **no network, no workspace, no tokens, Chromium's sandbox on** —
+where `localhost:<P>` reaches port `P` of the agent's own container, and nothing else. It does not browse
+the Internet (phase 2, not approved). Design: issue #1240, comment «diseño final de la fase 1».
+
+| Endpoint | Who | Does |
+| --- | --- | --- |
+| `POST /api/acp/browsers {ports?, ttlMs?}` | agent, with a **work's** session credential, while its message runs | `201 {id, work, ports, expiresAt, running}`. `ports`: of the work's range (`400 port-outside-work`); `ttlMs` 1 min–2 h, 30 min by default. One per work (`409 browser-work-limit`), `BROWSER_MAX_TOTAL` on the server (`409 browser-total-limit`; 0 = `503 browser-disabled`). It answers once CDP answers inside the container and the ports' forwarding runs: a browser whose Chromium cannot start with its sandbox, or whose ports cannot be forwarded, is removed (`503 browser-failed-to-start` / `browser-forward-failed`) — never one without its sandbox. The image is never pulled (`503 browser-image-missing`). The main checkout's credential gets `409 browser-needs-work` |
+| `GET /api/acp/browsers` | agent, with a work's credential | its browser in THAT work (at most one) |
+| `GET /api/acp/browsers/:id/downloads` | agent, with a work's credential, while its message runs | `{files: [{name, size, data (base64)}], skipped}`: the regular files of the browser's download directories (Playwright's `/tmp/playwright-artifacts-*`, `~/Downloads`), at most 20 and 25 MiB; symlinks and the rest are `skipped` |
+| `DELETE /api/acp/browsers/:id` | agent, with a work's credential, while its message runs | `204` |
+| `WS /ws/browser/<id>` | agent (`Authorization: Bearer acp1…` of the browser's work, its message running) | the control tunnel: one WebSocket = one TCP connection to Chromium's CDP, bytes as binary frames. Checked on every connection before any byte; refused = close 1008 |
+
+**`st browser`** (§5): `open` leaves a local CDP port in the agent's container — the first free one of the
+work's range — served by a detached `st browser _tunnel` (one WebSocket per connection); the agent points
+`chromium.connectOverCDP("http://127.0.0.1:<port>")`, or Playwright MCP / CLI `--cdp-endpoint`, at it.
+The local tunnel ends by itself when the browser is gone. `list`, `close <id>`, and `pull <id> [dir]`:
+the downloads into `dir` (`./browser-downloads/<id>`), each under a sanitised base name, never over an
+existing file.
+
+**That agent and that work.** Every route and the tunnel act only on the browser of the credential's
+agent **in the credential's work**: another agent's, the same agent's from another work, and an expired
+one are the same `404 browser-not-found` (tunnel: close 1008) as a missing one; the main checkout's
+credential gets `409 browser-needs-work` on every route. **Past its expiry a browser does not exist**:
+it leaves the list, refuses new connections and its open tunnels are closed at that moment, and an
+`open` removes it instead of counting it against the caps; the sweep removes the container afterwards.
+
+**What the work boundary does not cover.** Every work of an agent runs in the agent's ONE container,
+and the local CDP port that `st browser open` leaves listens on that container's loopback without a
+credential of its own (it forwards with the credential of the work that opened it). Any process of that
+container — of another work of the same agent too — can connect to it. Between agents it does not hold:
+each agent has its own container.
+
+**Lifecycle.** Docker is the source of truth: no table. A browser is removed when it expires, when its
+work stops being active, when its agent's session stops, when its Chromium dies, and **every browser at
+the backend's shutdown and at its start** (a deploy leaves none; one in use during a deploy is lost — it
+is disposable). Sweep every minute. `GET /api/admin/stats` → `browsers: {count, memoryBytes, maxTotal}`.
+
+**Limits** (the help says them): what the page reaches is what the agent's app serves — an app that
+proxies requests (a dev proxy to a backend) takes the page as far as that proxy goes; only Chromium;
+an app that loads from a CDN looks incomplete; screenshots and PDF come back over CDP, video is the
+client's.
+
 ## 4e. Shared files (#894 R-C, v35)
 
 What an agent shows the person — a screenshot, a PDF, a report — goes to the PROJECT's store, not to a
@@ -1715,19 +1777,19 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
   for an image, `[name](shared:<id>)` otherwise; `st shared get <id> [dir]` downloads one (default
   `/tmp/st-shared/<id>/`; a download there older than a week is removed by the next one). The protocol text says so. Logs name a shared file by id and name only.
 
-## 4j. The Manager (8B, v59)
+## 4k. The Manager (8B)
 
 The person's **Manager** is an ACP agent with a profile: it reads the state of the projects the person
 authorised and tells it, in conversations only the person has with it. 8B is **read only across
 projects**: it never sends to an agent, never writes in a project, never reads a secret. Design and
 decisions: `docs/design/etapa-8/spec-8b.md` and `spec-8b-ajustes.md`; security: [SECURITY.md → The
-Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.md#rolling-back-a-release-with-the-manager-etapa-8b-v59).
+Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.md#rolling-back-a-release-with-the-manager-etapa-8b).
 
 ### Model
 
 | Piece | What it is |
 |---|---|
-| **The agent** | An `acp_agents` row with `profile = 'manager'` (v59; every other agent is `developer`). At most one per person (partial unique index), and `profile` never changes (trigger). Session, container, queue, one slot, model and effort like any agent |
+| **The agent** | An `acp_agents` row with `profile = 'manager'` (v60; every other agent is `developer`). At most one per person (partial unique index), and `profile` never changes (trigger). Session, container, queue, one slot, model and effort like any agent |
 | **The personal space** | A `projects` row with `kind = 'personal'` (every other is `project`), one per person, named «Manager», created with the Manager. No repo, no deploy source, automation and continuation `off`, for good (triggers). It is where the Manager lives — its `project_id` never changes (trigger) — and where its conversations, its attachments and its knowledge are. **Deny by default:** `ownsProject` means "a live **common** project", so every route answers the space the same 404 as a project that does not exist; the few person-only routes that accept it (the Manager's conversations, their attachments, Metrics' filter, search) say so with `ownsProjectOrSpace`, and a test lists them. The space is in no project list (`GET /api/projects`), in no cap of projects, and no other agent is ever in it (trigger) |
 | **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (Ajustes del Manager). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
 | **Reads** | `readableProject(agent, project)` (`acp/agents.ts`): its own space, or — for the Manager only — a project on the list. Applied to tasks (list, detail, tree), knowledge, a message by id of a topic of that project, and `GET /agents`. Outside the list: the same 404 as something that does not exist. Writes never come here: they stay tied to its own space |
@@ -1762,7 +1824,7 @@ person when summarising a period).
 happened after the last answer of the Manager, **in any of its conversations**, that read that project
 with `--since last` and was delivered. It lives in the project's `manager_projects` row, never in a
 file: the read leaves the new bound pending on the Manager's running message (its id and attempt), and
-it is confirmed in the very statement that marks that message `done` with that attempt (v59 trigger).
+it is confirmed in the very statement that marks that message `done` with that attempt (v60 trigger).
 `failed`, `uncertain`, cancelled, requeued, or `done` in another attempt never confirm: an interrupted
 answer repeats, never skips. A period (`ayer`, `7d`, a range) and `st overview` neither read nor move
 it. With no marker (first use, just authorised) it answers the last 24 h and says so; a marker past the
@@ -1880,6 +1942,7 @@ st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
 st know search|show|add|verify|supersede|invalidate …                            (§4i)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
+st browser open [--ports P,Q] [--ttl 30m] | list | close <id> | pull <id> [dir]  (§4j)
 ```
 
 The runner's protocol tells the agent that the answer to its request arrives later as a new message,
@@ -2035,9 +2098,9 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   waiting for login reports it again within about a minute.
 - A runner that is alive but stuck is not restarted automatically.
 - One backend host; session containers share one Docker network (single-tenant).
-- The Manager's tool limits are runtime configuration (class (b), §4j): they hold while Claude Code
+- The Manager's tool limits are runtime configuration (class (b), §4k): they hold while Claude Code
   honours the hook the way the version on `MANAGER_ADAPTERS` did. What it cannot do is refused by the
   backend; its model credential is in its container like every agent's
   ([SECURITY.md → The Manager](./SECURITY.md#the-manager-8b)).
 - An agent's runtime (adapter version) is fixed at creation: moving one, the Manager included, to a new
-  version is re-creating it (§4j).
+  version is re-creating it (§4k).
