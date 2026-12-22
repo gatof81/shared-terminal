@@ -40,12 +40,12 @@ verification and acceptance. The full flow is in [HOW_IT_WORKS.md](./HOW_IT_WORK
 | --- | --- | --- | --- |
 | Pull requests opened | 659 (4 of them by Dependabot) | MEASURED | GitHub PR list, by `createdAt` |
 | … merged / closed unmerged / still open | 626 / 25 / 8 | MEASURED | same |
-| PRs opened per ISO week (weeks 47–52) | 70 · 115 · 146 · 154 · 81 · 93 | MEASURED | same (week 52 is partial: to 2026-12-22 20:00Z) |
+| PRs opened per ISO week (weeks 47–52) | 70 · 115 · 146 · 154 · 81 · 93 | MEASURED | same (weeks 47 and 52 are partial: from Tuesday 2026-11-17, and to 2026-12-22 about 20:15Z, when all PR counts were taken) |
 | Schema migrations in `main` | 20 → 59 | MEASURED | `MIGRATIONS` in `backend/src/db.ts`, at the last commit before 2026-11-17 and at `7daf8f62` |
 | Board items created (first item 2026-11-27) | 564: 23 epics, 44 stories, 358 tasks, 139 bugs | MEASURED | the board API, all items of the project |
 | … created by an agent / by the person | 563 / 1 | MEASURED | same, `createdBy` |
 | Bugs opened by an agent other than the one assigned to fix them | 102 of 139 (31 self-reported, 6 unassigned) | MEASURED | same, `createdBy` vs `assignee` |
-| Commits on `main` crediting an agent, since per-agent git identities (2026-12-11 18:29Z → 2026-12-22) | 102 of 103 (the other is a Dependabot bump): developer 57, QA 33, designer 8, architect 4 | MEASURED | `Co-authored-by` trailers of the squash merges (`git log origin/main`) |
+| Commits on `main` crediting an agent, since per-agent git identities (2026-12-11 18:29Z → `7daf8f62`, 2026-12-22) | 102 of 103 (the other is a Dependabot bump): developer 57, QA 33, designer 8, architect 4 | MEASURED | `Co-authored-by` trailers of the squash merges (`git log origin/main`) |
 | Other projects of the same operator with an agent team on the platform | 3 (13 agents); their activity is not measured here | MEASURED | the agent list of the instance, 2026-12-22 |
 
 ### Coordination: two windows in December
@@ -58,7 +58,7 @@ Window A is 2026-12-10 13:50Z → 2026-12-14 22:25Z (104.6 h); window B is 2026-
 | Messages (turns) | 936 | 477 | MEASURED | [result §2.1](./design/etapa-7/e7-datos-resultado.md) |
 | … from the person | 86 (9 %) | 62 (13 %) | MEASURED | same, §3.1 |
 | … agent-to-agent requests / notices / replies | 143 / 385 / 151 | 75 / 112 / 76 | MEASURED | same, §3.1 |
-| … from the system (CI results, merges, continuations) | 171 | 152 | MEASURED | same, §3.1 |
+| … from the system (awaited GitHub events, recovery reports) | 171 | 152 | MEASURED | same, §3.1 |
 | Person messages per day | 19.7 | 15.6 | MEASURED | same, §5 |
 | Share of tokens spent on notices | 50.3 % | 19.0 % | MEASURED | same, §3.1 |
 | Tokens recorded / share that is cache reads | 2,176 M / 98 % | 1,431 M / 99 % | MEASURED | same, §2.2 |
@@ -98,7 +98,7 @@ A production rollback has not been needed, so it has not been exercised in produ
 | Backend unit and integration (vitest) | 2,775 tests in 124 files | MEASURED (CI log) |
 | Frontend unit (vitest) | 815 tests in 65 files | MEASURED (CI log) |
 | End-to-end (Playwright: desktop, mobile, WebKit) | 1,439 passed, 104 skipped, 86 spec files, 15.5 min | MEASURED (CI log) |
-| Ops scripts (deploy tool and kit) | 1,177 shell test cases | MEASURED (CI log) |
+| Ops scripts (deploy tool, kit, backup) | 1,269 shell test cases | MEASURED (CI log) |
 
 ## Measured limits and lessons
 
@@ -110,11 +110,11 @@ failed check locally before pushing again, and wait once per push.
 
 **The board does not record corrections.** In both windows no task ever went back from review to in-progress,
 while GitHub shows the rounds above. Any "rejection rate" computed from the board is always 0. Bugs often hang
-from a story instead of the task that caused them (40 of 62 in window A), so counting bugs per task
+from a story instead of the task that caused them (40 of the 62 bugs under the epic worked in window A), so counting bugs per task
 undercounts. MEASURED ([metrics §0 and §3](./design/etapa-7/inv-metricas-y-evaluacion.md)).
 
 **Interrupted turns leave no data.** 18 turns in window A and 12 in window B were cut off mid-run, and none
-of them recorded tokens. The 12 whose notes could be read all name the account's usage limit; the other 18 fall
+of them recorded tokens. The 12 whose notes could be read all name the account's monthly spend limit; the remaining 18 of the 30 fall
 in the same minutes (ESTIMATED). The database also misses the part of a turn
 that resumes after a background notification: 13.1 M tokens in 9 QA turns, found by comparing 353 turns
 against the agent's own transcripts. MEASURED ([result §4.4](./design/etapa-7/e7-datos-resultado.md),
@@ -122,7 +122,7 @@ against the agent's own transcripts. MEASURED ([result §4.4](./design/etapa-7/e
 
 **Many turns do no work.** By a strict rule (under 30 s and under 200 output tokens) 44 of 895 turns in
 window A and 48 of 465 in window B look like bare acknowledgements; in window B, 29 of the 48 were the developer
-receiving CI results. Reading the transcripts gives
+receiving awaited events, mostly CI results. Reading the transcripts gives
 12–33 % per agent. ESTIMATED: duration and output do not prove a turn was empty
 ([result §3.2](./design/etapa-7/e7-datos-resultado.md)).
 
@@ -141,7 +141,7 @@ between QA and the separate operator session that has host access, or questions 
 ([operations baseline §0 and §B](./design/etapa-6/inv-operacion-y-linea-base.md)).
 
 **The deploy checker had bugs too.** For three releases in a row, the automated post-deploy `verify` failed
-because of defects in the deploy kit, not in the release; the person accepted those releases on the evidence
+because of defects in the deploy kit, not in the release; those releases were accepted on the evidence
 of the other checks. It has been green since. MEASURED ([REGRESSIONS.md, history](./REGRESSIONS.md#historial)).
 
 **Early numbers were wrong, and were corrected.** A first count said almost no turns were acknowledgements
@@ -170,5 +170,5 @@ of the other checks. It has been green since. MEASURED ([REGRESSIONS.md, history
 - Model calls inside a turn and time spent waiting inside a turn: only in each agent's transcripts.
 - Person messages per task: they carry no task id.
 
-Source documents are in Spanish; the numbers above are copied from them, not recomputed, except the GitHub,
+Source documents are in Spanish; the numbers above are copied from them (percentages derived by plain division), not recomputed, except the GitHub,
 board and CI counts, taken on 2026-12-22.

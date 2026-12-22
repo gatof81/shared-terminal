@@ -55,7 +55,7 @@ sequenceDiagram
   D->>B: st wait pr N checks, then ends its turn
   B->>G: poll the PR's state
   B->>D: CI result arrives as a new message
-  D->>B: task to review → the reviewer agent is woken
+  D->>B: task to review → its reviewer is woken (continuations on)
   A->>B: review result
   B-->>P: what waits for you: approval, a question, a merge
 ```
@@ -64,7 +64,7 @@ Every message is a database row before the server answers, so a closed tab or a 
 loses nothing. An agent takes the oldest message it may run when one of its slots is free. It
 delegates with the `st` command inside its container: messages to other agents, tasks, isolated
 works. It does not poll or sleep while it waits for GitHub: it declares the wait and ends its turn,
-and the backend wakes it with the result. A task in review wakes its reviewer. The person sees all
+and the backend wakes it with the result. With continuations on, a task in review wakes its reviewer. The person sees all
 of it in the conversation and on the task board, and is asked only for what is theirs to decide.
 The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./docs/HOW_IT_WORKS.md).
 
@@ -77,7 +77,7 @@ The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./
 - **[Tasks, hierarchy and dependencies](./docs/ACP_AGENTS.md#4c-tasks-v29-hierarchy-v45).** Epics, stories, tasks and bugs with an assignee, a
   reviewer, dependencies and links to PRs; one goal per request.
 - **[Independent review](./docs/ACP_AGENTS.md#who-may-do-what).** A task's assignee can move it to review but never mark it done: only its
-  reviewer or a coordinator can. The reviewer is woken when the task goes to review.
+  reviewer, a coordinator or the person can. With continuations on, the reviewer is woken when the task goes to review.
 
 **Execution and continuity**
 - **[Sessions and containers](./docs/ARCHITECTURE.md#persistence-model).** One Docker container per session, with a persistent workspace,
@@ -86,7 +86,7 @@ The step-by-step version, with the system's pieces, is [docs/HOW_IT_WORKS.md](./
   enabled); a work is a git worktree with its own branch and port range, created by the backend.
 - **[Event-driven wake-ups](./docs/ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47)** (opt-in per project). Waits on a PR's checks or merge, a workflow run or
   a deploy, read from GitHub by the backend; continuations hand an idle agent its next authorised
-  task. Never on a timer.
+  task. The agent never polls: the backend wakes it when the state changes or the wait expires.
 - **[Skills](./docs/ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) and MCP.** Shared skills installed by the
   runtime and per-agent skills from a pinned GitHub commit; agents use Claude Code's own MCP support,
   registrations persist with the workspace, and an MCP form question reaches the person like any
@@ -186,14 +186,15 @@ Read [docs/SECURITY.md](./docs/SECURITY.md) before exposing the backend to the i
   (CI runs Playwright's WebKit with an iPhone profile, which is not Safari on iOS).
 - **Known limits:** live agent activity is kept in memory and lost on a backend restart (messages,
   results and questions are kept); a runner that is alive but stuck is not restarted automatically;
-  token counts miss what an agent does after a background task's notification. All of them:
+  token counts miss what an agent does after a background task's notification
+  ([ACP_AGENTS.md §3](./docs/ACP_AGENTS.md#3-messages)). The rest:
   [ACP_AGENTS.md → Known limitations](./docs/ACP_AGENTS.md#10-known-limitations).
 
 ## Case study
 
 [docs/CASE_STUDY.md](./docs/CASE_STUDY.md) measures how this repository was built by its own agent
-team: 626 of 659 pull requests merged between 2026-11-17 and 2026-12-22, and 102 of 103 commits on
-`main` since 2026-12-11 credited to an agent.
+team. Counted on 2026-12-22: 626 of the 659 pull requests opened since 2026-11-17 merged, and 102 of
+the 103 commits on `main` since 2026-12-11 credited to an agent.
 
 ## Roadmap (unreleased)
 

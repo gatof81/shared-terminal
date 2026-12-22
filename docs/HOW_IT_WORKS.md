@@ -57,7 +57,7 @@ the same message.
 stateDiagram-v2
   [*] --> pending: stored, then 201
   pending --> running: claimed by a free slot
-  pending --> failed: cancelled by its sender while waiting
+  pending --> failed: cancelled by its sender or the person while waiting
   running --> done: turn answered and its background tasks ended
   running --> failed: turn ended with an error
   running --> uncertain: runner, adapter or container died mid-turn
@@ -67,7 +67,8 @@ stateDiagram-v2
 ```
 
 - **Done means idle.** A message closes only when the agent's turn is answered and every background
-  task it started has ended — never on a timer.
+  task it started has ended or was declared kept (`st keep`, for a server it leaves running) — never on
+  a timer.
 - **Never resent automatically.** An interrupted run becomes `uncertain`; it may have had effects, so
   only the person decides whether to run it again. After a restart the agent gets one message asking
   for a read-only report of what was left done or undone.
@@ -96,7 +97,8 @@ dependencies and links to works, PRs and external references. The board shows th
 (to do, doing, review, done) next to what is really happening: running, waiting, blocked,
 interrupted.
 
-The rules are checked by the database, not by the agents' good behaviour:
+The rules are enforced by the backend, most of them in the same statement that writes the change, not by
+the agents' good behaviour:
 
 - the coordinator of a goal (or the assignee of a story) controls its subtree;
 - an assignee moves its task up to review, but never marks it done: only the reviewer or a
@@ -106,7 +108,7 @@ The rules are checked by the database, not by the agents' good behaviour:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> todo: created by the person or a coordinator
+  [*] --> todo: created by the person or an agent
   todo --> doing: the assignee starts
   doing --> review: the assignee hands it in
   review --> doing: changes asked
@@ -114,7 +116,7 @@ stateDiagram-v2
   done --> doing: reopened, never by the assignee
   done --> [*]
   note right of review
-    The assignee moves its task among todo, doing and review, never to done. Closing needs every dependency and child done. Blocked is a reason, not a status.
+    The assignee moves its task among todo, doing and review, never to done. Closing needs every child done, and closing as done also every dependency. Blocked is a reason, not a status.
   end note
 ```
 
@@ -125,7 +127,8 @@ stateDiagram-v2
 
 An agent runs up to four messages at once, one per **slot**. Where a message runs is decided by its
 key: a conversation in the agent's main checkout, or a **work**. Messages with the same key run one
-at a time, in order; different keys run side by side. The main checkout is for reading and
+at a time, in order; different works run side by side, while conversations in the main checkout run
+one at a time unless the agent is set to run them in parallel. The main checkout is for reading and
 coordinating; anything that writes to the repo, builds or tests goes in a work.
 
 ```mermaid
@@ -136,12 +139,12 @@ flowchart TD
   C --> D["Work active: own branch,<br/>own ACP session, ports base..base+99"]
   D --> E["st send @developer --work feature-x"]
   E --> F["Developer runs in that worktree;<br/>its header names branch, directory and ports"]
-  F --> G["PR merged or discarded → work closed and cleaned"]
+  F --> G["PR merged or discarded → the agent closes and cleans the work"]
 ```
 
 The backend creates the worktree before the work's first message, and an outcome it cannot confirm
-is inspected rather than retried blindly. Each work gets a block of 100 ports, so two servers
-started by the same agent never collide.
+is inspected rather than retried blindly. Each work gets its own block of 100 ports, so servers
+the agent starts in different works need not collide.
 
 → [ACP_AGENTS.md §3b Slots](./ACP_AGENTS.md#3b-slots-and-session-keys-v24-v31),
 [§3c Works](./ACP_AGENTS.md#3c-works-v26)
@@ -205,8 +208,8 @@ survives that:
   rules of the team's instructions and the repository's branch protection, not something a task
   status grants.
 - **Interruptions.** An `uncertain` run is reviewed or requeued by the person, never by an agent.
-- **Budgets.** A notice at 80 % of a task's or goal's request budget; past it, only the person raises
-  it.
+- **Budgets.** A notice at 80 % of a goal's request budget; past a task's or a goal's budget, only the
+  person raises it.
 
 → [ACP_AGENTS.md §6 Questions](./ACP_AGENTS.md#6-questions-from-an-agent),
 [Inbox](./ACP_AGENTS.md#inbox)
@@ -228,8 +231,8 @@ survives that:
 ## When something fails
 
 - Pending messages survive backend, runner and container restarts: they are rows.
-- Two runners for one agent cannot run (a file lock), and a watchdog relaunches only a runner proven
-  dead — a long, silent turn is not a death.
+- Two runners for the same slot cannot run (a file lock per slot), and a watchdog relaunches only a
+  runner proven dead — a long, silent turn is not a death.
 - A backend upgrade replaces the runner; an idle runner restarts into the new version within seconds.
 - Known gaps: live activity is kept in memory; a runner that is alive but stuck is not restarted.
 
