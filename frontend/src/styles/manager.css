@@ -362,13 +362,17 @@ p.mp-lead {
 .mp-reset-said:empty {
   display: none;
 }
-@media (max-width: 768px) {
-  /* The phone's 44 px links (mobile.css) take their height here instead of
-     overlapping the box around them: these rows are actions, not a line. */
-  :is(.mp-removed-acts, .mp-note-acts, .mp-memline) > .acp-link {
+@media (max-width: 768px) and (pointer: coarse) {
+  /* Its links and actions take a real 44 px box (MOB-4), not mobile.css's
+     12 px padding over the text line: on a 16–19 px line that stays under
+     44, and an inline <a> does not even grow its line. Here they are
+     actions in their own rows, or the last words of a settings line, so
+     the taller box may move the layout (#1240). */
+  .mp-page .acp-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-block: 0;
     margin-block: 0;
-  }
-  .mp-removed {
-    padding-bottom: 0;
   }
 }
