@@ -199,6 +199,12 @@ export interface BrowserManagerDeps {
 	workActive(ownerUserId: string, work: string): Promise<boolean>;
 	/** Is the agent's session running? */
 	sessionRunning(sessionId: string): Promise<boolean>;
+	/**
+	 * Runs once CDP answers, before `open` returns (the port forwarding). A
+	 * failure removes the browser and fails `open`: a browser whose authorised
+	 * ports do not work is not handed out.
+	 */
+	onReady?(containerId: string, view: BrowserView, owner: BrowserOwner): Promise<void>;
 	now?: () => number;
 }
 
@@ -264,12 +270,28 @@ export class BrowserManager {
 		try {
 			for (;;) {
 				if (!(await this.deps.docker.isRunning(containerId))) break;
-				if (await this.deps.docker.cdpReady(containerId).catch(() => false))
-					return { id, work: owner.work, ports, expiresAt: expiresAt.toISOString(), running: true };
+				if (await this.deps.docker.cdpReady(containerId).catch(() => false)) {
+					const view = {
+						id,
+						work: owner.work,
+						ports,
+						expiresAt: expiresAt.toISOString(),
+						running: true,
+					};
+					try {
+						await this.deps.onReady?.(containerId, view, owner);
+					} catch (err) {
+						logger.error(`[browser] ${browserName(id)} setup failed: ${(err as Error).message}`);
+						await this.deps.docker.remove(containerId).catch(() => undefined);
+						throw new BrowserError(503, "browser-forward-failed");
+					}
+					return view;
+				}
 				if (this.now() >= deadline) break;
 				await new Promise((r) => setTimeout(r, READY_POLL_MS));
 			}
 		} catch (err) {
+			if (err instanceof BrowserError) throw err;
 			logger.warn(`[browser] ${browserName(id)} readiness check failed: ${(err as Error).message}`);
 		}
 		// Chromium's own words (e.g. «No usable sandbox!») are the only record

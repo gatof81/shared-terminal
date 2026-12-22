@@ -39,15 +39,19 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 export const MAX_BUFFERED_BYTES = 32 * 1024 * 1024;
 
 /**
- * Inside the browser container: one TCP connection to the given loopback port,
- * piped to stdin/stdout; exits when either side ends. The image ships Node.
+ * Inside a container: one TCP connection to the given loopback port, piped to
+ * stdin/stdout; exits when either side ends. Both images ship Node. `host` is
+ * one of two fixed loopback names, never the agent's: "localhost" (the
+ * agent's side of a forwarded port) lets Node try ::1 and 127.0.0.1, since a
+ * dev server may listen on either.
  */
-export function relayScript(port: number): string[] {
+export function relayScript(port: number, host: "127.0.0.1" | "localhost" = "127.0.0.1"): string[] {
 	if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`bad port ${port}`);
+	if (host !== "127.0.0.1" && host !== "localhost") throw new Error(`bad host ${host}`);
 	return [
 		"node",
 		"-e",
-		`const s = require("node:net").connect(${port}, "127.0.0.1");
+		`const s = require("node:net").connect({ port: ${port}, host: "${host}", autoSelectFamily: true });
 		process.stdin.pipe(s); s.pipe(process.stdout);
 		process.stdin.on("end", () => s.end());
 		s.on("close", () => process.exit(0)); s.on("error", () => process.exit(1));`,
@@ -65,10 +69,11 @@ export interface BrowserPipe {
 	onClose(cb: () => void): void;
 }
 
-export function dockerExecPipe(docker: Dockerode) {
-	return async (containerId: string, port: number): Promise<BrowserPipe> => {
+/** `cmd` run in `containerId` with its stdin/stdout as a byte pipe. */
+export function execPipe(docker: Dockerode) {
+	return async (containerId: string, cmd: string[]): Promise<BrowserPipe> => {
 		const exec = await docker.getContainer(containerId).exec({
-			Cmd: relayScript(port),
+			Cmd: cmd,
 			AttachStdin: true,
 			AttachStdout: true,
 			AttachStderr: true,
@@ -103,6 +108,12 @@ export function dockerExecPipe(docker: Dockerode) {
 			onClose: (cb) => void closed.push(cb),
 		};
 	};
+}
+
+/** A pipe to CDP's port (or any loopback port) of a browser container. */
+export function dockerExecPipe(docker: Dockerode) {
+	const open = execPipe(docker);
+	return (containerId: string, port: number) => open(containerId, relayScript(port));
 }
 
 export interface BrowserTunnelDeps {

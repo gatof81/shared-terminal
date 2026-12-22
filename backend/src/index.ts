@@ -35,12 +35,13 @@ import {
 import { BellSweeper } from "./bellSweeper.js";
 import { BootstrapBroadcaster, drainInFlightBootstraps } from "./bootstrap.js";
 import { onBootstrapReleased } from "./bootstrapHold.js";
+import { muxScript, PortForwarder } from "./browser/forward.js";
 import {
 	BrowserManager,
 	browserMaxTotalFromEnv,
 	dockerodeBrowserDocker,
 } from "./browser/manager.js";
-import { BrowserTunnel, dockerExecPipe } from "./browser/tunnel.js";
+import { BrowserTunnel, dockerExecPipe, execPipe, relayScript } from "./browser/tunnel.js";
 import { closeDb, migrateDb, openDb } from "./db.js";
 import { DockerManager } from "./dockerManager.js";
 import { prepareDrain } from "./httpDrain.js";
@@ -142,8 +143,21 @@ const acpWorks = new AcpWorks(acpAgents.config, docker);
 const browserDocker = new Dockerode(
 	process.env.DOCKER_HOST ? undefined : { socketPath: "/var/run/docker.sock" },
 );
+const browserExec = execPipe(browserDocker);
+const portForwarder = new PortForwarder({
+	openMux: (id, ports) => browserExec(id, muxScript(ports)),
+	openRelay: (id, port) => browserExec(id, relayScript(port, "localhost")),
+});
 const browsers = new BrowserManager({
 	docker: dockerodeBrowserDocker(browserDocker),
+	// The authorised ports reach the agent's OWN container (its session's).
+	onReady: async (containerId, view, owner) => {
+		if (view.ports.length === 0) return;
+		const meta = await sessions.get(owner.sessionId);
+		if (meta?.status !== "running" || !meta.containerId)
+			throw new Error("the agent's session is not running");
+		await portForwarder.start(view.id, containerId, meta.containerId, view.ports);
+	},
 	maxTotal: browserMaxTotalFromEnv(),
 	workActive: async (ownerUserId, work) =>
 		(await acpWorks.get(ownerUserId, work))?.state === "active",

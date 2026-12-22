@@ -26,9 +26,10 @@ import Dockerode from "dockerode";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AgentRow } from "../acp/agents.js";
 import { demuxDockerOutputAll } from "../dockerManager.js";
+import { muxScript, PortForwarder } from "./forward.js";
 import { BrowserManager, dockerodeBrowserDocker } from "./manager.js";
 import { BROWSER_LABELS, type BrowserOwner, CDP_PORT } from "./spec.js";
-import { BrowserTunnel, dockerExecPipe } from "./tunnel.js";
+import { BrowserTunnel, dockerExecPipe, execPipe, relayScript } from "./tunnel.js";
 
 process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? "warn";
 
@@ -112,13 +113,57 @@ const owner = (work: string, agentId = "smoke-agent"): BrowserOwner => ({
 	projectId: "smoke-project",
 });
 
+/**
+ * The "agent's container": the session image, no network, serving on its
+ * loopback only — 20601 (authorised to the browser) and 20602 (not).
+ */
+const SESSION_IMAGE = process.env.SESSION_IMAGE ?? "shared-terminal-session";
+const AGENT_NAME = "browser-smoke-agent";
+let agentContainerId = "";
+const AGENT_SERVERS = `
+const http = require("node:http");
+http.createServer((_q, r) => r.end("authorised-app")).listen(20601, "127.0.0.1");
+http.createServer((_q, r) => r.end("UNAUTHORISED")).listen(20602, "127.0.0.1");
+http.createServer((_q, r) => r.end("UNAUTHORISED")).listen(20602, "::1");
+`;
+async function startAgentContainer(): Promise<void> {
+	await docker
+		.getContainer(AGENT_NAME)
+		.remove({ force: true })
+		.catch(() => undefined);
+	const c = await docker.createContainer({
+		name: AGENT_NAME,
+		Image: SESSION_IMAGE,
+		Entrypoint: ["node", "-e", AGENT_SERVERS],
+		HostConfig: { NetworkMode: "none" },
+	});
+	await c.start();
+	agentContainerId = c.id;
+}
+
+const forwarder = new PortForwarder({
+	openMux: (id, ports) => execPipe(docker)(id, muxScript(ports)),
+	openRelay: (id, port) => execPipe(docker)(id, relayScript(port, "localhost")),
+});
+
 const newManager = (maxTotal = 2) =>
 	new BrowserManager({
 		docker: dockerodeBrowserDocker(docker),
 		maxTotal,
 		workActive: async () => true,
 		sessionRunning: async () => true,
+		onReady: async (containerId, view) => {
+			if (view.ports.length > 0)
+				await forwarder.start(view.id, containerId, agentContainerId, view.ports);
+		},
 	});
+
+/** What a page would get: an HTTP GET from inside the browser's own container. */
+const FETCH = (url: string) => `
+	const r = await fetch(${JSON.stringify(url)}, { signal: AbortSignal.timeout(5000) })
+		.then(async (x) => "status " + x.status + " " + (await x.text()), (e) => "error " + (e.cause?.code ?? e.name));
+	console.log(r);
+`;
 
 /**
  * The real BrowserTunnel and its real `docker exec` pipe, behind a local
@@ -192,6 +237,7 @@ async function tunnelChecks(m: BrowserManager, id: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+	await startAgentContainer();
 	const m = newManager();
 
 	phase("open: Chromium starts with its sandbox (fail-closed otherwise)");
@@ -262,6 +308,30 @@ async function main(): Promise<void> {
 
 	phase("control tunnel (design final §4.1): only that agent and that work reach CDP");
 	await tunnelChecks(m, b.id);
+
+	phase("ports (design final §4.2): the authorised one reaches the agent's app, no other");
+	const ok = await node(id, FETCH("http://localhost:20601/"));
+	check(
+		"localhost:20601 (authorised) reaches the agent's app on its loopback",
+		/status 200 authorised-app/.test(ok.out),
+		ok.out,
+	);
+	const ok4 = await node(id, FETCH("http://127.0.0.1:20601/"));
+	check("127.0.0.1:20601 too", /status 200 authorised-app/.test(ok4.out), ok4.out);
+	for (const url of ["http://localhost:20602/", "http://127.0.0.1:20602/", "http://[::1]:20602/"]) {
+		const r = await node(id, FETCH(url));
+		check(
+			`${url} (not authorised) is unreachable`,
+			/^error /m.test(r.out) && !/UNAUTHORISED/.test(r.out),
+			r.out,
+		);
+	}
+	const parallel = await node(
+		id,
+		`const rs = await Promise.all(Array.from({ length: 8 }, () => fetch("http://localhost:20601/").then((x) => x.text())));
+		console.log(rs.every((t) => t === "authorised-app") ? "all-ok" : JSON.stringify(rs));`,
+	);
+	check("8 parallel requests all arrive", parallel.out.trim().endsWith("all-ok"), parallel.out);
 
 	phase("caps");
 	const again = await m.open(owner("smoke-w1"), [], 60_000).catch((e) => e);
