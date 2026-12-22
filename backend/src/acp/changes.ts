@@ -207,7 +207,16 @@ export class ManagerChanges {
 				await dbQuery(
 					`UPDATE manager_projects SET pending_cursor = ?, pending_message_id = ?, pending_attempt = ?
 					 WHERE owner_user_id = ? AND project_id = ?`,
-					[cursorText({ ...bound, t: bound.now }), running.id, running.attempts, owner, pid],
+					// The time bound one millisecond back (#1268): the topic and knowledge
+					// sections read `> t`, so a row stamped in the bound's own millisecond but
+					// written after its section's query would be in neither read. Repeated, never lost.
+					[
+						cursorText({ ...bound, t: new Date(Date.parse(bound.now) - 1).toISOString() }),
+						running.id,
+						running.attempts,
+						owner,
+						pid,
+					],
 				);
 		}
 		const { shown, truncated } = this.cut(lines, from, to);

@@ -2331,6 +2331,36 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect(linesOf(next).filter((l) => l.section === "tasks")).toEqual([]);
 	});
 
+	it("MK9 a row stamped in the bound's own millisecond, written after the read, comes in the next one (#1268)", async () => {
+		const run = managerRun();
+		const first = await changes(PA);
+		deliver(run);
+		endRun(run);
+		// The bound the first read took: `until` in its answer.
+		const at = first.json.until as string;
+		const kid = Number(
+			db
+				.prepare(
+					"INSERT INTO knowledge (owner_user_id, project_id, title, text, category, state, author, updated_by, created_at, updated_at) VALUES (?, ?, 'mismo milisegundo', 'x', 'fact', 'current', 'arq-a', 'arq-a', ?, ?)",
+				)
+				.run(OWNER, PA, at, at).lastInsertRowid,
+		);
+		const topic = db
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, created_at) VALUES (?, 'owner', 'arq-a', 'request', 'mismo milisegundo', 'pending', ?, ?, ?)",
+			)
+			.run(OWNER, PA, A.conversation, at).lastInsertRowid;
+		db.prepare("UPDATE conversations SET last_activity_at = ? WHERE id = ?").run(
+			at,
+			A.conversation,
+		);
+		const next = await confirmed(PA);
+		const refs = linesOf(next).map((l) => (l.ref as { id: string }).id);
+		expect(refs).toContain(`k${kid}`);
+		expect(refs).toContain(String(topic));
+		endRun(Number(topic));
+	});
+
 	it("MK5 a period and the overview neither read nor move the marker; the overview names only authorised projects", async () => {
 		expect((await setList([PA])).status).toBe(200);
 		await confirmed(PA);
