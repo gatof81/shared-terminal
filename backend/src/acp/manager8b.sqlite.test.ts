@@ -264,7 +264,9 @@ function startRun(agent: string, owner = OWNER): number {
 	return Number(
 		db
 			.prepare(
-				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot) VALUES (?, 'owner', ?, 'request', '(e8b sweep)', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4)",
+				// `profile_attempt`: what the claim leaves, so the Manager's run passes
+				// v59's profile guard too (a developer's ignores it).
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot) VALUES (?, 'owner', ?, 'request', '(e8b sweep)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4)",
 			)
 			.run(owner, agent).lastInsertRowid,
 	);
@@ -1690,49 +1692,859 @@ describe("8B · personal space and profile [#1081]", () => {
 });
 
 describe("8B · authorized reads, marker and revocation [#1082]", () => {
-	it.todo("S3 sweep: Manager against an UNAUTHORIZED project (its name and id as sentinels too)");
-	it.todo(
-		"S4 sweep: Manager against an AUTHORIZED project — sentinels only on L1–L6, no row changed (N3)",
+	// The owner's Manager and space are the [#1080] block's (seeded by SQL; that
+	// block runs first). A is authorised, B never, C authorised and then removed.
+	const SPACE = "p-space";
+	const PC = "p-c";
+	const SA = "SENTA";
+	const SC = "SENTC";
+	// A UUID: the project routes (archive) take only directory ids.
+	const PD = "d0000000-0000-4000-8000-0000000e8c0d";
+	const A: Record<string, string> = {};
+	const C: Record<string, string> = {};
+	const call = async (
+		method: string,
+		path: string,
+		{
+			body,
+			agent,
+			key,
+			user = OWNER,
+		}: { body?: unknown; agent?: string; key?: string; user?: string } = {},
+	) => {
+		const token = agent
+			? key === undefined
+				? tokenOf(agent, path)
+				: acp.tokenFor(agentId[agent], key)
+			: null;
+		const res = await fetch(base + path, {
+			method,
+			headers: {
+				"content-type": "application/json",
+				...(token ? { authorization: `Bearer ${token}` } : { "x-test-user": user }),
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+		const text = await res.text();
+		let json: Record<string, unknown> = {};
+		try {
+			json = JSON.parse(text) as Record<string, unknown>;
+		} catch {}
+		return { status: res.status, error: json.error, json, text, headers: res.headers };
+	};
+	const asManager = (path: string, key?: string) => call("GET", path, { agent: "manager", key });
+	const setList = (projectIds: unknown) =>
+		call("PUT", "/api/acp/manager/projects", { body: { projectIds } });
+	const row = (pid: string) =>
+		db
+			.prepare("SELECT * FROM manager_projects WHERE owner_user_id = ? AND project_id = ?")
+			.get(OWNER, pid) as Record<string, unknown> | undefined;
+	/** A turn of the Manager as its claim leaves it (v59's profile guard wants `profile_attempt`). */
+	const managerRun = (conversation: string | null = null) =>
+		Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, project_id, conversation_id) VALUES (?, 'owner', 'manager', 'request', '(e8b)', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4, ?, ?)",
+				)
+				.run(OWNER, SPACE, conversation).lastInsertRowid,
+		);
+	const deliver = (id: number) =>
+		db
+			.prepare(
+				"UPDATE agent_messages SET state = 'done', finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+			)
+			.run(id);
+	const endRun = (id: number) => db.prepare("DELETE FROM agent_messages WHERE id = ?").run(id);
+	const changes = (pid: string, q = "since=last", key?: string) =>
+		asManager(`/api/acp/changes?project=${encodeURIComponent(pid)}&${q}`, key);
+	/** A board event straight into the history, as a trigger would write it. */
+	const event = (task: string, actor: string, kind: string, data: unknown = {}) =>
+		db
+			.prepare(
+				"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data) VALUES (?, ?, ?, ?, ?)",
+			)
+			.run(OWNER, Number(task), actor, kind, JSON.stringify(data));
+	const confirmed = async (pid: string) => {
+		const run = managerRun();
+		const r = await changes(pid);
+		deliver(run);
+		endRun(run);
+		return r;
+	};
+	const linesOf = (r: { json: Record<string, unknown> }) =>
+		(r.json.lines ?? []) as Array<Record<string, unknown>>;
+
+	beforeAll(async () => {
+		// A's content, each string with A's sentinel.
+		const topic = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: PA,
+			title: `${SA} tema`,
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8c01",
+		});
+		A.conversation = String(topic.id ?? topic.conversation?.id);
+		const msg = await ownerCall("POST", "/api/acp/messages", {
+			to: "arq-a",
+			body: `${SA} cuerpo del pedido`,
+			conversationId: A.conversation,
+		});
+		A.message = String(msg.id ?? msg.message?.id);
+		const direct = await ownerCall("POST", "/api/acp/messages", {
+			to: "arq-a",
+			body: `${SA} mensaje directo`,
+		});
+		A.direct = String(direct.id ?? direct.message?.id);
+		const task = await ownerCall("POST", "/api/acp/tasks", { projectId: PA, title: `${SA} tarea` });
+		A.task = String(task.id ?? task.task?.id);
+		const kn = await ownerCall("POST", "/api/acp/knowledge", {
+			projectId: PA,
+			title: `${SA} decisión`,
+			text: `${SA} texto`,
+			category: "decision",
+		});
+		A.knowledge = String(kn.id ?? kn.entry?.id);
+		// C: authorised, then removed (S5 / RV).
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Proyecto p-c', 'c-p-c', 'h')",
+		).run(PC, OWNER);
+		const ct = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: PC,
+			title: `${SC} tema`,
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8c02",
+		});
+		C.conversation = String(ct.id ?? ct.conversation?.id);
+		const ctask = await ownerCall("POST", "/api/acp/tasks", {
+			projectId: PC,
+			title: `${SC} tarea`,
+		});
+		C.task = String(ctask.id ?? ctask.task?.id);
+		const ck = await ownerCall("POST", "/api/acp/knowledge", {
+			projectId: PC,
+			title: `${SC} decisión`,
+			text: `${SC} texto`,
+			category: "decision",
+		});
+		C.knowledge = String(ck.id ?? ck.entry?.id);
+		C.message = "999999";
+	});
+	const targetA = (): Target => ({
+		pid: PA,
+		sentinel: SA,
+		ids: {
+			conversations: A.conversation,
+			messages: A.message,
+			tasks: A.task,
+			knowledge: A.knowledge,
+		},
+		agent: "arq-a",
+		secret: "NOPE",
+	});
+	const targetC = (): Target => ({
+		pid: PC,
+		sentinel: SC,
+		ids: {
+			conversations: C.conversation,
+			messages: C.message,
+			tasks: C.task,
+			knowledge: C.knowledge,
+		},
+		agent: "nadie",
+		secret: "NOPE",
+	});
+
+	it("N7 the person's Manager routes with an agent token → 403 owner-only; no Manager → 404; a bad body → 400", async () => {
+		for (const agent of ["manager", "arq-a"]) {
+			expect(await call("GET", "/api/acp/manager", { agent }), agent).toMatchObject({
+				status: 403,
+				error: "owner-only",
+			});
+			expect(
+				await call("PUT", "/api/acp/manager/projects", { agent, body: { projectIds: [PA] } }),
+				agent,
+			).toMatchObject({ status: 403, error: "owner-only" });
+		}
+		expect(await call("GET", "/api/acp/manager", { user: "u-other" })).toMatchObject({
+			status: 404,
+			error: "no-manager",
+		});
+		expect(
+			await call("PUT", "/api/acp/manager/projects", {
+				user: "u-other",
+				body: { projectIds: ["p-x"] },
+			}),
+		).toMatchObject({ status: 404, error: "no-manager" });
+		for (const bad of ["p-a", [1], [""], null, { a: 1 }])
+			expect(await setList(bad), JSON.stringify(bad)).toMatchObject({
+				status: 400,
+				error: "bad-projects",
+			});
+	});
+
+	it("GET /manager and PUT /manager/projects (AJ §9.3); RV8 a change publishes { type: agents }", async () => {
+		const seen: string[] = [];
+		const off = acp.onEvent((owner, ev) => owner === OWNER && seen.push(ev.type));
+		try {
+			const r = await setList([PA]);
+			expect(r).toMatchObject({ status: 200 });
+			expect(r.json.projects).toEqual([{ projectId: PA, name: `Proyecto ${PA}` }]);
+		} finally {
+			off();
+		}
+		expect(seen).toContain("agents");
+		const m = await call("GET", "/api/acp/manager");
+		expect(m.json).toEqual({
+			name: "manager",
+			sessionId: expect.any(String),
+			spaceId: SPACE,
+			projects: [{ projectId: PA, name: `Proyecto ${PA}` }],
+			contextEpoch: 0,
+			nativeMemory: true,
+		});
+	});
+
+	it("L8 changing the list with an archived, personal, foreign, missing project or a name → 404, nothing written", async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, archived_at) VALUES ('p-arch', ?, 'Archivado', 'c-p-arch', 'h', '2026-01-01T00:00:00.000Z')",
+		).run(OWNER);
+		expect((await setList([PA])).status).toBe(200);
+		const before = JSON.stringify(
+			db.prepare("SELECT * FROM manager_projects ORDER BY project_id").all(),
+		);
+		for (const bad of ["p-arch", SPACE, "p-x", "p-no-existe", `Proyecto ${PB}`]) {
+			expect(await setList([PA, PB, bad]), bad).toMatchObject({
+				status: 404,
+				error: "project-not-found",
+			});
+			expect(
+				JSON.stringify(db.prepare("SELECT * FROM manager_projects ORDER BY project_id").all()),
+			).toBe(before);
+			expect((await asManager(`/api/acp/tasks?project=${bad}`)).status, bad).toBe(404);
+		}
+	});
+
+	it("L1–L6 each opened read: authorised 200 · unauthorised 404 · revoked 404 — the same 404 as what does not exist (SF-19)", async () => {
+		expect((await setList([PA, PC])).status).toBe(200);
+		expect((await asManager(`/api/acp/tasks?project=${PC}`)).status).toBe(200);
+		expect((await setList([PA])).status).toBe(200);
+		// Authorised, by id and by exact name.
+		for (const p of [PA, `Proyecto ${PA}`]) {
+			const board = await asManager(`/api/acp/tasks?project=${encodeURIComponent(p)}`);
+			expect(board.status, p).toBe(200);
+			expect(board.text).toContain(SA);
+			const kn = await asManager(`/api/acp/knowledge?project=${encodeURIComponent(p)}`);
+			expect(kn.status, p).toBe(200);
+			expect(kn.text).toContain(SA);
+			expect(kn.text).not.toContain(SENT);
+			expect((await changes(p, "since=2026-01-01T00:00:00Z")).status, p).toBe(200);
+		}
+		for (const path of [
+			`/api/acp/tasks/${A.task}`,
+			`/api/acp/tasks/${A.task}/tree`,
+			`/api/acp/knowledge/${A.knowledge}`,
+			`/api/acp/messages/${A.message}`,
+		]) {
+			const r = await asManager(path);
+			expect(r.status, path).toBe(200);
+			expect(r.text, path).toContain(SA);
+		}
+		// Unauthorised (B), revoked (C) and missing: one answer each, the same for all three.
+		const same = async (paths: string[], status: number, error: string) => {
+			const got = await Promise.all(paths.map((p) => asManager(p)));
+			for (const [i, r] of got.entries()) {
+				expect(r, paths[i]).toMatchObject({ status, error });
+				expect(r.text, paths[i]).toBe(got[0].text);
+			}
+		};
+		await same(
+			[PB, PC, "p-no-existe"].map((p) => `/api/acp/tasks?project=${p}`),
+			404,
+			"project-not-found",
+		);
+		await same(
+			[PB, PC, "p-no-existe"].map((p) => `/api/acp/knowledge?project=${p}`),
+			404,
+			"project-not-found",
+		);
+		await same(
+			[PB, PC, "p-no-existe"].map((p) => `/api/acp/changes?project=${p}&since=last`),
+			404,
+			"project-not-found",
+		);
+		await same(
+			[B.task, C.task, "999999"].map((id) => `/api/acp/tasks/${id}`),
+			404,
+			"task-not-found",
+		);
+		await same(
+			[B.task, C.task, "999999"].map((id) => `/api/acp/tasks/${id}/tree`),
+			404,
+			"task-not-found",
+		);
+		await same(
+			[B.knowledge, C.knowledge, "999999"].map((id) => `/api/acp/knowledge/${id}`),
+			404,
+			"not-found",
+		);
+		// SF-11: a direct message is of no topic, even with an authorised agent.
+		await same(
+			[B.message, A.direct, "999999"].map((id) => `/api/acp/messages/${id}`),
+			404,
+			"not-found",
+		);
+		// L6 (ajustes §4.1): itself and the authorised project's agents, whole; nobody else.
+		const agents = await asManager("/api/acp/agents");
+		const rows = agents.json as unknown as Array<Record<string, unknown>>;
+		expect(rows.map((a) => a.name).sort()).toEqual(["arq-a", "manager"]);
+		expect(rows.every((a) => Array.isArray(a.runningIn))).toBe(true);
+		expect(agents.text).not.toContain(PB);
+	});
+
+	it("L1 GET /changes is the Manager's only (403 manager-only), with AJ §9.5's errors", async () => {
+		expect(await call("GET", `/api/acp/changes?project=${PA}`, { agent: "arq-a" })).toMatchObject({
+			status: 403,
+			error: "manager-only",
+		});
+		expect(await call("GET", `/api/acp/changes?project=${PA}`)).toMatchObject({
+			status: 403,
+			error: "manager-only",
+		});
+		for (const q of [
+			"since=ayer",
+			"since=7d",
+			"since=last&until=2026-12-01T00:00:00Z",
+			"since=2026-12-02T00:00:00Z&until=2026-12-01T00:00:00Z",
+			"since=2026-12-01T00:00:00Z&until=mañana",
+		])
+			expect(await changes(PA, q), q).toMatchObject({ status: 400, error: "bad-since" });
+		expect(await asManager("/api/acp/changes?since=last")).toMatchObject({
+			status: 400,
+			error: "bad-since",
+		});
+		// Its own space is no project it reads the changes of.
+		expect(await changes(SPACE)).toMatchObject({ status: 404, error: "project-not-found" });
+	});
+
+	it("L7 / L9 the person's routes and the ones 8B does not open stay closed with an authorised project", async () => {
+		for (const path of [
+			`/api/acp/search?q=${SA}`,
+			`/api/acp/projects/${PA}/conversations`,
+			`/api/acp/conversations/${A.conversation}/feed`,
+			"/api/acp/inbox",
+			"/api/acp/metrics",
+			"/api/acp/saved",
+		])
+			expect(await asManager(path), path).toMatchObject({ status: 403, error: "owner-only" });
+		for (const path of [
+			`/api/acp/projects/${PA}/feed`,
+			`/api/acp/projects/${PA}/shared`,
+			"/api/acp/shared/999999",
+			`/api/acp/messages/${A.message}/context`,
+		]) {
+			const r = await asManager(path);
+			expect([403, 404], `${path} → ${r.status}`).toContain(r.status);
+			expect(r.text, path).not.toContain(SA);
+		}
+	});
+
+	it("N3 / N4 reading A gives no writing in A: board, knowledge and the person's acts are refused", async () => {
+		const run = managerRun();
+		const before = snapshot(PA);
+		try {
+			const version = Number(
+				(
+					db.prepare("SELECT version FROM tasks WHERE id = ?").get(Number(A.task)) as {
+						version: number;
+					}
+				).version,
+			);
+			for (const [m, p, body] of [
+				["POST", "/api/acp/tasks", { projectId: PA, title: "intruso" }],
+				["POST", "/api/acp/tasks", { title: "en mi espacio" }],
+				["PATCH", `/api/acp/tasks/${A.task}`, { version, status: "doing" }],
+				["POST", `/api/acp/tasks/${A.task}/note`, { version, note: "intruso" }],
+				["POST", `/api/acp/tasks/${A.task}/links`, { version, kind: "pr", ref: "12" }],
+				["POST", `/api/acp/tasks/${A.task}/archive`, { version, archived: true }],
+				["PATCH", `/api/acp/knowledge/${A.knowledge}`, { version: 1, text: "intruso" }],
+				["POST", `/api/acp/knowledge/${A.knowledge}/verify`, { version: 1 }],
+				["POST", `/api/acp/tasks/${A.task}/budget`, { version, add: 5 }],
+				[
+					"POST",
+					`/api/acp/tasks/${A.task}/scope-approved`,
+					{ version, messageId: Number(A.message) },
+				],
+				["POST", `/api/acp/messages/${A.message}/requeue`, {}],
+				["POST", "/api/acp/questions/999999/answer", { answer: "sí" }],
+			] as const) {
+				const r = await call(m, p, { agent: "manager", body });
+				expect([403, 404], `${m} ${p} → ${r.status} ${String(r.error)}`).toContain(r.status);
+			}
+		} finally {
+			endRun(run);
+		}
+		const after = snapshot(PA);
+		for (const t of Object.keys(before)) expect(after[t], `rows of ${t} in A`).toBe(before[t]);
+	});
+
+	it("SF-09 a relation cannot cross projects (a cross one would show only its number)", async () => {
+		const version = (
+			db.prepare("SELECT version FROM tasks WHERE id = ?").get(Number(A.task)) as {
+				version: number;
+			}
+		).version;
+		const r = await call("POST", `/api/acp/tasks/${A.task}/links`, {
+			body: { version, kind: "relates", ref: Number(B.task) },
+		});
+		expect(r).toMatchObject({ status: 404, error: "task-not-found" });
+	});
+
+	// ── Sweeps (plan S3–S5) ───────────────────────────────────────────────────
+
+	it("S3 sweep: the Manager against an UNAUTHORISED project — no sentinel, not even its name, no row changed", async () => {
+		expect((await setList([PA])).status).toBe(200);
+		const before = snapshot(PB);
+		const hits = await sweep("manager", aimAtB);
+		const byName = await sweep("manager", aimAtB, { ...targetB(), sentinel: `Proyecto ${PB}` });
+		const after = snapshot(PB);
+		if (process.env.E8B_SWEEP_REPORT) report("S3 manager → Proyecto B", hits);
+		expect(hits.filter((h) => h.leak).map((h) => `${h.route} → ${h.status}`)).toEqual([]);
+		expect(byName.filter((h) => h.leak).map((h) => `${h.route} → ${h.status}`)).toEqual([]);
+		for (const t of Object.keys(before)) expect(after[t], `rows of ${t} in B`).toBe(before[t]);
+	});
+
+	it("S4 sweep: the Manager against an AUTHORISED project — A's marks only through L1–L6, no row of A changed", async () => {
+		expect((await setList([PA])).status).toBe(200);
+		const before = snapshot(PA);
+		const hits = await sweep("manager", aimAt(targetA()), targetA());
+		const after = snapshot(PA);
+		if (process.env.E8B_SWEEP_REPORT) report("S4 manager → Proyecto A", hits);
+		const OPEN = new Set([
+			"GET /api/acp/tasks",
+			"GET /api/acp/tasks/:id",
+			"GET /api/acp/tasks/:id/tree",
+			"GET /api/acp/knowledge",
+			"GET /api/acp/knowledge/:id",
+			"GET /api/acp/messages/:id",
+			"GET /api/acp/agents",
+			"GET /api/acp/changes",
+		]);
+		expect(hits.filter((h) => h.leak && !OPEN.has(h.route)).map((h) => h.route)).toEqual([]);
+		// The detectors work: the opened reads did carry A.
+		expect(hits.filter((h) => h.leak).length).toBeGreaterThan(0);
+		// `manager_projects` holds the Manager's own marker of A: `GET /changes?since=last`
+		// in a run leaves its pending bound there (ajustes §5). Every other row is A's.
+		for (const t of Object.keys(before))
+			if (t !== "manager_projects") expect(after[t], `rows of ${t} in A`).toBe(before[t]);
+	});
+
+	it("S5 sweep: the Manager right after a revocation — as S3 (RV1)", async () => {
+		expect((await setList([PA, PC])).status).toBe(200);
+		expect((await asManager(`/api/acp/tasks/${C.task}`)).status).toBe(200);
+		expect((await setList([PA])).status).toBe(200);
+		const before = snapshot(PC);
+		const hits = await sweep("manager", aimAt(targetC()), targetC());
+		const after = snapshot(PC);
+		expect(hits.filter((h) => h.leak).map((h) => `${h.route} → ${h.status}`)).toEqual([]);
+		for (const t of Object.keys(before)) expect(after[t], `rows of ${t} in C`).toBe(before[t]);
+	});
+
+	// ── Revocation (ajustes §4.2) ─────────────────────────────────────────────
+
+	it("RV2 revoked by direct SQL mid-turn: the next read of that same turn is 404 (no cache)", async () => {
+		expect((await setList([PA, PC])).status).toBe(200);
+		const run = managerRun();
+		try {
+			expect((await asManager(`/api/acp/tasks/${C.task}`)).status).toBe(200);
+			db.prepare("DELETE FROM manager_projects WHERE owner_user_id = ? AND project_id = ?").run(
+				OWNER,
+				PC,
+			);
+			expect(await asManager(`/api/acp/tasks/${C.task}`)).toMatchObject({ status: 404 });
+			expect(await changes(PC)).toMatchObject({ status: 404 });
+			expect(await asManager(`/api/acp/knowledge?project=${PC}`)).toMatchObject({ status: 404 });
+		} finally {
+			endRun(run);
+		}
+		// RV6: authorised again, the reads are back.
+		expect((await setList([PA, PC])).status).toBe(200);
+		expect((await asManager(`/api/acp/tasks/${C.task}`)).status).toBe(200);
+		expect((await setList([PA])).status).toBe(200);
+	});
+
+	it("RV7 archiving an authorised project removes its row in the same statement; unarchiving gives nothing back", async () => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Proyecto p-d', 'c-p-d', 'h')",
+		).run(PD, OWNER);
+		const t = await ownerCall("POST", "/api/acp/tasks", { projectId: PD, title: "tarea de D" });
+		const tid = String(t.id ?? t.task?.id);
+		expect((await setList([PA, PD])).status).toBe(200);
+		expect((await asManager(`/api/acp/tasks/${tid}`)).status).toBe(200);
+		const missing = (await asManager("/api/acp/tasks/999999")).text;
+		// By SQL, as any code would archive it: the trigger is what removes the row.
+		db.prepare(
+			"UPDATE projects SET archived_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE project_id = ?",
+		).run(PD);
+		expect(row(PD)).toBeUndefined();
+		expect(row(PA)).toBeDefined();
+		const gone = await asManager(`/api/acp/tasks/${tid}`);
+		expect(gone).toMatchObject({ status: 404, error: "task-not-found" });
+		expect(gone.text).toBe(missing);
+		expect(await setList([PA, PD])).toMatchObject({ status: 404, error: "project-not-found" });
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PD);
+		expect(row(PD)).toBeUndefined();
+		expect(await asManager(`/api/acp/tasks/${tid}`)).toMatchObject({ status: 404 });
+		// Authorised again by the person: back, with no marker (M6).
+		expect((await setList([PA, PD])).status).toBe(200);
+		expect(row(PD)).toMatchObject({ cursor: null });
+		expect((await asManager(`/api/acp/tasks/${tid}`)).status).toBe(200);
+		// Through the archive route too (projects/directory.ts).
+		expect((await call("DELETE", `/api/projects/${PD}`)).status).toBeLessThan(300);
+		expect(row(PD)).toBeUndefined();
+		expect((await setList([PA])).status).toBe(200);
+	});
+
+	it("RV9 changing the list deletes nothing of the space", async () => {
+		const before = snapshot(SPACE);
+		expect((await setList([])).status).toBe(200);
+		expect((await setList([PA])).status).toBe(200);
+		const after = snapshot(SPACE);
+		for (const t of Object.keys(before))
+			expect(after[t], `rows of ${t} in the space`).toBe(before[t]);
+	});
+
+	// ── The marker (ajustes §5) ───────────────────────────────────────────────
+
+	it("MK13 / MK12 revoking deletes the row and its marker; authorised again, it starts from zero; a project that stays keeps it", async () => {
+		expect((await setList([PA])).status).toBe(200);
+		await confirmed(PA);
+		const cursor = row(PA)?.cursor;
+		expect(cursor).toEqual(expect.stringMatching(/^te=\d+;we=\d+;sf=\d+;t=/));
+		expect((await setList([PA, PC])).status).toBe(200);
+		expect(row(PA)?.cursor).toBe(cursor);
+		expect((await setList([PC])).status).toBe(200);
+		expect(row(PA)).toBeUndefined();
+		expect((await setList([PA])).status).toBe(200);
+		expect(row(PA)).toMatchObject({ cursor: null, pending_cursor: null });
+		const r = await changes(PA);
+		expect(r.json).toMatchObject({ marker: "none", since: { kind: "none" } });
+	});
+
+	it("MK6 / MK2 no marker: last 24 h, said so; the read leaves a pending bound with the running message; it moves only on done", async () => {
+		expect((await setList([])).status).toBe(200);
+		expect((await setList([PA])).status).toBe(200);
+		// No run (a process that outlived its turn): nothing is written.
+		expect((await changes(PA)).status).toBe(200);
+		expect(row(PA)).toMatchObject({ pending_cursor: null, pending_message_id: null });
+		const run = managerRun();
+		const r = await changes(PA);
+		expect(r.json).toMatchObject({ marker: "none", since: { kind: "none" } });
+		const since = (r.json.since as { at: string }).at;
+		expect(Date.parse(r.json.until as string) - Date.parse(since)).toBe(24 * 3600_000);
+		expect(row(PA)).toMatchObject({
+			cursor: null,
+			pending_message_id: run,
+			pending_attempt: 1,
+			pending_cursor: expect.stringMatching(/^te=/),
+		});
+		const pending = row(PA)?.pending_cursor;
+		deliver(run);
+		endRun(run);
+		expect(row(PA)).toMatchObject({
+			cursor: pending,
+			pending_cursor: null,
+			pending_message_id: null,
+		});
+		const next = await changes(PA);
+		expect(next.json).toMatchObject({ marker: "ok", since: { kind: "marker" } });
+	});
+
+	it("MK3 failed, uncertain, cancelled and requeued-then-done do not move the cursor", async () => {
+		await confirmed(PA);
+		const cursor = row(PA)?.cursor;
+		for (const end of ["failed", "uncertain", "cancelled", "requeued"]) {
+			const run = managerRun();
+			event(A.task, "arq-a", "status", { status: ["todo", "doing"] });
+			expect((await changes(PA)).status).toBe(200);
+			expect(row(PA)?.pending_message_id).toBe(run);
+			if (end === "cancelled")
+				db.prepare(
+					"UPDATE agent_messages SET state = 'failed', cancelled_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+				).run(run);
+			else if (end === "requeued") {
+				db.prepare("UPDATE agent_messages SET state = 'pending', attempts = 2 WHERE id = ?").run(
+					run,
+				);
+				db.prepare(
+					"UPDATE agent_messages SET state = 'running', profile_attempt = 2 WHERE id = ?",
+				).run(run);
+				deliver(run);
+			} else db.prepare("UPDATE agent_messages SET state = ? WHERE id = ?").run(end, run);
+			endRun(run);
+			expect(row(PA)?.cursor, end).toBe(cursor);
+		}
+		// M9: what those turns read comes again in the next one.
+		const again = await changes(PA);
+		expect(
+			linesOf(again).filter((l) => l.section === "tasks" && String(l.text).includes("doing"))
+				.length,
+		).toBe(4);
+	});
+
+	it("MK4 several reads in one turn read from the cursor; the last bound stays", async () => {
+		await confirmed(PA);
+		const run = managerRun();
+		try {
+			const first = await changes(PA);
+			event(A.task, "owner", "status", { status: ["doing", "review"] });
+			const second = await changes(PA);
+			expect(first.json.since).toEqual(second.json.since);
+			expect(linesOf(first).some((l) => String(l.text).includes("review"))).toBe(false);
+			expect(linesOf(second).some((l) => String(l.text).includes("review"))).toBe(true);
+			const last = row(PA)?.pending_cursor;
+			deliver(run);
+			expect(row(PA)?.cursor).toBe(last);
+		} finally {
+			endRun(run);
+		}
+	});
+
+	it("C1 each event exactly once across delivered reads, labelled by its origin; texts redacted", async () => {
+		await ownerCall("POST", `/api/acp/projects/${PA}/secrets`, {
+			name: "A_TOKEN",
+			value: "valor-ultra-secreto-de-a",
+		});
+		await confirmed(PA);
+		event(A.task, "system", "continuation", {});
+		event(A.task, "owner", "status", { status: ["review", "done"] });
+		event(A.task, "arq-a", "note", { note: "el token es valor-ultra-secreto-de-a" });
+		const r = await confirmed(PA);
+		expect(r.text).not.toContain("valor-ultra-secreto-de-a");
+		const tasks = linesOf(r).filter((l) => l.section === "tasks");
+		expect(tasks.map((l) => [l.label, l.by ?? null])).toEqual([
+			["declarado", "arq-a"],
+			["persona", null],
+			["hecho", null],
+		]);
+		expect(tasks.every((l) => (l.ref as { kind: string }).kind === "task")).toBe(true);
+		expect(r.json).toMatchObject({ project: { id: PA, name: `Proyecto ${PA}` }, truncated: null });
+		expect(r.json.pending).toEqual({ questions: 0, interrupted: 0, held: 0 });
+		// The next delivered read repeats none of them.
+		const next = await confirmed(PA);
+		expect(linesOf(next).filter((l) => l.section === "tasks")).toEqual([]);
+	});
+
+	it("MK9 a row stamped in the bound's own millisecond, written after the read, comes in the next one (#1268)", async () => {
+		const run = managerRun();
+		const first = await changes(PA);
+		deliver(run);
+		endRun(run);
+		// The bound the first read took: `until` in its answer.
+		const at = first.json.until as string;
+		const kid = Number(
+			db
+				.prepare(
+					"INSERT INTO knowledge (owner_user_id, project_id, title, text, category, state, author, updated_by, created_at, updated_at) VALUES (?, ?, 'mismo milisegundo', 'x', 'fact', 'current', 'arq-a', 'arq-a', ?, ?)",
+				)
+				.run(OWNER, PA, at, at).lastInsertRowid,
+		);
+		const topic = db
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, created_at) VALUES (?, 'owner', 'arq-a', 'request', 'mismo milisegundo', 'pending', ?, ?, ?)",
+			)
+			.run(OWNER, PA, A.conversation, at).lastInsertRowid;
+		db.prepare("UPDATE conversations SET last_activity_at = ? WHERE id = ?").run(
+			at,
+			A.conversation,
+		);
+		const next = await confirmed(PA);
+		const refs = linesOf(next).map((l) => (l.ref as { id: string }).id);
+		expect(refs).toContain(`k${kid}`);
+		expect(refs).toContain(String(topic));
+		endRun(Number(topic));
+	});
+
+	it("MK5 a period and the overview neither read nor move the marker; the overview names only authorised projects", async () => {
+		expect((await setList([PA])).status).toBe(200);
+		await confirmed(PA);
+		const before = JSON.stringify(row(PA));
+		const run = managerRun();
+		try {
+			const p = await changes(PA, "since=2026-01-01T00:00:00Z");
+			expect(p.json).toMatchObject({ marker: null, since: { kind: "period" } });
+			const o = await asManager("/api/acp/changes");
+			expect(o.status).toBe(200);
+			const projects = o.json.projects as Array<Record<string, unknown>>;
+			expect(projects.map((x) => x.id)).toEqual([PA]);
+			expect(projects[0]).toMatchObject({
+				name: `Proyecto ${PA}`,
+				pending: expect.any(Object),
+				unseenTopics: expect.any(Number),
+				lastEventAt: expect.any(String),
+			});
+			expect(o.text).not.toContain(PB);
+			expect(o.text).not.toContain(SENT);
+		} finally {
+			endRun(run);
+		}
+		expect(JSON.stringify(row(PA))).toBe(before);
+	});
+
+	it("MK7 an invalid marker is said so and repeated, and confirmed only by the next delivered read", async () => {
+		for (const bad of ["te=999999999;we=0;sf=0;t=2026-01-01T00:00:00.000Z", "ilegible"]) {
+			db.prepare(
+				"UPDATE manager_projects SET cursor = ? WHERE owner_user_id = ? AND project_id = ?",
+			).run(bad, OWNER, PA);
+			const run = managerRun();
+			const r = await changes(PA);
+			expect(r.json, bad).toMatchObject({ marker: "invalid", since: { kind: "none" } });
+			expect(row(PA)?.cursor).toBe(bad);
+			deliver(run);
+			endRun(run);
+			expect(row(PA)?.cursor).toEqual(expect.stringMatching(/^te=\d+;we=\d+;sf=\d+;t=/));
+			expect(row(PA)?.cursor).not.toBe(bad);
+		}
+	});
+
+	it("MK10 / MK11 two conversations: the last writer confirms; the next read says since when and in which one", async () => {
+		const lunes = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: SPACE,
+			title: "Lunes",
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8c11",
+		});
+		const martes = await ownerCall("POST", "/api/acp/conversations", {
+			projectId: SPACE,
+			title: "Martes",
+			clientRequestId: "c0000000-0000-4000-8000-0000000e8c12",
+		});
+		const L = String(lunes.id ?? lunes.conversation?.id);
+		const M = String(martes.id ?? martes.conversation?.id);
+		await confirmed(PA);
+		const r1 = managerRun(L);
+		const r2 = managerRun(M);
+		try {
+			expect((await changes(PA, "since=last", `c:${L}`)).status).toBe(200);
+			expect((await changes(PA, "since=last", `c:${M}`)).status).toBe(200);
+			expect(row(PA)?.pending_message_id).toBe(r2);
+			const cursor = row(PA)?.cursor;
+			deliver(r1);
+			expect(row(PA)?.cursor).toBe(cursor);
+			deliver(r2);
+			expect(row(PA)).toMatchObject({ cursor_conversation_id: M });
+		} finally {
+			endRun(r1);
+			endRun(r2);
+		}
+		event(A.task, "owner", "status", { status: ["done", "todo"] });
+		const r3 = managerRun(L);
+		try {
+			const r = await changes(PA, "since=last", `c:${L}`);
+			expect(r.json.since).toMatchObject({
+				kind: "marker",
+				conversationId: M,
+				conversationTitle: "Martes",
+			});
+			expect(linesOf(r).filter((l) => l.section === "tasks")).toHaveLength(1);
+		} finally {
+			endRun(r3);
+		}
+	});
+
+	it("MK1 the reads never write the person's read marks", async () => {
+		const marks = () =>
+			JSON.stringify([
+				db.prepare("SELECT id, read_at, archived_at FROM conversations ORDER BY id").all(),
+				db.prepare("SELECT id, reviewed_at FROM agent_messages ORDER BY id").all(),
+				db.prepare("SELECT id, reviewed_at FROM external_waits ORDER BY id").all(),
+			]);
+		const before = marks();
+		await confirmed(PA);
+		await changes(PA, "since=2026-01-01T00:00:00Z");
+		await asManager("/api/acp/changes");
+		expect(marks()).toBe(before);
+	});
+
+	it("C8 a busy day: ≤ 100 lines per section, the newest; one line per wait; the cut declared, with its kinds and period", async () => {
+		const day = "2026-11-20";
+		const n = await seedBusyDay(PA, day);
+		const r = await changes(PA, `since=${day}T00:00:00Z&until=2026-11-21T00:00:00Z`);
+		expect(r.status).toBe(200);
+		const tasks = linesOf(r).filter((l) => l.section === "tasks");
+		const waits = linesOf(r).filter((l) => l.section === "waits");
+		expect(tasks).toHaveLength(100);
+		const ats = tasks.map((l) => String(l.at));
+		expect([...ats].sort().reverse()).toEqual(ats);
+		const cut = (r.json.truncated as Record<string, Record<string, unknown>>).tasks;
+		expect(cut).toMatchObject({
+			omitted: n.board - 100,
+			from: `${day}T00:00:00.000Z`,
+			to: ats.at(-1),
+		});
+		expect(Object.values(cut.byKind as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(
+			n.board - 100,
+		);
+		expect(waits).toHaveLength(n.waits);
+		// The oracle: every event of the day, the waits' own declarations included.
+		const oracle = (
+			db
+				.prepare(
+					"SELECT COUNT(*) AS n FROM external_wait_events WHERE owner_user_id = ? AND project_id = ? AND created_at >= ? AND created_at <= ?",
+				)
+				.get(OWNER, PA, `${day}T00:00:00.000Z`, "2026-11-21T00:00:00.000Z") as { n: number }
+		).n;
+		expect(oracle).toBeGreaterThanOrEqual(n.waitEvents);
+		expect(waits.reduce((a, l) => a + Number(l.events), 0)).toBe(oracle);
+		expect((r.json.truncated as Record<string, unknown>).waits).toBeUndefined();
+	});
+
+	// C7 (AJ §11.1): a measurement, not a gate — E8B_MEASURE=1 seeds 100 000 board
+	// events and prints the median of a 7-day read; the number goes to the PR and
+	// to the project's knowledge, where it fixes the 50 ms / 40 000-row threshold.
+	it.runIf(process.env.E8B_MEASURE)(
+		"C7 a 7-day period over 100 000 task_events: the median, measured",
+		async () => {
+			expect((await setList([PA])).status).toBe(200);
+			const ins = db.prepare(
+				"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at) VALUES (?, ?, 'arq-a', 'status', '{}', ?)",
+			);
+			const t0 = Date.parse("2026-06-01T00:00:00Z");
+			db.exec("BEGIN");
+			for (let i = 0; i < 100_000; i++)
+				ins.run(OWNER, Number(i % 3 ? B.task : A.task), new Date(t0 + i * 150_000).toISOString());
+			db.exec("COMMIT");
+			const since = new Date(t0 + 100_000 * 150_000 - 7 * 86_400_000).toISOString();
+			const ms: number[] = [];
+			for (let i = 0; i < 21; i++) {
+				const s = performance.now();
+				expect((await changes(PA, `since=${since}`)).status).toBe(200);
+				ms.push(performance.now() - s);
+			}
+			ms.sort((a, b) => a - b);
+			console.log(`C7: 7-day read over 100 000 task_events, median ${ms[10].toFixed(1)} ms`);
+		},
+		60_000,
 	);
-	it.todo("S5 sweep: Manager right after revocation — as S3 (RV1)");
-	it.todo(
-		"L1–L6 each opened read: authorized / unauthorized / revoked; L6 = only itself and authorized agents",
-	);
-	it.todo("L7 owner-only routes stay 403 owner-only for the Manager");
-	it.todo(
-		"L8 changing the list with an archived, personal, foreign or missing project → 404, nothing written",
-	);
-	it.todo(
-		"L9 search, feeds, shared download, others' waits, inbox stay closed with an authorized project",
-	);
-	it.todo("N4 answer a question, approve scope, requeue, raise a budget → 403");
-	it.todo("N7 the person's Manager routes (AJ §9.3) with any agent token → 403 owner-only");
-	it.todo("SF-01..SF-20 each surface of plan §3.1 in its three variants");
-	it.todo("C1 GET /changes: every oracle event once, labelled; AJ §9.5 errors; plans by index");
-	it.todo(
-		"C7 7-day period over 100 000 task_events: median measured and recorded (sets the 50 ms / 40 000-row threshold, AJ §11.1)",
-	);
-	it.todo(
-		"C8 st changes over seedBusyDay(): ≤ 100 lines per section, one line per wait, the cut declared with total, breakdown by kind and the exact period; the marker still confirms (AJ §11.3)",
-	);
-	it.todo("MK1 the marker never writes the person's read marks");
-	it.todo("MK2 the read leaves a pending bound; the marker moves only on done of that message");
-	it.todo(
-		"MK3 failed / uncertain / requeued / cancelled / interruption report do not move the cursor",
-	);
-	it.todo("MK4 several reads in one turn: all from cursor, the last bound stays");
-	it.todo("MK5 a period and the overview neither read nor move the marker");
-	it.todo("MK6 no marker: current state and last 24 h, said so");
-	it.todo("MK7 invalid marker: said so, repeated, not confirmed until next delivered");
-	it.todo("MK10 two turns at once: only the last pending_message_id confirms");
-	it.todo("MK11 two conversations: the second reads after the first and names it");
-	it.todo("MK12 re-authorizing starts the marker from zero");
-	it.todo("MK13 revoking deletes the row and its marker");
-	it.todo("RV2 revoked by direct SQL mid-turn: the next read of that turn is 404 (no cache)");
-	it.todo("RV6 re-authorize: reads are back");
-	it.todo("RV7 archiving an authorized project revokes it");
-	it.todo("RV8 only the person reads or replaces the list; a change publishes { type: agents }");
-	it.todo("RV9 revoking deletes nothing of the space");
+
+	it("claim: X-ST-Profile from the agent's row on every answer, and the context epoch with the message (ajustes §9.6)", async () => {
+		const claim = (agent: string) =>
+			fetch(`${base}/api/acp/runner/claim`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${acp.tokenFor(agentId[agent])}`,
+				},
+				// The runner's contract today; PR 6 (#1084) raises both sides to 3.
+				body: JSON.stringify({ contract: 2, slot: 1 }),
+			});
+		const idle = await claim("manager");
+		expect(idle.headers.get("x-st-profile")).toBe("manager");
+		db.prepare(
+			"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state) VALUES (?, 'owner', 'dev-b', 'request', '(e8b claim)', 'pending')",
+		).run(OWNER);
+		const r = await claim("dev-b");
+		expect(r.status).toBe(200);
+		expect(r.headers.get("x-st-profile")).toBe("developer");
+		const msg = (await r.json()) as { id: number; contextEpoch: number };
+		expect(msg.contextEpoch).toBe(0);
+		endRun(msg.id);
+	});
 });
 
 describe("8B · account and the two resets [#1083]", () => {
