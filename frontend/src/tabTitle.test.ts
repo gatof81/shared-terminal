@@ -31,13 +31,13 @@ describe("composeTabTitle", () => {
 describe("setTitlePage (P3a project / agent pages)", () => {
 	it("wins while shown, then the session's title comes back; logout clears it", () => {
 		setTitleParts({ project: "my-project", view: "files" });
-		setTitlePage("@developer-demo · Campus Demo");
-		expect(document.title).toBe("@developer-demo · Campus Demo — Shared Terminal");
+		setTitlePage("@developer-demo · Plataforma web");
+		expect(document.title).toBe("@developer-demo · Plataforma web — Shared Terminal");
 		setTitleParts({ view: "git" });
-		expect(document.title).toBe("@developer-demo · Campus Demo — Shared Terminal");
+		expect(document.title).toBe("@developer-demo · Plataforma web — Shared Terminal");
 		setTitlePage(null);
 		expect(document.title).toBe("my-project · Git — Shared Terminal");
-		setTitlePage("Campus Demo");
+		setTitlePage("Plataforma web");
 		resetTabTitle();
 		expect(document.title).toBe(APP_TITLE);
 		setTitleParts({ project: null });
