@@ -211,10 +211,10 @@ test.describe("terminal invariant", () => {
 		await page.goBack();
 		// Its Memoria and Ajustes (8B·9): pages of its own over the session, too.
 		await page.locator(".rail-pages a.rail-page", { hasText: "Memoria" }).click();
-		await expect(page.locator(".mgr-page .mgr-memline").first()).toBeVisible();
-		if (app.mobile) await page.locator(".mgr-page-head .ps-back").click();
+		await expect(page.locator(".mp-page .mp-memline").first()).toBeVisible();
+		if (app.mobile) await page.locator(".mp-page-head .ps-back").click();
 		await page.locator(".rail-pages a.rail-page", { hasText: "Ajustes" }).click();
-		await expect(page.locator(".mgr-page .mgr-project").first()).toBeVisible();
+		await expect(page.locator(".mp-page .mp-project").first()).toBeVisible();
 		// Back to the session by its row (the person's way out of the page).
 		await page.goto(`/#/sessions/${SESSION_IDS.running}`);
 		await page.waitForTimeout(400);

@@ -805,16 +805,16 @@ test.describe("visual", () => {
 		];
 		await app.login("alice", "#/manager/settings");
 		await page.getByRole("checkbox", { name: "Proyecto B" }).uncheck();
-		await expect(page.locator(".mgr-removed")).toBeVisible();
-		await expect(page.locator(".mgr-page .acp-chat-model select")).toBeVisible();
+		await expect(page.locator(".mp-removed")).toBeVisible();
+		await expect(page.locator(".mp-page .acp-chat-model select")).toBeVisible();
 		await shot(page, "manager-settings");
 	});
 
 	test("Manager: Memoria", async ({ app, backend, page }) => {
 		backend.enableManager();
 		await app.login("alice", "#/manager/memory");
-		await expect(page.locator(".mgr-page .mgr-memline")).toHaveCount(2);
-		await expect(page.locator(".mgr-page .mgr-note-row")).toHaveCount(2);
+		await expect(page.locator(".mp-page .mp-memline")).toHaveCount(2);
+		await expect(page.locator(".mp-page .mp-note-row")).toHaveCount(2);
 		await shot(page, "manager-memory");
 	});
 

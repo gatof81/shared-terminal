@@ -10,7 +10,7 @@ import { expect, test } from "./fixtures.js";
 import { MANAGER_IDS, PROJECT_IDS } from "./mockBackend.js";
 
 const B = "6b1f2c3d-0000-4000-8000-0000000000b2";
-const PAGE = ".mgr-page";
+const PAGE = ".mp-page";
 
 /** Its pages, from the strip of its list (a phone: its screen; wide: beside). */
 async function openPage(page: Page, name: "Memoria" | "Ajustes"): Promise<void> {
@@ -41,7 +41,7 @@ test.describe("Manager · Ajustes", () => {
 			"Ajustes",
 		]);
 		await openPage(page, "Ajustes");
-		const boxes = page.locator(`${PAGE} .mgr-project`);
+		const boxes = page.locator(`${PAGE} .mp-project`);
 		await expect(boxes).toHaveText(["Educación HZ", "Proyecto B"]);
 		await expect(boxes.locator("input")).toHaveCount(2);
 		await expect(page.getByRole("checkbox", { name: "Educación HZ" })).toBeChecked();
@@ -60,7 +60,7 @@ test.describe("Manager · Ajustes", () => {
 			"href",
 			`#/sessions/${MANAGER_IDS.session}/terminal`,
 		);
-		await expect(page.locator(".mgr-home-line")).toContainText("Pantalla inicial: Resumen");
+		await expect(page.locator(".mp-home-line")).toContainText("Pantalla inicial: Resumen");
 		expect(app.errors).toEqual([]);
 	});
 
@@ -75,7 +75,7 @@ test.describe("Manager · Ajustes", () => {
 		// No dialog: saved in the act, only live projects sent (never the archived).
 		await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toHaveCount(0);
 		await expect.poll(() => backend.managerProjectWrites).toEqual([[]]);
-		const said = page.locator(".mgr-removed[role=status]");
+		const said = page.locator(".mp-removed[role=status]");
 		await expect(said).toContainText(
 			"Quitaste Educación HZ. Desde ahora el Manager no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.",
 		);
@@ -132,16 +132,16 @@ test.describe("Manager · Memoria", () => {
 		await app.login("alice", "#/manager");
 		await openPage(page, "Memoria");
 		// Native memory: one line per file, the index left out.
-		await expect(page.locator(`${PAGE} .mgr-memline-text`)).toHaveText([
+		await expect(page.locator(`${PAGE} .mp-memline-text`)).toHaveText([
 			"Prefiere listas cortas, primero lo trabado.",
 			"Trabaja de lunes a viernes; los fines de semana no espera respuestas.",
 		]);
 		// What it noted: the archived note is not listed (spec-8b-ajustes §6.3).
-		await expect(page.locator(`${PAGE} .mgr-note-title`)).toHaveText([
+		await expect(page.locator(`${PAGE} .mp-note-title`)).toHaveText([
 			"El exportador va primero que la importación",
 			"Los informes de Educación HZ se revisan los jueves",
 		]);
-		await expect(page.locator(`${PAGE} .mgr-note-sub`).first()).toContainText(
+		await expect(page.locator(`${PAGE} .mp-note-sub`).first()).toContainText(
 			"vigente · escrita por el Manager · verificada por vos",
 		);
 		await expect(page.locator(PAGE)).not.toContainText("Una idea que ya no vale");
@@ -179,11 +179,11 @@ test.describe("Manager · Memoria", () => {
 		await dialog.getByRole("button", { name: "Reiniciar contexto" }).click();
 		await expect(dialog).toHaveCount(0);
 		expect(backend.managerResets).toEqual(["context"]);
-		await expect(page.locator(".mgr-reset-said")).toHaveText(
+		await expect(page.locator(".mp-reset-said")).toHaveText(
 			"Listo: cada conversación empieza de nuevo desde su próximo mensaje.",
 		);
 		// Nothing of its memory went.
-		await expect(page.locator(`${PAGE} .mgr-memline`)).toHaveCount(2);
+		await expect(page.locator(`${PAGE} .mp-memline`)).toHaveCount(2);
 	});
 
 	test("M6 · M7 · «Reiniciar memoria completa» asks for «reiniciar», then both blocks are empty", async ({
@@ -208,7 +208,7 @@ test.describe("Manager · Memoria", () => {
 		await go.click();
 		await expect(dialog).toHaveCount(0);
 		expect(backend.managerResets).toEqual(["memory"]);
-		await expect(page.locator(".mgr-reset-said")).toHaveText(
+		await expect(page.locator(".mp-reset-said")).toHaveText(
 			"Listo: se borraron 3 archivos de su memoria y se archivaron 2 entradas de lo que anotó.",
 		);
 		await expect(page.locator(PAGE)).toContainText("Todavía no guardó nada en su memoria.");
@@ -254,7 +254,7 @@ test.describe("Manager · Memoria", () => {
 	}) => {
 		backend.managerNativeMemory = false;
 		await app.login("alice", "#/manager/memory");
-		await expect(page.locator(`${PAGE} .mgr-note-title`).first()).toBeVisible();
+		await expect(page.locator(`${PAGE} .mp-note-title`).first()).toBeVisible();
 		await expect(page.locator(PAGE)).not.toContainText("Preferencias y datos tuyos");
 		await page.getByRole("button", { name: "Reiniciar memoria completa…" }).click();
 		const dialog = page.getByRole("alertdialog", { name: "Reiniciar memoria completa" });

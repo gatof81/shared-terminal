@@ -66,14 +66,14 @@ export type ManagerPage = "memory" | "settings";
 // ── Elements ────────────────────────────────────────────────────────────────
 
 /** The page's head: ‹ back to its conversations, the page's name (a phone: in the app's header). */
-export const managerHeader = el("div", "pv-header ps-topic-head pset-head mgr-page-head");
+export const managerHeader = el("div", "pv-header ps-topic-head pset-head mp-page-head");
 const back = el("a", "btn btn-icon ps-back", "‹");
 back.setAttribute("aria-label", "Volver a las conversaciones");
 back.title = "Volver a las conversaciones";
 back.href = "#/manager";
 const titles = el("div", "ps-topic-titles");
 const titleEl = el("h2", "pv-title ps-topic-title");
-titleEl.id = "mgr-page-title";
+titleEl.id = "mp-page-title";
 titleEl.tabIndex = -1;
 const subEl = el("p", "ps-topic-sub", "Manager");
 titles.append(titleEl, subEl);
@@ -85,7 +85,7 @@ back.addEventListener("click", (e) => {
 	navigateProject({ projectId: m.spaceId }, { replace: true });
 });
 
-const root = el("div", "pset mgr-page");
+const root = el("div", "pset mp-page");
 root.setAttribute("role", "region");
 root.setAttribute("aria-labelledby", titleEl.id);
 const scroller = el("div", "pset-scroll");
@@ -214,7 +214,7 @@ function settingsSections(): HTMLElement[] {
 		projectsSection(info.projects),
 		section(
 			"Modelo",
-			"mgr-set-model-h",
+			"mp-set-model-h",
 			...(a
 				? [modelRow(a), effortRow(a), el("p", "pset-help", "Rige desde su próximo mensaje.")]
 				: [stateBox("loading", "Cargando…")]),
@@ -242,18 +242,18 @@ function projectsSection(
 ): HTMLElement {
 	const live = projects();
 	const allowed = new Set(authorised.map((p) => p.projectId));
-	const list = el("div", "mgr-projects");
+	const list = el("div", "mp-projects");
 	list.setAttribute("role", "group");
-	list.setAttribute("aria-labelledby", "mgr-set-projects-h");
+	list.setAttribute("aria-labelledby", "mp-set-projects-h");
 	for (const p of live) {
-		const row = el("label", "mgr-project");
+		const row = el("label", "mp-project");
 		const box = el("input");
 		box.type = "checkbox";
 		box.checked = allowed.has(p.projectId);
 		box.disabled = savingProjects;
 		box.dataset.ctl = `project:${p.projectId}`;
 		box.addEventListener("change", () => void toggleProject(p.projectId, p.name, box.checked));
-		row.append(box, el("span", "mgr-project-name", p.name));
+		row.append(box, el("span", "mp-project-name", p.name));
 		list.append(row);
 		if (removed?.projectId === p.projectId) list.append(removedNote(removed));
 	}
@@ -264,7 +264,7 @@ function projectsSection(
 	if (projectsError) error.setAttribute("role", "alert");
 	return section(
 		"Proyectos que puede leer",
-		"mgr-set-projects-h",
+		"mp-set-projects-h",
 		el("p", "pset-help", "Lee sus tareas, temas, conocimiento e historial. No escribe en ellos."),
 		list,
 		error,
@@ -273,9 +273,9 @@ function projectsSection(
 
 /** Under the project just taken away, until leaving the page (role=status: said once). */
 function removedNote(r: { projectId: string; name: string }): HTMLElement {
-	const box = el("div", "mgr-removed");
+	const box = el("div", "mp-removed");
 	box.setAttribute("role", "status");
-	const acts = el("span", "mgr-removed-acts");
+	const acts = el("span", "mp-removed-acts");
 	const undo = button("Deshacer", "acp-link", () => void toggleProject(r.projectId, r.name, true));
 	undo.dataset.ctl = "undo-remove";
 	undo.disabled = savingProjects;
@@ -334,11 +334,11 @@ async function toggleProject(projectId: string, name: string, on: boolean): Prom
 function sessionSection(a: AcpAgentInfo | null): HTMLElement {
 	const m = managerRef()!;
 	const running = sessions.find((s) => s.sessionId === m.sessionId)?.status === "running";
-	const account = el("p", "mgr-line");
+	const account = el("p", "mp-line");
 	account.append("Cuenta del modelo: ");
 	if (!a) account.append("…");
 	else if (a.authRequired) {
-		account.append(el("span", "mgr-word tone-warn", "sin conectar"));
+		account.append(el("span", "mp-word tone-warn", "sin conectar"));
 		for (const lm of a.loginMethods ?? []) {
 			const b = button(`Conectar cuenta · ${lm.name}`, "btn sm primary", () => {
 				b.disabled = true;
@@ -355,11 +355,11 @@ function sessionSection(a: AcpAgentInfo | null): HTMLElement {
 			b.title = lm.description || lm.name;
 			account.append(" ", b);
 		}
-	} else account.append(el("span", "mgr-word tone-ok", "conectada"));
-	const sess = el("p", "mgr-line");
+	} else account.append(el("span", "mp-word tone-ok", "conectada"));
+	const sess = el("p", "mp-line");
 	sess.append(
 		"Sesión: ",
-		el("span", `mgr-word ${running ? "tone-ok" : "tone-idle"}`, running ? "en marcha" : "detenida"),
+		el("span", `mp-word ${running ? "tone-ok" : "tone-idle"}`, running ? "en marcha" : "detenida"),
 	);
 	if (!running) {
 		const go = button("Ponelo en marcha", "btn sm", () => {
@@ -377,12 +377,12 @@ function sessionSection(a: AcpAgentInfo | null): HTMLElement {
 	open.href = routeHash({ sessionId: m.sessionId, view: "terminal", detail: null });
 	open.dataset.ctl = "open-session";
 	sess.append(" · ", open);
-	return section("Su sesión", "mgr-set-session-h", account, sess);
+	return section("Su sesión", "mp-set-session-h", account, sess);
 }
 
 /** «Pantalla inicial: Resumen · Cambiar en Cuenta ›» (ux-manager §11.2): the value lives in Cuenta. */
 function homeLine(): HTMLElement {
-	const p = el("p", "pset-help mgr-home-line");
+	const p = el("p", "pset-help mp-home-line");
 	const go = button("Cambiar en Cuenta ›", "acp-link", () =>
 		window.dispatchEvent(new CustomEvent("st:open-account", { detail: { opener: go } })),
 	);
@@ -419,7 +419,7 @@ async function readMemory(): Promise<void> {
 function memorySections(nativeMemory: boolean): HTMLElement[] {
 	const lead = el(
 		"p",
-		"pset-help mgr-lead",
+		"pset-help mp-lead",
 		"Lo que recuerda entre conversaciones. Para corregirlo, pedíselo: «Corregir…» te lleva a una conversación con el pedido escrito.",
 	);
 	// Without native memory (spec-8b-ajustes §7) its block is not drawn.
@@ -444,13 +444,13 @@ function prefsSection(): HTMLElement {
 			? files.map(memLine)
 			: [el("p", "pset-note", "Todavía no guardó nada en su memoria.")];
 	}
-	return section("Preferencias y datos tuyos", "mgr-mem-prefs-h", ...body);
+	return section("Preferencias y datos tuyos", "mp-mem-prefs-h", ...body);
 }
 
 function memLine(f: AgentMemoryFile): HTMLElement {
 	const text = memoryLineText(f);
-	const row = el("div", `mgr-memline${f.flaggedLines.length ? " is-flagged" : ""}`);
-	const t = el("span", "mgr-memline-text");
+	const row = el("div", `mp-memline${f.flaggedLines.length ? " is-flagged" : ""}`);
+	const t = el("span", "mp-memline-text");
 	// Said, not only coloured (COL-3).
 	if (f.flaggedLines.length)
 		t.append(el("span", "visually-hidden", "Habla de autorizaciones o permisos: "));
@@ -494,7 +494,7 @@ function notesSection(): HTMLElement {
 			}),
 		];
 	else body = notes.length ? notes.map(noteRow) : [el("p", "pset-note", "Todavía no anotó nada.")];
-	return section("Lo que anotó", "mgr-mem-notes-h", ...body);
+	return section("Lo que anotó", "mp-mem-notes-h", ...body);
 }
 
 /** «vigente · escrita por el Manager · verificada por vos · 15-12» (CMP-24). */
@@ -508,13 +508,13 @@ export function noteLine(k: KnowledgeEntry, managerName: string): string {
 
 function noteRow(k: KnowledgeEntry): HTMLElement {
 	const m = managerRef()!;
-	const row = el("div", "mgr-note-row");
-	const text = el("div", "mgr-note-text");
+	const row = el("div", "mp-note-row");
+	const text = el("div", "mp-note-text");
 	text.append(
-		el("div", "mgr-note-title", k.title),
-		el("div", `mgr-note-sub tone-${STATE_TONE[k.state]}`, noteLine(k, m.name)),
+		el("div", "mp-note-title", k.title),
+		el("div", `mp-note-sub tone-${STATE_TONE[k.state]}`, noteLine(k, m.name)),
 	);
-	const acts = el("div", "mgr-note-acts");
+	const acts = el("div", "mp-note-acts");
 	if (k.verifiedBy !== "owner") {
 		const v = button("Verificar", "acp-link", () => {
 			v.disabled = true;
@@ -577,7 +577,7 @@ function resetSection(nativeMemory: boolean): HTMLElement {
 		"pset-help",
 		"Las conversaciones quedan. «Reiniciar contexto» se puede repetir sin daño; «Reiniciar memoria completa» no se deshace.",
 	);
-	const acts = el("div", "mgr-reset-acts");
+	const acts = el("div", "mp-reset-acts");
 	const ctx = button("Reiniciar contexto…", "btn sm", () => void reset("context", nativeMemory));
 	ctx.dataset.ctl = "reset-context";
 	const all = button(
@@ -588,9 +588,9 @@ function resetSection(nativeMemory: boolean): HTMLElement {
 	all.dataset.ctl = "reset-memory";
 	ctx.disabled = all.disabled = resetting;
 	acts.append(ctx, all);
-	const said = el("p", "pset-note mgr-reset-said", resetSaid);
+	const said = el("p", "pset-note mp-reset-said", resetSaid);
 	said.setAttribute("role", "status");
-	return section("Reiniciar la memoria", "mgr-mem-reset-h", help, acts, said);
+	return section("Reiniciar la memoria", "mp-mem-reset-h", help, acts, said);
 }
 
 async function reset(scope: "context" | "memory", nativeMemory: boolean): Promise<void> {
