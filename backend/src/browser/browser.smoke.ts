@@ -20,10 +20,15 @@
  * The image must already be pulled (the workflow does it; the backend never).
  */
 
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import Dockerode from "dockerode";
+import { WebSocket, WebSocketServer } from "ws";
+import type { AgentRow } from "../acp/agents.js";
 import { demuxDockerOutputAll } from "../dockerManager.js";
 import { BrowserManager, dockerodeBrowserDocker } from "./manager.js";
 import { BROWSER_LABELS, type BrowserOwner, CDP_PORT } from "./spec.js";
+import { BrowserTunnel, dockerExecPipe } from "./tunnel.js";
 
 process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? "warn";
 
@@ -115,6 +120,77 @@ const newManager = (maxTotal = 2) =>
 		sessionRunning: async () => true,
 	});
 
+/**
+ * The real BrowserTunnel and its real `docker exec` pipe, behind a local
+ * WebSocket server; the credential is stubbed ("<agent>|<key>"), the browser
+ * lookup is the real manager's (labels).
+ */
+async function tunnelChecks(m: BrowserManager, id: string): Promise<void> {
+	const tunnel = new BrowserTunnel({
+		verifyToken: async (t) => {
+			const [a, k] = t.replace(/^acp1\./, "").split("|");
+			return { agent: { agent_id: a, owner_user_id: "smoke-owner" } as AgentRow, key: k ?? null };
+		},
+		runningIn: async () => true,
+		browsers: m,
+		openPipe: dockerExecPipe(docker),
+	});
+	const wss = new WebSocketServer({ noServer: true });
+	const server = http.createServer();
+	server.on("upgrade", (req, sock, head) =>
+		wss.handleUpgrade(req, sock, head, (ws) => tunnel.serve(ws, req)),
+	);
+	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+	const port = (server.address() as AddressInfo).port;
+	/** Sends one raw HTTP request through the tunnel; the close code and what came back. */
+	const ask = (token: string) =>
+		new Promise<{ code: number; body: string }>((resolve) => {
+			const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/browser/${id}`, {
+				headers: { authorization: `Bearer acp1.${token}` },
+			});
+			let body = "";
+			ws.on("open", () =>
+				ws.send(
+					Buffer.from("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"),
+				),
+			);
+			ws.on("message", (d) => {
+				body += d.toString();
+			});
+			ws.on("error", () => undefined);
+			ws.on("close", (code) => resolve({ code, body }));
+			setTimeout(() => ws.close(), 10_000).unref();
+		});
+	const own = await ask("smoke-agent|w:smoke-w1");
+	check(
+		"its agent reaches CDP through the tunnel",
+		/"Browser":\s*"HeadlessChrome|"Browser":\s*"Chrome/.test(own.body),
+		own.body.slice(0, 300),
+	);
+	check(
+		"CDP answers for loopback only",
+		/webSocketDebuggerUrl[^\n]*127\.0\.0\.1/.test(own.body),
+		null,
+	);
+	const other = await ask("smoke-agent-2|w:smoke-w1");
+	check(
+		"another agent is refused before any byte",
+		other.code === 1008 && other.body === "",
+		other,
+	);
+	const otherWork = await ask("smoke-agent|w:smoke-w9");
+	check(
+		"the same agent from another work is refused",
+		otherWork.code === 1008 && otherWork.body === "",
+		otherWork,
+	);
+	const main = await ask("smoke-agent|c:");
+	check("the main checkout's credential is refused", main.code === 1008, main);
+	for (let i = 0; i < 50 && tunnel.count(id) > 0; i++) await new Promise((r) => setTimeout(r, 100));
+	server.close();
+	check("no tunnel left open", tunnel.count(id) === 0, tunnel.count(id));
+}
+
 async function main(): Promise<void> {
 	const m = newManager();
 
@@ -183,6 +259,9 @@ async function main(): Promise<void> {
 	);
 	check("runs as pwuser", info.Config.User === "pwuser");
 	check("labelled with its owner and ports", info.Config.Labels[BROWSER_LABELS.ports] === "20601");
+
+	phase("control tunnel (design final §4.1): only that agent and that work reach CDP");
+	await tunnelChecks(m, b.id);
 
 	phase("caps");
 	const again = await m.open(owner("smoke-w1"), [], 60_000).catch((e) => e);

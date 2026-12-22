@@ -9,6 +9,7 @@ import { WebSocket, type WebSocketServer } from "ws";
 import type { AcpWsHub } from "./acp/ws.js";
 import { verifyWsToken } from "./auth.js";
 import type { BootstrapBroadcaster, BootstrapMessage } from "./bootstrap.js";
+import { BROWSER_WS_PREFIX } from "./browser/tunnel.js";
 import type { DockerManager } from "./dockerManager.js";
 import { logger } from "./logger.js";
 import { recordObserveEnd, recordObserveStart } from "./observeLog.js";
@@ -62,6 +63,8 @@ export function handleWsConnection(
 	idleSweeper?: { bump: (sessionId: string) => void },
 	// Experimental ACP agents — `/ws/acp`; absent ⇒ refused (and not admitted by the filter).
 	acpWs?: AcpWsHub,
+	// The agents' isolated browsers (#576) — `/ws/browser/<id>`; absent ⇒ refused.
+	browserTunnel?: { serve(ws: WebSocket, req: IncomingMessage): void },
 ): void {
 	// #376 — capture the upgrade's correlation id into an explicit child
 	// logger. The ambient pino mixin can't cover a long-lived connection:
@@ -102,6 +105,18 @@ export function handleWsConnection(
 	// know the caller is a user, the specific errors below are fine
 	// — they're useful for diagnosing client bugs.
 	const url = req.url ?? "";
+	// `/ws/browser/<id>`: an agent's control tunnel to its browser. Its caller
+	// is an agent (Bearer acp1 of a work), never the person's cookie, so it is
+	// routed before the cookie check and authenticates on its own, before any
+	// byte flows (browser/tunnel.ts).
+	if (url.startsWith(BROWSER_WS_PREFIX)) {
+		if (!browserTunnel) {
+			ws.close(1008, "Unauthorized");
+			return;
+		}
+		browserTunnel.serve(ws, req);
+		return;
+	}
 	const payload = verifyWsToken(req.headers.cookie);
 	if (!payload) {
 		sendError(ws, "Unauthorized");

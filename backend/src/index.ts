@@ -40,6 +40,7 @@ import {
 	browserMaxTotalFromEnv,
 	dockerodeBrowserDocker,
 } from "./browser/manager.js";
+import { BrowserTunnel, dockerExecPipe } from "./browser/tunnel.js";
 import { closeDb, migrateDb, openDb } from "./db.js";
 import { DockerManager } from "./dockerManager.js";
 import { prepareDrain } from "./httpDrain.js";
@@ -138,14 +139,21 @@ const acpAgents = new AcpAgents(acpConfigFromEnv(WORKSPACE_ROOT, PORT), docker);
 const acpWorks = new AcpWorks(acpAgents.config, docker);
 // The agents' isolated browsers (#576 phase 1). Its own Dockerode, connected
 // the way DockerManager's is (DOCKER_HOST when set, else the socket).
+const browserDocker = new Dockerode(
+	process.env.DOCKER_HOST ? undefined : { socketPath: "/var/run/docker.sock" },
+);
 const browsers = new BrowserManager({
-	docker: dockerodeBrowserDocker(
-		new Dockerode(process.env.DOCKER_HOST ? undefined : { socketPath: "/var/run/docker.sock" }),
-	),
+	docker: dockerodeBrowserDocker(browserDocker),
 	maxTotal: browserMaxTotalFromEnv(),
 	workActive: async (ownerUserId, work) =>
 		(await acpWorks.get(ownerUserId, work))?.state === "active",
 	sessionRunning: async (sessionId) => (await sessions.get(sessionId))?.status === "running",
+});
+const browserTunnel = new BrowserTunnel({
+	verifyToken: (token) => acpAgents.verifyToken(token),
+	runningIn: async (agent, key) => (await acpAgents.runningIn(agent, key)) !== null,
+	browsers,
+	openPipe: dockerExecPipe(browserDocker),
 });
 // Stage 5B: reads GitHub state for the open external waits (acp/externalWaits.ts).
 const waitReader = new WaitReader(acpAgents);
@@ -443,7 +451,16 @@ const stopHeartbeat = startWsHeartbeat(wss, 30_000);
 const acpWs = new AcpWsHub(acpAgents);
 
 wss.on("connection", (ws, req) => {
-	handleWsConnection(ws, req, sessions, docker, bootstrapBroadcaster, idleSweeper, acpWs);
+	handleWsConnection(
+		ws,
+		req,
+		sessions,
+		docker,
+		bootstrapBroadcaster,
+		idleSweeper,
+		acpWs,
+		browserTunnel,
+	);
 });
 
 // ── Startup ───────────────────────────────────────────────────────────────────
