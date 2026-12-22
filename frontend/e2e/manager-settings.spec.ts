@@ -319,3 +319,28 @@ test.describe("Manager · Pantalla inicial", () => {
 		await expect(page).not.toHaveURL(/#\/manager/);
 	});
 });
+
+test.describe("Manager · a phone's touch targets", () => {
+	test.beforeEach(({ backend }) => {
+		backend.enableManager();
+	});
+
+	// MOB-4: 44 px for a finger; @designer measured these at 16–19 px (#1240).
+	test("MOB-4 · its links and actions are 44 px tall", async ({ app, page }) => {
+		test.skip(!app.mobile, "a phone");
+		const tall = async (name: string, role: "button" | "link" = "button") => {
+			const box = await page.getByRole(role, { name, exact: true }).boundingBox();
+			expect(box?.height ?? 0, name).toBeGreaterThanOrEqual(44);
+		};
+		await app.login("alice", "#/manager/settings");
+		await page.getByRole("checkbox", { name: "Educación HZ" }).uncheck();
+		await tall("Deshacer");
+		await tall("Ir a Memoria ›", "link");
+		await tall("Abrir su sesión ›", "link");
+		await tall("Cambiar en Cuenta ›");
+		await page.goto("/#/manager/memory");
+		await tall("Corregir «Prefiere listas cortas, primero lo trabado.»");
+		await tall("Editar «El exportador va primero que la importación»");
+		expect(app.errors).toEqual([]);
+	});
+});
