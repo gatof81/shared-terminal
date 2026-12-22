@@ -67,8 +67,11 @@ git -C "$up" -c user.name=t -c user.email=t@t merge -q --no-ff side -m merge
 gc -m $'three \e[31mred\a'; three=$(git -C "$up" rev-parse HEAD)
 
 # ── Fake kit: every script logs its argv and prints RESULT; $T/fail-<n> makes step <n> fail ──
-export ST_OPS_ETC="$T/etc" ST_OPS_STATE="$T/state" ST_OPS_LIB="$here/lib" ST_OPS_KIT="$T/kit" ST_OPS_LOG_BASE="$T/root"
-mkdir -p "$ST_OPS_ETC" "$ST_OPS_STATE" "$ST_OPS_KIT/bin" "$ST_OPS_LOG_BASE"
+# The kit is ops/kit of root's clone (st-ops.conf KIT_CLONE). Here the clone is the upstream repo itself, so a kit
+# commit is on main's first parent (propose requires it); its host data lives outside, in ST_OPS_KIT_ETC.
+export ST_OPS_ETC="$T/etc" ST_OPS_STATE="$T/state" ST_OPS_LIB="$here/lib" ST_OPS_KIT_ETC="$T/kit-etc" ST_OPS_LOG_BASE="$T/root"
+ST_OPS_KIT=$up/ops/kit
+mkdir -p "$ST_OPS_ETC" "$ST_OPS_STATE" "$ST_OPS_KIT/bin" "$ST_OPS_KIT_ETC" "$ST_OPS_LOG_BASE"
 ln -s "$here/../lib/checks.sh" "$T/checks.sh"
 kit_script() { # $1 = file, $2 = body before the RESULT line
 	cat >"$ST_OPS_KIT/bin/$1" <<EOF
@@ -76,6 +79,7 @@ kit_script() { # $1 = file, $2 = body before the RESULT line
 T=$T
 n=$1
 echo "\$n \$*" >>"\$T/kit.log"
+echo "\$n ST_KIT_ETC=\${ST_KIT_ETC-unset}" >>"\$T/kit-etc.log"
 $2
 if [[ -e \$T/busy-\${n%%-*} ]]; then rm "\$T/busy-\${n%%-*}"; echo "RESULT \${n%.sh} BUSY rc=3"; exit 3; fi
 if [[ -e \$T/fail-\${n%%-*} ]]; then echo "RESULT \${n%.sh} FAIL rc=1"; exit 1; fi
@@ -140,7 +144,7 @@ msg() { # $1 = id, $2 = TO, $3 = STATE, $4 = AGENT_EXISTS, $5 = OWNER_IS_TOKEN_O
 	printf 'MESSAGE_ID=%s\nTO=%s\nFROM=architect\nKIND=request\nSTATE=%s\nAGENT_EXISTS=%s\nOWNER_IS_TOKEN_OWNER=%s\nOPEN=yes\nRESULT message-info OK rc=0\n' "$@" >"$T/msg/$1"
 	rm -f "$T/msg/$1.rc"
 }
-git -C "$ST_OPS_KIT" init -q && git -C "$ST_OPS_KIT" add -A && git -C "$ST_OPS_KIT" -c user.name=t -c user.email=t@t commit -q -m kit
+git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -q -m kit
 kit_move() { git -C "$ST_OPS_KIT" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved; }
 
 # ── Config ──
@@ -153,6 +157,7 @@ REQUIRED_CHECKS="Backend (tsc + vitest)|Frontend (tsc + vite build)"
 REQUEST_TTL=7200
 APPROVAL_TTL=21600
 COMPOSE_PROJECT=shared-terminal
+KIT_CLONE=$up
 ${2:-WRITE_VERBS}=$1
 EOF
 }
@@ -192,7 +197,8 @@ st() {
 			[[ -d $ST_OPS_STATE/mirror.git ]] || git init -q --bare "$ST_OPS_STATE/mirror.git"
 			git -C "$ST_OPS_STATE/mirror.git" fetch -q --no-tags "$up" '+refs/heads/main:refs/heads/main'
 		}
-		fetch_workflow_runs() { sed "s/@SHA@/$1/g" "$T/runs.json"; }
+		# $T/ci-red-<sha>: no push run of the workflow for that commit (CI not green on it alone).
+		fetch_workflow_runs() { if [[ -e $T/ci-red-$1 ]]; then echo '{"workflow_runs":[]}'; else sed "s/@SHA@/$1/g" "$T/runs.json"; fi; }
 		fetch_check_runs() { sed "s/@SHA@/$1/g" "$T/checks.json"; }
 		# A clock one second ahead per call: request ids (second resolution) never collide here.
 		tick=$(($(cat "$T/tick" 2>/dev/null || echo 0) + 1)); echo "$tick" >"$T/tick"
@@ -264,6 +270,22 @@ expect_rc 2 "propose: RELEASE 0013" st qa propose < <(release "$base" "$three" |
 expect_rc 2 "propose: two RELEASE" st qa propose < <(release "$base" "$three"; echo RELEASE=8)
 expect_rc 2 "propose: two FROM" st qa propose < <(release "$base" "$three"; echo "FROM=$base")
 [[ -z $(ls "$ST_OPS_STATE/requests" 2>/dev/null) ]] && ok || ko "refused proposals leave no request"
+# The kit's own commit: on main's first parent and green, like the target (7P·1).
+git -C "$up" checkout -q -b kit-unmerged; kit_move
+expect_rc 2 "propose: kit-head off main" propose "$base" "$three"
+expect_out "^ERROR kit: the kit's commit $(git -C "$up" rev-parse HEAD) is not on main's first-parent history$" "kit off main refused"
+git -C "$up" checkout -q main; git -C "$up" branch -q -D kit-unmerged
+git -C "$up" checkout -q -b kit-side; kit_move; git -C "$up" checkout -q main
+git -C "$up" -c user.name=t -c user.email=t@t merge -q --no-ff kit-side -m 'merge kit'
+git -C "$up" checkout -q kit-side
+expect_rc 2 "propose: kit-head merged into main but not on its first parent" propose "$base" "$three"
+expect_out "^ERROR kit: .* is not on main's first-parent history$" "kit on a merged branch refused"
+git -C "$up" checkout -q main; git -C "$up" reset -q --hard HEAD~1; git -C "$up" branch -q -D kit-side
+touch "$T/ci-red-$(git -C "$up" rev-parse HEAD)"
+expect_rc 2 "propose: CI not green on kit-head (green on the target)" propose "$base" "$three"
+expect_out "^ERROR kit: CI is not green on the kit's commit $(git -C "$up" rev-parse HEAD): ci: no push run" "kit CI refused"
+rm "$T/ci-red-$(git -C "$up" rev-parse HEAD)"
+[[ -z $(ls "$ST_OPS_STATE/requests" 2>/dev/null) ]] && ok || ko "refused kit commits leave no request"
 expect_rc 0 "propose OK" propose "$base" "$three"
 id=$(new_id)
 expect_out "^requested-by: qa$" "text: requester"
@@ -273,6 +295,8 @@ expect_out "^kit-head: $(git -C "$ST_OPS_KIT" rev-parse HEAD)$" "text: kit head"
 expect_out "^compare: https://github.com/example/shared-terminal/compare/$base...$three$" "text: compare"
 expect_out "^  [0-9a-f]+ three \?\[31mred\?$" "text: commit subjects printable-only"
 expect_out "^  ci: run 10 of .github/workflows/ci.yml: completed/success$" "text: CI run"
+expect_out "^kit-ci:$" "text: the kit's CI"
+[[ $(grep -cx '  ci: run 10 of .github/workflows/ci.yml: completed/success' "$T/out") == 2 ]] && ok || ko "text: CI of the target and of the kit"
 expect_out "^runs-as: root \(kit" "text: runs-as"
 expect_out "^approval-valid-for: 21600s$" "text: approval window"
 expect_out "^approval-code: r7-${three:0:7}$" "text: approval code = release + sha7"
@@ -304,6 +328,7 @@ expect_out "^LOG=$T/root/st-deploy-r7-" "preflight prints the LOG"
 grep -qx "01-preflight.sh --release-file $ST_OPS_STATE/requests/$id/r7.conf" "$T/kit.log" && ok || ko "01 argv: $(grep 01- "$T/kit.log")"
 [[ -z $(git -C "$ST_OPS_KIT" status --porcelain) ]] && ok || ko "st-ops wrote into the kit"
 expect_out "^RESULT 01-preflight OK rc=0$" "preflight passes the RESULT line"
+grep -qx "01-preflight.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "01 gets the kit's data dir: $(cat "$T/kit-etc.log")"
 expect_rc 2 "preflight runs once" st qa preflight "$id"
 expect_rc 2 "step before approve" st qa step "$id" backup
 expect_out "ERROR approval" "not approved"
@@ -691,7 +716,12 @@ klink=$(kcommit)
 [[ $(git -C "$ST_OPS_KIT" ls-tree "$kdir" -- bin/verify-acceptable.txt | cut -c1-11) == "040000 tree" &&
 	$(git -C "$ST_OPS_KIT" ls-tree "$klink" -- bin/verify-acceptable.txt | cut -c1-11) == "120000 blob" ]] && ok ||
 	ko "the directory and symlink fixtures are what they claim"
-[[ $(git -C "$ST_OPS_KIT" show "$kbig:bin/verify-acceptable.txt" | wc -c) -gt 65536 ]] && ok || ko "the big list is over 64 KiB"
+[[ $(git -C "$ST_OPS_KIT" show "$kbig:ops/kit/bin/verify-acceptable.txt" | wc -c) -gt 65536 ]] && ok || ko "the big list is over 64 KiB"
+# A valid list at the clone's root (bin/, outside ops/kit) and none in the kit: it is not the kit's list.
+rm -rf "$ST_OPS_KIT/bin/verify-acceptable.txt" "$ST_OPS_KIT/bin/real-list.txt"
+mkdir -p "$up/bin"; printf '%s' "$LIST" >"$up/bin/verify-acceptable.txt"
+kroot=$(kcommit)
+rm -rf "${up:?}/bin"
 git -C "$ST_OPS_KIT" reset -q --hard "$kgood"
 M=0123456789abcdef0123456789abcdef
 cls() {
@@ -705,6 +735,7 @@ cls() {
 		set -euo pipefail
 		# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
 		source "$here/lib/st-ops-lib.sh"
+		KIT_CLONE=$up   # load_conf's, from st-ops.conf
 		classify_verify "$u"
 		printf '%s\n' "$ACCEPT_IDS"
 	) >"$T/out" 2>&1
@@ -763,9 +794,10 @@ expect_cls 2 "a backup line without mark" 'identificador sin la marca de esta co
 vo "$(okl runner-hash)" "$(fl runner-log)" "$(fl runner-log)" "$R"
 expect_cls 2 "the listed failure seen twice" 'runner-log: aparece 2 veces'
 vo "$(okl runner-hash)" "$(fl runner-log)" "$R"
-KH=$knone expect_cls 2 "no list in the kit" '^ERROR not-acceptable: lista ilegible: no hay bin/verify-acceptable.txt'
-KH=$kdir expect_cls 2 "the list is a directory" 'lista ilegible: no hay bin/verify-acceptable.txt \(un archivo\)'
-KH=$klink expect_cls 2 "the list is a symlink (to a valid list)" 'lista ilegible: no hay bin/verify-acceptable.txt \(un archivo\)'
+KH=$knone expect_cls 2 "no list in the kit" '^ERROR not-acceptable: lista ilegible: no hay ops/kit/bin/verify-acceptable.txt'
+KH=$kdir expect_cls 2 "the list is a directory" 'lista ilegible: no hay ops/kit/bin/verify-acceptable.txt \(un archivo\)'
+KH=$klink expect_cls 2 "the list is a symlink (to a valid list)" 'lista ilegible: no hay ops/kit/bin/verify-acceptable.txt \(un archivo\)'
+KH=$kroot expect_cls 2 "a list at the clone's root, not in ops/kit" 'lista ilegible: no hay ops/kit/bin/verify-acceptable.txt \(un archivo\)'
 KH=$kreqdup expect_cls 2 "a backup named twice" 'lista ilegible: runner-log nombra dos veces el mismo respaldo'
 KH=$kbig expect_cls 2 "a list over 64 KiB" 'lista ilegible: más de 64 KiB'
 KH=$kbadline expect_cls 2 "a malformed line" 'lista ilegible: línea 2 mal formada'
@@ -1035,6 +1067,27 @@ expect_rc 2 "SIGNED_VERBS is an unknown key" st qa status
 expect_out "ERROR conf: unknown key SIGNED_VERBS" "old key refused"
 conf on
 
+# The kit's clone comes from st-ops.conf (KIT_CLONE): required, absolute, no . or .. segment; st-ops-root fixes no
+# kit path, and its kit data directory is the kit's own default.
+conf on; sed -i '/^KIT_CLONE=/d' "$ST_OPS_ETC/st-ops.conf"
+expect_rc 2 "st-ops.conf without KIT_CLONE" st qa status
+expect_out "^ERROR conf: missing KIT_CLONE" "missing KIT_CLONE said as such"
+for bad in relative/clone "$up/../x" "$up/./x" "$up/" '/srv/$(id)' '/a b'; do
+	conf on; sed -i "s|^KIT_CLONE=.*|KIT_CLONE=$bad|" "$ST_OPS_ETC/st-ops.conf"
+	expect_rc 2 "KIT_CLONE refused: $bad" st qa status
+	expect_out "^ERROR conf: KIT_CLONE$" "KIT_CLONE $bad"
+done
+conf on; sed -i "s|^KIT_CLONE=.*|KIT_CLONE=$T/other-clone|" "$ST_OPS_ETC/st-ops.conf"
+expect_rc 2 "propose with KIT_CLONE naming no clone" propose "$base" "$three"
+expect_out "^ERROR kit: cannot read the kit's commit" "no clone: no kit commit"
+conf on
+expect_rc 0 "status reads the kit at KIT_CLONE/ops/kit" st qa status
+expect_out "^kit-head: $(git -C "$up" rev-parse HEAD)$" "kit-head is the clone's"
+grep -q 'ST_OPS_KIT=' "$here/bin/st-ops-root" && ko "st-ops-root still fixes a kit path" || ok
+root_etc=$(sed -n 's/^ST_OPS_KIT_ETC=//p' "$here/bin/st-ops-root")
+kit_etc=$(sed -n 's/^KIT_ETC=\${ST_KIT_ETC:-\(.*\)}$/\1/p' "$here/../kit/lib/common.sh")
+[[ -n $root_etc && $root_etc == "$kit_etc" ]] && ok || ko "st-ops-root's kit data dir [$root_etc] is the kit's default [$kit_etc]"
+
 # ── GitHub token (/etc/st-ops/github-token) ──
 # A fake curl: it writes the header block for -D -, expands -w like curl does (%{http_code}, \n), records its argv and the header file it
 # was given, and answers by $T/gh-mode: ok | quota | reject (reject = 401 to any token).
@@ -1123,7 +1176,7 @@ CR=$H/proc/4242/root
 mkdir -p "$H/ws/.st-image-pins" "$H/ws/.backups/2026-12-04T08-17-01-759Z" "$H/ws/.backups/pre-r31-f490b59-x" \
 	"$H/ws/.backups/st-control-20261204" "$H/db" "$H/co/backend" "$CR/app/dist/routes"
 chmod 0755 "$H/co"
-printf 'ST_DIR=%s\nCOMPOSE_PROJECT=shared-terminal\nAPP_CONTAINER="shared-terminal-app-1"\nMIN_FREE_GIB=15\n' "$H/co" >"$ST_OPS_KIT/host.conf"
+printf 'ST_DIR=%s\nCOMPOSE_PROJECT=shared-terminal\nAPP_CONTAINER="shared-terminal-app-1"\nMIN_FREE_GIB=15\n' "$H/co" >"$ST_OPS_KIT_ETC/host.conf"
 echo '[{"containerId":"c1","imageId":"i1"}]' >"$H/ws/.st-image-pins/exceptions.json"
 echo '{"version":2,"schemaVersion":40}' >"$H/ws/.backups/2026-12-04T08-17-01-759Z/manifest.json"
 echo 'x' >"$H/co/backend/x.ts"
@@ -1384,16 +1437,19 @@ expect_out "release-data: FROM_IMAGE: shared-terminal-app-1 is not running" "sto
 expect_out "^LEDGER_VERSION=unknown$" "stopped app: ledger unknown"
 expect_out "^# KIT_HEAD=[0-9a-f]{40}$" "stopped app: kit still read"
 rm "$T/rd-stopped"
-mv "$ST_OPS_KIT/host.conf" "$T/host.conf"
+mv "$ST_OPS_KIT_ETC/host.conf" "$T/host.conf"
+cp "$T/host.conf" "$ST_OPS_KIT/host.conf"   # the old place, inside the kit's tree: not read
 expect_rc 1 "release-data without host.conf" st qa release-data
+rm "$ST_OPS_KIT/host.conf"
+expect_out "release-data: FROM: no $ST_OPS_KIT_ETC/host.conf$" "no host.conf: names the kit's data dir"
 expect_out "release-data: FROM: no .*host.conf" "no host.conf: FROM reason"
 expect_out "^FROM_IMAGE=unknown$" "no host.conf: no container"
-mv "$T/host.conf" "$ST_OPS_KIT/host.conf"
-printf 'ST_DIR=%s\nAPP_CONTAINER=$(id)\n' "$H/co" >"$ST_OPS_KIT/host.conf.bad"
-mv "$ST_OPS_KIT/host.conf" "$T/host.conf"; mv "$ST_OPS_KIT/host.conf.bad" "$ST_OPS_KIT/host.conf"
+mv "$T/host.conf" "$ST_OPS_KIT_ETC/host.conf"
+printf 'ST_DIR=%s\nAPP_CONTAINER=$(id)\n' "$H/co" >"$ST_OPS_KIT_ETC/host.conf.bad"
+mv "$ST_OPS_KIT_ETC/host.conf" "$T/host.conf"; mv "$ST_OPS_KIT_ETC/host.conf.bad" "$ST_OPS_KIT_ETC/host.conf"
 expect_rc 1 "release-data with a host.conf value that is not a plain name" st qa release-data
 expect_out "release-data: FROM_IMAGE: .*invalid APP_CONTAINER" "host.conf value refused, never evaluated"
-mv "$T/host.conf" "$ST_OPS_KIT/host.conf"
+mv "$T/host.conf" "$ST_OPS_KIT_ETC/host.conf"
 # 7P·2: a newer request closed `accepted-with-failure verify` is the origin, with the same proofs, and says so; one
 # whose acceptance failed after accept does not count.
 idACC=20261205T100000Z-${co_head:0:12} idACF=20261205T110000Z-${two:0:12}
@@ -1412,7 +1468,7 @@ expect_rc 0 "release-data from a done request" st qa release-data
 expect_no "FROM_ACCEPTED" "no FROM_ACCEPTED from a request closed done"
 expect_rc 2 "release-data takes no arguments" st qa release-data x
 expect_rc 2 "release-data needs a known key" st other release-data
-rm -f "$T/st-extra.sh" "$tok" "$ST_OPS_KIT/host.conf"
+rm -f "$T/st-extra.sh" "$tok" "$ST_OPS_KIT_ETC/host.conf"
 conf on
 
 # ── install.sh grants nothing (static) ──
@@ -1422,6 +1478,8 @@ grep -qE '\[\[ -f /etc/st-ops/\$f \]\] \|\|' "$inst" && ok || ko "existing key f
 grep -nE 'authorized_keys|identities|allowed_signers' "$inst" | grep -vE '^[0-9]+:\s*#|for f in|grep -c|-e /etc/st-ops/allowed_signers' &&
 	ko "install.sh writes a key file" || ok
 grep -qx 'WRITE_VERBS=off' "$here/etc/st-ops/st-ops.conf.example" && ok || ko "stage 1 by default"
+grep -qE '^KIT_CLONE=' "$here/etc/st-ops/st-ops.conf.example" && ko "the example sets a KIT_CLONE (a host value)" || ok
+grep -q 'set KIT_CLONE=' "$inst" && ok || ko "install.sh says when KIT_CLONE is missing"
 grep -qE 'usermod|gpasswd|useradd.* -G' "$inst" && ko "install.sh adds groups" || ok
 [[ $(grep -vE '^\s*(#|Defaults|$)' "$here/etc/sudoers.d/st-ops") == "st-ops ALL=(root) NOPASSWD: /usr/local/lib/st-ops/st-ops-root" ]] && ok || ko "sudoers: one line"
 

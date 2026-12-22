@@ -46,6 +46,10 @@ systemctl reload ssh
 
 echo "installed. Keys granted: $(grep -cvE '^\s*(#|$)' /etc/st-ops/authorized_keys || true)"
 echo "write verbs: $(grep -E '^WRITE_VERBS=' /etc/st-ops/st-ops.conf || echo '?')"
+if ! grep -qE '^KIT_CLONE=/' /etc/st-ops/st-ops.conf; then
+	echo "NOTE: set KIT_CLONE=<absolute path of root's clone> in /etc/st-ops/st-ops.conf (the kit is its ops/kit):"
+	echo "      until then every st-ops verb refuses (ERROR conf: missing KIT_CLONE)."
+fi
 # The signature approval's file (before 2026-11-23) is no longer read; it is left for the owner to remove.
 [[ ! -e /etc/st-ops/allowed_signers ]] || echo "NOTE: /etc/st-ops/allowed_signers is no longer used (chat approval): remove it when convenient."
 if grep -qE '^SIGNED_VERBS=' /etc/st-ops/st-ops.conf; then
