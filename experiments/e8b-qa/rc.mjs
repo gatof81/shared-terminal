@@ -916,6 +916,26 @@ C.rbRecover = async () => {
 	check("the space is out of the project list again", !tasks.body.projects.some((p) => p.name === "Manager"), tasks.body.projects.map((p) => p.name));
 };
 
+/** A lab brought back up after `down`: every session stopped and started (its runner again), the Manager with a fresh copy of the login. */
+C.revive = async () => {
+	CASE = "lab revive";
+	const sessions = (await api("GET", "/api/sessions")).body;
+	const list = Array.isArray(sessions) ? sessions : sessions.sessions;
+	const since = new Date().toISOString();
+	for (const x of list) {
+		await api("POST", `/api/sessions/${x.sessionId}/stop`);
+		await api("POST", `/api/sessions/${x.sessionId}/start`);
+	}
+	const c = container(state.manager.sid);
+	mkdirSync(`${c.dir}/home/.claude`, { recursive: true });
+	copyFileSync(`${LAB_HOME}/.claude/.credentials.json`, `${c.dir}/home/.claude/.credentials.json`);
+	const ok = await until(async () => {
+		const a = (await api("GET", "/api/acp/agents")).body;
+		return a.filter((y) => y.runnerSeenAt && y.runnerSeenAt > since).length >= list.length ? a : null;
+	}, 180_000);
+	check("every runner is back", !!ok, ok?.map((a) => [a.name, a.runnerSeenAt]));
+};
+
 const wanted = process.argv.slice(2);
 for (const w of wanted) {
 	if (!C[w]) {
