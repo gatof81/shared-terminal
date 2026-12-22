@@ -8,11 +8,13 @@
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
 //   st know search|show|add|verify|supersede|invalidate …
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
+//   st browser open [--ports P,Q] [--ttl 30m]   st browser list   st browser close <id>   st browser pull <id> [dir]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait comment <issue> <marca>   st wait list   st wait cancel <id>
 //   st changes <proyecto> [--since last|ayer|<N>d|<N>h|<desde>..<hasta>]   st overview   (el Manager)
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, openAsBlob, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { connect as netConnect, createServer as netServer } from "node:net";
 import { basename } from "node:path";
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -46,6 +48,8 @@ const SECTION = { tasks: "tablero", waits: "esperas de GitHub", topics: "temas",
 // Minutes are what a person reads; the full ISO stays where it is asked back (--since).
 const utc = (iso) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "?");
 const DAY_MS = 24 * 3600_000;
+// st browser: where `open` records each local tunnel (its pid and port).
+const BROWSER_STATE = "/tmp/st-browser";
 // Knowledge (st know): the words of its states and categories.
 const KNOW_STATE = { current: "vigente", unverified: "por verificar", superseded: "reemplazada", invalidated: "invalidada" };
 const KNOW_CATEGORY = { decision: "decisión", procedure: "procedimiento", fact: "hecho", constraint: "restricción", "known-issue": "problema conocido", preference: "preferencia" };
@@ -124,6 +128,19 @@ const REASONS = {
 	"quota-exceeded": "el proyecto llegó a su cuota de archivos compartidos: no se guardó nada",
 	"contains-secret": "el archivo contiene el valor de un secreto del proyecto: no se compartió",
 	"bad-upload": "no se pudo leer el archivo enviado",
+	// st browser (#576)
+	"browser-needs-work": "el navegador se abre desde un trabajo (st work new), no desde el checkout principal",
+	"browser-disabled": "los navegadores están deshabilitados en este servidor",
+	"browser-work-limit": "ya tenés un navegador en este trabajo (uno por trabajo): usalo o cerralo con st browser close",
+	"browser-total-limit": "el servidor llegó a su tope de navegadores simultáneos: probá más tarde",
+	"browser-image-missing": "falta la imagen del navegador en el servidor: avisale a la persona",
+	"browser-failed-to-start": "el navegador no arrancó con su sandbox: no hay navegador (nunca se abre sin sandbox)",
+	"browser-forward-failed": "no se pudo reenviar los puertos a tu contenedor: no se abrió nada",
+	"browser-not-found": "no hay un navegador tuyo con ese id",
+	"browser-pull-failed": "no se pudieron leer las descargas del navegador",
+	"port-outside-work": "ese puerto no es de tu trabajo (ST_PORT_BASE … +99)",
+	"bad-ports": "--ports espera puertos separados por comas",
+	"bad-ttl": "--ttl va de 1m a 2h",
 	"content-missing": "el contenido de ese compartido no está en el almacén",
 	"rate-limited": "demasiados pedidos seguidos: esperá un minuto",
 	"task-running-elsewhere": "esa tarea ya corre o está en cola en otro trabajo del destinatario: mandalo ahí o usá una tarea hija",
@@ -246,6 +263,8 @@ function usage(asked = false) {
                                                   el conocimiento del proyecto (st know --help para el detalle)
   st wait pr <n> checks|merged | st wait run <id> | st wait deploy <sha> | st wait comment <issue> <marca> | st wait list | st wait cancel <id>
   st share <archivo> [--alt "texto"] | st shared get <id> [directorio]
+  st browser open [--ports P,Q] [--ttl 30m] | st browser list | st browser close <id> | st browser pull <id> [dir]
+                                                  un Chromium aislado que ve solo tu app (st browser --help para el detalle)
   st secret list | st secret run [--only A,B] -- <comando> [args…]`);
 	process.exit(asked ? 0 : 2);
 }
@@ -256,6 +275,7 @@ const beforeSep = args.includes("--") ? args.slice(0, args.indexOf("--")) : args
 if ([cmd, ...beforeSep].some((a) => a === "--help" || a === "-h")) {
 	if (cmd === "task") taskUsage(true);
 	if (cmd === "know") knowUsage(true);
+	if (cmd === "browser") browserUsage(true);
 	usage(true);
 }
 
@@ -372,6 +392,8 @@ if (cmd === "send") {
 	await wait(args);
 } else if (cmd === "share") {
 	await share(args);
+} else if (cmd === "browser") {
+	await browser(args);
 } else if (cmd === "shared" && args[0] === "get" && /^\d+$/.test(args[1] ?? "") && args.length <= 3) {
 	await sharedGet(args[1], args[2]);
 } else usage();
@@ -380,6 +402,189 @@ if (cmd === "send") {
 function noteLines(n) {
 	const from = [n.by && `@${n.by}`, n.messageId && `mensaje #${n.messageId}`, n.at && `${n.at.slice(0, 16).replace("T", " ")} UTC`].filter(Boolean);
 	return [`nota del agente, sin verificar (${from.join(", ")}):`, ...n.text.split("\n").map((l) => `  ${l}`)];
+}
+
+// ── st browser ────────────────────────────────────────────────────────────
+// An isolated Chromium (#576 phase 1; docs/ACP_AGENTS.md §4n): its own
+// container, no network, no workspace, no tokens, sandbox on. `open` leaves
+// a local CDP port in this container (a detached `st browser _tunnel`), each
+// connection carried to the browser by /ws/browser/<id>; inside the browser,
+// localhost:<port> reaches the ports authorised here, and nothing else.
+function browserUsage(asked = false) {
+	(asked ? console.log : console.error)(`uso:
+  st browser open [--ports P,Q] [--ttl 30m]   un navegador para este trabajo (uno por trabajo; vence a los 30 min, hasta 2h)
+                                              --ports: los puertos de tu trabajo que la página puede abrir como localhost:<puerto>
+                                              deja un puerto local de CDP: connectOverCDP("http://127.0.0.1:<puerto>"),
+                                              o --cdp-endpoint en Playwright MCP / CLI
+  st browser list                             tus navegadores, sus puertos y su vencimiento
+  st browser close <id>                       cerrarlo (se borra con todo lo que tenga)
+  st browser pull <id> [dir]                  traer sus descargas (hasta 20 archivos y 25 MiB) a dir (./browser-downloads/<id>)
+  Qué ve: solo los puertos autorizados de tu contenedor. Sin Internet, sin el backend, sin otras sesiones.
+  Si tu app reenvía pedidos (un proxy de desarrollo hacia un backend), la página llega hasta donde llegue ese proxy.
+  Solo Chromium; una app que carga recursos de un CDN se ve incompleta. Safari y Firefox siguen siendo de CI.
+  Capturas y PDF vuelven por CDP; el video lo graba tu cliente de Playwright.
+  Se descarta al cerrarlo, al vencer, al cerrar el trabajo, al detener tu sesión y en cada reinicio del servidor.`);
+	process.exit(asked ? 0 : 2);
+}
+function browserState(id) {
+	return `${BROWSER_STATE}/${id}.json`;
+}
+function readBrowserState(id) {
+	try {
+		return JSON.parse(readFileSync(browserState(id), "utf8"));
+	} catch {
+		return null;
+	}
+}
+function alive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+function canListen(port) {
+	return new Promise((ok) => {
+		const s = netServer();
+		s.once("error", () => ok(false));
+		s.listen(port, "127.0.0.1", () => s.close(() => ok(true)));
+	});
+}
+function listening(port) {
+	return new Promise((ok) => {
+		const s = netConnect(port, "127.0.0.1");
+		s.once("connect", () => {
+			s.destroy();
+			ok(true);
+		});
+		s.once("error", () => ok(false));
+	});
+}
+function browserLine(b, local) {
+	return `${b.id} · trabajo ${b.work} · ${local ? `CDP http://127.0.0.1:${local.port}` : "sin túnel local en este contenedor"} · puertos ${b.ports.length ? b.ports.join(", ") : "ninguno"} · vence ${b.expiresAt.slice(11, 16)} UTC`;
+}
+
+async function browser(list) {
+	const [sub, ...rest0] = list;
+	if (sub === "open") {
+		const [portsRaw, rest1] = option(rest0, "--ports");
+		const [ttlRaw, rest] = option(rest1, "--ttl");
+		if (rest.length) browserUsage();
+		const ports = portsRaw === null ? [] : portsRaw.split(",").map((p) => p.trim());
+		if (ports.some((p) => !/^\d{1,5}$/.test(p))) browserUsage();
+		const ttl = ttlRaw === null ? null : /^(\d+)(m|h)$/.exec(ttlRaw);
+		if (ttlRaw !== null && !ttl) browserUsage();
+		const base = Number(process.env.ST_PORT_BASE);
+		if (!/^\d+$/.test(process.env.ST_PORT_BASE ?? "")) {
+			console.error("st: el navegador se abre desde un trabajo (falta ST_PORT_BASE): st work new");
+			process.exit(1);
+		}
+		const b = await call("POST", "/browsers", {
+			ports: ports.map(Number),
+			...(ttl ? { ttlMs: Number(ttl[1]) * (ttl[2] === "h" ? 3_600_000 : 60_000) } : {}),
+		});
+		// The local CDP port: the first free one of this work's range, never an authorised one.
+		let port = null;
+		for (let p = base; p < base + 100 && port === null; p++)
+			if (!b.ports.includes(p) && (await canListen(p))) port = p;
+		if (port === null) {
+			await call("DELETE", `/browsers/${b.id}`);
+			console.error("st: no hay un puerto libre en tu rango para el túnel local: no se abrió nada");
+			process.exit(1);
+		}
+		mkdirSync(BROWSER_STATE, { recursive: true, mode: 0o700 });
+		const child = spawn(process.execPath, [process.argv[1], "browser", "_tunnel", b.id, String(port)], {
+			detached: true,
+			stdio: "ignore",
+		});
+		child.unref();
+		writeFileSync(browserState(b.id), JSON.stringify({ pid: child.pid, port }));
+		let up = false;
+		for (let i = 0; i < 50 && !up; i++) {
+			up = await listening(port);
+			if (!up) await new Promise((ok) => setTimeout(ok, 100));
+		}
+		if (!up) {
+			await call("DELETE", `/browsers/${b.id}`);
+			console.error("st: el túnel local no arrancó: se cerró el navegador");
+			process.exit(1);
+		}
+		console.log(`navegador ${browserLine(b, { port })}`);
+		console.log(
+			`conectá tu Playwright: chromium.connectOverCDP("http://127.0.0.1:${port}") (MCP/CLI: --cdp-endpoint http://127.0.0.1:${port}). Adentro, localhost:<puerto> llega a tus puertos autorizados. Cerralo con st browser close ${b.id}`,
+		);
+	} else if (sub === "list" && rest0.length === 0) {
+		const all = await call("GET", "/browsers");
+		if (!all.length) console.log("no tenés navegadores abiertos");
+		for (const b of all) {
+			const s = readBrowserState(b.id);
+			console.log(browserLine(b, s && alive(s.pid) ? s : null));
+		}
+	} else if (sub === "close" && /^[0-9a-f]{12}$/.test(rest0[0] ?? "") && rest0.length === 1) {
+		const id = rest0[0];
+		const res = await fetch(`${API}/browsers/${id}`, { method: "DELETE", headers });
+		const s = readBrowserState(id);
+		if (s && alive(s.pid)) process.kill(s.pid);
+		rmSync(browserState(id), { force: true });
+		if (!res.ok) fail(res, await res.text());
+		console.log(`navegador ${id} cerrado`);
+	} else if (sub === "pull" && /^[0-9a-f]{12}$/.test(rest0[0] ?? "") && rest0.length <= 2) {
+		const id = rest0[0];
+		const got = await call("GET", `/browsers/${id}/downloads`);
+		const dir = rest0[1] ?? `browser-downloads/${id}`;
+		if (!got.files.length) {
+			console.log(`el navegador ${id} no tiene descargas${got.skipped ? ` (${got.skipped} fuera de los topes)` : ""}`);
+			return;
+		}
+		mkdirSync(dir, { recursive: true });
+		for (const f of got.files) {
+			// The name comes from the browser (a page chose it): only its base, safe characters, never hidden.
+			const base = basename(String(f.name)).replace(/[^\w.-]+/g, "_").replace(/^\.+/, "").slice(0, 100) || "descarga";
+			let target = `${dir}/${base}`;
+			for (let n = 1; existsSync(target); n++) target = `${dir}/${n}-${base}`;
+			writeFileSync(target, Buffer.from(f.data, "base64"), { flag: "wx" });
+			console.log(`${target} (${f.size} bytes)`);
+		}
+		if (got.skipped) console.log(`${got.skipped} archivo(s) quedaron afuera por los topes (20 archivos, 25 MiB) o por no ser archivos regulares`);
+	} else if (sub === "_tunnel" && /^[0-9a-f]{12}$/.test(rest0[0] ?? "") && /^\d+$/.test(rest0[1] ?? "")) {
+		await browserTunnel(rest0[0], Number(rest0[1]));
+	} else browserUsage();
+}
+
+// The local end of the tunnel (detached by `open`): one WebSocket per TCP
+// connection, bytes as binary frames. Ends when the browser no longer exists
+// (closed, expired, swept, or the server restarted) — asked every 30 s.
+async function browserTunnel(id, port) {
+	const wsUrl = `${process.env.ST_URL.replace(/^http/, "ws")}/ws/browser/${id}`;
+	const server = netServer((sock) => {
+		const ws = new WebSocket(wsUrl, { headers: { authorization: headers.authorization } });
+		ws.binaryType = "arraybuffer";
+		const early = [];
+		sock.on("data", (d) => (ws.readyState === WebSocket.OPEN ? ws.send(d) : early.push(d)));
+		ws.onopen = () => {
+			for (const d of early.splice(0)) ws.send(d);
+		};
+		ws.onmessage = (e) => sock.write(Buffer.from(e.data));
+		ws.onclose = () => sock.destroy();
+		ws.onerror = () => sock.destroy();
+		sock.on("close", () => ws.close());
+		sock.on("error", () => ws.close());
+	});
+	server.listen(port, "127.0.0.1");
+	const stop = () => {
+		rmSync(browserState(id), { force: true });
+		process.exit(0);
+	};
+	setInterval(async () => {
+		const res = await fetch(`${API}/browsers`, { headers }).catch(() => null);
+		// The credential refused: nothing will open again. A 5xx or a network
+		// blip (a deploy) is not an answer: ask again next time.
+		if (res?.status === 401 || res?.status === 403) stop();
+		if (!res?.ok) return;
+		const all = await res.json().catch(() => []);
+		if (!all.some((b) => b.id === id)) stop();
+	}, Number(process.env.ST_BROWSER_POLL_MS ?? 30_000));
 }
 
 // ── st know ───────────────────────────────────────────────────────────────

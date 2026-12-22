@@ -147,6 +147,8 @@ Live: live changes over `/ws/acp` (`acp/ws.ts`: every row written and every acti
 
 Why one waits is `queue[].wait {reason, by?}` on `/agents` and the feeds, derived by the pure `acp/waitReason.ts` from what the claim judges (a change to the claim's conditions goes there too; `queue.sqlite.test.ts` compares the two).
 
+Isolated browsers (#576, [ACP_AGENTS.md §4j](./ACP_AGENTS.md#4j-isolated-browser-576-phase-1-local)): `browser/spec.ts` (the fixed create spec and the derived seccomp profile), `browser/manager.ts` (open with caps and a fail-closed start, sweep, remove all at boot and shutdown; Docker labels are the only state), `browser/routes.ts` (`/api/acp/browsers`), `browser/tunnel.ts` (`/ws/browser/<id>`, on `WS_PATH_PREFIXES`, routed in `handleWsConnection` before the cookie check: one `docker exec` relay to CDP per connection) and `browser/forward.ts` (the authorised ports: a mux exec in the browser, a relay exec to the agent's container per connection). `browser/browser.smoke.ts` drives all of it against real Docker in the Session Image workflow.
+
 Tasks: the assignee of an epic/story controls its subtree like the root's coordinator, by the same SQL in the check and the write (`ctlSql`).
 
 Search index: Only `'integrity-check'` WITH rank 1 compares the index with its content (`dbSnapshot.messageSearchIndexOk`, on a connection of its own: through `dbQuery` the mismatch would stop the backend); `db:migrate-check` runs it, and a migration's `derived` tables may start non-empty. `SQLITE_CORRUPT_VTAB` (267) is "not applied" in `dbWorker.ts` — a damaged index fails a search, never stops the backend.

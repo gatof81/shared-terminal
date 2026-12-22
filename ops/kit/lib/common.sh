@@ -61,6 +61,20 @@ kit_begin() {
 	[ "$(id -u)" = 0 ] || stop "run as root"
 	[ -f /.dockerenv ] && stop "inside a container"
 	kit_integrity
+	kit_etc_safe
+}
+
+# kit_etc_safe — KIT_ETC, and releases/ inside it when present, are root's real directories that nobody else can
+# write: otherwise someone else could swap host.conf, a release file or KEEP_ROLLBACK_TAGS between the check of a
+# file and its use (conf_file_safe only covers the file). Every step, whatever it reads from there, before it
+# writes anything (01 creates the LOG later). A releases/ that does not exist is left to 01: the file inside it
+# is refused then.
+kit_etc_safe() {
+	conf_dir_safe "$KIT_ETC" || usage "$KIT_ETC must be a directory (not a link) of root's, not writable by group/others"
+	if [ -e "$KIT_ETC/releases" ] || [ -L "$KIT_ETC/releases" ]; then
+		conf_dir_safe "$KIT_ETC/releases" || usage "$KIT_ETC/releases must be a directory (not a link) of root's, not writable by group/others"
+	fi
+	return 0
 }
 
 # The kit is ops/kit of a clone; what it runs is ops/kit and ops/lib (checks.sh).

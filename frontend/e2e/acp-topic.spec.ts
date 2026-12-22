@@ -305,7 +305,7 @@ test.describe("a topic's recipients and their states", () => {
 test.describe("Pendientes and the review of an interruption", () => {
 	test.beforeEach(({ backend }) => {
 		backend.enableConversations();
-		// Two interrupted runs (the badge counts 2) and one unseen answer.
+		// Two interrupted runs (one with its report finished: only to see) and one unseen answer.
 		const cut = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq medí también la variante sin shards.",
@@ -347,17 +347,21 @@ test.describe("Pendientes and the review of an interruption", () => {
 	}, info) => {
 		await app.login("alice", topic(CONV_IDS.ci));
 		const inbox = page.locator("#inbox-btn");
-		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 2 interrupciones");
-		await expect(inbox.locator(".inbox-count")).toHaveText("2");
+		// The one with its report finished is only to see (I-15): no decision.
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 decisión y 1 para ver");
+		await expect(inbox.locator(".inbox-count")).toHaveText("1");
 		await inbox.click();
 		const panel = page.locator(".acp-inbox-card");
 		// What waits first: its tab, grouped by project and topic.
 		await expect(
-			panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir) · 2$/ }),
+			panel.getByRole("tab", { name: /^(Requiere tu decisión|Decidir) · 1$/ }),
 		).toHaveAttribute("aria-selected", "true");
 		await expect(panel.getByRole("tab", { name: "Actividad · 1 tema" })).toBeVisible();
-		await expect(panel.locator(".acp-inbox-sec")).toHaveText(["Interrupciones · 2"]);
-		// One heading per topic, «Proyecto › Tema».
+		await expect(panel.locator(".acp-inbox-sec")).toHaveText([
+			"Interrupciones · 2",
+			"Para ver · 1",
+		]);
+		// One heading per topic, «Proyecto › Tema»: decisions first, then «Para ver».
 		await expect(panel.locator(".acp-inbox-topic-line")).toHaveText([
 			"Educación HZ › Mejoras del backend",
 			"Educación HZ › Optimización de CI",
@@ -384,7 +388,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		});
 		await review.getByRole("button", { name: "Dar por revisada" }).click();
 		await expect(review).toBeHidden();
-		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 interrupción");
+		await expect(inbox).toHaveAttribute("aria-label", "Pendientes: 1 decisión");
 		await expect(panel.locator(".acp-ib-item.is-interrupted")).toHaveCount(1);
 		expect(backend.reviewCalls.map((c) => c.verb)).toEqual(["review"]);
 		expect(sent).toEqual([]);
@@ -556,7 +560,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await app.login("alice", topic(CONV_IDS.ci));
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 3 — 1 pregunta, 2 interrupciones",
+			"Pendientes: 2 decisiones y 1 para ver",
 		);
 		await page.locator("#inbox-btn").click();
 		const q = page.locator(".acp-inbox-card .acp-ib-item.is-question");
@@ -574,7 +578,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		await expect(done.getByRole("status")).toHaveText("✓ Respondida: GitHub · @arq sigue");
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 2 interrupciones",
+			"Pendientes: 1 decisión y 1 para ver",
 		);
 		await expect(page.locator(".acp-inbox-card .acp-ib-item.is-question")).toHaveCount(0);
 		await expect(done).toHaveCount(0, { timeout: 4000 });
@@ -824,7 +828,7 @@ test.describe("an open question whose message is on an older page", () => {
 		await expect(thread.locator(".acp-question")).toHaveCount(0);
 		// …but Pendientes counts it and lists it.
 		const inbox = page.locator("#inbox-btn");
-		await expect(inbox).toHaveAttribute("aria-label", /Pendientes: \d+ pregunta/);
+		await expect(inbox).toHaveAttribute("aria-label", /Pendientes: \d+ decisi(ón|ones)/);
 		const count = Number(await inbox.locator(".inbox-count").textContent());
 		await inbox.click();
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-question", {

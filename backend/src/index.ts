@@ -9,6 +9,7 @@ import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import cookieParser from "cookie-parser";
+import Dockerode from "dockerode";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from "ws";
@@ -34,6 +35,13 @@ import {
 import { BellSweeper } from "./bellSweeper.js";
 import { BootstrapBroadcaster, drainInFlightBootstraps } from "./bootstrap.js";
 import { onBootstrapReleased } from "./bootstrapHold.js";
+import { muxScript, PortForwarder } from "./browser/forward.js";
+import {
+	BrowserManager,
+	browserMaxTotalFromEnv,
+	dockerodeBrowserDocker,
+} from "./browser/manager.js";
+import { BrowserTunnel, dockerExecPipe, execPipe, relayScript } from "./browser/tunnel.js";
 import { closeDb, migrateDb, openDb } from "./db.js";
 import { DockerManager } from "./dockerManager.js";
 import { prepareDrain } from "./httpDrain.js";
@@ -129,6 +137,38 @@ const docker = new DockerManager(sessions);
 const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/workspaces";
 // ACP agents (acp/agents.ts).
 const acpAgents = new AcpAgents(acpConfigFromEnv(WORKSPACE_ROOT, PORT), docker);
+const acpWorks = new AcpWorks(acpAgents.config, docker);
+// The agents' isolated browsers (#576 phase 1). Its own Dockerode, connected
+// the way DockerManager's is (DOCKER_HOST when set, else the socket).
+const browserDocker = new Dockerode(
+	process.env.DOCKER_HOST ? undefined : { socketPath: "/var/run/docker.sock" },
+);
+const browserExec = execPipe(browserDocker);
+const portForwarder = new PortForwarder({
+	openMux: (id, ports) => browserExec(id, muxScript(ports)),
+	openRelay: (id, port) => browserExec(id, relayScript(port, "localhost")),
+});
+const browsers = new BrowserManager({
+	docker: dockerodeBrowserDocker(browserDocker),
+	// The authorised ports reach the agent's OWN container (its session's).
+	onReady: async (containerId, view, owner) => {
+		if (view.ports.length === 0) return;
+		const meta = await sessions.get(owner.sessionId);
+		if (meta?.status !== "running" || !meta.containerId)
+			throw new Error("the agent's session is not running");
+		await portForwarder.start(view.id, containerId, meta.containerId, view.ports);
+	},
+	maxTotal: browserMaxTotalFromEnv(),
+	workActive: async (ownerUserId, work) =>
+		(await acpWorks.get(ownerUserId, work))?.state === "active",
+	sessionRunning: async (sessionId) => (await sessions.get(sessionId))?.status === "running",
+});
+const browserTunnel = new BrowserTunnel({
+	verifyToken: (token) => acpAgents.verifyToken(token),
+	runningIn: async (agent, key) => (await acpAgents.runningIn(agent, key)) !== null,
+	browsers,
+	openPipe: dockerExecPipe(browserDocker),
+});
 // Stage 5B: reads GitHub state for the open external waits (acp/externalWaits.ts).
 const waitReader = new WaitReader(acpAgents);
 docker.setAgentHooks(acpAgents.hooks());
@@ -373,10 +413,11 @@ app.use(
 	"/api/acp",
 	buildAcpRouter(
 		acpAgents,
-		new AcpWorks(acpAgents.config, docker),
+		acpWorks,
 		SharedStore.fromEnv(WORKSPACE_ROOT),
 		new AgentDisk(docker),
 		new AgentSkills(docker),
+		browsers,
 	),
 );
 app.use(
@@ -385,6 +426,7 @@ app.use(
 		projects: projectDirectory,
 		acp: acpAgents,
 		portProxyBaseDomain: PORT_PROXY_BASE_DOMAIN,
+		browsers,
 	}),
 );
 app.get("/health", (_req, res) => res.json({ ok: true }));
@@ -423,7 +465,16 @@ const stopHeartbeat = startWsHeartbeat(wss, 30_000);
 const acpWs = new AcpWsHub(acpAgents);
 
 wss.on("connection", (ws, req) => {
-	handleWsConnection(ws, req, sessions, docker, bootstrapBroadcaster, idleSweeper, acpWs);
+	handleWsConnection(
+		ws,
+		req,
+		sessions,
+		docker,
+		bootstrapBroadcaster,
+		idleSweeper,
+		acpWs,
+		browserTunnel,
+	);
 });
 
 // ── Startup ───────────────────────────────────────────────────────────────────
@@ -471,6 +522,12 @@ async function start() {
 	configureWebPush();
 	await warnLeftoverRecreations(WORKSPACE_ROOT);
 	await docker.reconcile();
+	// No browser outlives the backend that tunnels to it: whatever a previous
+	// process left (killed without its shutdown) goes now (#576, design §5).
+	await browsers
+		.removeAll()
+		.catch((err: Error) => logger.warn(`[browser] boot cleanup failed: ${err.message}`));
+	browsers.startSweeper();
 	try {
 		await acpAgents.installRunnerFiles();
 		await acpAgents.ensureAllRunning();
@@ -563,6 +620,7 @@ function shutdown() {
 	// docker exec / database query / push mid-teardown. Null when push disabled
 	// (never started). PR #417 review SHOULD-FIX.
 	bellSweeper?.stop();
+	browsers.stopSweeper();
 
 	// Actively close live WS clients. `wss.close()` alone only stops accepting
 	// new upgrades — existing connections stay open, which keeps `server.close()`
@@ -594,6 +652,9 @@ function shutdown() {
 	// below. (SIGKILL still strands — no drain can run; documented on
 	// drainInFlightBootstraps.)
 	const bootstrapsDrained = drainInFlightBootstraps();
+	// #576: the browsers go with the backend (a deploy leaves none; the boot
+	// pass catches what a SIGKILL leaves).
+	const browsersRemoved = browsers.removeAll();
 	// Watchdog: if a client stalls its close handshake, the bootstrap
 	// drain wedges on Docker or the database, or some other handle keeps the event
 	// loop alive, exit anyway after a grace period instead of hanging
@@ -610,7 +671,7 @@ function shutdown() {
 		// under the drain's in-flight database writes. `finally` (not `then`):
 		// drainInFlightBootstraps never rejects today (Promise.allSettled
 		// inside), but the exit must not hinge on that staying true.
-		void Promise.allSettled([bootstrapsDrained])
+		void Promise.allSettled([bootstrapsDrained, browsersRemoved])
 			.then(closeDb)
 			.catch((err: Error) => logger.error(`[db] close failed: ${err.message}`))
 			.finally(() => {

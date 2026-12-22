@@ -95,6 +95,8 @@ import {
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
+import type { BrowserManager } from "../browser/manager.js";
+import { registerBrowserRoutes } from "../browser/routes.js";
 import { logger } from "../logger.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
@@ -198,6 +200,7 @@ export function buildAcpRouter(
 	shared?: SharedStore,
 	disk?: AgentDisk,
 	skills?: AgentSkills,
+	browsers?: BrowserManager,
 ): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
@@ -242,6 +245,8 @@ export function buildAcpRouter(
 		});
 	};
 	router.use(identify);
+	// The isolated browsers (#576 phase 1): its own module, after identify.
+	if (browsers) registerBrowserRoutes(router, acp, works, browsers);
 
 	const caller = (res: Response) => res.locals.acpCaller as Caller;
 	const ownerOf = (c: Caller) => (c.kind === "owner" ? c.userId : c.agent.owner_user_id);
@@ -658,7 +663,7 @@ export function buildAcpRouter(
 			if (c.kind === "owner") {
 				if (!conv && projectId !== undefined && projectId !== null) {
 					// The space opens here only towards the Manager: the next line wants the
-					// recipient IN the project, and only the Manager can be in a space (v59 trigger).
+					// recipient IN the project, and only the Manager can be in a space (v60 trigger).
 					if (typeof projectId !== "string" || !(await acp.ownsProjectOrSpace(owner, projectId)))
 						return void res.status(404).json({ error: "project-not-found" });
 					if (target.project_id !== projectId)
@@ -1291,13 +1296,24 @@ export function buildAcpRouter(
 		}),
 	);
 
-	// POST /tasks/:id/budget {add, scope?: "goal"|"task"} — the person only:
-	// raises the goal's budget (a root, by default) or one task's own cap.
+	// POST /tasks/:id/budget {add, scope?: "goal"|"task", also?: [{id, add, scope?}]} — the
+	// person only: raises the goal's budget (a root, by default) or one task's own cap,
+	// and with `also` other caps of the same root, all or none.
 	router.post(
 		"/tasks/:id/budget",
 		taskRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await tasks.raiseBudget(owner, req.params.id, req.body));
+		}),
+	);
+
+	// POST /tasks/:id/budget-warning/dismiss — the person only: «Está bien así»
+	// on a root's 80 % notice, for the limit in force (idempotent).
+	router.post(
+		"/tasks/:id/budget-warning/dismiss",
+		taskRoute(async (owner, actor, req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await tasks.dismissBudgetWarning(owner, req.params.id));
 		}),
 	);
 
@@ -1465,7 +1481,7 @@ export function buildAcpRouter(
 				return void res.status(400).json({ error: "model must be a model id" });
 			if (hasProject && projectId !== null && !(await acp.ownsProject(owner, projectId as string)))
 				return void res.status(404).json({ error: "project-not-found" });
-			// The Manager lives in its space for good (v59 trigger): say it, not a 500.
+			// The Manager lives in its space for good (v60 trigger): say it, not a 500.
 			if (hasProject && (await acp.byName(owner, req.params.name))?.profile === "manager")
 				return void res.status(409).json({ error: "manager-project-fixed" });
 			let row = hasProject

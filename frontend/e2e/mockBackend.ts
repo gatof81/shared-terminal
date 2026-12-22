@@ -4535,6 +4535,25 @@ export class MockBackend {
 				}))
 				.filter((u) => u.openWaits > 0);
 			const auto = held.length + unreadable.length;
+			// Like the backend: every spent cap of an open task of a live project (I-15).
+			const budgets = this.acpTasks
+				.filter(
+					(t) =>
+						t.status !== "done" &&
+						this.projects.some((p) => p.projectId === t.projectId && !p.archivedAt),
+				)
+				.sort((a, b) => a.projectId.localeCompare(b.projectId) || a.id - b.id)
+				.flatMap((t) => {
+					const base = { taskId: t.id, projectId: t.projectId, title: t.title, state: "exhausted" };
+					return [
+						...(t.parentId === null && t.budget && t.budget.used >= t.budget.limit
+							? [{ ...base, scope: "goal", used: t.budget.used, limit: t.budget.limit }]
+							: []),
+						...(t.taskBudget.used >= t.taskBudget.limit
+							? [{ ...base, scope: "task", used: t.taskBudget.used, limit: t.taskBudget.limit }]
+							: []),
+					];
+				});
 			await json(200, {
 				count: questions.length + interrupted.length + tasks + auto,
 				automation: { unreadable, held },
@@ -4543,9 +4562,11 @@ export class MockBackend {
 					interrupted: interrupted.length,
 					results: unseen.length,
 					tasksAwaiting: tasks,
+					budgets: budgets.length,
 					automation: auto,
 				},
 				tasksAwaiting: [...awaiting].map(([projectId, count]) => ({ projectId, count })),
+				budgets,
 				action: { questions: cut(questions), interrupted: cut(interrupted) },
 				results: cut(unseen),
 				reports: this.acpMessages.filter((m) => m.recovery_of && ids.has(m.recovery_of)),

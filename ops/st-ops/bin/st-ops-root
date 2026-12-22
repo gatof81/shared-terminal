@@ -1,7 +1,8 @@
 #!/bin/bash
 # st-ops-root — root side of st-ops (ops/st-ops/README.md). Every path is fixed here, never taken from the
-# environment (sudo env_reset already drops it) or from the caller. The kit's path above all: what runs as root is
-# the kit at this path, at the commit the owner signed.
+# environment (sudo env_reset already drops it) or from the caller. The kit is ops/kit of root's clone, named by
+# st-ops.conf KIT_CLONE (root's file, validated like every key); what runs as root is the kit there, at the commit
+# the owner signed.
 # shellcheck disable=SC2034 # the ST_OPS_* paths are read by the sourced library
 set -euo pipefail
 umask 077
@@ -10,7 +11,10 @@ export LC_ALL=C
 ST_OPS_ETC=/etc/st-ops
 ST_OPS_STATE=/var/lib/st-ops
 ST_OPS_LIB=/usr/local/lib/st-ops
-ST_OPS_KIT=/root/st-deploy-kit
+# The kit's host data (host.conf…), outside its tree: the kit's own default (KIT_ETC, ops/kit/lib/common.sh), and
+# every kit step st-ops runs gets it as ST_KIT_ETC, so st-ops and the kit read the same directory
+# (ops/st-ops/test/run.sh compares the two defaults).
+ST_OPS_KIT_ETC=/etc/st-deploy-kit
 ST_OPS_LOG_BASE=/root
 # shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
 source "$ST_OPS_LIB/st-ops-lib.sh"

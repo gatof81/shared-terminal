@@ -95,6 +95,27 @@ describe("ACP push notices (#893)", () => {
 		});
 	});
 
+	it("a root at 80 % (#964): «Etapa 6 · 240 de 300 pedidos (80 %)» to its task, once per limit", async () => {
+		const { send, emit, flush } = setup();
+		const warn = (limit: number, used: number) => ({
+			type: "budget-warn",
+			projectId: "p1",
+			task: { id: 489, title: "Etapa 6", used, limit },
+		});
+		emit(warn(300, 240));
+		emit(warn(300, 240));
+		emit(warn(400, 320));
+		await flush();
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send).toHaveBeenNthCalledWith(1, "u1", {
+			title: "Presupuesto al 80 %",
+			body: "Etapa 6 · 240 de 300 pedidos (80 %)",
+			url: "#/projects/p1/tasks/489",
+			tag: "acp-budget-warn-489",
+			kind: "goal",
+		});
+	});
+
 	it("a failed send is logged, never thrown into the bus; stop unsubscribes", async () => {
 		const { send, emit, flush, stop } = setup();
 		send.mockRejectedValueOnce(new Error("push down"));
