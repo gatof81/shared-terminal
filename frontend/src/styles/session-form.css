@@ -23,6 +23,28 @@
      scrolling strip hid «Avanzado» with nothing saying it was there. */
   flex-wrap: wrap;
 }
+/* `display: flex` wins over the UA rule for [hidden]: the Manager's create
+   hides the tabs (newSession.ts). */
+.session-tabs[hidden] {
+  display: none;
+}
+/* «Crear mi Manager» (newSession.ts): its help line starts where the
+   label's words do, close under them — it reads as that option's explanation. */
+#new-session-manager {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+}
+#new-session-manager-field .modal-hint {
+  margin: 0.1rem 0 0.85rem calc(1rem + 0.55rem);
+}
+@media (max-width: 768px) and (pointer: coarse) {
+  /* The only way in to the Manager: a 44 px row for a finger (MOB-4), not
+     the 16–20 px of its text line (a miss leaves an ordinary session). */
+  .manager-create-check {
+    min-height: 44px;
+  }
+}
 .session-tab {
   background: transparent;
   border: none;

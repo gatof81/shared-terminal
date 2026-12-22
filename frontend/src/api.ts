@@ -635,6 +635,8 @@ export function openBootstrapWs(
  */
 export interface CreateSessionResponse extends SessionInfo {
 	bootstrapping?: boolean;
+	/** The Manager's create (spec-8b-ajustes §9.2): the person already had one, this is its session. */
+	replayed?: boolean;
 }
 
 export async function createSession(
@@ -647,6 +649,7 @@ export async function createSession(
 		runtime?: string;
 		model?: string;
 		effort?: string;
+		profile?: "manager";
 	},
 ): Promise<CreateSessionResponse> {
 	const res = await apiFetch("/sessions", {
