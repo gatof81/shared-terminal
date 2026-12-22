@@ -535,6 +535,121 @@ with no browser alive can remove it, and the feature then fails closed until it 
    negatives, 0 leftovers). If the sandbox does not start, `open` fails: set `BROWSER_MAX_TOTAL=0` and
    go back to the previous digest.
 
+## Rolling back a release with the Manager (Etapa 8B)
+
+Migrations are additive and are not undone: a rollback is of **code**, over the database already
+migrated to v60. The source is spec-8b §7 and spec-8b-ajustes §3; what the Manager is:
+[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). The kit on the host is private and
+rollback is not a verb of `st-ops` ([ops/README.md](../ops/README.md)): operation runs it, as root,
+like every rollback. What the repository gives is this procedure and the tested gate
+`manager_rollback_gate` (`ops/lib/checks.sh`, its cases in `ops/test/checks.test.sh`); having the kit
+call it is asked by OPS-REQUEST with the release proposal.
+
+| What goes back | How | Data |
+|---|---|---|
+| The frontend (R-8B·2) | Publish the previous frontend | Nothing changes: the Manager and its conversations stay in the database; its row is no longer seen. Never publish the 8B frontend over a backend without 8B |
+| The backend (R-8B·1) | The steps below, then the usual rollback of the image | The v60 columns, table and triggers stay, unused by the old code except the triggers |
+
+**What a backend that predates 8B does with v60's data.** It knows none of the new columns, so:
+
+- the personal space shows as one more project in its list and counts in its cap of 50 projects;
+- the Manager is an ordinary agent to it: the development protocol, every tool, sends open. What keeps
+  it from running is in the data: a message to an agent whose `profile` is not `developer` passes to
+  `running` only with `profile_attempt` = `attempts`, which only the 8B claim writes. The old claim
+  aborts with `manager-profile-required`: a 500 to the runner, which polls again about every 2 s,
+  **one error line per poll** while that runner lives and something waits in its queue. That line is
+  the alarm, not noise — and the reason the Manager is stopped *before* (step 2): with its session
+  down there is no runner and no line. Other agents' claims never touch the trigger (it looks only at
+  messages to a non-developer agent);
+- moving the Manager to another project, archiving the space, creating or moving an agent into the
+  space, or changing the space's repo, automation, continuation or deploy source aborts in a trigger:
+  the person sees a generic error, and nothing changes.
+
+### Before going back to a backend without 8B
+
+The two reads run inside the `app` container with Node's own read-only connection — never `sqlite3`
+on the host against the live file (see "The database directory" above). Each prints its whole answer
+or nothing usable: a failed read is a refusal at step 3, never a zero.
+
+```bash
+G=/tmp/st-tmp/manager-gate; mkdir -p "$G"
+# 1. Detect: one `<name>\t<status>` per Manager, then `end\t<count>`.
+docker compose exec -T app node --disable-warning=ExperimentalWarning -e '
+const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+const r = d.prepare("SELECT a.name, s.status FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE a.profile = ? ORDER BY a.name").all("manager");
+for (const x of r) console.log(`${x.name}\t${x.status}`);
+console.log(`end\t${r.length}`);' >"$G/managers.tsv"
+# The Managers' messages in `running`: one number.
+docker compose exec -T app node --disable-warning=ExperimentalWarning -e '
+const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id WHERE a.profile = ? AND m.state = ?").all("manager", "running")[0].n);' >"$G/running.txt"
+```
+
+1. **Detect.** `managers.tsv` with only `end	0`: no Manager — the usual rollback, and steps 2–3 are
+   just the gate saying yes.
+2. **Stop.** Let its turn in course finish, or cancel what waits (`POST /api/acp/messages/:id/cancel`);
+   then stop the Manager's session (`POST /api/sessions/:id/stop`, the Stop of today). Stopped, it
+   answers nothing; its messages stay queued; nothing is deleted.
+3. **Check.** Read both again and run the gate; it must print nothing and return 0:
+
+   ```bash
+   source ops/lib/checks.sh && manager_rollback_gate "$G/managers.tsv" "$G/running.txt"
+   ```
+
+   It refuses while a Manager's session is in any status other than `stopped` or `terminated`, while a
+   message of it is `running`, and whenever a read is missing, empty, cut short (no `end` line, or a
+   count that disagrees) or not one number.
+4. **The usual rollback** of the backend image.
+5. **Wait for the runner files of that backend — no agent works until they are back.** The runner's
+   contract with the claim went from 2 to 3 in 8B (`RUNNER_CONTRACT` in `routes/acp.ts`, `CONTRACT` in
+   `acp-runtime/runner.mjs`). A backend answers a runner that names another number with 204 and
+   nothing else, for **every** agent: until the old backend has put its own runner in
+   `<WORKSPACE_ROOT>/.acp-runtime/st` and each running runner has restarted into it, no agent of any
+   project claims a message. The backend copies them at boot, and an idle runner restarts on its own
+   when it sees the file change; a runner in a turn restarts when it ends. To check:
+   - the backend's boot log has `[acp] runner installed in …/.acp-runtime/st` (not `… (unchanged)`);
+   - `grep -n 'const CONTRACT' <WORKSPACE_ROOT>/.acp-runtime/st/runner.mjs` says `2`;
+   - in each running agent's container, `/tmp/st-acp-runner.log` (slot k: `st-acp-runner-<k>.log`)
+     has `runner updated on disk: restarting into the new version` after the deploy;
+   - a message to a common agent is answered. Until then, messages wait in their queues; nothing is
+     lost.
+
+**While it lasts.** Do not start the Manager's session. If someone does, it does not run (the trigger
+above) and its log fills one line per poll: stop it again. The space shows in the project list and
+counts in the cap; do not archive it, rename it or put agents in it (the trigger refuses most of it,
+and recovery has to undo what it lets through).
+
+### Recovery (back to a backend with 8B)
+
+1. The usual deploy. Its boot copies the contract-3 runner back, and the runners restart into it as
+   in step 5 above (the same four checks, with `3`).
+2. **Before starting the Manager's session**, three reads; each must be empty or is resolved first:
+   - messages queued for it that are not the person's (the old code let an agent write to it):
+     `… WHERE m.to_id = <manager> AND m.state = 'pending' AND m.from_id <> 'owner'` → cancel them;
+   - tasks, secrets or agents created in the personal space under the old code → tell the person: the
+     8B code neither shows nor uses them, and they are not deleted by themselves;
+   - messages of the Manager in `running` → there should be none (step 3 above); if there are, it is
+     the usual interrupted case.
+3. Start its session. First turn as a test: its `system/init` lists only the profile's tools (B7 of
+   spec-8b §6.2) — `Bash`, `Read`, `Write`, `Edit`.
+
+**In a lab, start from a v58 database.** The rollback rehearsal (QA, RB1–RB8 of the 8B test plan)
+runs both backends over one database migrated by the candidate. Migrate it from a **v58** database
+every time: v60's DDL grew while 8B was being built (the trigger that revokes an archived project,
+`trg_manager_project_archived`, came with #1336), and a migration that is already recorded never runs
+again — a lab database migrated to v60 before that is missing it and rehearses something production
+will not be.
+
+**Turning the Manager off without touching any project**, from least to most:
+
+1. **Stop its session.** It answers nothing; messages wait; nothing is deleted.
+2. **Empty its list of projects** (Ajustes del Manager). It keeps conversing and stops reading, at once.
+3. **Delete it** (hard delete of its session). Its workspace goes — its native memory with it, except
+   in backups. The space, its conversations, its knowledge and the list of projects stay in the
+   database, and are its again if the Manager is created anew. A data deletion: the usual confirmation.
+
+None of the three changes a row of a common project: 8B writes in none.
+
 ## Web Push (optional)
 
 Notifications (a question waiting, an interrupted run, a finished goal, a session's bell) need a VAPID

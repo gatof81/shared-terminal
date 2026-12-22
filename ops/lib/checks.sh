@@ -150,6 +150,52 @@ kit_tree_clean() {
 	return 1
 }
 
+# ── Manager rollback (Etapa 8B) ──────────────────────────────────────────────
+
+# manager_rollback_gate <managers> <running> — succeed iff a backend that predates 8B may be put back:
+# every Manager's session is down and none of its messages is `running` (docs/DEPLOYMENT.md → Rolling
+# back a release with the Manager; spec-8b-ajustes §3.3). The two files are the output of the two
+# read-only queries of that section, one value per line:
+#   <managers>: `<name><TAB><session status>` per Manager, then `end<TAB><count of those lines>`;
+#   <running>:  one line, the count of the Managers' `running` messages.
+# A read that failed is a refusal, never a zero: a missing or unreadable file, a <managers> without its
+# `end` line or whose count disagrees (a query cut short prints no `end`; an empty file would otherwise
+# read as "no Manager"), a <running> that is not exactly one number. `stopped` and `terminated` are the
+# statuses with no container, so no runner (a soft-deleted session is `terminated`); anything else —
+# `running`, `failed`, a status this function does not know — refuses. Prints one line per reason (names
+# and statuses only); returns 0 to go on, 1 to refuse.
+manager_rollback_gate() {
+	local why=() lines n name status rest
+	if [ ! -r "$1" ]; then
+		why+=("the Managers' read is missing [$1]")
+	else
+		lines=$(grep -c '' "$1")
+		n=0
+		while IFS=$'\t' read -r name status rest; do
+			n=$((n + 1))
+			if [ "$n" -eq "$lines" ]; then
+				[[ $name == end && $status =~ ^(0|[1-9][0-9]*)$ && -z $rest && $status -eq $((lines - 1)) ]] ||
+					why+=("the Managers' read did not end with its count (cut short or failed)")
+			elif [[ -z $name || -n $rest ]]; then
+				why+=("the Managers' read has a malformed line $n")
+			elif [ "$status" != stopped ] && [ "$status" != terminated ]; then
+				why+=("Manager [$name]: its session is [$status], not stopped")
+			fi
+		done <"$1"
+		[ "$lines" -gt 0 ] || why+=("the Managers' read is empty (failed)")
+	fi
+	if [ ! -r "$2" ]; then
+		why+=("the running count's read is missing [$2]")
+	elif [ "$(grep -c '' "$2")" != 1 ] || ! grep -qxE '[0-9]+' "$2"; then
+		why+=("the running count's read is not one number (failed)")
+	elif [ "$(cat "$2")" -ne 0 ]; then
+		why+=("$(cat "$2") message(s) of a Manager still running: let them finish, or cancel what waits")
+	fi
+	[ "${#why[@]}" -eq 0 ] && return 0
+	printf '  refused: %s\n' "${why[@]}"
+	return 1
+}
+
 # ── Docker ───────────────────────────────────────────────────────────────────
 
 # wait_image_unused <image> [seconds] — wait until no container (any state) uses the image.
