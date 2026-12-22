@@ -7,6 +7,7 @@
 // task's detail, over the board (a phone: a screen of its own), taskDetail.ts.
 
 import { openInbox } from "./acpInbox.js";
+import { inboxNow, onInbox } from "./acpInboxStore.js";
 import type { AcpTask } from "./api.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
@@ -70,6 +71,7 @@ import {
 } from "./taskTreeView.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, syncChildren } from "./ui.js";
+import { inboxWaits, interruptionDecides } from "./waitsModel.js";
 
 /**
  * Room for the Kanban, in rem of the app's text size: three open columns and
@@ -326,6 +328,9 @@ function paint(): void {
 	});
 }
 
+// «Te esperan» counts the project's decisions from Pendientes' copy.
+onInbox(() => paint());
+
 function render(p: string): void {
 	const name = projectName(p) ?? "";
 	const { board, status, stale, readAt, errorText, loadingMore } = tasksNow();
@@ -372,6 +377,8 @@ function render(p: string): void {
 					: [row("loading", 0, () => el("p", "tb-note", "Cargando…"))]
 				: b.tasks.size === 0
 					? [
+							// The project's decisions with no task still say they wait (I-15).
+							...waitStrip(b),
 							empty(
 								"none",
 								"Todavía no hay tareas en este proyecto",
@@ -1038,22 +1045,42 @@ const waitMore = button("", "tb-link tb-wait-more", () => {
 	waitOpen = !waitOpen;
 	paint();
 });
+/** «Y 2 más fuera del tablero · Abrir Pendientes ›»: the project's decisions with no task (I-15). */
+const waitOutText = el("span", "tb-wait-out-text");
+const waitOutOpen = button("Abrir Pendientes ›", "tb-link", () => openInbox(waitOutOpen));
+const waitOut = el("p", "tb-wait-out");
+waitOut.append(waitOutText, " · ", waitOutOpen);
 const waitBox = (() => {
 	const box = el("section", "tb-wait");
 	box.setAttribute("aria-labelledby", waitTitle.id);
 	const head = el("div", "tb-wait-head");
 	head.append(waitTitle, waitPill);
-	box.append(head, waitList, waitMore);
+	box.append(head, waitList, waitMore, waitOut);
 	return box;
 })();
 
-/** What waits for the person, over the columns or the list; nothing when nothing does (STA-11). */
+/**
+ * What waits for the person, over the columns or the list; nothing when
+ * nothing does (STA-11). The rows are the board's; the number is the
+ * project's decisions, the same as its pill (waitsModel, I-15), and what of
+ * them has no task is said at the end.
+ */
 function waitStrip(b: Board): HTMLElement[] {
 	const items = waitingItems(b);
-	if (!items.length) return [];
-	const n = waitCount(b, items.length);
+	const box = inboxNow();
+	const onBoard = items.filter(
+		(w) =>
+			w.kind !== "interrupted" ||
+			w.activity?.messageId === undefined ||
+			interruptionDecides(box, w.activity.messageId),
+	).length;
+	const total = Math.max(pid ? inboxWaits(box, pid).decisions : 0, onBoard);
+	// Only once the board is read whole: before, «more» could be a page away.
+	const outside = b.nextOpen === null ? total - onBoard : 0;
+	if (!items.length && outside <= 0) return [];
+	const n = waitCount(b, total);
 	if (waitPill.textContent !== n) waitPill.textContent = n;
-	waitPill.setAttribute("aria-label", `${n} ${items.length === 1 ? "te espera" : "te esperan"}`);
+	waitPill.setAttribute("aria-label", `${n} ${total === 1 ? "te espera" : "te esperan"}`);
 	const shown = WAIT_SHOWN;
 	const extra = items.length - shown;
 	syncChildren(
@@ -1064,6 +1091,9 @@ function waitStrip(b: Board): HTMLElement[] {
 	const said = waitOpen ? "Ver menos" : `Ver ${extra} más`;
 	if (waitMore.textContent !== said) waitMore.textContent = said;
 	waitMore.setAttribute("aria-expanded", String(waitOpen));
+	waitOut.hidden = outside <= 0;
+	const out = items.length ? `Y ${outside} más fuera del tablero` : `${outside} fuera del tablero`;
+	if (waitOutText.textContent !== out) waitOutText.textContent = out;
 	return [waitBox];
 }
 

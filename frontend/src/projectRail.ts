@@ -39,12 +39,13 @@ import { libraryDate, listTime } from "./format.js";
 import { sessions } from "./main.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
-import { paintProjectSignals, projectSignals } from "./projectSignals.js";
+import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.js";
 import { offered, openRecent, recentItem } from "./recentsView.js";
 import { pruneRecents } from "./recentTopics.js";
 import { navigateMetrics, navigateProject, projectRouteHash } from "./router.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
+import { inboxWaits } from "./waitsModel.js";
 
 const POLL_MS = 15_000;
 const LIVE_DEBOUNCE_MS = 600;
@@ -218,11 +219,11 @@ const CHEVRON = "M6 4l4 4-4 4";
 // The project's pages (Tablero · Biblioteca / Guardados · Conocimiento): a
 // 2×2 grid under the head, out of the scroll — they are places, not a list.
 // Four in one row cut «Conocimiento» at 360 px and 125 % (ux-detalle §1.1).
-// Only the Tablero carries a number: its tasks waiting for the person (STA-11).
+// Only the Tablero carries a number: the project's decisions (STA-11, I-15).
 const pagesNav = el("nav", "rail-pages");
 pagesNav.setAttribute("aria-label", "Páginas del proyecto");
-// The number is read as a word of the name («Tablero 1 espera tu
-// aprobación»): what shows stays inside what is said (label-content-name).
+// The number is read as a word of the name («Tablero 1 te espera»): what
+// shows stays inside what is said (label-content-name).
 const boardPill = el("span", "psig-pill psig-waits rail-page-pill");
 const boardWaits = el("span", "visually-hidden");
 const boardLink = pageLink("tasks", "Tablero", icon("board"), "rail-board-row");
@@ -816,7 +817,7 @@ function paint(): void {
 	selector.setAttribute("aria-label", `Proyecto: ${name}. Cambiar de proyecto`);
 
 	// The strip: the page on screen is the current one; the Tablero's pill
-	// only with tasks waiting for the person's approval.
+	// only with decisions of the project.
 	for (const [a, to] of [
 		[boardLink, "tasks"],
 		[libraryLink, "shared"],
@@ -827,12 +828,11 @@ function paint(): void {
 		if (page === to) a.setAttribute("aria-current", "page");
 		else a.removeAttribute("aria-current");
 	}
-	const awaiting = summary?.awaitingOwner ?? 0;
+	// The project's decisions, the same number as its pill (waitsModel, I-15).
+	const awaiting = inboxWaits(inboxNow(), p).decisions;
 	boardPill.hidden = awaiting === 0;
-	boardPill.textContent = awaiting ? String(awaiting) : "";
-	boardWaits.textContent = awaiting
-		? ` ${awaiting === 1 ? "espera" : "esperan"} tu aprobación`
-		: "";
+	boardPill.textContent = awaiting ? pillText(awaiting) : "";
+	boardWaits.textContent = awaiting ? ` ${awaiting === 1 ? "te espera" : "te esperan"}` : "";
 
 	// Conversaciones: the pinned first, in the order pinned (#147), a line
 	// under them; then the rest as the server orders them, and what has been

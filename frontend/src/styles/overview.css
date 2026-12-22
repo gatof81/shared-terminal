@@ -137,6 +137,14 @@ body.metrics-on #actions-btn {
 .ov-waits-open {
   margin-left: auto;
 }
+/* A phone: the way into Pendientes under the sentence, not squeezing it
+   (5 lines at 360 px and 125 %). */
+@media (max-width: 600px) {
+  .ov-waits-open {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
 
 /* Sections: the sidebar's and rail's uppercase head. */
 .ov-section {

@@ -251,16 +251,21 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		expect(app.errors).toEqual([]);
 	});
 
-	test("the tasks to approve count in the project's pill too", async ({ app, backend, page }) => {
+	test("the tasks to approve and the spent budgets count in the project's pill too", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		backend.enableConversations();
 		backend.enableTasks();
 		await app.login("alice");
 		await app.openSidebar();
 		const row = page.locator(`a.project-row[data-project-id="${HZ}"]`);
-		await expect(row.locator(".psig-pill")).toHaveText("1");
+		// One task to approve, the epic #30's budget and #32's own (I-15).
+		await expect(row.locator(".psig-pill")).toHaveText("3");
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
-			"Pendientes: 1 tarea espera tu aprobación",
+			"Pendientes: 3 decisiones",
 		);
 	});
 
