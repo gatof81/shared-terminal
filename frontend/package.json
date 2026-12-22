@@ -16,7 +16,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:update": "playwright test --update-snapshots=all",
-    "typecheck:e2e": "tsc -p tsconfig.e2e.json"
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json",
+    "docs:shots": "playwright test -c playwright.readme.config.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
