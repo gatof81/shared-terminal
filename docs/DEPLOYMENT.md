@@ -547,7 +547,7 @@ call it is asked by OPS-REQUEST with the release proposal.
 
 | What goes back | How | Data |
 |---|---|---|
-| The frontend (R-8B·2) | Publish the previous frontend | Nothing changes: the Manager and its conversations stay in the database; its row is no longer seen. Never publish the 8B frontend over a backend without 8B |
+| The frontend (R-8B·2) | Publish the previous frontend | Nothing changes: the Manager and its conversations stay in the database. The previous frontend does not know the personal space, so the Manager shows under «Agentes sin proyecto» with its session's menu (Detener, Terminar, Eliminar definitivamente, terminal), and its conversation opens as «Proyecto archivado o inexistente · solo lectura», with a harmless 404 of `tasks/summary` in the console; nothing breaks and the backend still refuses to move it. While the rollback lasts, **do not use «Eliminar definitivamente» on it**: it is a hard delete of its session, and its workspace — its native memory — goes with it ([ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b)). Never publish the 8B frontend over a backend without 8B |
 | The backend (R-8B·1) | The steps below, then the usual rollback of the image | The v60 columns, table and triggers stay, unused by the old code except the triggers |
 
 **What a backend that predates 8B does with v60's data.** It knows none of the new columns, so:
