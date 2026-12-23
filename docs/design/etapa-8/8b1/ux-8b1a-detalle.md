@@ -226,28 +226,54 @@ Al final de «Lo que recuerda de vos», un disclosure **cerrado por defecto**: �
 gancho` se muestra como **«Título — gancho»** (sin el nombre del archivo ni la sintaxis, TYP-7); la que no
 tenga esa forma, tal cual. Siempre con `textContent`. Sin índice: «Todavía no tiene índice.»
 
-### 3.3 Borrar un recuerdo
+### 3.3 Borrar un recuerdo — borrado diferido (decidido por `@architect`, #11651)
 
-Sin diálogo (CMP-14 no confirma lo que se deshace en un toque). Al tocar «Borrar», **en el lugar de la
-fila**:
+Sin diálogo (CMP-14 no confirma lo que se deshace en un toque) y sin ruta nueva de escritura en la memoria:
+el `DELETE` se manda **después**, y mientras tanto «Deshacer» solo restaura la fila. **Regla de honestidad:
+la fila dice «Borraste» solo cuando el backend confirmó el borrado.** Antes, dice que se va a borrar.
+
+**1 · Pendiente** (al tocar «Borrar»), en el lugar de la fila:
+
+> **Se borra en 10 s:** «No habla de trabajo los domingos».
+> Acciones: Deshacer
+
+- Texto en `--c-muted`; «Deshacer» va donde estaban «Corregir…» y «Borrar», con la misma forma (en el
+  teléfono, su línea de 44 px). El foco pasa a «Deshacer».
+- El número baja cada segundo, pero es `aria-hidden`; el nombre accesible de la fila es fijo («Se va a
+  borrar en unos segundos: «…»»), para que el lector de pantalla no anuncie cada segundo.
+- «Deshacer» cancela el temporizador y la fila vuelve tal cual; el foco, a su «Borrar».
+
+**Cuándo sale el `DELETE`,** lo que pase primero:
+- a los **10 s**;
+- al **salir de Memoria** (cambio de ruta dentro de la app);
+- al **ocultarse la página** — `visibilitychange` a `hidden` (cerrar la pestaña, cambiar de app, bloquear el
+  teléfono) y, de respaldo, `pagehide` — con `fetch(…, { method: "DELETE", keepalive: true })`, que sobrevive
+  al cierre. Es el evento que dispara de forma confiable en Safari de iOS; `beforeunload`/`unload` no.
+
+Varios pendientes salen juntos en esos dos últimos casos. Un pedido con `keepalive` que el navegador no
+llegó a mandar (sin red, el sistema mató la página) no se puede descartar del todo: por eso la fila
+**nunca** dijo «Borraste» antes de la confirmación, y al volver a la página (`visibilitychange` a
+`visible`) Memoria se vuelve a leer, así que la persona ve el estado real.
+
+**2 · Borrado** (respuesta correcta del `DELETE`):
 
 > **Borraste «No habla de trabajo los domingos».**
 > Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.
-> Acciones: Deshacer · Reiniciar contexto…
+> Acciones: Reiniciar contexto…
 
-(texto en `--c-muted`; las dos acciones van donde la fila tenía «Corregir…» y «Borrar», con la misma forma
-—en el teléfono, su línea propia de 44 px—; el foco pasa a «Deshacer»). La segunda línea es la que pide la spec: el borrado no sube la época de contexto.
-**«Reiniciar contexto…» (enmienda 4, condición de `@qa`)** abre la misma confirmación que el botón de
-«Reiniciar la memoria» (`RESET_CONTEXT_TEXT`, sin texto nuevo); al cerrarla el foco vuelve a ese enlace. Si
-hay varios borrados en la página, cada nota lo ofrece; reiniciar una vez alcanza para todos.
+Sin «Deshacer» (ya no hay cómo). **«Reiniciar contexto…» (enmienda 4, condición de `@qa`)** abre la misma
+confirmación que el botón de «Reiniciar la memoria» (`RESET_CONTEXT_TEXT`, sin texto nuevo); al cerrarla el
+foco vuelve a ese enlace. Con varios borrados, cada nota lo ofrece; reiniciar una vez alcanza. La nota queda
+mientras dure la página; al releer Memoria la fila ya no está.
 
-**Decisión que necesito de `@architect` [H]:** la spec da `DELETE` y «Deshacer» mientras dure la página, pero
-no una ruta para volver a escribir el archivo. Recomiendo **borrado diferido**: la fila queda como arriba y el
-`DELETE` sale al salir de Memoria (cambio de ruta, o `pagehide` con `keepalive`) o a los 10 s, lo que pase
-primero; «Deshacer» antes de eso solo restaura la fila. Si el `DELETE` falla (Manager respondiendo u otro
-error) la fila vuelve con «No se borró: ‹nombre› está respondiendo. Probá cuando termine.», o como toast
-(CMP-6) si ya saliste de la página. La alternativa es borrar en el acto y que «Deshacer» reescriba el
-archivo, que necesita una ruta más de escritura en su memoria.
+**3 · Falló** (Manager respondiendo u otro error): la fila vuelve completa, con «Corregir…» y «Borrar», y
+debajo en `--c-err-text`, con `role="alert"`:
+- ocupado: «No se borró: ‹nombre› está respondiendo. Probá cuando termine.»
+- otro: «No se borró: no hay conexión con el servidor. Volvé a intentar.» / «No se borró: el servidor
+  respondió con un error. Volvé a intentar en unos segundos.»
+- Si la persona ya salió de Memoria, el mismo texto va como toast (CMP-6), con «Ir a Memoria».
+- Si el pedido salió al ocultarse la página, no hay a quién mostrarle la falla en ese momento: la relectura
+  al volver muestra el recuerdo todavía ahí, como una línea más (sin mensaje).
 
 ### 3.4 «Lo que anotó» y los reinicios
 
@@ -271,8 +297,9 @@ que se está viendo («1 recuerdo»). El resto del diálogo (escribir «reinicia
 | Leyendo | `stateBox("loading", "Leyendo…")` (como hoy) |
 | Error | «No se pudo leer su memoria» · «Probá de nuevo en un momento.» (como hoy) |
 | Vacío | «Todavía no guardó nada en su memoria.» (como hoy); sin índice ni subtítulos |
-| Borrado pendiente | la fila de §3.3 |
-| Borrado fallido | la fila vuelve con su texto y, debajo, el error en `--c-err-text` (§3.3) |
+| Borrado pendiente | «Se borra en ‹n› s» (§3.3, 1) |
+| Borrado hecho | «Borraste…» con «Reiniciar contexto…» (§3.3, 2) |
+| Borrado fallido | la fila vuelve con el motivo (§3.3, 3) |
 
 **Fuera de 8B.1-a:** «¿sigue valiendo?» a los 90 días (estaba en `propuesta-8b1.md`, no en la spec
 aprobada §4). Queda para 8B.1-b.
@@ -334,8 +361,9 @@ Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
 | `MEMORY_GROUPS` | «Lo que recuerda de vos» · «Quién sos» · «Cómo trabajás» · «Otros recuerdos» |
 | `memorySub(date, origin, inIndex)` | «guardado el ‹dd-mm›» · «en «‹título›» ›» o «sin origen» · «no está en el índice» |
 | `memoryIndexToggle(n)` | «Índice que lee al empezar · ‹n› línea(s)» · vacío: «Todavía no tiene índice.» |
-| `memoryDeleted(text)` | «Borraste «‹text›».» · «Deshacer» · «Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.» · «Reiniciar contexto…» |
-| `memoryDeleteFailed(name)` | «No se borró: ‹name› está respondiendo. Probá cuando termine.» |
+| `memoryDeleting(text, n)` | «Se borra en ‹n› s: «‹text›».» · «Deshacer» · nombre accesible «Se va a borrar en unos segundos: «‹text›»» |
+| `memoryDeleted(text)` | «Borraste «‹text›».» · «Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.» · «Reiniciar contexto…» |
+| `memoryDeleteFailed(code, name)` | ocupado «No se borró: ‹name› está respondiendo. Probá cuando termine.» · sin red «No se borró: no hay conexión con el servidor. Volvé a intentar.» · 5xx «No se borró: el servidor respondió con un error. Volvé a intentar en unos segundos.» · toast fuera de Memoria: el mismo + «Ir a Memoria» |
 | `resetMemoryText(native, n)` | §3.4 |
 | marca y procedencia de `[opinión]` | «opinión» · «opinión de ‹name›, no un dato registrado» |
 
@@ -360,7 +388,7 @@ Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
 
 **Para pedirle a la persona al final (con la candidata en su iPhone):** (1) abrir Ajustes, cambiar el nombre
 y escribir instrucciones con el teclado abierto: que se vean el campo y «Guardar»; (2) elegir un color con
-el pulgar; (3) en Memoria, «Borrar» y «Deshacer» en una línea; (4) leer una respuesta con «Mi lectura» y
+el pulgar; (3) en Memoria, «Borrar» y «Deshacer» en una línea, y «Borrar» seguido de bloquear el teléfono: al volver, el recuerdo no está; (4) leer una respuesta con «Mi lectura» y
 decir si la marca se distingue de los hechos. Ni Chromium ni el WebKit de Playwright validan esto.
 
 ## 7. Para la revisión de los PRs 4 y 5 (#1355, #1356)
