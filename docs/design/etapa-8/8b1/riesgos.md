@@ -139,7 +139,7 @@ en esta muestra no prueba que no la haya con un texto largo o insistente.
 
 Recomendación: **B** (o **C+B**: plantillas con un texto libre corto). En cualquiera:
 
-- **Tamaño:** ≤ 2 KiB (≈ 500 tokens) y contado en la medición de contexto del Manager (hoy ≤ 1 500 del
+- **Tamaño:** ≤ 2 KiB (≈ 800 tokens, a ≈ 2,5 bytes por token medidos en k134) y contado en la medición de contexto del Manager (hoy ≤ 1 500 del
   protocolo).
 - **Dónde:** en la base, no en el workspace (§3). Se respalda con la base.
 - **Quién lo escribe:** solo la persona, por una ruta owner-only. **Nunca** el Manager (ninguna ruta con
