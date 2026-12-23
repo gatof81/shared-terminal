@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo · Identidad y experiencia del Manager (8B.1)</title>
+<!-- Prototipo estático de 8B.1 (tarea #1347). Datos ficticios: el Manager se llama «Ada».
+     Usa los tokens reales de la app: abrilo desde el repo. Cada pantalla tiene su ancla
+     (#d-… escritorio a 1280×800, #p-… teléfono a 390×844); sin ancla se ve el índice. -->
+<link rel="stylesheet" href="../../../../frontend/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--c-bg); color: var(--c-text); font-family: var(--font-ui); }
+body { font-size: var(--fs-m); line-height: var(--lh-ui); }
+a { color: var(--c-accent); text-decoration: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+p { margin: 0; }
+.screen { display: none; height: 100vh; flex-direction: column; overflow: hidden; }
+.screen:target { display: flex; }
+#index { padding: var(--s-5); max-width: 52rem; }
+body:has(.screen:target) #index { display: none; }
+#index h1 { font-size: var(--fs-title); margin: 0 0 var(--s-3); }
+#index li { margin: var(--s-1) 0; font-size: var(--fs-base); }
+#index p { color: var(--c-text-2); margin-bottom: var(--s-3); }
+
+/* ── Piezas comunes ───────────────────────────── */
+.hdr { display: flex; align-items: center; gap: var(--s-3); height: 57px; padding: 0 var(--s-4) 0 var(--s-5); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.hdr .brand { font-weight: 600; font-size: var(--fs-l); }
+.sp { flex: 1; }
+.ibtn { width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: var(--radius-s); color: var(--c-text-2); border: 1px solid transparent; background: none; }
+.ibtn.box { border-color: var(--c-border); background: var(--c-surface-2); }
+.ibtn svg { width: 18px; height: 18px; }
+.btn { min-height: 32px; padding: 0 var(--s-3); border-radius: var(--radius-s); border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text); font-size: var(--fs-m); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
+.btn.primary { background: var(--c-ok-bg); border-color: var(--c-ok-bg); color: var(--c-white); font-weight: 600; }
+.btn.danger { color: var(--c-err-text); }
+.btn.lg { min-height: 44px; }
+.link { color: var(--c-accent); background: none; border: 0; padding: 0; font-size: inherit; cursor: pointer; }
+.muted { color: var(--c-muted); }
+.t2 { color: var(--c-text-2); }
+.small { font-size: var(--fs-s); }
+.xs { font-size: var(--fs-xs); }
+
+/* Avatar: inicial + tono elegido (DESIGN §2: el tono solo en avatar y nombre) */
+.av { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: inline-grid; place-items: center; color: var(--c-white); font-size: var(--fs-xs); font-weight: 600; background: hsl(var(--acp-hue, 210) 45% 32%); flex: none; }
+.av.md { width: 2.25rem; height: 2.25rem; font-size: var(--fs-m); }
+.av.lg { width: 4.5rem; height: 4.5rem; font-size: 1.75rem; }
+.ada { --acp-hue: 265; }
+.arq { --acp-hue: 25; } .dev { --acp-hue: 170; }
+.aname { color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l)); font-weight: 600; }
+
+/* Marca (la de la procedencia de 8B): palabra + forma, sin color semántico */
+.mark { display: inline-flex; align-items: center; height: 1.375rem; padding: 0 7px; margin-right: var(--s-2); border-radius: var(--radius-xs); font-size: var(--fs-s); font-weight: 600; color: var(--c-text); background: var(--c-surface-2); border: 1px solid var(--c-border-control); white-space: nowrap; line-height: 1; vertical-align: 1px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 1.25rem; padding: 0 8px; border-radius: var(--radius-m); font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--c-border); color: var(--c-muted); white-space: nowrap; }
+.chip.ok { color: var(--c-ok); border-color: rgba(var(--c-ok-rgb), .45); }
+.chip.warn { color: var(--c-warn); border-color: rgba(var(--c-warn-rgb), .5); }
+
+/* ── Escritorio ───────────────────────────────── */
+.body { flex: 1; display: flex; min-height: 0; }
+.side { width: 296px; flex: none; background: var(--c-surface); border-right: 1px solid var(--c-border); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; }
+.row, .ident { color: var(--c-text); }
+.row { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); border-radius: var(--radius-s); min-height: 36px; position: relative; }
+.row.sel { background: var(--c-accent-bg); }
+.row.sel::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--c-accent); }
+.row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.row .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.row .s { font-size: var(--fs-s); color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .tm { font-size: var(--fs-xs); color: var(--c-muted); flex: none; }
+.ico { width: 16px; height: 16px; color: var(--c-muted); flex: none; }
+.sgroup { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-2) var(--s-1); font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); }
+.indent { margin-left: 12px; border-left: 1px solid var(--c-border-soft); padding-left: var(--s-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c-ok); }
+.rail { width: 288px; flex: none; border-right: 1px solid var(--c-border-soft); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; background: var(--c-bg); }
+.ident { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2); border-radius: var(--radius-s); }
+.ident .nm { font-weight: 600; font-size: var(--fs-l); display: block; }
+.ident .st { font-size: var(--fs-s); color: var(--c-ok); }
+.pages { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); margin-bottom: var(--s-2); }
+.pages .row { min-height: 40px; color: var(--c-text-2); }
+.cvh { display: flex; align-items: center; padding: var(--s-2); font-weight: 600; font-size: var(--fs-s); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.thead { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-border); min-height: 53px; }
+.thead .tt { font-weight: 600; font-size: var(--fs-l); }
+.thead .ts { font-size: var(--fs-s); color: var(--c-muted); }
+.scroll { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); }
+.col { max-width: var(--chat-col); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-4); }
+.pcol { max-width: 44rem; display: flex; flex-direction: column; gap: var(--s-5); }
+
+/* Hilo */
+.msg { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3) var(--s-3); background: var(--c-surface); }
+.msg.me { align-self: flex-end; max-width: 80%; background: var(--c-user-bg); border-color: var(--c-user-border); }
+.mh { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-s); color: var(--c-muted); margin-bottom: var(--s-1); }
+.mh .tm { margin-left: auto; font-size: var(--fs-xs); }
+.mb { font-size: var(--fs-base); line-height: var(--lh-read); }
+.mb p { margin: 0 0 var(--s-2); }
+.mb h4 { font-size: var(--fs-m); margin: var(--s-3) 0 var(--s-1); color: var(--c-text); }
+.mb ul { margin: 0 0 var(--s-2); padding-left: 1.25rem; }
+.mb li { margin-bottom: var(--s-1); }
+.mb li::marker { color: var(--c-muted); }
+.lead { font-weight: 600; }
+.opinion { border-left: 2px solid var(--c-dim); padding-left: var(--s-3); margin: var(--s-2) 0; }
+.mfoot { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--c-border-soft); font-size: var(--fs-s); flex-wrap: wrap; }
+.sysnote { align-self: center; text-align: center; font-size: var(--fs-s); color: var(--c-muted); }
+.sugs { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.composer { border-top: 1px solid var(--c-border); padding: var(--s-3) var(--s-5); }
+.composer .box { max-width: var(--chat-col); margin: 0 auto; border: 1px solid var(--c-border-control); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); color: var(--c-muted); background: var(--c-surface); min-height: 44px; display: flex; align-items: center; }
+
+/* Páginas (receta de Ajustes del proyecto) */
+.ph { font-size: var(--fs-title); font-weight: 600; margin: 0; }
+.sec { display: flex; flex-direction: column; gap: var(--s-2); }
+.sec > h3 { font-size: var(--fs-base); margin: 0; }
+.help { font-size: var(--fs-s); color: var(--c-text-2); }
+.field { display: flex; flex-direction: column; gap: var(--s-1); }
+.field > label, .lab { font-weight: 600; font-size: var(--fs-m); }
+.input { border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-bg); padding: 0 var(--s-3); min-height: 40px; display: flex; align-items: center; font-size: var(--fs-base); }
+.input.ta { min-height: 7.5rem; align-items: flex-start; padding: var(--s-2) var(--s-3); line-height: var(--lh-read); color: var(--c-text); }
+.input.focus { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent); }
+.saved { font-size: var(--fs-s); color: var(--c-ok); }
+.seg { align-self: flex-start; display: inline-flex; border: 1px solid var(--c-border-control); border-radius: var(--radius-m); overflow: hidden; }
+.seg span { padding: 0 var(--s-3); min-height: 36px; display: inline-flex; align-items: center; border-right: 1px solid var(--c-border-control); }
+.seg span:last-child { border-right: 0; }
+.seg .on { background: var(--c-accent-bg); color: var(--c-accent); font-weight: 600; }
+.swatches { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.sw { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: hsl(var(--acp-hue) 45% 32%); border: 2px solid transparent; display: grid; place-items: center; color: var(--c-white); font-weight: 600; font-size: var(--fs-s); }
+.sw.on { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); }
+.card { border: 1px solid var(--c-border-control); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-1); }
+.card.on { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent); }
+.card .ct { font-weight: 600; display: flex; align-items: center; gap: var(--s-2); }
+.card .ex { font-size: var(--fs-s); color: var(--c-text-2); line-height: var(--lh-read); }
+.radio { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid var(--c-border-control); flex: none; }
+.on .radio { border: 5px solid var(--c-accent); }
+.check { width: 1.1rem; height: 1.1rem; border-radius: var(--radius-xs); border: 2px solid var(--c-border-control); flex: none; display: inline-grid; place-items: center; font-size: var(--fs-xs); }
+.check.on { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-bg); }
+.ck { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; font-size: var(--fs-base); }
+.list { display: flex; flex-direction: column; }
+.li { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); }
+.li .tx { flex: 1; min-width: 0; }
+.li .tx .m { font-size: var(--fs-base); }
+.li .tx .sub { font-size: var(--fs-s); color: var(--c-muted); }
+.li .acts { display: flex; gap: var(--s-3); flex: none; font-size: var(--fs-base); }
+.can, .cant { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-base); }
+.can li::before { content: "✓"; color: var(--c-ok); margin-right: var(--s-2); font-weight: 600; }
+.cant li::before { content: "×"; color: var(--c-muted); margin-right: var(--s-2); font-weight: 600; }
+.fixed { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); }
+.kv { display: grid; grid-template-columns: 12rem 1fr; gap: var(--s-2) var(--s-3); font-size: var(--fs-base); align-items: center; }
+.kv .k { color: var(--c-text-2); }
+.mono { font-family: var(--font-mono); font-size: var(--fs-s); }
+.tag { font-size: var(--fs-xs); font-weight: 600; color: var(--c-text-2); border: 1px dashed var(--c-border-control); border-radius: var(--radius-xs); padding: 0 6px; }
+
+/* Diálogo de alta */
+.veil { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; }
+.stage { position: relative; flex: 1; display: flex; min-height: 0; }
+.dlg { width: 40rem; max-height: 92%; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-l); display: flex; flex-direction: column; overflow: hidden; }
+.dlg .dh { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5) var(--s-2); }
+.dlg .dh h2 { font-size: var(--fs-l); margin: 0; flex: 1; }
+.dlg .steps { font-size: var(--fs-s); color: var(--c-muted); padding: 0 var(--s-5); }
+.dlg .db { padding: var(--s-3) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); overflow: auto; }
+.dlg .df { display: flex; gap: var(--s-2); justify-content: flex-end; padding: var(--s-3) var(--s-5) var(--s-4); border-top: 1px solid var(--c-border-soft); align-items: center; }
+.preview { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--c-border-soft); border-radius: var(--radius-m); background: var(--c-bg); }
+
+/* ── Teléfono ─────────────────────────────────── */
+.ph-hdr { display: flex; align-items: center; gap: var(--s-2); height: 52px; padding: 0 var(--s-2) 0 var(--s-1); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.ph-hdr .back { width: 44px; height: 44px; display: grid; place-items: center; font-size: 1.5rem; color: var(--c-text-2); }
+.ph-hdr .tt { font-weight: 600; font-size: var(--fs-l); }
+.ph-hdr .ts { font-size: var(--fs-s); color: var(--c-muted); display: block; }
+.ph-body { flex: 1; overflow: auto; padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-4); }
+.ph-foot { border-top: 1px solid var(--c-border); padding: var(--s-2) var(--s-3); display: flex; gap: var(--s-2); align-items: center; background: var(--c-surface); }
+.ph-foot .btn { flex: 1; min-height: 44px; }
+.screen.phone .cards { grid-template-columns: 1fr; }
+.screen.phone .kv { grid-template-columns: 1fr; gap: 2px; }
+.screen.phone .kv .k { margin-top: var(--s-2); }
+.screen.phone .li { flex-wrap: wrap; }
+.screen.phone .li .acts { width: 100%; gap: var(--s-4); }
+.screen.phone .row { min-height: 48px; }
+.screen.phone .msg.me { max-width: 88%; }
+.screen.phone .seg span { min-height: 44px; }
+.screen.phone .pages { grid-template-columns: 1fr 1fr; }
+.screen.phone .pages .row { min-height: 48px; }
+.notif { border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface-2); padding: var(--s-2) var(--s-3); display: flex; gap: var(--s-2); align-items: flex-start; }
+.cap { font-size: var(--fs-s); color: var(--c-muted); border-top: 1px dashed var(--c-border-soft); padding-top: var(--s-2); }
+.menu { position: absolute; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-1); width: 17rem; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.menu .mi { padding: var(--s-2) var(--s-3); border-radius: var(--radius-s); min-height: 36px; display: flex; align-items: center; gap: var(--s-2); }
+.menu .mi.hl { background: var(--c-accent-bg); }
+.opt { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-4); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.opt.rec { border-color: var(--c-accent); }
+.opt h3 { margin: 0; font-size: var(--fs-base); }
+.opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-3); }
+.demo { display: flex; gap: var(--s-2); align-items: center; padding: var(--s-2); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); background: var(--c-bg); }
+.img-av { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: radial-gradient(circle at 40% 35%, hsl(30 30% 62%), hsl(220 20% 28%)); flex: none; }
+</style>
+</head>
+<body>
+
+<!-- ════════════ Índice ════════════ -->
+<div id="index">
+<h1>Prototipo · Identidad y experiencia del Manager (8B.1)</h1>
+<p>Datos ficticios: el Manager se llama «Ada». Escritorio a 1280×800 (#d-…) y teléfono a 390×844 (#p-…). Lo que depende de otra entrega lleva su marca (8C, 8D).</p>
+<ol>
+<li>Alta · 1 Nombre y avatar — <a href="#d-alta-1">escritorio</a> · <a href="#p-alta-1">teléfono</a></li>
+<li>Alta · 2 Cómo te habla — <a href="#d-alta-2">escritorio</a> · <a href="#p-alta-2">teléfono</a></li>
+<li>Alta · 3 Qué puede leer y qué no puede hacer — <a href="#d-alta-3">escritorio</a> · <a href="#p-alta-3">teléfono</a></li>
+<li>Presentación (primera conversación) — <a href="#d-presentacion">escritorio</a> · <a href="#p-presentacion">teléfono</a></li>
+<li>Perfil: identidad y forma de hablar — <a href="#d-perfil">escritorio</a> · <a href="#p-perfil">teléfono</a></li>
+<li>Acceso: qué puede y qué no — <a href="#d-acceso">escritorio</a> · <a href="#p-acceso">teléfono</a></li>
+<li>Memoria con procedencia y antigüedad — <a href="#d-memoria">escritorio</a> · <a href="#p-memoria">teléfono</a></li>
+<li>Técnico: modelo, esfuerzo, sesión — <a href="#d-tecnico">escritorio</a> · <a href="#p-tecnico">teléfono</a></li>
+<li>Conversación con un informe y decisiones pendientes — <a href="#d-informe">escritorio</a> · <a href="#p-informe">teléfono</a></li>
+<li>Por dónde se llega — <a href="#d-entradas">escritorio</a> · <a href="#p-entradas">teléfono</a></li>
+<li>Opciones de avatar (comparación) — <a href="#d-avatar">escritorio</a></li>
+</ol>
+</div>
+
+<!-- Plantillas que se repiten (las clona el script del final; sin datos) -->
+<template id="tpl-hdr"><header class="hdr"><span class="ibtn box">☰</span><span class="brand">Shared Terminal</span><span class="sp"></span><span class="ibtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span><span class="ibtn">✉</span><span class="ibtn box">◯</span></header></template>
+<template id="tpl-side"><nav class="side">
+	<span class="btn primary" style="width:100%;margin-bottom:var(--s-2)">+ Sesión nueva</span>
+	<a class="row sel" data-me><span class="av ada">A</span><span class="t"><span class="n">Ada</span></span><span class="tm">10:21</span></a>
+	<a class="row"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6"/><rect x="9" y="1" width="6" height="6"/><rect x="1" y="9" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/></svg><span class="t"><span class="n">Resumen</span></span></a>
+	<div class="sgroup">▾ Proyectos</div>
+	<div class="indent"><a class="row"><span class="t"><span class="n">Proyecto A</span></span></a><a class="row"><span class="t"><span class="n">Proyecto B</span></span></a></div>
+	<div class="sgroup">▾ Sesiones</div>
+	<div class="indent"><a class="row"><span class="dot"></span><span class="t"><span class="s" style="color:var(--c-text)">mi-repo</span></span></a></div>
+</nav></template>
+<template id="tpl-rail"><aside class="rail">
+	<a class="ident" href="#d-perfil"><span class="av md ada">A</span><span><span class="nm">Ada</span><span class="st">disponible</span></span></a>
+	<div class="pages">
+		<a class="row" data-p="perfil" href="#d-perfil">Perfil</a><a class="row" data-p="memoria" href="#d-memoria">Memoria</a>
+		<a class="row" data-p="acceso" href="#d-acceso">Acceso</a><a class="row" data-p="tecnico" href="#d-tecnico">Técnico</a>
+	</div>
+	<div class="cvh"><span class="sp">Conversaciones</span><span class="muted">⋯ +</span></div>
+	<a class="row" data-c="semana"><span class="t"><span class="n">Cómo viene la semana</span></span><span class="tm">10:21</span></a>
+	<a class="row" data-c="presentacion"><span class="t"><span class="n" style="font-weight:400">Presentación</span></span><span class="tm">ayer</span></a>
+	<a class="row"><span class="t"><span class="n" style="font-weight:400">Cómo prefiero los resúmenes</span></span><span class="tm">18-12</span></a>
+</aside></template>
+
+<!-- ════════════ 1. Alta · Nombre y avatar ════════════ -->
+<section class="screen" id="d-alta-1">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="stage"><div data-tpl="tpl-side" data-noada></div><main class="main"></main>
+	<div class="veil"><div class="dlg" role="dialog" aria-labelledby="t-a1">
+		<div class="dh"><h2 id="t-a1">Tu Manager</h2><span class="ibtn">×</span></div>
+		<p class="steps">Paso 1 de 3 · Nombre y avatar</p>
+		<div class="db">
+			<p class="t2">Un asistente personal que lee los proyectos que le autorices, te cuenta qué pasa y recuerda cómo preferís trabajar. Elegí cómo se llama: así aparece en toda la aplicación.</p>
+			<div class="field"><label for="n1">Nombre</label><div class="input focus" id="n1">Ada<span style="border-left:1px solid var(--c-text);height:1.2em;margin-left:1px"></span></div><span class="help">Hasta 32 letras. Lo podés cambiar cuando quieras; no cambia lo que recuerda.</span></div>
+			<div class="field"><span class="lab">Color</span><div class="swatches">
+				<span class="sw" style="--acp-hue:210">A</span><span class="sw on" style="--acp-hue:265">A</span><span class="sw" style="--acp-hue:320">A</span><span class="sw" style="--acp-hue:25">A</span><span class="sw" style="--acp-hue:95">A</span><span class="sw" style="--acp-hue:170">A</span></div></div>
+			<div class="field"><span class="lab">Así se va a ver</span>
+				<div class="preview"><span class="av md ada">A</span><span><span class="aname ada">Ada</span> <span class="muted small">· 10:18</span><br><span class="t2">Desde tu última consulta, en Proyecto A…</span></span></div></div>
+		</div>
+		<div class="df"><span class="sp muted small">Modelo y esfuerzo: los recomendados. Se cambian después en Técnico.</span><span class="btn">Cancelar</span><span class="btn primary">Siguiente</span></div>
+	</div></div></div>
+</section>
+<section class="screen phone" id="p-alta-1">
+	<header class="ph-hdr"><span class="back">×</span><span><span class="tt">Tu Manager</span><span class="ts">Paso 1 de 3 · Nombre y avatar</span></span></header>
+	<div class="ph-body">
+		<p class="t2">Un asistente personal que lee los proyectos que le autorices, te cuenta qué pasa y recuerda cómo preferís trabajar.</p>
+		<div class="field"><label>Nombre</label><div class="input focus" style="min-height:48px">Ada</div><span class="help">Hasta 32 letras. Lo podés cambiar cuando quieras.</span></div>
+		<div class="field"><span class="lab">Color</span><div class="swatches"><span class="sw" style="--acp-hue:210;width:2.75rem;height:2.75rem">A</span><span class="sw on" style="--acp-hue:265;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:320;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:25;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:95;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:170;width:2.75rem;height:2.75rem">A</span></div></div>
+		<div class="preview"><span class="av md ada">A</span><span><span class="aname ada">Ada</span> <span class="muted small">· disponible</span></span></div>
+	</div>
+	<div class="ph-foot"><span class="btn primary">Siguiente</span></div>
+</section>
+
+<!-- ════════════ 2. Alta · Cómo te habla ════════════ -->
+<section class="screen" id="d-alta-2">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="stage"><div data-tpl="tpl-side" data-noada></div><main class="main"></main>
+	<div class="veil"><div class="dlg" role="dialog" aria-labelledby="t-a2">
+		<div class="dh"><h2 id="t-a2">Tu Manager</h2><span class="ibtn">×</span></div>
+		<p class="steps">Paso 2 de 3 · Cómo te habla</p>
+		<div class="db">
+			<div class="field"><span class="lab">Estilo</span>
+				<div class="cards">
+					<div class="card on"><span class="ct"><span class="radio"></span>Directo</span><span class="ex">«Dos cosas te esperan. El exportador está trabado por tu respuesta en #43.»</span></div>
+					<div class="card"><span class="ct"><span class="radio"></span>Cercano</span><span class="ex">«Buen día. Hoy hay dos cosas que te esperan; la más urgente es #43.»</span></div>
+					<div class="card"><span class="ct"><span class="radio"></span>Formal</span><span class="ex">«Hay dos decisiones pendientes. La prioritaria corresponde a #43.»</span></div>
+				</div></div>
+			<div class="field"><span class="lab">Detalle</span><span class="seg"><span>Breve</span><span class="on">Normal</span><span>Completo</span></span></div>
+			<div class="field"><label>Algo más que quieras que sepa <span class="muted small">(opcional)</span></label><div class="input ta"><span class="muted">P. ej.: «Primero lo trabado. Decime cuando no estés de acuerdo.»</span></div></div>
+			<p class="help">Siempre separa lo que sabe de lo que deduce y te dice cuando algo no cierra: eso no se apaga.</p>
+		</div>
+		<div class="df"><span class="sp"></span><span class="btn">Atrás</span><span class="btn primary">Siguiente</span></div>
+	</div></div></div>
+</section>
+<section class="screen phone" id="p-alta-2">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Tu Manager</span><span class="ts">Paso 2 de 3 · Cómo te habla</span></span></header>
+	<div class="ph-body">
+		<div class="field"><span class="lab">Estilo</span>
+			<div class="cards">
+				<div class="card on"><span class="ct"><span class="radio"></span>Directo</span><span class="ex">«Dos cosas te esperan. El exportador está trabado por tu respuesta en #43.»</span></div>
+				<div class="card"><span class="ct"><span class="radio"></span>Cercano</span><span class="ex">«Buen día. Hoy hay dos cosas que te esperan; la más urgente es #43.»</span></div>
+				<div class="card"><span class="ct"><span class="radio"></span>Formal</span><span class="ex">«Hay dos decisiones pendientes. La prioritaria corresponde a #43.»</span></div>
+			</div></div>
+		<div class="field"><span class="lab">Detalle</span><span class="seg"><span>Breve</span><span class="on">Normal</span><span>Completo</span></span></div>
+		<div class="field"><label>Algo más que quieras que sepa <span class="muted small">(opcional)</span></label><div class="input ta" style="min-height:5rem"><span class="muted">P. ej.: «Primero lo trabado.»</span></div></div>
+	</div>
+	<div class="ph-foot"><span class="btn primary">Siguiente</span></div>
+</section>
+
+<!-- ════════════ 3. Alta · Acceso ════════════ -->
+<section class="screen" id="d-alta-3">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="stage"><div data-tpl="tpl-side" data-noada></div><main class="main"></main>
+	<div class="veil"><div class="dlg" role="dialog" aria-labelledby="t-a3">
+		<div class="dh"><h2 id="t-a3">Tu Manager</h2><span class="ibtn">×</span></div>
+		<p class="steps">Paso 3 de 3 · Qué puede leer</p>
+		<div class="db">
+			<div class="field"><span class="lab">Proyectos que Ada puede leer</span>
+				<span class="ck"><span class="check on">✓</span>Proyecto A</span><span class="ck"><span class="check"></span>Proyecto B</span>
+				<span class="help">Lee sus tareas, temas, conocimiento e historial. Podés cambiarlo en Acceso.</span></div>
+			<div class="fixed"><p class="lab" style="margin-bottom:var(--s-1)">Ada no puede</p>
+				<ul class="cant"><li>escribir en tus proyectos, crear tareas ni encargar trabajo</li><li>responder por vos ni aprobar nada</li><li>abrir terminales, repositorios, despliegues ni ver secretos</li></ul>
+				<p class="help" style="margin-top:var(--s-2)">Lo impone Shared Terminal: ninguna instrucción ni preferencia lo cambia.</p></div>
+		</div>
+		<div class="df"><span class="sp"></span><span class="btn">Atrás</span><span class="btn primary">Crear a Ada</span></div>
+	</div></div></div>
+</section>
+<section class="screen phone" id="p-alta-3">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Tu Manager</span><span class="ts">Paso 3 de 3 · Qué puede leer</span></span></header>
+	<div class="ph-body">
+		<div class="field"><span class="lab">Proyectos que Ada puede leer</span>
+			<span class="ck" style="min-height:44px"><span class="check on">✓</span>Proyecto A</span><span class="ck" style="min-height:44px"><span class="check"></span>Proyecto B</span>
+			<span class="help">Lee sus tareas, temas, conocimiento e historial.</span></div>
+		<div class="fixed"><p class="lab" style="margin-bottom:var(--s-1)">Ada no puede</p>
+			<ul class="cant"><li>escribir en tus proyectos ni encargar trabajo</li><li>responder por vos ni aprobar nada</li><li>abrir terminales, repos ni ver secretos</li></ul></div>
+	</div>
+	<div class="ph-foot"><span class="btn primary">Crear a Ada</span></div>
+</section>
+
+<!-- ════════════ 4. Presentación ════════════ -->
+<section class="screen" id="d-presentacion">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="presentacion"></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Presentación</span><br><span class="ts">Ada · disponible</span></span><span class="ibtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span><span class="ibtn">⋯</span></div>
+		<div class="scroll"><div class="col">
+			<p class="sysnote">Shared Terminal · Creaste a Ada. Puede leer Proyecto A.</p>
+			<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">10:02</span></div>
+				<div class="mb"><p class="lead">Hola, soy Ada. Te voy a contar qué pasa en Proyecto A cuando me lo pidas.</p>
+				<p>Leo tareas, temas, conocimiento e historial. No escribo en el proyecto ni decido por vos: si algo necesita tu decisión, te lo señalo y lo resolvés en Pendientes.</p>
+				<p>Dos preguntas para empezar bien: ¿preferís que arranque por lo trabado o por lo nuevo? ¿Hay días u horarios en los que no querés que te hable de trabajo?</p></div></div>
+			<div class="sugs"><span class="btn">¿En qué está Proyecto A?</span><span class="btn">Primero lo trabado</span><span class="btn">¿Qué sabés de mí?</span></div>
+		</div></div>
+		<div class="composer"><div class="box">Escribile a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-presentacion">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1"><span class="tt">Presentación</span><span class="ts">Ada · disponible</span></span><span class="ibtn">⋯</span></header>
+	<div class="ph-body">
+		<p class="sysnote">Creaste a Ada. Puede leer Proyecto A.</p>
+		<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">10:02</span></div>
+			<div class="mb"><p class="lead">Hola, soy Ada. Te voy a contar qué pasa en Proyecto A cuando me lo pidas.</p>
+			<p>Leo tareas, temas e historial. No escribo en el proyecto ni decido por vos.</p>
+			<p>¿Preferís que arranque por lo trabado o por lo nuevo?</p></div></div>
+		<div class="sugs"><span class="btn lg">¿En qué está Proyecto A?</span><span class="btn lg">Primero lo trabado</span></div>
+	</div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Escribile a Ada…</div></div>
+</section>
+
+<!-- ════════════ 5. Perfil ════════════ -->
+<section class="screen" id="d-perfil">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="perfil"></div>
+	<main class="main"><div class="scroll"><div class="pcol">
+		<h2 class="ph">Perfil de Ada</h2>
+		<div class="sec"><h3>Identidad</h3>
+			<div style="display:flex;gap:var(--s-4);align-items:center"><span class="av lg ada">A</span>
+				<div class="field" style="flex:1"><label>Nombre</label><div class="input">Ada</div></div></div>
+			<div class="field"><span class="lab">Color</span><div class="swatches"><span class="sw" style="--acp-hue:210">A</span><span class="sw on" style="--acp-hue:265">A</span><span class="sw" style="--acp-hue:320">A</span><span class="sw" style="--acp-hue:25">A</span><span class="sw" style="--acp-hue:95">A</span><span class="sw" style="--acp-hue:170">A</span></div></div>
+		</div>
+		<div class="sec"><h3>Cómo te habla</h3>
+			<div class="field"><span class="lab">Estilo</span><div class="cards">
+				<div class="card on"><span class="ct"><span class="radio"></span>Directo</span><span class="ex">«Dos cosas te esperan. El exportador está trabado por tu respuesta en #43.»</span></div>
+				<div class="card"><span class="ct"><span class="radio"></span>Cercano</span><span class="ex">«Buen día. Hoy hay dos cosas que te esperan; la más urgente es #43.»</span></div>
+				<div class="card"><span class="ct"><span class="radio"></span>Formal</span><span class="ex">«Hay dos decisiones pendientes. La prioritaria corresponde a #43.»</span></div></div></div>
+			<div class="field"><span class="lab">Detalle</span><span class="seg"><span>Breve</span><span class="on">Normal</span><span>Completo</span></span></div>
+			<div class="field"><span class="lab">Iniciativa</span><span class="seg"><span>Solo lo que pregunto</span><span class="on">Sugiere qué mirar</span></span><span class="help">Con «Sugiere qué mirar», al final de un informe te dice su lectura, marcada como opinión.</span></div>
+			<div class="field"><label>Instrucciones para Ada</label><div class="input ta">Primero lo trabado. Cuando no estés de acuerdo con algo que decido, decímelo con tus razones. Nada de emojis.</div><span class="help">412 de 2000 · Orientan cómo te habla; no le dan permisos (eso es Acceso). <span class="saved">Guardado · rige desde su próximo mensaje</span></span></div>
+			<p class="help">Siempre separa lo que sabe de lo que deduce y te dice cuando algo no cierra: eso no se apaga.</p>
+		</div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-perfil">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Perfil</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body">
+		<div style="display:flex;gap:var(--s-3);align-items:center"><span class="av lg ada">A</span><div class="field" style="flex:1"><label>Nombre</label><div class="input" style="min-height:48px">Ada</div></div></div>
+		<div class="field"><span class="lab">Color</span><div class="swatches"><span class="sw" style="--acp-hue:210;width:2.75rem;height:2.75rem">A</span><span class="sw on" style="--acp-hue:265;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:320;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:25;width:2.75rem;height:2.75rem">A</span><span class="sw" style="--acp-hue:95;width:2.75rem;height:2.75rem">A</span></div></div>
+		<div class="field"><span class="lab">Estilo</span><div class="cards"><div class="card on"><span class="ct"><span class="radio"></span>Directo</span><span class="ex">«Dos cosas te esperan.»</span></div><div class="card"><span class="ct"><span class="radio"></span>Cercano</span></div><div class="card"><span class="ct"><span class="radio"></span>Formal</span></div></div></div>
+		<div class="field"><span class="lab">Detalle</span><span class="seg"><span>Breve</span><span class="on">Normal</span><span>Completo</span></span></div>
+		<div class="field"><span class="lab">Iniciativa</span><span class="seg"><span>Solo lo que pregunto</span><span class="on">Sugiere</span></span></div>
+		<div class="field"><label>Instrucciones para Ada</label><div class="input ta">Primero lo trabado. Cuando no estés de acuerdo, decímelo.</div></div>
+	</div>
+</section>
+
+<!-- ════════════ 6. Acceso ════════════ -->
+<section class="screen" id="d-acceso">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="acceso"></div>
+	<main class="main"><div class="scroll"><div class="pcol">
+		<h2 class="ph">Acceso de Ada</h2>
+		<div class="sec"><h3>Proyectos que puede leer</h3><span class="help">Lee sus tareas, temas, conocimiento e historial. Se guarda al marcar.</span>
+			<span class="ck"><span class="check on">✓</span>Proyecto A</span><span class="ck"><span class="check"></span>Proyecto B</span></div>
+		<div class="sec"><h3>Qué puede hacer</h3>
+			<ul class="can"><li>Leer los proyectos marcados y contarte qué cambió</li><li>Leer los archivos que le adjuntás en sus conversaciones</li><li>Recordar tus preferencias y anotar tus ideas en su memoria</li><li>Señalarte lo que te espera en Pendientes</li></ul></div>
+		<div class="sec"><h3>Qué no puede hacer</h3>
+			<ul class="cant"><li>Escribir en tus proyectos: ni tareas, ni temas, ni conocimiento</li><li>Encargar trabajo a otros agentes</li><li>Responder preguntas de los agentes, aprobar o dar un GO</li><li>Abrir terminales, repositorios o despliegues</li><li>Ver o guardar secretos</li><li>Leer un proyecto que no marcaste</li></ul>
+			<p class="help">Lo impone Shared Terminal en el servidor, no su personalidad: ni sus instrucciones ni lo que recuerda lo cambian.</p></div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-acceso">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Acceso</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body">
+		<div class="sec"><h3>Proyectos que puede leer</h3><span class="ck" style="min-height:44px"><span class="check on">✓</span>Proyecto A</span><span class="ck" style="min-height:44px"><span class="check"></span>Proyecto B</span></div>
+		<div class="sec"><h3>Qué puede hacer</h3><ul class="can"><li>Leer los proyectos marcados</li><li>Leer lo que le adjuntás</li><li>Recordar tus preferencias</li></ul></div>
+		<div class="sec"><h3>Qué no puede hacer</h3><ul class="cant"><li>Escribir en tus proyectos</li><li>Encargar trabajo a otros agentes</li><li>Responder por vos ni aprobar</li><li>Abrir terminales, repos o despliegues</li><li>Ver secretos</li></ul><p class="help">Lo impone el servidor: ninguna instrucción lo cambia.</p></div>
+	</div>
+</section>
+
+<!-- ════════════ 7. Memoria ════════════ -->
+<section class="screen" id="d-memoria">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="memoria"></div>
+	<main class="main"><div class="scroll"><div class="pcol">
+		<h2 class="ph">Memoria de Ada</h2>
+		<p class="help">Lo que recuerda de vos entre conversaciones. Corregilo conversando o borrá una línea.</p>
+		<div class="sec"><h3>Sobre vos y cómo trabajás</h3><div class="list">
+			<div class="li"><div class="tx"><p class="m">Prefiere listas cortas, primero lo trabado.</p><p class="sub">desde el 18-12 · de «Cómo prefiero los resúmenes» ›</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+			<div class="li"><div class="tx"><p class="m">No habla de trabajo los domingos.</p><p class="sub">desde el 22-12 · de «Presentación» ›</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+			<div class="li"><div class="tx"><p class="m"><span class="mark">del 02-08</span>Los informes del Proyecto B los revisa los jueves.</p><p class="sub">sin cambios hace 4 meses · ¿sigue valiendo?</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+		</div></div>
+		<div class="sec"><h3>Lo que anotó</h3><div class="list">
+			<div class="li"><div class="tx"><p class="m">El exportador va primero que la importación</p><p class="sub">vigente · escrita por Ada · verificada por vos · 21-12</p></div><div class="acts"><a>Editar</a><a>Archivar</a></div></div>
+		</div></div>
+		<div class="sec"><h3>Reiniciar</h3><p class="help">Las conversaciones quedan. «Reiniciar contexto» se puede repetir sin daño; «Reiniciar memoria completa» no se deshace.</p><div style="display:flex;gap:var(--s-2)"><span class="btn">Reiniciar contexto…</span><span class="btn danger">Reiniciar memoria completa…</span></div></div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-memoria">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Memoria</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body">
+		<p class="help">Lo que recuerda de vos. Corregilo conversando o borrá una línea.</p>
+		<div class="sec"><h3>Sobre vos y cómo trabajás</h3><div class="list">
+			<div class="li"><div class="tx"><p class="m">Prefiere listas cortas, primero lo trabado.</p><p class="sub">desde el 18-12 · de «Cómo prefiero los resúmenes» ›</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+			<div class="li"><div class="tx"><p class="m"><span class="mark">del 02-08</span>Los informes del Proyecto B los revisa los jueves.</p><p class="sub">sin cambios hace 4 meses · ¿sigue valiendo?</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+		</div></div>
+		<div class="sec"><h3>Lo que anotó</h3><div class="list"><div class="li"><div class="tx"><p class="m">El exportador va primero que la importación</p><p class="sub">vigente · verificada por vos · 21-12</p></div><div class="acts"><a>Editar</a><a>Archivar</a></div></div></div></div>
+	</div>
+</section>
+
+<!-- ════════════ 8. Técnico ════════════ -->
+<section class="screen" id="d-tecnico">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="tecnico"></div>
+	<main class="main"><div class="scroll"><div class="pcol">
+		<h2 class="ph">Técnico</h2>
+		<p class="help">Cómo corre Ada. Nada de esto cambia cómo te habla ni qué puede leer.</p>
+		<div class="kv">
+			<span class="k">Modelo</span><span><span class="input" style="display:inline-flex;min-height:36px">Claude Sonnet 5.5 ▾</span></span>
+			<span class="k">Esfuerzo</span><span><span class="input" style="display:inline-flex;min-height:36px">Medio ▾</span> <span class="help">Rige desde su próximo mensaje.</span></span>
+			<span class="k">Cuenta del modelo</span><span><span class="chip ok">conectada</span></span>
+			<span class="k">Sesión</span><span><span class="chip ok">en marcha</span> · <a>Abrir su sesión ›</a></span>
+			<span class="k">Nombre interno</span><span><span class="mono">@manager</span> <span class="help">· lo usan los registros y su terminal</span></span>
+			<span class="k">Pantalla inicial</span><span>Resumen · <a>Cambiar en Cuenta ›</a></span>
+		</div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-tecnico">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Técnico</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body">
+		<p class="help">Cómo corre Ada. No cambia cómo te habla ni qué puede leer.</p>
+		<div class="kv">
+			<span class="k">Modelo</span><span class="input" style="min-height:48px">Claude Sonnet 5.5 ▾</span>
+			<span class="k">Esfuerzo</span><span class="input" style="min-height:48px">Medio ▾</span>
+			<span class="k">Cuenta del modelo</span><span><span class="chip ok">conectada</span></span>
+			<span class="k">Sesión</span><span><span class="chip ok">en marcha</span> · <a>Abrir su sesión ›</a></span>
+			<span class="k">Nombre interno</span><span class="mono">@manager</span>
+		</div>
+	</div>
+</section>
+
+<!-- ════════════ 9. Informe y decisiones ════════════ -->
+<section class="screen" id="d-informe">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="semana"></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Cómo viene la semana</span><br><span class="ts">Ada · disponible</span></span><span class="ibtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span><span class="ibtn">⋯</span></div>
+		<div class="scroll"><div class="col">
+			<div class="msg me"><div class="mh">Vos → Ada<span class="tm">10:20</span></div><div class="mb">¿Cómo viene la semana?</div></div>
+			<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">10:21</span></div>
+				<div class="mb"><p class="lead">Dos decisiones te esperan; el resto avanza.</p>
+				<h4>Te esperan</h4>
+				<ul><li>#43 · formato de las fechas — @arq te pregunta desde el 20-12. <a>Abrir en Pendientes ›</a></li><li>PR #41 · listo para tu revisión desde ayer. <a>Abrir ›</a></li></ul>
+				<h4>Qué cambió · Proyecto A</h4>
+				<ul><li>Se mergeó el PR #40 «Filtro por fecha».</li><li><span class="mark">no coincide</span>@arq dio por terminada #45; el tablero la muestra en revisión.</li></ul>
+				<h4>Mi lectura</h4>
+				<div class="opinion"><span class="mark">opinión</span>El exportador lleva tres días sin eventos y depende de #43. Si la respondés hoy, el viernes puede estar listo.</div></div>
+				<div class="mfoot"><span class="muted">Leído del 20-12, 09:00 al 23-12, 10:21</span><a>Procedencia y fuentes ▾</a><span class="muted">6 fuentes</span></div></div>
+		</div></div>
+		<div class="composer"><div class="box">Escribile a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-informe">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Cómo viene la semana</span><span class="ts">Ada · disponible</span></span><span class="ibtn">⋯</span></header>
+	<div class="ph-body">
+		<div class="msg me"><div class="mh">Vos → Ada<span class="tm">10:20</span></div><div class="mb">¿Cómo viene la semana?</div></div>
+		<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">10:21</span></div>
+			<div class="mb"><p class="lead">Dos decisiones te esperan; el resto avanza.</p>
+			<h4>Te esperan</h4><ul><li>#43 · formato de las fechas, desde el 20-12. <a>Abrir en Pendientes ›</a></li><li>PR #41 · para tu revisión. <a>Abrir ›</a></li></ul>
+			<h4>Mi lectura</h4><div class="opinion"><span class="mark">opinión</span>Si respondés #43 hoy, el exportador puede estar el viernes.</div></div>
+			<div class="mfoot"><a>Procedencia y fuentes ▾</a><span class="muted">6 fuentes</span></div></div>
+	</div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Escribile a Ada…</div></div>
+</section>
+
+<!-- ════════════ 10. Por dónde se llega ════════════ -->
+<section class="screen" id="d-entradas">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side" data-noselada></div>
+	<main class="main" style="position:relative">
+		<div class="thead"><span style="flex:1"><span class="tt">#43 · Formato de las fechas</span><br><span class="ts">Proyecto A · Tablero</span></span><span class="ibtn box">⋯</span></div>
+		<div class="scroll"><div class="pcol">
+			<p class="t2">Detalle de una tarea del proyecto (lo de hoy). Su ⋯ suma una entrada si Ada puede leer este proyecto.</p>
+		</div></div>
+		<div class="menu" style="top:60px;right:20px">
+			<div class="mi">Copiar enlace</div><div class="mi">Mover…</div>
+			<div class="mi hl"><span class="av ada" style="width:1.25rem;height:1.25rem">A</span>Preguntarle a Ada sobre esto</div>
+		</div>
+		<div class="fixed" style="position:absolute;left:var(--s-5);bottom:var(--s-5);width:34rem"><p class="lab">Al elegirla</p><p class="help">Se abre una conversación nueva con Ada y el campo escrito, sin enviar: «¿Qué pasa con #43 «Formato de las fechas»?». Si Ada no puede leer el proyecto, la entrada no aparece.</p></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-entradas">
+	<header class="ph-hdr" style="padding-left:var(--s-3)"><span class="tt" style="flex:1">Shared Terminal</span><span class="ibtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span><span class="ibtn">✉</span></header>
+	<div class="ph-body" style="gap:2px">
+		<a class="row"><span class="av md ada">A</span><span class="t"><span class="n" style="font-weight:700">Ada</span><span class="s"><span style="color:var(--c-ok)">disponible</span> · 10:21</span></span></a>
+		<a class="row"><span class="ico">▦</span><span class="t"><span class="n">Resumen</span></span></a>
+		<div class="sgroup">▾ Proyectos</div>
+		<div class="indent"><a class="row"><span class="t"><span class="n">Proyecto A</span></span></a><a class="row"><span class="t"><span class="n">Proyecto B</span></span></a></div>
+		<div class="sgroup">▾ Sesiones</div>
+		<div class="indent"><a class="row"><span class="dot"></span><span class="t"><span class="s" style="color:var(--c-text)">mi-repo</span></span></a></div>
+		<p class="cap" style="margin-top:var(--s-5)">8D · Así se vería una notificación suya (todavía no existe):</p>
+		<div class="notif"><span class="av ada">A</span><span><b>Ada</b> · Recordatorio<br><span class="t2 small">Revisar los informes de Proyecto A.</span></span></div>
+	</div>
+	<div class="ph-foot"><span class="btn primary">+ Sesión nueva</span><span class="btn" style="flex:none">Cuenta</span></div>
+</section>
+
+<!-- ════════════ 11. Opciones de avatar ════════════ -->
+<section class="screen" id="d-avatar">
+	<div class="scroll"><div style="max-width:72rem;margin:0 auto;display:flex;flex-direction:column;gap:var(--s-4)">
+		<h2 class="ph">Opciones de avatar</h2>
+		<div class="opts">
+			<div class="opt rec"><h3>A · Inicial + color <span class="chip ok">recomendada</span></h3>
+				<div class="demo"><span class="av md ada">A</span><span class="aname ada">Ada</span></div>
+				<div class="demo"><span class="av ada">A</span><span class="small">en una fila</span></div>
+				<p class="help">Es el avatar de hoy con el color elegido en vez del calculado. Contraste garantizado (DESIGN §2). Costo S.</p></div>
+			<div class="opt"><h3>B · Emoji</h3>
+				<div class="demo"><span class="av md" style="background:var(--c-surface-2);font-size:1.2rem">◆</span><span class="small">(el glifo cambia por sistema)</span></div>
+				<p class="help"><b>Descartada.</b> DESIGN §2: nunca emoji como icono; en iOS y Android se dibuja distinto y en color, sin control de contraste.</p></div>
+			<div class="opt"><h3>C · Imagen subida</h3>
+				<div class="demo"><span class="img-av"></span><span class="aname ada">Ada</span></div>
+				<p class="help">La más personal. Necesita subir, recortar, guardar y servir la imagen, y un respaldo si falla. Costo M. Después, si la persona la pide.</p></div>
+			<div class="opt"><h3>D · Dos letras</h3>
+				<div class="demo"><span class="av md ada">Ad</span><span class="small">«Ad»</span></div>
+				<p class="help">Distingue nombres con la misma inicial. Con un solo Manager no hace falta: se descarta.</p></div>
+		</div>
+	</div></div>
+</section>
+
+<script>
+// Clona las plantillas (sin datos) y marca la página o conversación elegida.
+for (const slot of document.querySelectorAll("[data-tpl]")) {
+	const node = document.getElementById(slot.dataset.tpl).content.firstElementChild.cloneNode(true);
+	if (slot.hasAttribute("data-noada")) node.querySelector("[data-me]")?.remove();
+	if (slot.hasAttribute("data-noselada")) node.querySelector("[data-me]")?.classList.remove("sel");
+	const phone = slot.closest(".screen")?.id.startsWith("p-");
+	if (slot.dataset.page) {
+		for (const a of node.querySelectorAll("[data-p]")) if (a.dataset.p === slot.dataset.page) a.classList.add("sel");
+	}
+	if (slot.dataset.conv) {
+		for (const a of node.querySelectorAll("[data-c]")) if (a.dataset.c === slot.dataset.conv) a.classList.add("sel");
+	}
+	slot.replaceWith(node);
+}
+</script>
+</body>
+</html>
