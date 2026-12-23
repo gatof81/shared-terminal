@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo · 8B.1-a — Perfil en Ajustes y Memoria</title>
+<!-- Prototipo estático de la adenda ux-8b1a-detalle.md (tarea #1359). Datos ficticios: el Manager
+     se llama «Ada». Reusa la hoja de prototipo-identidad.html y los tokens reales de la app: abrilo
+     desde el repo. Escritorio a 1280×800 (#d-…), teléfono a 390×844 (#p-…). -->
+<link rel="stylesheet" href="../../../../frontend/src/styles/tokens.css">
+<style>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--c-bg); color: var(--c-text); font-family: var(--font-ui); }
+body { font-size: var(--fs-m); line-height: var(--lh-ui); }
+a { color: var(--c-accent); text-decoration: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+p { margin: 0; }
+.screen { display: none; height: 100vh; flex-direction: column; overflow: hidden; }
+.screen:target { display: flex; }
+#index { padding: var(--s-5); max-width: 52rem; }
+body:has(.screen:target) #index { display: none; }
+#index h1 { font-size: var(--fs-title); margin: 0 0 var(--s-3); }
+#index li { margin: var(--s-1) 0; font-size: var(--fs-base); }
+#index p { color: var(--c-text-2); margin-bottom: var(--s-3); }
+
+/* ── Piezas comunes ───────────────────────────── */
+.hdr { display: flex; align-items: center; gap: var(--s-3); height: 57px; padding: 0 var(--s-4) 0 var(--s-5); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.hdr .brand { font-weight: 600; font-size: var(--fs-l); }
+.sp { flex: 1; }
+.ibtn { width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: var(--radius-s); color: var(--c-text-2); border: 1px solid transparent; background: none; }
+.ibtn.box { border-color: var(--c-border); background: var(--c-surface-2); }
+.ibtn svg { width: 18px; height: 18px; }
+.btn { min-height: 32px; padding: 0 var(--s-3); border-radius: var(--radius-s); border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text); font-size: var(--fs-m); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
+.btn.primary { background: var(--c-ok-bg); border-color: var(--c-ok-bg); color: var(--c-white); font-weight: 600; }
+.btn.danger { color: var(--c-err-text); }
+.btn.lg { min-height: 44px; }
+.link { color: var(--c-accent); background: none; border: 0; padding: 0; font-size: inherit; cursor: pointer; }
+.muted { color: var(--c-muted); }
+.t2 { color: var(--c-text-2); }
+.small { font-size: var(--fs-s); }
+.xs { font-size: var(--fs-xs); }
+
+/* Avatar: inicial + tono elegido (DESIGN §2: el tono solo en avatar y nombre) */
+.av { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: inline-grid; place-items: center; color: var(--c-white); font-size: var(--fs-xs); font-weight: 600; background: hsl(var(--acp-hue, 210) 45% 32%); flex: none; }
+.av.md { width: 2.25rem; height: 2.25rem; font-size: var(--fs-m); }
+.av.lg { width: 4.5rem; height: 4.5rem; font-size: 1.75rem; }
+.ada { --acp-hue: 265; }
+.arq { --acp-hue: 25; } .dev { --acp-hue: 170; }
+.aname { color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l)); font-weight: 600; }
+
+/* Marca (la de la procedencia de 8B): palabra + forma, sin color semántico */
+.mark { display: inline-flex; align-items: center; height: 1.375rem; padding: 0 7px; margin-right: var(--s-2); border-radius: var(--radius-xs); font-size: var(--fs-s); font-weight: 600; color: var(--c-text); background: var(--c-surface-2); border: 1px solid var(--c-border-control); white-space: nowrap; line-height: 1; vertical-align: 1px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 1.25rem; padding: 0 8px; border-radius: var(--radius-m); font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--c-border); color: var(--c-muted); white-space: nowrap; }
+.chip.ok { color: var(--c-ok); border-color: rgba(var(--c-ok-rgb), .45); }
+.chip.warn { color: var(--c-warn); border-color: rgba(var(--c-warn-rgb), .5); }
+
+/* ── Escritorio ───────────────────────────────── */
+.body { flex: 1; display: flex; min-height: 0; }
+.side { width: 296px; flex: none; background: var(--c-surface); border-right: 1px solid var(--c-border); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; }
+.row, .ident { color: var(--c-text); }
+.row { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); border-radius: var(--radius-s); min-height: 36px; position: relative; }
+.row.sel { background: var(--c-accent-bg); }
+.row.sel::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--c-accent); }
+.row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.row .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.row .s { font-size: var(--fs-s); color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .tm { font-size: var(--fs-xs); color: var(--c-muted); flex: none; }
+.ico { width: 16px; height: 16px; color: var(--c-muted); flex: none; }
+.sgroup { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-2) var(--s-1); font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); }
+.indent { margin-left: 12px; border-left: 1px solid var(--c-border-soft); padding-left: var(--s-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c-ok); }
+.rail { width: 288px; flex: none; border-right: 1px solid var(--c-border-soft); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; background: var(--c-bg); }
+.ident { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2); border-radius: var(--radius-s); }
+.ident .nm { font-weight: 600; font-size: var(--fs-l); display: block; }
+.ident .st { font-size: var(--fs-s); color: var(--c-ok); }
+.pages { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); margin-bottom: var(--s-2); }
+.pages .row { min-height: 40px; color: var(--c-text-2); }
+.cvh { display: flex; align-items: center; padding: var(--s-2); font-weight: 600; font-size: var(--fs-s); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.thead { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-border); min-height: 53px; }
+.thead .tt { font-weight: 600; font-size: var(--fs-l); }
+.thead .ts { font-size: var(--fs-s); color: var(--c-muted); }
+.scroll { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); }
+.col { max-width: var(--chat-col); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-4); }
+.pcol { max-width: 44rem; display: flex; flex-direction: column; gap: var(--s-5); }
+
+/* Hilo */
+.msg { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3) var(--s-3); background: var(--c-surface); }
+.msg.me { align-self: flex-end; max-width: 80%; background: var(--c-user-bg); border-color: var(--c-user-border); }
+.mh { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-s); color: var(--c-muted); margin-bottom: var(--s-1); }
+.mh .tm { margin-left: auto; font-size: var(--fs-xs); }
+.mb { font-size: var(--fs-base); line-height: var(--lh-read); }
+.mb p { margin: 0 0 var(--s-2); }
+.mb h4 { font-size: var(--fs-m); margin: var(--s-3) 0 var(--s-1); color: var(--c-text); }
+.mb ul { margin: 0 0 var(--s-2); padding-left: 1.25rem; }
+.mb li { margin-bottom: var(--s-1); }
+.mb li::marker { color: var(--c-muted); }
+.lead { font-weight: 600; }
+.opinion { border-left: 2px solid var(--c-dim); padding-left: var(--s-3); margin: var(--s-2) 0; }
+.mfoot { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--c-border-soft); font-size: var(--fs-s); flex-wrap: wrap; }
+.sysnote { align-self: center; text-align: center; font-size: var(--fs-s); color: var(--c-muted); }
+.sugs { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.composer { border-top: 1px solid var(--c-border); padding: var(--s-3) var(--s-5); }
+.composer .box { max-width: var(--chat-col); margin: 0 auto; border: 1px solid var(--c-border-control); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); color: var(--c-muted); background: var(--c-surface); min-height: 44px; display: flex; align-items: center; }
+
+/* Páginas (receta de Ajustes del proyecto) */
+.ph { font-size: var(--fs-title); font-weight: 600; margin: 0; }
+.sec { display: flex; flex-direction: column; gap: var(--s-2); }
+.sec > h3 { font-size: var(--fs-base); margin: 0; }
+.help { font-size: var(--fs-s); color: var(--c-text-2); }
+.field { display: flex; flex-direction: column; gap: var(--s-1); }
+.field > label, .lab { font-weight: 600; font-size: var(--fs-m); }
+.input { border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-bg); padding: 0 var(--s-3); min-height: 40px; display: flex; align-items: center; font-size: var(--fs-base); }
+.input.ta { min-height: 7.5rem; align-items: flex-start; padding: var(--s-2) var(--s-3); line-height: var(--lh-read); color: var(--c-text); }
+.input.focus { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent); }
+.saved { font-size: var(--fs-s); color: var(--c-ok); }
+.seg { align-self: flex-start; display: inline-flex; border: 1px solid var(--c-border-control); border-radius: var(--radius-m); overflow: hidden; }
+.seg span { padding: 0 var(--s-3); min-height: 36px; display: inline-flex; align-items: center; border-right: 1px solid var(--c-border-control); }
+.seg span:last-child { border-right: 0; }
+.seg .on { background: var(--c-accent-bg); color: var(--c-accent); font-weight: 600; }
+.swatches { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.sw { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: hsl(var(--acp-hue) 45% 32%); border: 2px solid transparent; display: grid; place-items: center; color: var(--c-white); font-weight: 600; font-size: var(--fs-s); }
+.sw.on { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); }
+.card { border: 1px solid var(--c-border-control); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-1); }
+.card.on { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent); }
+.card .ct { font-weight: 600; display: flex; align-items: center; gap: var(--s-2); }
+.card .ex { font-size: var(--fs-s); color: var(--c-text-2); line-height: var(--lh-read); }
+.radio { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid var(--c-border-control); flex: none; }
+.on .radio { border: 5px solid var(--c-accent); }
+.check { width: 1.1rem; height: 1.1rem; border-radius: var(--radius-xs); border: 2px solid var(--c-border-control); flex: none; display: inline-grid; place-items: center; font-size: var(--fs-xs); }
+.check.on { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-bg); }
+.ck { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; font-size: var(--fs-base); }
+.list { display: flex; flex-direction: column; }
+.li { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); }
+.li .tx { flex: 1; min-width: 0; }
+.li .tx .m { font-size: var(--fs-base); }
+.li .tx .sub { font-size: var(--fs-s); color: var(--c-muted); }
+.li .acts { display: flex; gap: var(--s-3); flex: none; font-size: var(--fs-base); }
+.can, .cant { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-base); }
+.can li::before { content: "✓"; color: var(--c-ok); margin-right: var(--s-2); font-weight: 600; }
+.cant li::before { content: "×"; color: var(--c-muted); margin-right: var(--s-2); font-weight: 600; }
+.fixed { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); }
+.kv { display: grid; grid-template-columns: 12rem 1fr; gap: var(--s-2) var(--s-3); font-size: var(--fs-base); align-items: center; }
+.kv .k { color: var(--c-text-2); }
+.mono { font-family: var(--font-mono); font-size: var(--fs-s); }
+.tag { font-size: var(--fs-xs); font-weight: 600; color: var(--c-text-2); border: 1px dashed var(--c-border-control); border-radius: var(--radius-xs); padding: 0 6px; }
+
+/* Diálogo de alta */
+.veil { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; }
+.stage { position: relative; flex: 1; display: flex; min-height: 0; }
+.dlg { width: 40rem; max-height: 92%; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-l); display: flex; flex-direction: column; overflow: hidden; }
+.dlg .dh { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5) var(--s-2); }
+.dlg .dh h2 { font-size: var(--fs-l); margin: 0; flex: 1; }
+.dlg .steps { font-size: var(--fs-s); color: var(--c-muted); padding: 0 var(--s-5); }
+.dlg .db { padding: var(--s-3) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); overflow: auto; }
+.dlg .df { display: flex; gap: var(--s-2); justify-content: flex-end; padding: var(--s-3) var(--s-5) var(--s-4); border-top: 1px solid var(--c-border-soft); align-items: center; }
+.preview { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--c-border-soft); border-radius: var(--radius-m); background: var(--c-bg); }
+
+/* ── Teléfono ─────────────────────────────────── */
+.ph-hdr { display: flex; align-items: center; gap: var(--s-2); height: 52px; padding: 0 var(--s-2) 0 var(--s-1); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.ph-hdr .back { width: 44px; height: 44px; display: grid; place-items: center; font-size: 1.5rem; color: var(--c-text-2); }
+.ph-hdr .tt { font-weight: 600; font-size: var(--fs-l); }
+.ph-hdr .ts { font-size: var(--fs-s); color: var(--c-muted); display: block; }
+.ph-body { flex: 1; overflow: auto; padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-4); }
+.ph-foot { border-top: 1px solid var(--c-border); padding: var(--s-2) var(--s-3); display: flex; gap: var(--s-2); align-items: center; background: var(--c-surface); }
+.ph-foot .btn { flex: 1; min-height: 44px; }
+.screen.phone .cards { grid-template-columns: 1fr; }
+.screen.phone .kv { grid-template-columns: 1fr; gap: 2px; }
+.screen.phone .kv .k { margin-top: var(--s-2); }
+.screen.phone .li { flex-wrap: wrap; }
+.screen.phone .li .acts { width: 100%; gap: var(--s-4); }
+.screen.phone .row { min-height: 48px; }
+.screen.phone .msg.me { max-width: 88%; }
+.screen.phone .seg span { min-height: 44px; }
+.screen.phone .pages { grid-template-columns: 1fr 1fr; }
+.screen.phone .pages .row { min-height: 48px; }
+.notif { border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface-2); padding: var(--s-2) var(--s-3); display: flex; gap: var(--s-2); align-items: flex-start; }
+.cap { font-size: var(--fs-s); color: var(--c-muted); border-top: 1px dashed var(--c-border-soft); padding-top: var(--s-2); }
+.menu { position: absolute; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-1); width: 17rem; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.menu .mi { padding: var(--s-2) var(--s-3); border-radius: var(--radius-s); min-height: 36px; display: flex; align-items: center; gap: var(--s-2); }
+.menu .mi.hl { background: var(--c-accent-bg); }
+.opt { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-4); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.opt.rec { border-color: var(--c-accent); }
+.opt h3 { margin: 0; font-size: var(--fs-base); }
+.opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-3); }
+.demo { display: flex; gap: var(--s-2); align-items: center; padding: var(--s-2); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); background: var(--c-bg); }
+.img-av { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: radial-gradient(circle at 40% 35%, hsl(30 30% 62%), hsl(220 20% 28%)); flex: none; }
+/* ── Propio de 8B.1-a ─────────────────────────── */
+.seg2 { align-self: flex-start; display: inline-flex; gap: 3px; padding: 3px; background: var(--c-surface-2); border-radius: var(--radius-m); }
+.seg2 span { padding: 0 var(--s-3); min-height: 30px; display: inline-flex; align-items: center; border-radius: var(--radius-s); color: var(--c-text-2); border: 1px solid transparent; }
+.seg2 .on { background: var(--c-bg); border-color: var(--c-border-control); color: var(--c-text); font-weight: 600; }
+.sw.on { outline: 2px solid var(--c-text); outline-offset: 2px; }
+.frow { display: flex; align-items: flex-end; gap: var(--s-2); }
+.frow .input { flex: 1; }
+.savebtn { min-height: 40px; }
+.err { font-size: var(--fs-s); color: var(--c-err-text); }
+.input.bad { border-color: var(--c-err); }
+.promise { font-size: var(--fs-s); color: var(--c-text-2); border-left: 2px solid var(--c-border-control); padding-left: var(--s-3); }
+.offer { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); }
+.offer p { flex: 1 1 16rem; }
+.radios { display: flex; flex-direction: column; }
+.radios .ck { min-height: 44px; }
+.mline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-3); padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); }
+.mline .tx { flex: 1 1 16rem; min-width: 0; }
+.mline .m { font-size: var(--fs-m); }
+.mline .sub { font-size: var(--fs-s); color: var(--c-muted); margin-top: 2px; }
+.mline .acts { display: flex; gap: var(--s-4); font-size: var(--fs-m); }
+.mline.gone .m { color: var(--c-muted); }
+.sub3 { font-size: var(--fs-m); font-weight: 600; color: var(--c-text-2); margin: var(--s-3) 0 0; }
+.idx { font-size: var(--fs-s); color: var(--c-text-2); white-space: pre-wrap; background: var(--c-bg); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); padding: var(--s-2) var(--s-3); line-height: var(--lh-read); }
+.discl { color: var(--c-accent); font-size: var(--fs-m); }
+.mb li .prov { color: var(--c-muted); font-size: var(--fs-s); }
+.dlg.confirm { width: 30rem; }
+.dlg .db p { font-size: var(--fs-base); line-height: var(--lh-read); }
+.screen.phone .mline .acts { width: 100%; gap: var(--s-5); }
+.screen.phone .mline .acts a { min-height: 44px; display: inline-flex; align-items: center; }
+.screen.phone .seg2 span { min-height: 38px; }
+.screen.phone .savebtn { min-height: 44px; }
+</style>
+</head>
+<body>
+
+<div id="index">
+<h1>Prototipo · 8B.1-a — Perfil en Ajustes y Memoria</h1>
+<p>Adenda <code>ux-8b1a-detalle.md</code>. Datos ficticios: el Manager se llama «Ada», en Violeta. Escritorio a 1280×800 (#d-…), teléfono a 390×844 (#p-…).</p>
+<ol>
+<li>Ajustes con Perfil primero — <a href="#d-ajustes">escritorio</a> · <a href="#p-ajustes">teléfono</a></li>
+<li>Perfil sin guardar: «¿Lo llamamos …?» y un nombre rechazado — <a href="#d-ofrece">escritorio</a> · <a href="#p-ofrece">teléfono</a></li>
+<li>Memoria: fecha, origen, índice y «Borrar» — <a href="#d-memoria">escritorio</a> · <a href="#p-memoria">teléfono</a></li>
+<li>Confirmación de «Reiniciar memoria completa» — <a href="#d-reinicio">escritorio</a></li>
+<li>Hilo: la marca «opinión» — <a href="#d-hilo">escritorio</a> · <a href="#p-hilo">teléfono</a></li>
+</ol>
+</div>
+
+<template id="tpl-hdr"><header class="hdr"><span class="ibtn box">☰</span><span class="brand">Shared Terminal</span><span class="sp"></span><span class="ibtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span><span class="ibtn">✉</span><span class="ibtn box">◯</span></header></template>
+<template id="tpl-side"><nav class="side">
+	<span class="btn primary" style="width:100%;margin-bottom:var(--s-2)">+ Sesión nueva</span>
+	<a class="row sel" data-me><span class="av ada">A</span><span class="t"><span class="n">Ada</span></span><span class="tm">10:21</span></a>
+	<a class="row"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6"/><rect x="9" y="1" width="6" height="6"/><rect x="1" y="9" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/></svg><span class="t"><span class="n">Resumen</span></span></a>
+	<div class="sgroup">▾ Proyectos</div>
+	<div class="indent"><a class="row"><span class="t"><span class="n">Proyecto A</span></span></a><a class="row"><span class="t"><span class="n">Proyecto B</span></span></a></div>
+</nav></template>
+<template id="tpl-rail"><aside class="rail">
+	<a class="ident"><span class="av md ada">A</span><span><span class="nm">Ada</span><span class="st">disponible</span></span></a>
+	<div class="pages"><a class="row" data-p="memoria" href="#d-memoria">Memoria</a><a class="row" data-p="ajustes" href="#d-ajustes">Ajustes</a></div>
+	<div class="cvh"><span class="sp">Conversaciones</span><span class="muted">⋯ +</span></div>
+	<a class="row" data-c="semana"><span class="t"><span class="n">Cómo viene la semana</span></span><span class="tm">10:21</span></a>
+	<a class="row"><span class="t"><span class="n" style="font-weight:400">Cómo prefiero los resúmenes</span></span><span class="tm">18-12</span></a>
+</aside></template>
+
+<!-- Perfil: el mismo bloque en escritorio y teléfono (lo clona el script) -->
+<template id="tpl-perfil"><div class="sec" style="gap:var(--s-4)" aria-labelledby="h-perfil">
+	<h3 id="h-perfil">Perfil</h3>
+	<div class="field"><label>Nombre</label>
+		<div class="frow"><span class="av md ada">A</span><div class="input">Ada</div></div>
+		<span class="help">Cómo lo ves en Shared Terminal y cómo se presenta. Cambiarlo no borra su memoria ni sus conversaciones.</span></div>
+	<div class="field"><span class="lab">Color</span>
+		<div class="swatches" role="radiogroup">
+			<span class="sw" style="--acp-hue:341" title="Rosa">A</span><span class="sw" style="--acp-hue:35" title="Ocre">A</span><span class="sw" style="--acp-hue:95" title="Oliva">A</span><span class="sw" style="--acp-hue:160" title="Verde">A</span><span class="sw" style="--acp-hue:210" title="Azul">A</span><span class="sw on" style="--acp-hue:265" title="Violeta">A</span></div>
+		<span class="help">Violeta</span></div>
+	<div class="field"><span class="lab">Estilo</span><div class="cards">
+		<div class="card on"><span class="ct"><span class="radio"></span>Directo</span><span class="ex">«Te esperan dos cosas. La urgente es #43: está parada hasta que respondas.»</span></div>
+		<div class="card"><span class="ct"><span class="radio"></span>Cercano</span><span class="ex">«Buen día. Hoy te esperan dos cosas; la más urgente es #43, que está esperando tu respuesta.»</span></div>
+		<div class="card"><span class="ct"><span class="radio"></span>Formal</span><span class="ex">«Hay dos asuntos pendientes. El prioritario es #43, que aguarda una respuesta.»</span></div></div>
+		<p class="promise">Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.</p></div>
+	<div class="field"><span class="lab">Detalle</span><span class="seg2"><span>Breve</span><span class="on">Normal</span><span>Completo</span></span><span class="help">Lo importante y por qué.</span></div>
+	<div class="field" data-ini><span class="lab">Iniciativa</span><span class="seg2"><span>Solo lo que pregunto</span><span class="on">Sugiere qué mirar</span></span><span class="help">Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.</span></div>
+	<div class="field"><label>Instrucciones</label><div class="input ta">Primero lo trabado. Cuando no estés de acuerdo con algo que decido, decímelo con tus razones. Nada de emojis.</div>
+		<div class="frow" style="align-items:center"><span class="help" style="flex:1">109 de 2000 · Orientan cómo te habla; no le dan permisos.</span><span class="btn primary savebtn">Guardar</span></div></div>
+	<p class="help">Zona horaria: hora de Argentina (la de este navegador). Te dice las horas en esa zona.</p>
+</div></template>
+
+<!-- ════════════ 1. Ajustes ════════════ -->
+<section class="screen" id="d-ajustes">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="ajustes"></div>
+	<main class="main"><div class="scroll"><div class="pcol">
+		<h2 class="ph">Ajustes de Ada</h2>
+		<div data-tpl="tpl-perfil" data-saved="Estilo"></div>
+		<div class="sec"><h3>Proyectos que puede leer</h3><span class="help">Lee sus tareas, temas, conocimiento e historial. No escribe en ellos.</span>
+			<span class="ck"><span class="check on">✓</span>Proyecto A</span><span class="ck"><span class="check"></span>Proyecto B</span></div>
+		<div class="sec"><h3>Modelo y esfuerzo</h3><p class="help">…como hoy…</p></div>
+		<div class="sec"><h3>Su sesión</h3><div class="kv"><span class="k">Nombre interno</span><span class="mono">@manager</span><span class="k">Sesión</span><span>en marcha · <a>Abrir su sesión ›</a></span></div></div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-ajustes">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Ajustes</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-perfil" data-saved="Estilo"></div>
+		<div class="sec"><h3>Proyectos que puede leer</h3><span class="ck" style="min-height:44px"><span class="check on">✓</span>Proyecto A</span></div></div>
+</section>
+
+<!-- ════════════ 2. Sin perfil guardado ════════════ -->
+<section class="screen" id="d-ofrece">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side" data-manager></div><div data-tpl="tpl-rail" data-page="ajustes" data-manager></div>
+	<main class="main"><div class="scroll"><div class="pcol">
+		<h2 class="ph">Ajustes de Manager</h2>
+		<div class="offer"><p><b>¿Lo llamamos «Ada»?</b> <span class="t2">Es el nombre que le pusiste a su sesión al crearlo.</span></p><span class="btn">Dejar «Manager»</span><span class="btn primary">Usar este nombre</span></div>
+		<div class="sec"><h3>Perfil</h3>
+			<div class="field"><label>Nombre</label>
+				<div class="frow"><span class="av md" style="--acp-hue:341">S</span><div class="input bad focus">Sistema</div><span class="btn primary savebtn">Guardar</span></div>
+				<span class="err">«Sistema» lo usa Shared Terminal. Elegí otro nombre.</span></div>
+			<p class="help">…el resto del Perfil, como en la pantalla 1…</p></div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-ofrece">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Ajustes</span><span class="ts">Manager</span></span></header>
+	<div class="ph-body">
+		<div class="offer"><p><b>¿Lo llamamos «Ada»?</b> <span class="t2">Es el nombre que le pusiste a su sesión al crearlo.</span></p><span class="btn lg" style="flex:1">Dejar «Manager»</span><span class="btn primary lg" style="flex:1">Usar este nombre</span></div>
+		<div class="sec"><h3>Perfil</h3><div class="field"><label>Nombre</label>
+			<div class="frow"><div class="input bad" style="min-height:44px">Ada@casa</div><span class="btn primary savebtn">Guardar</span></div>
+			<span class="err">Sin «@»: se confundiría con una mención.</span></div></div>
+	</div>
+</section>
+
+<!-- ════════════ 3. Memoria ════════════ -->
+<template id="tpl-mem"><div style="display:contents">
+	<p class="help">Lo que recuerda entre conversaciones. Para corregirlo, pedíselo; para que lo olvide, borralo.</p>
+	<div class="sec"><h3>Lo que recuerda de vos</h3>
+		<p class="sub3">Quién sos</p>
+		<div class="mline"><div class="tx"><p class="m">Coordina dos proyectos personales; el que más le importa es Proyecto A.</p><p class="sub">guardado el 22-12 · en «Presentación» ›</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+		<p class="sub3">Cómo trabajás</p>
+		<div class="mline"><div class="tx"><p class="m">Prefiere listas cortas, primero lo trabado.</p><p class="sub">guardado el 18-12 · en «Cómo prefiero los resúmenes» ›</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+		<div class="mline gone"><div class="tx"><p class="m">Borraste «No habla de trabajo los domingos».</p><p class="sub">Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.</p></div><div class="acts"><a>Deshacer</a></div></div>
+		<div class="mline"><div class="tx"><p class="m">Los informes del Proyecto B los revisa los jueves.</p><p class="sub">guardado el 02-08 · sin origen · no está en el índice</p></div><div class="acts"><a>Corregir…</a><a>Borrar</a></div></div>
+		<p class="discl">Índice que lee al empezar · 2 líneas ▴</p>
+		<div class="idx">Proyectos — dos proyectos, A primero
+Resúmenes — listas cortas, lo trabado arriba</div>
+	</div>
+	<div class="sec"><h3>Lo que anotó</h3><div class="mline"><div class="tx"><p class="m">El exportador va primero que la importación</p><p class="sub">vigente · de Ada · verificada por vos · 21-12</p></div><div class="acts"><a>Verificar</a><a>Archivar</a></div></div></div>
+	<div class="sec"><h3>Reiniciar la memoria</h3><p class="help">Las conversaciones quedan. «Reiniciar contexto» se puede repetir sin daño; «Reiniciar memoria completa» no se deshace.</p><div style="display:flex;gap:var(--s-2);flex-wrap:wrap"><span class="btn">Reiniciar contexto…</span><span class="btn danger">Reiniciar memoria completa…</span></div></div>
+</div></template>
+<section class="screen" id="d-memoria">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="memoria"></div>
+	<main class="main"><div class="scroll"><div class="pcol"><h2 class="ph">Memoria de Ada</h2><div data-tpl="tpl-mem"></div></div></div></main></div>
+</section>
+<section class="screen phone" id="p-memoria">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Memoria</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-mem"></div></div>
+</section>
+
+<!-- ════════════ 4. Reinicio ════════════ -->
+<section class="screen" id="d-reinicio">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="stage"><div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="memoria"></div><main class="main"></main></div>
+	<div class="veil"><div class="dlg confirm" role="dialog">
+		<div class="dh"><h2>Reiniciar memoria completa</h2></div>
+		<div class="db">
+			<p>Se borra su memoria: los 4 recuerdos y su índice. Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.</p>
+			<p>Quedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas transcripciones y copias.</p>
+			<div class="field"><label>Escribí «reiniciar» para confirmar</label><div class="input"></div></div>
+		</div>
+		<div class="df"><span class="btn">Cancelar</span><span class="btn danger">Reiniciar memoria</span></div>
+	</div></div></div>
+</section>
+
+<!-- ════════════ 5. Hilo ════════════ -->
+<section class="screen" id="d-hilo">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="semana"></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Cómo viene la semana</span><br><span class="ts">Ada · disponible</span></span></div>
+		<div class="scroll"><div class="col">
+			<div class="msg me"><div class="mh">Vos → Ada<span class="tm">10:20</span></div><div class="mb">¿Cómo viene la semana?</div></div>
+			<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">10:21</span></div>
+				<div class="mb"><p class="lead">Dos decisiones te esperan; el resto avanza.</p>
+				<p><b>Te esperan</b></p><ul><li>#43 · formato de las fechas: @arq te pregunta desde el 20-12.</li></ul>
+				<p><b>Qué cambió · Proyecto A</b></p><ul><li>Se mergeó el PR #40 «Filtro por fecha».</li><li><span class="mark">no coincide</span>@arq dio por terminada #45; el tablero la muestra en revisión.</li></ul>
+				<p><b>Mi lectura</b></p><ul><li><span class="mark">opinión</span>El exportador depende de #43: si la respondés hoy, puede estar el viernes.</li></ul>
+				<p class="muted small">Leído del 20-12, 09:00 al 23-12, 10:21.</p></div>
+				<div class="mfoot"><a>Procedencia y fuentes ▾</a><span class="muted">3 fuentes</span></div></div>
+		</div></div>
+		<div class="composer"><div class="box">Escribile a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-hilo">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Cómo viene la semana</span><span class="ts">Ada · disponible</span></span></header>
+	<div class="ph-body">
+		<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">10:21</span></div>
+			<div class="mb"><p><b>Mi lectura</b></p><ul><li><span class="mark">opinión</span>El exportador depende de #43: si la respondés hoy, puede estar el viernes.<span class="prov"> — opinión de Ada, no un dato registrado</span></li></ul></div>
+			<div class="mfoot"><a>Procedencia y fuentes ▴</a><span class="muted">3 fuentes</span></div></div>
+	</div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Escribile a Ada…</div></div>
+</section>
+
+<script>
+// Clona las plantillas (sin datos) y marca la página o conversación elegida.
+function fill(root) {
+	for (const slot of root.querySelectorAll("[data-tpl]")) {
+		const node = document.getElementById(slot.dataset.tpl).content.firstElementChild.cloneNode(true);
+		const phone = slot.closest(".screen")?.id.startsWith("p-");
+		if (slot.dataset.page) for (const a of node.querySelectorAll("[data-p]")) if (a.dataset.p === slot.dataset.page) a.classList.add("sel");
+		if (slot.dataset.conv) for (const a of node.querySelectorAll("[data-c]")) if (a.dataset.c === slot.dataset.conv) a.classList.add("sel");
+		if (slot.hasAttribute("data-manager")) for (const n of node.querySelectorAll(".av")) { n.textContent = "M"; n.classList.remove("ada"); n.style.setProperty("--acp-hue", "341"); }
+		if (slot.hasAttribute("data-manager")) for (const n of node.querySelectorAll(".n, .nm")) if (n.textContent === "Ada") n.textContent = "Manager";
+		if (slot.dataset.saved) {
+			const h = [...node.querySelectorAll(".lab")].find((l) => l.textContent === slot.dataset.saved);
+			h?.parentElement.querySelector(".promise")?.insertAdjacentHTML("beforebegin", '<span class="saved">Guardado · rige desde su próximo mensaje</span>');
+		}
+		if (phone) {
+			for (const s of node.querySelectorAll(".sw")) { s.style.width = "2.75rem"; s.style.height = "2.75rem"; }
+			const ini = node.querySelector("[data-ini] .seg2");
+			ini?.replaceWith(Object.assign(document.createElement("div"), { className: "radios", innerHTML: '<span class="ck"><span class="radio"></span>Solo lo que pregunto</span><span class="ck on"><span class="radio"></span>Sugiere qué mirar</span>' }));
+			for (const i of node.querySelectorAll(".input:not(.ta)")) i.style.minHeight = "44px";
+		}
+		slot.replaceWith(node);
+		fill(node.parentElement ?? root);
+	}
+}
+fill(document);
+</script>
+</body>
+</html>
