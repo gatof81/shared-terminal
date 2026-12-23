@@ -6,7 +6,7 @@ no es Safari ni el teclado real del iPhone. Cómo se acomoda la pantalla cuando 
 al tocar un campo, el gesto para volver y el tamaño real de los botones bajo el dedo solo se ven en el
 teléfono.
 
-**Si tenés 5 minutos:** hacé solo los pasos **4, 5, 6, 7, 14 y 17** (el teclado abierto, la confirmación
+**Si tenés 5 minutos:** hacé solo los pasos **0, 4, 5, 6, 7, 14 y 17** (crear el Manager si todavía no tenés uno, el teclado abierto, la confirmación
 de «Reiniciar memoria completa» y el gesto atrás), en cualquier conversación de prueba. Es lo que solo se
 puede ver en el teléfono. El resto es el recorrido completo.
 
@@ -15,7 +15,7 @@ marcá «Falla», sacá una captura y seguí con el paso siguiente.
 
 > Cómo se ve cada paso: el equipo sacó capturas de referencia en una computadora (Chromium, no Safari),
 > en escritorio y en un teléfono simulado, una por paso, en `shared:1547` (cada archivo lleva el número de
-> paso en el nombre). Ahí el teclado no es real: se simuló achicando la pantalla. Si un nombre de botón no
+> paso en el nombre); las del paso 0, en `shared:1709`. Ahí el teclado no es real: se simuló achicando la pantalla. Si un nombre de botón no
 > coincide exactamente con lo que dice esta guía pero la función es la misma, no es una falla: anotalo y
 > seguí.
 
@@ -54,6 +54,27 @@ teclado que tapa algo, un salto del scroll), una grabación corta sirve más que
 ## La recorrida
 
 Cada paso tiene una casilla. «OK» si pasa todo lo que dice; «Falla» si algo no pasa, con una nota corta.
+
+### Paso 0 · Crear el Manager (si todavía no tenés uno)
+
+Si ya tenés un Manager, la casilla de este paso no aparece: salteá el paso y seguí con el 1.
+
+**Qué hacer:** en la lista de inicio, tocá **+ Sesión nueva** y marcá **Crear mi Manager**. Debajo dice
+«Tu asistente personal: lee los proyectos que le autorices y no escribe en ellos. Hay uno por cuenta.»
+Dejá **Modelo** y **Esfuerzo** como están y tocá **Crear sesión**.
+
+**Qué tiene que pasar:**
+- La casilla se marca al primer toque, tocando el cuadradito o el texto.
+- Al marcarla se ocultan las pestañas de configuración; quedan el nombre («Manager»), la casilla, Modelo y
+  Esfuerzo.
+- Al crear, se abre la pantalla del Manager: arriba ‹ y «Manager»; debajo **Memoria** y **Ajustes**; y
+  «Sin conversaciones todavía. Creá una con +.». Todavía no puede leer ningún proyecto: los elegís en el
+  paso 13.
+- Al volver a la lista de inicio, la fila **Manager** queda primera.
+
+☐ OK · ☐ Falla — nota:
+
+Captura:
 
 ### Paso 1 · Abrir el Manager desde la lista
 
@@ -395,6 +416,9 @@ Si algo te molestó aunque no figure en esta guía, agregalo al final: también 
   campos y áreas táctiles (`MOB-4`, pasos 4 y 18), base nativa (`MOB-5`, paso 2), scroll estable
   (`MOB-6`, pasos 6 y 11), gesto atrás (`MOB-7`, paso 17), áreas seguras (`MOB-8`), menús y diálogos
   (`MOB-9`, pasos 10 y 13).
+- Paso 0 (alta desde la interfaz, F1 y #1321): solo se ve con una cuenta que todavía no tiene Manager.
+  Si el laboratorio ya trae el Manager preparado, la persona lo saltea; para probarlo hace falta otra
+  cuenta de prueba sin Manager.
 - Antes de pasársela a la persona: dejar el Manager de laboratorio con una conversación que tenga una
   respuesta en lista con las cuatro marcas, al menos un proyecto autorizado ficticio, preferencias en
   Memoria, y los tres estados del paso 16 preparables, y una respuesta que haya pasado por una consulta (paso 12). Revisar que los nombres de botones coincidan con la
