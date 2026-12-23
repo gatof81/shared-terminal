@@ -74,7 +74,7 @@ function fixture() {
 			{
 				session_id: S1,
 				user_id: U1,
-				name: "hz",
+				name: "demo",
 				container_name: "st-0a1b2c3d-4e5",
 				status: "stopped",
 				container_id: "o".repeat(64),

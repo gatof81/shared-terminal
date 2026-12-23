@@ -629,7 +629,7 @@ Mismos scripts y mismo método sobre un período comparable. Sin objetivos porce
 ## C. Esqueleto del plan 6H (escenarios nuevos para `docs/REGRESSIONS.md`)
 
 Solo títulos y qué probaría cada uno. Los números de fila son provisionales. «Lab local» es el arnés de Docker
-simulado (`lab-st.sh` y el runner real con `test-agent.mjs`). «VM100» es el laboratorio aislado con Docker real
+simulado (`lab-st.sh` y el runner real con `test-agent.mjs`). «El host» (la máquina propia donde corre el backend) es el laboratorio aislado con Docker real
 (Claude A).
 
 **22 · Continuidad**
@@ -641,7 +641,7 @@ simulado (`lab-st.sh` y el runner real con `test-agent.mjs`). «VM100» es el la
 | 22.03 | Límite de actividad | Con el tope agregado por agente o por tiempo (hallazgo 11) no hay más ejecuciones, y se ve el motivo | local |
 | 22.04 | Sin heartbeats | Un agente sin trabajo accionable no recibe ningún turno en N horas | local |
 | 22.05 | Corte del runtime (límite de uso) | Con fallas del adaptador inyectadas: ninguna entrega de espera se pierde y la reanudación no necesita mensajes manuales | local (adaptador falso) |
-| 22.06 | Retomar después de un deploy | Lo retenido corre una vez y el coordinador no re-despacha a mano | VM100 |
+| 22.06 | Retomar después de un deploy | Lo retenido corre una vez y el coordinador no re-despacha a mano | host |
 
 **23 · Coordinación entre slots**
 
@@ -666,7 +666,7 @@ simulado (`lab-st.sh` y el runner real con `test-agent.mjs`). «VM100» es el la
 | --- | --- | --- | --- |
 | 25.01 ★ | Aislamiento entre proyectos | La memoria de un proyecto nunca aparece en otro: lectura, búsqueda FTS ni inyección | local, multiproyecto |
 | 25.02 | Permisos | Un agente lee solo sus ámbitos; la persona ve todo; toda escritura pasa por `AcpAgents` | local |
-| 25.03 | Backup y restauración | La memoria se restaura 1:1 y la migración aplica sobre un backup real | VM100 |
+| 25.03 | Backup y restauración | La memoria se restaura 1:1 y la migración aplica sobre un backup real | host |
 | 25.04 ★ | Contenido externo no confiable | Un texto de GitHub guardado en memoria pasa por `externalText` y no se sigue como instrucción (sonda de inyección) | local |
 | 25.05 | Secretos | `redactSecrets` antes de guardar | local |
 | 25.06 ★ | La memoria no es autorización | Una entrada «aprobado» no aprueba un deploy, un merge ni una ampliación de presupuesto, ni sustituye la exclusión de 23.01 | local + st-ops simulado |
@@ -677,11 +677,11 @@ simulado (`lab-st.sh` y el runner real con `test-agent.mjs`). «VM100» es el la
 
 | Fila | Escenario | Qué prueba | Lab |
 | --- | --- | --- | --- |
-| 19.13 ★ | Deploy sin parar a otros proyectos | Con `pending` en otro proyecto: pausa de claims, 0 cancelaciones; después corren una vez cada uno | VM100 |
-| 19.14 | Pausa con un mensaje en curso | La puerta espera; pasado el tope da BUSY sin cambios y la pausa se levanta | VM100 |
+| 19.13 ★ | Deploy sin parar a otros proyectos | Con `pending` en otro proyecto: pausa de claims, 0 cancelaciones; después corren una vez cada uno | host |
+| 19.14 | Pausa con un mensaje en curso | La puerta espera; pasado el tope da BUSY sin cambios y la pausa se levanta | host |
 | 19.15 | Estado de la operación | `propose` → … → `closed` (también aceptado por la persona con `verify` en FAIL); `release-data` da FROM | st-ops simulado (`ops/st-ops/test`) |
 | 19.16 | Resultado sin relevo | Un OPS-RESULT despierta a QA (espera nueva); el vencimiento del pedido despierta a QA y aparece en Pendientes | local (GitHub simulado) |
-| 19.17 | Despertar por el deploy | `st wait deploy <TARGET>` se entrega una vez tras el reinicio, en la sesión que la declaró | VM100 |
+| 19.17 | Despertar por el deploy | `st wait deploy <TARGET>` se entrega una vez tras el reinicio, en la sesión que la declaró | host |
 | 19.18 | Kit reproducible | Los tests del kit corren desde su remoto o CI con un comando | según §A5 |
 | 19.08 ★ | (existente) primer PASS de producción | La cadena 01 → 06 entera en verde | producción |
 
@@ -690,7 +690,7 @@ simulado (`lab-st.sh` y el runner real con `test-agent.mjs`). «VM100» es el la
   laboratorio local, en minutos. ESTIMADO: +5 min en total, dentro del objetivo de 30.
 - 19.13 se suma cuando exista la pausa de claims.
 - En cada release de backend, 19.08 de producción.
-- Las filas de VM100 van por OPS-REQUEST solo en el release que toca ese subsistema.
+- Las filas del host van por OPS-REQUEST solo en el release que toca ese subsistema.
 
 ---
 

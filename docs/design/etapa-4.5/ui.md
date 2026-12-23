@@ -33,7 +33,7 @@ El menú del agente (`openAgentMenu`) cambia la ayuda de «Ajustes del agente»:
 
 Estas filas no encienden la marca del ⋯ de la sesión (`flagWhy`). Los selects nuevos llevan las mismas reglas de tamaño que `.acp-model-select` (2rem; 44 px en ≤ 640 px): agregar sus clases a esas listas, no copiar el bloque.
 
-![Ajustes, desktop](img/desktop-settings.png) ![Ajustes, teléfono](img/mobile-settings.png)
+*Ajustes, desktop: captura retirada* ![Ajustes, teléfono](img/mobile-settings.png)
 
 ## 2. Por qué espera un mensaje
 

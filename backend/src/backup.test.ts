@@ -35,7 +35,7 @@ const LATEST = Math.max(...MIGRATIONS.map((m) => m.version));
 
 type Row = Record<string, string | number | null>;
 const DEFAULTS: Record<string, (r: Row) => Row> = {
-	users: () => ({ username: "diego", password_hash: "x" }),
+	users: () => ({ username: "owner", password_hash: "x" }),
 	sessions: (r) => ({
 		user_id: "u1",
 		name: String(r.session_id),

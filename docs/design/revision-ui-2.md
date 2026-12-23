@@ -6,7 +6,7 @@ Pedido del owner (#1680, conversación «Revision etapa 3»). Esta vez la revisi
 - La base es `main` c402d96, con #800, #801, #810, #811, #813, #815 y #819. Todavía no están el sidebar a 300 px ni el segundo pase de textos.
 - La app corrió en el servidor de Vite con el mock del e2e, en Chromium, a 390×844, 430×932 y 1280×800.
 - Cada tarea la hice como un script que toca lo que tocaría una persona. Así los toques, los cambios de pantalla y la dirección de cada paso salen medidos, no estimados.
-- Las capturas están en [`assets/ui-review-2/`](../../assets/ui-review-2/).
+- Las capturas están en [`assets/ui-review-2/`](../../assets/ui-review-2/). Algunas se retiraron.
 
 **Límites de la medición.**
 - Las fuentes son las del e2e, y el e2e fuerza la monoespaciada en todo `pre`: por eso el texto de la persona aparece en monoespaciada en las capturas. En la app real es sans.
@@ -53,7 +53,7 @@ Pedido del owner (#1680, conversación «Revision etapa 3»). Esta vez la revisi
 
 | Escribiendo «@dev …» | Recién enviado |
 |---|---|
-| ![](../../assets/ui-review-2/390-2e-typed-keys.png) | ![](../../assets/ui-review-2/390-2g-sent-later.png) |
+| *captura retirada* | *captura retirada* |
 
 **Qué pasa hoy.** Con «@dev bajá el lint» en el campo, la fila «Para:» sigue diciendo «Elegí a quién con + o @» y no aparecen las notas («A cada uno por separado…»). El chip «@dev» recién aparece después de enviar. Lo verifiqué tecleando, no solo pegando el texto.
 
@@ -69,7 +69,7 @@ Pedido del owner (#1680, conversación «Revision etapa 3»). Esta vez la revisi
 
 | Verde: «Crear» | Azul: «Dar por revisada» |
 |---|---|
-| ![](../../assets/ui-review-2/390-6a-new-topic.png) | ![](../../assets/ui-review-2/390-3c-after-review-click.png) |
+| *captura retirada* | *captura retirada* |
 
 **Qué pasa hoy.** `.btn.primary` es verde (`--c-ok-bg`). `base.css` lo documenta como «la acción principal de una superficie» y lo usan «+ Sesión nueva», «Crear» y «Crear agente».
 
@@ -99,7 +99,7 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 
 *Tarea 3.*
 
-![](../../assets/ui-review-2/390-3b-answered.png)
+*captura retirada*
 
 **Qué pasa hoy.** Elegir «GitHub» y tocar Responder hace desaparecer la pregunta de la lista. No hay mensaje (`acpQuestionCard.ts` → `onAnswered: refreshInbox`, sin toast). Es el momento «¿se mandó?».
 
@@ -115,7 +115,7 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 
 | 390 | 430 |
 |---|---|
-| ![](../../assets/ui-review-2/390-1a-reopen.png) | ![](../../assets/ui-review-2/430-1a-reopen.png) |
+| *captura retirada* | *captura retirada* |
 
 **Qué pasa hoy.** La cabecera del inicio (44 px) muestra solo Pendientes a la derecha: el ☰ y el título están ocultos. El botón verde «+ Sesión nueva» ocupa una fila propia de ~56 px arriba de todo. Abajo, «Cuenta» ocupa una barra entera.
 
@@ -140,12 +140,12 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 
 | Teléfono al abrir | Escritorio al abrir |
 |---|---|
-| ![](../../assets/ui-review-2/390-1a-reopen.png) | ![](../../assets/ui-review-2/d-1a-reopen.png) |
+| *captura retirada* | *captura retirada* |
 
 **Qué pasa hoy.** Al abrir la app nada recuerda el último tema: retomar cuesta 2 toques y 2 pantallas, más si estaba en Herramientas. Para alternar entre temas de dos proyectos hacen falta 4 toques cada vez en el teléfono y 3 en escritorio.
 
 **Propuesta.** Se guardan en `localStorage` las últimas 5 direcciones de tema o de Herramientas que la persona eligió. No hace falta pedir nada al backend; el título y el proyecto salen de lo que ya está cargado.
-- **Inicio del teléfono:** una fila arriba de «Proyectos», de 56 px, con `--c-accent-bg`: «Seguir en «Optimización de CI» · Educación HZ ›». No se abre sola: el inicio sigue siendo la lista, como decidió §8.
+- **Inicio del teléfono:** una fila arriba de «Proyectos», de 56 px, con `--c-accent-bg`: «Seguir en «Optimización de CI» · Plataforma web ›». No se abre sola: el inicio sigue siendo la lista, como decidió §8.
 - **Escritorio:** el área vacía muestra la misma fila como tarjeta, en lugar de «← Elegí un proyecto o una sesión».
 - **Selector de proyecto:** un grupo «Recientes» arriba de «Cambiar de proyecto», con hasta 3 temas («Tema · Proyecto»), cada uno como fila del menú anclado de #801.
 - **Temas que ya no existen:** un tema archivado o borrado se saltea en silencio.
@@ -184,7 +184,7 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 
 | ⋯ del tema hoy (diálogo centrado) | «Herramientas de @dev» abre Files |
 |---|---|
-| ![](../../assets/ui-review-2/390-2h-topic-menu.png) | ![](../../assets/ui-review-2/390-4f-tools-from-topic.png) |
+| *captura retirada* | *captura retirada* |
 
 **Qué pasa hoy.**
 - El ⋯ de la cabecera del tema abre un **diálogo centrado** («Herramientas de @dev / de @arq / Renombrar / Archivar»). Es el último menú ⋯ que quedó así: el de Equipo y el selector ya están anclados.
@@ -207,7 +207,7 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 
 *Señales de estado.*
 
-![](../../assets/ui-review-2/390-8a-socket-down.png)
+*captura retirada*
 
 **Qué pasa hoy.** Cortado `/ws/acp`, el tema y el rail se ven igual que siempre. `acpLive.ts` emite `down` y `open`, el hilo pasa a consultar despacio, y la persona no se entera de que lo que ve puede estar atrasado.
 
@@ -244,7 +244,7 @@ Las mejoras recientes sumaron un azul (`--c-accent-strong`) con cuatro clases pr
 
 *Tarea 6.*
 
-![](../../assets/ui-review-2/390-6a-new-topic.png)
+*captura retirada*
 
 **Qué pasa hoy.** «Nueva conversación» pide solo un título, crea el tema vacío y recién ahí se eligen los destinatarios y se escribe. Son ≈ 6 toques y 2 pantallas antes del primer mensaje, y un tema vacío si la persona se arrepiente.
 

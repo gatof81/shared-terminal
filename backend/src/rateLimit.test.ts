@@ -810,7 +810,7 @@ describe("auth route rate limiting", () => {
 
 		expect(r1.status).toBe(200);
 		const body = await r1.json();
-		// Constant: the VM100 deploy kit checks it (see routes/auth.ts).
+		// Constant: the host's deploy kit checks it (see routes/auth.ts).
 		expect(body.features).toEqual({ projectChat: true, acpAgents: true });
 		expect(body).not.toHaveProperty("uiShell");
 		expect(r2.status).toBe(200);

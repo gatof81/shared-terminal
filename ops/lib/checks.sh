@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ops/lib/checks.sh — the checks the VM100 deploy/activation scripts rely on, as tested functions.
+# ops/lib/checks.sh — the checks the host's deploy/activation scripts rely on, as tested functions.
 #
 # Every function here exists because an inline version of it was wrong during the project-conversation rollout
 # (2026-11-12) and a gate either stopped for nothing or — worse — passed without having looked:

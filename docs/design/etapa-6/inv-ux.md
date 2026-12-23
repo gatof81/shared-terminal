@@ -236,7 +236,7 @@ Consultar, buscar, filtrar (ámbito: global / proyecto / agente; categoría; est
 ### Boceto de baja fidelidad (texto)
 
 ```
-Conocimiento                                   Educación HZ
+Conocimiento                                   Plataforma web
 [Buscar…………………]  Ámbito [Todos ▾]  Categoría [Todas ▾]  Estado [Vigentes ▾]   + Nueva
 14 entradas
 ─────────────────────────────────────────────────────────────────────────────

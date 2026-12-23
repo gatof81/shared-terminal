@@ -20,7 +20,7 @@ C=pre-r15-05090a4-20261123T162844Z
 plan() { printf '%s\n' "$@" | bash -c 'source "$1/lib/retention.sh"; retention_plan 1' _ "$HERE" | tr '\n' ' '; }
 ok "plan: all but the newest, by the timestamp at the end of the name" '[ "$(plan $B $A $C)" = "$C $A " ]'
 ok "plan: a re-proposed older release number with a later timestamp is the newest" '[ "$(plan pre-r9-aaaaaaa-20261201T000000Z $B)" = "$B " ]'
-ok "plan: names that are not the kit pre-deploy names are never listed" '[ "$(plan $B hz-poststop-20261102T155007Z 2026-11-23T08-17-01-695Z pre-3.2-20261031T142720Z st-control-20261124T020938Z pre-legacy-20261031T231348Z)" = "" ]'
+ok "plan: names that are not the kit pre-deploy names are never listed" '[ "$(plan $B demo-poststop-20261102T155007Z 2026-11-23T08-17-01-695Z pre-3.2-20261031T142720Z st-control-20261124T020938Z pre-legacy-20261031T231348Z)" = "" ]'
 ok "plan: one backup → nothing to remove" '[ "$(plan $B)" = "" ]'
 
 # A run: host has A, B (this run) and a nightly; the stand-ins read what the NAS "has" and which copies differ.
@@ -41,7 +41,7 @@ nas_remove_manual() { echo "$1" >>"$R/removed"; }
 docker() { if [ "$1" = images ]; then printf "%s\n" latest rollback-847526e rollback-05090a4 rollback-503adb2; else echo "$2" >>"$R/rmi"; fi; }
 release_retention; echo "rc=$?"' _ "$HERE" "$T"
 }
-setup "$A" "$B" "$C" hz-poststop-20261102T155007Z
+setup "$A" "$B" "$C" demo-poststop-20261102T155007Z
 out=$(run)
 ok "run: host backups identical on the NAS are removed, the nightly is not" '[ ! -e "$T/r/bk/$A" ] && [ ! -e "$T/r/bk/$B" ] && [ -e "$T/r/bk/2026-11-24T13-49-45-966Z/f" ]'
 ok "run: the NAS loses the older pre-deploy backups and keeps this run and the rest" '[ "$(sort "$T/r/removed" | tr "\n" " ")" = "$C $A " ]'
@@ -86,7 +86,7 @@ printf '%s\n' "$A" "$B" pre-r1-0000000-20260101T000000Z >"$T/r/nas"
 out=$(run)
 ok "a symlink with a kit name is never followed or removed" '[ -L "$T/r/bk/pre-r1-0000000-20260101T000000Z" ] && [ -e "$T/r/bk/2026-11-24T13-49-45-966Z/f" ]'
 
-ok "nas_remove_manual refuses a name that is not the kit pre-deploy name" '! bash -c "source \"$HERE/lib/retention.sh\"; _ret_nas() { echo CALLED; }; nas_remove_manual hz-poststop-20261102T155007Z" | grep -q CALLED'
+ok "nas_remove_manual refuses a name that is not the kit pre-deploy name" '! bash -c "source \"$HERE/lib/retention.sh\"; _ret_nas() { echo CALLED; }; nas_remove_manual demo-poststop-20261102T155007Z" | grep -q CALLED'
 
 # The caller's line, exactly as 06 has it and under 06's shell options: whatever the cleanup does, 06 goes on.
 CALL=$(grep -F '(release_retention)' "$HERE/bin/06-acp-acceptance.sh")
@@ -110,7 +110,7 @@ ok "H[] without APP_IMAGE_REPO under 06’s options → the caller goes on" '[ "
 setup "$A" "$B"
 out=$(caller 'declare -A H=([APP_IMAGE_REPO]=app [NAS_MANUAL_DIR]=manual); unset FROM' 'cat "$R/nas"' 2>/dev/null)
 ok "an unset name inside the cleanup (FROM) → it aborts and says so, the caller goes on" 'grep -q "retention: aborted" <<<"$out" && [ "$(tail -1 <<<"$out")" = "after rc=0" ]'
-setup hz-poststop-20261102T155007Z
+setup demo-poststop-20261102T155007Z
 out=$(caller 'declare -A H=([APP_IMAGE_REPO]=app [NAS_MANUAL_DIR]=manual)' 'cat "$R/nas"' 2>/dev/null)
 ok "a NAS with no pre-deploy backup at all → nothing removed, the caller goes on" '[ ! -s "$T/r/removed" ] && [ -e "$T/r/bk/$B/f" ] && [ "$(tail -1 <<<"$out")" = "after rc=0" ]'
 setup "$A" "$B"
