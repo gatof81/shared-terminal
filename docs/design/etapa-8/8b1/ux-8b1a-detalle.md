@@ -1,7 +1,7 @@
 # 8B.1-a · U — Detalle de interfaz: Perfil en Ajustes y Memoria
 
 Adenda a [`ux-identidad.md`](./ux-identidad.md) para la tarea #1359 (historia #1351), ajustada a la
-especificación [`spec-8b1a.md`](./spec-8b1a.md) §4 (llega a la rama con #1352). Es **más chica** que aquella propuesta: no hay cuatro
+especificación [`spec-8b1a.md`](./spec-8b1a.md) §4 (llega a la rama con #1352), con sus enmiendas del 2026-12-23 (2, 3 y 4, del plan de pruebas de `@qa`, PR #1375). Es **más chica** que aquella propuesta: no hay cuatro
 páginas ni alta en tres pasos. **Perfil** es la primera sección de la página **Ajustes** que ya existe;
 **Memoria** suma fecha, origen, índice y «Borrar». Datos ficticios: el Manager se llama «Ada».
 
@@ -45,8 +45,8 @@ Separación entre campos: `--s-4`; dentro de un campo, `--s-1`.
 | *(promesa)* | texto fijo debajo de Estilo, con una regla izquierda de 2 px `--c-border-control`; no es un control | «Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.» |
 | **Detalle** | segmentado CMP-9 (reusar `.acp-inbox-tabs` como dice CMP-9, con `aria-pressed`) | Ayuda según el elegido: Breve «Lo esencial, en pocas líneas.» · Normal «Lo importante y por qué.» · Completo «Todo lo que encontró, con sus fuentes.» |
 | **Iniciativa** | segmentado en escritorio; **radios de 44 px** en el teléfono (los dos rótulos no entran a 360 px, CMP-9) | «Solo lo que pregunto» · «Sugiere qué mirar». Ayuda según el elegido: «No suma opiniones salvo que se las pidas.» / «Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.» |
-| **Instrucciones** | `textarea` (CMP-3, no el editor CMP-22: es un campo, no un archivo), 5 líneas, crece hasta 40 % del alto y después hace scroll | Contador + ayuda en una línea: «109 de 2000 · Orientan cómo te habla; no le dan permisos.» Placeholder: «Por ejemplo: primero lo trabado; sin emojis.» |
-| **Zona horaria** | texto, sin control | «Zona horaria: ‹nombre de la zona› (la de este navegador). Te dice las horas en esa zona.» El nombre sale de `Intl.DateTimeFormat("es", { timeZoneName: "longGeneric" })` («hora de Argentina»); el identificador IANA va en el `title` |
+| **Instrucciones** | `textarea` (CMP-3, no el editor CMP-22: es un campo, no un archivo), 5 líneas, crece hasta 40 % del alto y después hace scroll | Espacio restante + ayuda en una línea: «Queda el 94 % del espacio · Orientan cómo te habla; no le dan permisos.» Placeholder: «Por ejemplo: primero lo trabado; sin emojis.» |
+| **Zona horaria** | texto; botón solo si el dispositivo está en otra (§1.1, «Zona horaria») | «Zona horaria: ‹zona guardada›. Te dice las horas en esa zona.» El nombre sale de `Intl.DateTimeFormat("es", { timeZoneName: "longGeneric" })` («hora de Argentina»); el identificador IANA va en el `title` |
 
 **Guardado por campo, como CMP-16 [R].** Cada campo tiene su «Guardar», que aparece **solo cuando el valor
 cambió**; nunca se guarda en `change` (las flechas recorren un radiogroup y guardarían cada paso). En el
@@ -60,12 +60,32 @@ nombre, Enter también guarda. Mientras guarda, campo y botón deshabilitados (S
 ocurrida, `aria-describedby`), con `saveErrorText("su perfil", err)` (`frontend/src/acpModel.ts:1268`). Sin
 toast.
 
-**Contador de instrucciones:** sin `maxlength` (un pegado largo se cortaría en silencio). Pasado el tope:
-«2145 de 2000 · sobran 145», campo con `aria-invalid` y «Guardar» deshabilitado. El contador cuenta lo
-mismo que valida el backend (caracteres, no bytes) **[H]** a confirmar con #1352.
+**Espacio de instrucciones (enmienda 2 de la spec, R2):** el tope es 2 048 bytes de UTF-8, no caracteres
+(una «ñ» o una tilde ocupan dos). La interfaz **no dice «bytes»** (TYP-7): muestra el espacio que queda, en
+porcentaje y redondeado hacia abajo, contado con `new TextEncoder().encode(texto).length`, igual que el
+backend.
 
-**Zona horaria:** se guarda sola cuando la app abre con un Manager y la del navegador es distinta de la
-guardada; no pide nada ni muestra «Guardado». Si falla, no se dice nada (se reintenta la próxima vez).
+| Situación | Texto |
+|---|---|
+| hasta el 90 % usado | «Queda el ‹p› % del espacio» en `--c-muted` |
+| más del 90 % | «Queda poco espacio (‹p› %)» en `--c-muted` (sin color: no es una falla) |
+| menos de un 1 % | «Queda menos del 1 % del espacio» |
+| pasado el tope | «No entra: sobra un ‹q› % (redondeado hacia arriba). Acortalo para guardar.» en `--c-err-text`, campo con `aria-invalid` y «Guardar» deshabilitado |
+
+Sin `maxlength` (un pegado largo se cortaría en silencio). El texto va unido al campo por
+`aria-describedby`, sin región viva (se anunciaría con cada tecla).
+
+**Zona horaria (enmienda 3, R3):** **no se guarda sola** al abrir. Va en el primer guardado del perfil (el
+primer `PUT`, sea por «¿Lo llamamos …?» o por cualquier campo, lleva la zona del dispositivo). Después, si
+la zona del dispositivo es otra que la guardada, la línea de Perfil pasa a ser:
+
+> Tu zona guardada es hora de Argentina; este dispositivo está en hora de España. · **Usar hora de España**
+
+«Usar ‹B›» es un botón (`.btn sm`, 44 px en el teléfono) que guarda la zona con las reglas de CMP-16 y
+termina en «Guardado · rige desde su próximo mensaje». Mientras no lo toque, no cambia nada y la línea se
+queda (es información, no un error: `--c-text-2`, sin color). Si las dos zonas tienen el mismo nombre
+largo pero distinto identificador, se muestran los identificadores («America/Cordoba»,
+«America/Argentina/Buenos_Aires»). Solo en Perfil: no hay aviso en otras pantallas.
 
 ### 1.2 Las tres frases de ejemplo del estilo
 
@@ -211,11 +231,15 @@ tenga esa forma, tal cual. Siempre con `textContent`. Sin índice: «Todavía no
 Sin diálogo (CMP-14 no confirma lo que se deshace en un toque). Al tocar «Borrar», **en el lugar de la
 fila**:
 
-> **Borraste «No habla de trabajo los domingos».** · Deshacer
+> **Borraste «No habla de trabajo los domingos».**
 > Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.
+> Acciones: Deshacer · Reiniciar contexto…
 
-(primera línea en `--c-muted`; «Deshacer» enlace; el foco pasa a «Deshacer»). La segunda línea es la que pide
-la spec: el borrado no sube la época de contexto.
+(texto en `--c-muted`; las dos acciones van donde la fila tenía «Corregir…» y «Borrar», con la misma forma
+—en el teléfono, su línea propia de 44 px—; el foco pasa a «Deshacer»). La segunda línea es la que pide la spec: el borrado no sube la época de contexto.
+**«Reiniciar contexto…» (enmienda 4, condición de `@qa`)** abre la misma confirmación que el botón de
+«Reiniciar la memoria» (`RESET_CONTEXT_TEXT`, sin texto nuevo); al cerrarla el foco vuelve a ese enlace. Si
+hay varios borrados en la página, cada nota lo ofrece; reiniciar una vez alcanza para todos.
 
 **Decisión que necesito de `@architect` [H]:** la spec da `DELETE` y «Deshacer» mientras dure la página, pero
 no una ruta para volver a escribir el archivo. Recomiendo **borrado diferido**: la fila queda como arriba y el
@@ -299,10 +323,10 @@ Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
 | `DETAIL_HELP` | Breve «Lo esencial, en pocas líneas.» · Normal «Lo importante y por qué.» · Completo «Todo lo que encontró, con sus fuentes.» |
 | `INITIATIVE_LABELS` | «Solo lo que pregunto» · «Sugiere qué mirar» |
 | `INITIATIVE_HELP` | «No suma opiniones salvo que se las pidas.» · «Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.» |
-| `instructionsCount(n)` | «‹n› de 2000» · pasado el tope «‹n› de 2000 · sobran ‹n−2000›» |
+| `instructionsRoom(bytes)` | «Queda el ‹p› % del espacio» · «Queda poco espacio (‹p› %)» · «Queda menos del 1 % del espacio» · «No entra: sobra un ‹q› %. Acortalo para guardar.» |
 | `INSTRUCTIONS_HELP` | «Orientan cómo te habla; no le dan permisos.» |
 | `INSTRUCTIONS_PLACEHOLDER` | «Por ejemplo: primero lo trabado; sin emojis.» |
-| `timezoneLine(zone)` | «Zona horaria: ‹zona› (la de este navegador). Te dice las horas en esa zona.» |
+| `timezoneLine(saved, device)` | igual: «Zona horaria: ‹saved›. Te dice las horas en esa zona.» · distinta: «Tu zona guardada es ‹saved›; este dispositivo está en ‹device›.» · botón «Usar ‹device›» |
 | `PROFILE_SAVED` | «Guardado · rige desde su próximo mensaje» |
 | `offerName(name)` | «¿Lo llamamos «‹name›»?» + «Es el nombre que le pusiste a su sesión al crearlo.» · «Usar este nombre» · «Dejar «Manager»» |
 | `NEW_MANAGER_NAME_HELP` | «Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.» |
@@ -310,7 +334,7 @@ Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
 | `MEMORY_GROUPS` | «Lo que recuerda de vos» · «Quién sos» · «Cómo trabajás» · «Otros recuerdos» |
 | `memorySub(date, origin, inIndex)` | «guardado el ‹dd-mm›» · «en «‹título›» ›» o «sin origen» · «no está en el índice» |
 | `memoryIndexToggle(n)` | «Índice que lee al empezar · ‹n› línea(s)» · vacío: «Todavía no tiene índice.» |
-| `memoryDeleted(text)` | «Borraste «‹text›».» · «Deshacer» · «Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.» |
+| `memoryDeleted(text)` | «Borraste «‹text›».» · «Deshacer» · «Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.» · «Reiniciar contexto…» |
 | `memoryDeleteFailed(name)` | «No se borró: ‹name› está respondiendo. Probá cuando termine.» |
 | `resetMemoryText(native, n)` | §3.4 |
 | marca y procedencia de `[opinión]` | «opinión» · «opinión de ‹name›, no un dato registrado» |
