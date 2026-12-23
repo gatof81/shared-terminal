@@ -60,6 +60,7 @@ for w in 'gw checkout' 'docker tag ' 'dc up '; do
 	ok "nothing moves before the gate: [$w] comes after it" '[ "$(line "^[^#]*$w")" -gt "$GATE" ]'
 done
 ok "the gate is skipped only for an image that knows the Manager or a schema without it" '[ "$(grep -c "not needed:" "$S")" = 2 ] && grep -qF "\"\$OLDMAX\" -ge \"\$MANAGER_SCHEMA\"" "$S"'
+ok "--check leaves after the gates, before anything moves" '[ "$(line "--check: every gate passed")" -gt "$GATE" ] && [ "$(line "--check: every gate passed")" -lt "$(line "^[^#]*gw checkout")" ]'
 ok "an unreadable schema is a refusal" 'grep -qF "stop \"could not read the live schema\"" "$S"'
 
 echo "rollback.test: $pass passed, $fail failed"

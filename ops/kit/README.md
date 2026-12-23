@@ -35,12 +35,13 @@ mensaje): `message-info.sh <id> [<agente>]` (el mensaje del operador que se excl
 `from_id = owner`, va a ese agente y su texto es exactamente `ok r<RELEASE>-<sha7>`, o `@<agente> ok r<RELEASE>-<sha7>`
 como lo escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena).
 
-`rollback.sh <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
+`rollback.sh [--check] <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
 protegió 03, y solo se corre cuando una persona lo decide. Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
 adelante: el de operaciones y, si la imagen a la que se vuelve es anterior al Manager (8B), las dos lecturas y
 `manager_rollback_gate` (`ops/lib/checks.sh`); si ese control se niega, no mueve nada. Después del `up` comprueba
 la imagen, el dist, health y que los archivos del runner sean los de ese backend (`[acp] runner installed in …` en
-el arranque y el mismo `CONTRACT`). Lee a través del backend: si el backend no responde, `ROLLBACK.md` a mano.
+el arranque y el mismo `CONTRACT`). Lee a través del backend: si el backend no responde, `ROLLBACK.md` a mano. Con
+`--check` corre solo los gates y no mueve nada: responde si ese rollback se podría hacer ahora.
 
 `02c-finish.sh <LOG>` es solo para recuperar: vuelve a correr el final de 02 cuando 02 se detuvo después de que su
 manifiesto ya había pasado.

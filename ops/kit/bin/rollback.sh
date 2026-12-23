@@ -15,8 +15,9 @@
 # the boot installed them (not "unchanged") and what is on the host is the old image's package, CONTRACT
 # included: until then no agent claims a message.
 # Never retries and puts nothing back: once the container was recreated, what is wrong is for a person to read.
+# --check: every gate and nothing else — the answer to "may this run be rolled back now?", before anyone decides.
 #
-# Usage: bash bin/rollback.sh <LOG> [--exclude-message <id>]...
+# Usage: bash bin/rollback.sh [--check] <LOG> [--exclude-message <id>]...
 # Last line: RESULT rollback <OK|FAIL|USAGE|BUSY> rc=<n>   (exit 0 / 1 / 2 / 3)
 set -uo pipefail
 KIT=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,7 +28,9 @@ source "$KIT/lib/conf.sh"
 # shellcheck source=lib/common.sh
 source "$KIT/lib/common.sh"
 kit_begin rollback
-[ $# -ge 1 ] || usage "rollback.sh <LOG> [--exclude-message <id>]..."
+CHECK=0
+[ "${1-}" = --check ] && CHECK=1 && shift
+[ $# -ge 1 ] || usage "rollback.sh [--check] <LOG> [--exclude-message <id>]..."
 LOGARG=$1
 shift
 load_run "$LOGARG"
@@ -71,6 +74,10 @@ elif [ "$HASPROFILE" = '[{"n":1}]' ]; then
 	echo "  ok: Managers $(($(grep -c '' "$LOG/manager-gate/managers.tsv") - 1)), every session down; messages of a Manager running: $(cat "$LOG/manager-gate/running.txt")"
 else
 	stop "could not read the live schema"
+fi
+if [ "$CHECK" = 1 ]; then
+	echo "  --check: every gate passed; nothing moved"
+	exit 0
 fi
 
 echo "── checkout $FROM, $RB_TAG, up ${H[APP_SERVICE]} (no deps, no build) ──"
