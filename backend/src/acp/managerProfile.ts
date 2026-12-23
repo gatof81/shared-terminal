@@ -29,10 +29,11 @@ export interface ManagerProfile {
 
 export const DISPLAY_NAME_MAX = 32;
 /**
- * In UTF-8 bytes, not characters (spec-8b1a, amendment R2): the bytes are
- * what the protocol's token cap measures, and «ñ» or an emoji weigh more.
+ * In UTF-8 bytes, not characters (spec-8b1a, amendments R2 and 6): the bytes
+ * are what the protocol's token cap measures, and «ñ» or an emoji weigh more.
+ * 1 500 keeps protocol + preferences under 2 450 tokens (measured, amendment 6).
  */
-export const INSTRUCTIONS_MAX_BYTES = 2048;
+export const INSTRUCTIONS_MAX_BYTES = 1500;
 
 /**
  * The hue the interface gives the Manager today: the frontend's

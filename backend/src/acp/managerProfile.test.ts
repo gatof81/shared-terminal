@@ -123,11 +123,11 @@ describe("PUT body", () => {
 			[{ style: "Directo" }, "bad-style"],
 			[{ detail: "largo" }, "bad-detail"],
 			[{ initiative: null }, "bad-initiative"],
-			[{ instructions: "a".repeat(2049) }, "bad-instructions"],
-			// 1 025 characters, 2 050 bytes.
-			[{ instructions: "ñ".repeat(1025) }, "bad-instructions"],
-			// An emoji is 4 bytes: 513 of them, 2 052 bytes.
-			[{ instructions: "🙂".repeat(513) }, "bad-instructions"],
+			[{ instructions: "a".repeat(1501) }, "bad-instructions"],
+			// 751 characters, 1 502 bytes.
+			[{ instructions: "ñ".repeat(751) }, "bad-instructions"],
+			// An emoji is 4 bytes: 376 of them, 1 504 bytes.
+			[{ instructions: "🙂".repeat(376) }, "bad-instructions"],
 			[{ instructions: "a\u0007b" }, "bad-instructions"],
 			[{ instructions: 3 }, "bad-instructions"],
 			[{ timezone: "+01:00" }, "bad-timezone"],
@@ -138,9 +138,9 @@ describe("PUT body", () => {
 			expect(patch(b), JSON.stringify(b)).toEqual(
 				error === "display-name-taken" ? { error, agent: "dev-b" } : { error },
 			);
-		expect(patch({ instructions: "a".repeat(2048) })).toMatchObject({ patch: {} });
-		expect(patch({ instructions: "ñ".repeat(1024) })).toMatchObject({ patch: {} });
-		expect(patch({ instructions: "🙂".repeat(512) })).toMatchObject({ patch: {} });
+		expect(patch({ instructions: "a".repeat(1500) })).toMatchObject({ patch: {} });
+		expect(patch({ instructions: "ñ".repeat(750) })).toMatchObject({ patch: {} });
+		expect(patch({ instructions: "🙂".repeat(375) })).toMatchObject({ patch: {} });
 	});
 
 	it("the default hue is the frontend's agentHue('manager')", () => {

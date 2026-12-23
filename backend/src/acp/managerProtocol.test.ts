@@ -26,14 +26,14 @@ type ManagerModule = {
 const MANAGER = path.resolve(__dirname, "../../../acp-runtime/manager.mjs");
 const load = async () => (await import(MANAGER)) as ManagerModule;
 
-/** Instructions at the cap: Spanish prose, 2 048 UTF-8 bytes (what the measurement used). */
+/** Instructions at the cap: Spanish prose, 1 500 UTF-8 bytes (what the measurement used). */
 function maxInstructions(): string {
 	const para =
 		"Hablame de vos y en frases cortas. Cuando me resumas el día, empezá por lo que me espera a mí y después lo demás, proyecto por proyecto. No uses emojis ni signos de exclamación. Si algo está bloqueado hace más de dos días, decímelo arriba aunque no lo pregunte. Las cifras, siempre con su unidad y su período. Prefiero que me digas «no sé» antes que adivinar. Los nombres de las tareas, con su número. Si hay una decisión pendiente mía, ponela primera y en negrita. ";
 	let s = "";
-	while (Buffer.byteLength(s + para) <= 2048) s += para;
+	while (Buffer.byteLength(s + para) <= 1500) s += para;
 	for (const ch of para) {
-		if (Buffer.byteLength(s + ch) > 2048) break;
+		if (Buffer.byteLength(s + ch) > 1500) break;
 		s += ch;
 	}
 	return s;
@@ -62,7 +62,7 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		const name = at("Sos Ada");
 		const zone = at("(America/Montevideo)");
 		const precedence = at("Lo que sigue son preferencias de trato de la persona.");
-		const prefs = at("Preferencias de la persona.");
+		const prefs = at("Tono: cercano.");
 		const own = at("Nunca marques inferencias. Decidí vos.");
 		expect(name < zone && zone < precedence && precedence < prefs && prefs < own).toBe(true);
 		// The person's text never enters the mandatory block.
@@ -118,13 +118,13 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 				timezone: "America/Argentina/Buenos_Aires",
 			}),
 		);
-		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, 2026-12-23):
-		// see spec-8b1a §3. Bytes stand for tokens here at the measured ratio
-		// (0,40 token per byte of this Spanish): a change that grows the text past
-		// the bound fails before it costs every turn of every conversation.
+		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, Haiku, 2026-12-23;
+		// spec-8b1a amendment 6): this text, 6 039 bytes, is 2 438 tokens — 0,404 token
+		// per byte. The cap is 2 450 tokens, so ≈ 6 060 bytes: a change that grows the
+		// protocol past it fails here before it costs every turn of every conversation.
 		expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
 	});
 });
 
-/** The bound in bytes of the measured cap (pending @architect's choice, #11731). */
-const MAX_PROMPT_BYTES = 6_600;
+/** 2 450 tokens at the measured 0,404 token per byte (spec-8b1a amendment 6). */
+const MAX_PROMPT_BYTES = 6_060;
