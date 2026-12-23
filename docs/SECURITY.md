@@ -535,6 +535,58 @@ backend create a container through the Docker socket. The boundary is the code, 
   shutdown are removed at its next start; by hand: `docker rm -f $(docker ps -aq --filter
   label=io.shared-terminal.browser=1)`.
 
+## The Manager (8B)
+
+The Manager ([ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b)) reads across the projects the
+person authorised. Every limit on it belongs to one of three classes, and only the last is a boundary:
+
+| Class | What | For the Manager |
+|---|---|---|
+| **(a) What the model does not need** | Tools, skills, MCP, connectors, the development protocol | Removed: less context and noise. Not security |
+| **(b) Runtime configuration** | What the runner puts in the ACP session: the tool allowlist (`Bash`, `Read`, `Write`, `Edit`), `strictMcpConfig`, environment flags, the pinned memory folder and the `PreToolUse` hook (`acp-runtime/manager-hook.mjs`) | Applied, and failing closed (no hook file or an adapter off `MANAGER_ADAPTERS`: the message fails, never a fallback). **Surface reduction, not a boundary**: it holds while Claude Code honours hooks and session options the way the version on the list did; a new version can change that, which is why one is added only after the battery runs on it. In the lab, a model that could write its own `settings.json` turned its hooks off and ran what was refused — that is why its file tools reach only its memory folder |
+| **(c) Guarantees of the backend and the environment** | What the backend allows the session's `ST_TOKEN`, and the container's hardening (`CapDrop: ALL`) | The only boundary. Every "the Manager cannot" is here, tested with its credential and **without** the hook |
+
+**What the backend guarantees**, on the Manager's credential, whatever runs in its container:
+
+- **Its profile** comes from its row on every claim and never changes (trigger); a database the backend
+  of before 8B reads still refuses to run its messages (`manager-profile-required`).
+- **Reads are authorised per request**: its space, or a live common project on the person's list, checked
+  in the statement that resolves the project and never cached. Outside the list — archived, removed,
+  another person's, nonexistent — the same 404. Search, feeds, Pendientes, Metrics, attachments of other
+  projects, other agents' waits and every decision route stay closed to it as to any agent.
+- **Sends are closed**: it writes to no agent (`manager-no-send`), and no agent writes to it
+  (`manager-owner-only`), so an agent of one project cannot ask it about another and read the answer.
+- **Secrets are closed**: refused by profile before any other check, in a space that admits none.
+- **Writes stay in its space**: reading a project gives no write in it.
+
+**Residual risk accepted for the personal pilot: the model's credential.** The Manager's Claude login is
+in its container's `~/.claude`, like every agent's. The hook keeps `Read` and `-f` away from it, but that
+is (b): if the hook stopped holding, what could leak is the person's own model credential, inside their
+own installation. And while (b) holds the Manager has no free shell, no web and no MCP to send it with;
+the container's network egress is otherwise unfiltered (#814). Moving the credential out of an agent's
+reach, and filtering egress, are decisions before collaborators or more than one person — not part of 8B.
+
+**Revoking is not forgetting.** Removing a project from the list cuts the reads **from that moment**. It
+undoes nothing earlier:
+
+| What | Why it stays | How it stops being used |
+|---|---|---|
+| What was already sent to the model | It left the installation with each call | It cannot be withdrawn |
+| The context of open and resumable sessions | It is the conversation's history with the model | «Reiniciar contexto» |
+| The messages of the Manager's conversations | They are the person's history; the Manager can reread them | Delete the conversation |
+| Its native memory | Files in its workspace | «Reiniciar memoria completa» (deletes them) |
+| The knowledge of its space | Rows in the database | «Reiniciar memoria completa» **archives** it: archived is not deleted — the rows stay, and in backups |
+| Backups | Earlier copies | They do not change |
+
+The interface says the same when a project is removed: «Desde ahora el Manager no puede leerlo. No
+olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una
+respuesta.» No action is described as making it "forget".
+
+**What it can know exists.** Texts of an authorised project are delivered as they are: a `#123`, a PR or
+an `@agent` in them can name something outside the list. Following the reference is the same 404 as
+something that does not exist; the Manager may know *that* it exists, not what it says. Global
+knowledge (the person's, with no project) it reads, and an entry there may name any project.
+
 ## Project secrets (#892)
 
 Per-project secrets for ACP agents (docs/ACP_AGENTS.md §4d): credentials the person stores in the

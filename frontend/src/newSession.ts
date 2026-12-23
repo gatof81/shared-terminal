@@ -14,6 +14,7 @@ import { acpReadTicket, setAcpAgents } from "./acpRegistry.js";
 import {
 	type AcpAgentInfo,
 	acpListAgents,
+	acpManager,
 	acpRuntimes,
 	createProject,
 	createSession,
@@ -40,6 +41,8 @@ import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
 import { setManageTemplates, showMessagePanel } from "./messageTemplates.js";
+import { managerRef } from "./personalSpace.js";
+import { MANAGER_PENDING, navigateProject } from "./router.js";
 import { addCreatedSession, openSession, refreshSessions } from "./sessionCore.js";
 
 // ── DOM (re-queried locally) — added below after tsc enumerates them ──────
@@ -212,15 +215,51 @@ function ensureAcpAgentField(): void {
 	acpEffortLabel.hidden = true;
 	fillAcpEffort();
 	acpModelSelect.addEventListener("change", fillAcpEffort);
+	managerCheck = document.createElement("input");
+	managerCheck.type = "checkbox";
+	managerCheck.id = "new-session-manager";
+	managerCheck.setAttribute("aria-describedby", "new-session-manager-hint");
+	const managerText = document.createElement("span");
+	managerText.textContent = "Crear mi Manager";
+	const managerCheckLabel = document.createElement("label");
+	managerCheckLabel.className = "modal-field modal-field-checkbox manager-create-check";
+	managerCheckLabel.append(managerCheck, managerText);
+	const managerHint = document.createElement("p");
+	managerHint.className = "modal-hint";
+	managerHint.id = "new-session-manager-hint";
+	managerHint.textContent =
+		"Tu asistente personal: lee los proyectos que le autorices y no escribe en ellos. Hay uno por cuenta.";
+	managerField = document.createElement("div");
+	managerField.id = "new-session-manager-field";
+	managerField.append(managerCheckLabel, managerHint);
+	managerField.hidden = true;
+	managerExists = document.createElement("p");
+	managerExists.className = "modal-field-error";
+	managerExists.id = "new-session-manager-exists";
+	managerExists.setAttribute("role", "alert");
+	const open = document.createElement("a");
+	open.href = "#/manager";
+	open.textContent = "Abrir ›";
+	open.addEventListener("click", (e) => {
+		// Closing the dialog goes Back over its own history entry: the address is written after.
+		e.preventDefault();
+		closeNewSessionModal();
+		navigateProject({ projectId: managerRef()?.spaceId ?? MANAGER_PENDING });
+	});
+	managerExists.append("Ya tenés un Manager. ", open);
+	managerExists.hidden = true;
+	managerCheck.addEventListener("change", () => applyManager(managerCheck!.checked));
 	const sync = () => {
-		const on = acpAgentInput?.value.trim() !== "";
-		projectLabel.hidden = !on;
+		// The Manager's project is its personal space, created with it; its runtime the default.
+		const manager = managerOn();
+		const on = manager || acpAgentInput?.value.trim() !== "";
+		projectLabel.hidden = !on || manager;
 		if (acpModelLabel) acpModelLabel.hidden = !on;
 		if (acpEffortLabel) acpEffortLabel.hidden = !on;
 		if (acpRuntimeLabel)
-			acpRuntimeLabel.hidden = !on || (acpRuntimeSelect?.options.length ?? 0) < 2;
+			acpRuntimeLabel.hidden = !on || manager || (acpRuntimeSelect?.options.length ?? 0) < 2;
 		if (acpNewProjectInput)
-			acpNewProjectInput.hidden = !on || acpProjectSelect?.value !== NEW_PROJECT;
+			acpNewProjectInput.hidden = !on || manager || acpProjectSelect?.value !== NEW_PROJECT;
 	};
 	acpAgentInput.addEventListener("input", () => {
 		sync();
@@ -236,7 +275,103 @@ function ensureAcpAgentField(): void {
 	acpSyncFields = sync;
 	newSessionInput
 		.closest("label")
-		?.after(agentLabel, projectLabel, acpModelLabel, acpEffortLabel, acpRuntimeLabel);
+		?.after(
+			managerField,
+			managerExists,
+			agentLabel,
+			projectLabel,
+			acpModelLabel,
+			acpEffortLabel,
+			acpRuntimeLabel,
+		);
+}
+
+// ── The Manager's create (Etapa 8B, spec-8b §5, ajustes §9.2) ───────────────
+// The ordinary dialog offers «Crear mi Manager» only while `GET /api/acp/manager`
+// answers 404 `no-manager`: a backend before 8B has no such route (another
+// 404), so the option never shows against it. Checked, the agent's name,
+// project and runtime go (the backend's Manager is `manager`, its space
+// personal); model and effort stay. The other tabs and templates go too:
+// the Manager's session takes no repo, env or ports.
+let managerField: HTMLDivElement | null = null;
+let managerCheck: HTMLInputElement | null = null;
+/** «Ya tenés un Manager. Abrir ›»: the create answered with the one already there. */
+let managerExists: HTMLElement | null = null;
+/** Each open's number: an answer from an earlier open shows nothing. */
+let managerAsk = 0;
+/** The agent's name the backend gets for the Manager (its field is hidden). */
+const MANAGER_AGENT_NAME = "manager";
+/**
+ * A common agent already has that name (409 `agent-name-taken`): the field
+ * shows, as «Nombre interno», for another one. The interface still calls it
+ * «Manager» everywhere: personalSpace.ts knows it by its profile, not its name.
+ */
+let managerNamed = false;
+
+function managerOn(): boolean {
+	return managerCheck?.checked === true && managerField?.hidden === false;
+}
+
+function applyManager(on: boolean): void {
+	if (!managerCheck || !acpAgentInput || !acpAgentLabel || !acpAgentError) return;
+	managerCheck.checked = on;
+	const tabs = newSessionModal.querySelector<HTMLElement>(".session-tabs");
+	if (tabs) tabs.hidden = on;
+	const hint = document.getElementById("new-session-tabs-hint");
+	if (hint) hint.hidden = on;
+	if (on) setActiveSessionTab("basics");
+	saveTemplateBtn.hidden = on;
+	acpAgentLabel.hidden = on;
+	// Back from «Nombre interno» to what applyAgentMode set.
+	managerNamed = false;
+	acpAgentInput.required = agentMode;
+	const cap = acpAgentLabel.querySelector(".session-field-label");
+	if (cap) cap.textContent = agentMode ? "Nombre del agente" : "Agente (opcional)";
+	clearFieldError(acpAgentInput, acpAgentError);
+	acpAgentInput.value = "";
+	// The session is named «Manager» until the person writes one of their own.
+	const name = newSessionInput.value.trim();
+	if (on && name === "") newSessionInput.value = "Manager";
+	else if (!on && name === "Manager") newSessionInput.value = "";
+	clearFieldError(newSessionInput, sessionNameError);
+	acpSyncFields();
+}
+
+/** The 409 with the Manager checked: its internal name, written by the person. */
+function askManagerName(): void {
+	if (!acpAgentInput || !acpAgentLabel || !acpAgentError) return;
+	managerNamed = true;
+	acpAgentLabel.hidden = false;
+	const cap = acpAgentLabel.querySelector(".session-field-label");
+	if (cap) cap.textContent = "Nombre interno";
+	acpAgentInput.required = true;
+	acpAgentInput.value = "";
+	setFieldError(
+		acpAgentInput,
+		acpAgentError,
+		`Ya hay un agente @${MANAGER_AGENT_NAME} que no es tu Manager. Elegí otro nombre interno para el Manager; en la interfaz igual se llama «Manager».`,
+	);
+	setActiveSessionTab("basics");
+	acpAgentInput.focus();
+}
+
+/** Shows the option when the person has no Manager (and this open still wants it). */
+function offerManager(): void {
+	const ask = ++managerAsk;
+	if (managerExists) managerExists.hidden = true;
+	if (managerField) managerField.hidden = true;
+	applyManager(false);
+	if (!managerField || agentMode) return;
+	// After applyAgentMode, which puts the agent's field right after the session's name.
+	acpAgentLabel?.before(managerField, managerExists!);
+	acpManager().then(
+		() => {},
+		(err: { status?: number; code?: string }) => {
+			if (ask !== managerAsk || agentMode || editingTemplateId !== null) return;
+			if (err.status === 404 && err.code === "no-manager" && managerField)
+				managerField.hidden = false;
+		},
+	);
 }
 
 /**
@@ -339,7 +474,7 @@ function validateBasics(): boolean {
 	const bad: HTMLInputElement[] = [];
 	const agent = acpAgentInput && editingTemplateId === null ? acpAgentInput.value.trim() : "";
 	if (acpAgentInput && acpAgentError && editingTemplateId === null) {
-		if (agentMode && agent === "") {
+		if ((agentMode || (managerNamed && managerOn())) && agent === "") {
 			setFieldError(acpAgentInput, acpAgentError, "Escribí el nombre del agente.");
 			bad.push(acpAgentInput);
 		} else if (agent !== "" && !AGENT_NAME_RE.test(agent)) {
@@ -408,9 +543,26 @@ async function loadAcpChoices(): Promise<void> {
 
 /** The ACP part of the create request; creates the new project first when asked. */
 async function acpAgentForCreate(): Promise<
-	| { name: string; projectId?: string; runtime?: string; model?: string; effort?: string }
+	| {
+			name: string;
+			projectId?: string;
+			runtime?: string;
+			model?: string;
+			effort?: string;
+			profile?: "manager";
+	  }
 	| undefined
 > {
+	if (managerOn()) {
+		const model = acpModelSelect?.value || undefined;
+		const effort = acpEffortSelect?.value;
+		return {
+			name: managerNamed ? (acpAgentInput?.value.trim() ?? "") : MANAGER_AGENT_NAME,
+			profile: "manager",
+			...(model ? { model } : {}),
+			...(effort && effort !== "default" ? { effort } : {}),
+		};
+	}
 	const name = acpAgentInput?.value.trim() ?? "";
 	if (!name) return undefined;
 	let projectId = acpProjectSelect?.value || undefined;
@@ -471,6 +623,7 @@ function openNewSessionModal(opener: HTMLElement, opts: { agent?: boolean } = {}
 	// After the ordinary mode's texts: agent mode only for this open (a
 	// later open from the sidebar is the ordinary dialog again).
 	applyAgentMode(opts.agent === true && acpAgentInput !== null);
+	offerManager();
 	// `resetEnvTab` no longer fires here — `closeNewSessionModal`
 	// already wiped state on the previous close, and the initial
 	// declaration of `envRows = []` covers the very first open.
@@ -1436,10 +1589,30 @@ newSessionForm.addEventListener("submit", async (e) => {
 	}
 
 	try {
-		showToast(agentMode ? "Creando agente…" : "Creando la sesión…");
-		const config = buildSessionConfigPayload();
+		const manager = managerOn();
+		if (!manager) showToast(agentMode ? "Creando agente…" : "Creando la sesión…");
+		// The Manager takes nothing of the other tabs (they are hidden while it is checked).
+		const config = manager ? undefined : buildSessionConfigPayload();
 		const acpAgent = await acpAgentForCreate();
 		const session = await createSession(name, undefined, config, acpAgent);
+		if (manager) {
+			// The agents' read names the Manager and its space, which `#/manager` opens.
+			await acpListAgents().then(setAcpAgents, () => {});
+			if (session.replayed) {
+				// One was already there (another tab, another device): said here,
+				// with the way to it; the option goes, the dialog stays.
+				void refreshSessions();
+				if (managerField) managerField.hidden = true;
+				applyManager(false);
+				if (managerExists) managerExists.hidden = false;
+				newSessionSubmitBtn.disabled = false;
+				return;
+			}
+			addCreatedSession(session);
+			closeNewSessionModal();
+			navigateProject({ projectId: managerRef()?.spaceId ?? MANAGER_PENDING });
+			return;
+		}
 		// The sidebar files an agent session under its project from this list.
 		if (acpAgent) await acpListAgents().then(setAcpAgents, () => {});
 		addCreatedSession(session);
@@ -1459,6 +1632,11 @@ newSessionForm.addEventListener("submit", async (e) => {
 		newSessionSubmitBtn.disabled = false;
 		// The backend's 409: that name is taken. Said where the name is,
 		// like the checks above; what was written stays.
+		// A common agent already has the Manager's name: the person picks another.
+		if ((err as Error).message === "agent-name-taken" && managerOn()) {
+			askManagerName();
+			return;
+		}
 		if ((err as Error).message === "agent-name-taken" && acpAgentInput && acpAgentError) {
 			setFieldError(
 				acpAgentInput,

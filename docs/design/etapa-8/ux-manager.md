@@ -72,7 +72,7 @@ encabezado (`NAV-5`, `acpInbox.ts:207`). Capturas del mock del e2e, mismo tamañ
 |---|---|---|
 | Sidebar (escritorio) | Resumen · Proyectos · Agentes sin proyecto · Sesiones | **Manager** · Resumen · Proyectos · Agentes sin proyecto · Sesiones |
 | `#/` en escritorio | Resumen | **Resumen, salvo que la persona elija «Manager»** en Cuenta › «Pantalla inicial» (§11.2). Con «Manager», abre su última conversación |
-| Inicio del teléfono | lista; Resumen primera fila | lista; **Manager primera fila**, con la última línea que escribió y su hora. Con «Manager» elegido, abre su lista de conversaciones y ‹ vuelve a la lista |
+| Inicio del teléfono | lista; Resumen primera fila | lista; **Manager primera fila**, con su estado (las palabras de §11.6) y la hora de su última actividad. Con «Manager» elegido, abre su lista de conversaciones y ‹ vuelve a la lista |
 | El Manager en la dirección | — | `#/manager`, `#/manager/c/<cid>[/m/<id>]`, `#/manager/memory`, `#/manager/settings`. El espacio personal **no** tiene dirección de proyecto (§11.1) |
 | Dentro de un proyecto | el rail reemplaza la sidebar | igual. ‹ vuelve a la entrada desde la que se entró (`NAV-6`) |
 | Pendientes | diálogo + píldora | **igual**: es la única lista de lo que te espera |
@@ -355,7 +355,7 @@ Dónde se listan o eligen proyectos hoy **[C]** y qué muestra cada lugar con el
 | Lugar | Dónde | Con el espacio personal |
 |---|---|---|
 | Sidebar y lista de inicio del teléfono, «Proyectos» y su contador | `sessionCore.ts:734` | no aparece ni cuenta. El Manager tiene su fila arriba |
-| «Seguir en…» del inicio del teléfono | `recentsView.ts:1` | no aparece: la fila «Manager» ya muestra su última línea |
+| «Seguir en…» del inicio del teléfono | `recentsView.ts:1` | no aparece: la fila «Manager» ya está primera, con su estado y su hora |
 | Resumen: tarjetas por proyecto y «Agentes sin proyecto» | `overviewView.ts:537`, `:631` | ni tarjeta ni el Manager entre los agentes sueltos |
 | Selector de proyecto del rail («Proyecto A ⌄») | `projectRail.ts:1348` | no aparece. La página del Manager no tiene ese selector |
 | Búsqueda global, filtro «Proyecto:» | `searchDialog.ts:138` | no es una opción. Con «Todos», sus conversaciones salen en Temas y Mensajes con el lugar «Manager» (§2); con un proyecto elegido, no salen |
@@ -398,22 +398,31 @@ La persona pidió «pantalla inicial configurable por usuario» y no dijo más; 
 ### 11.3 Fila, lista de conversaciones e hilo
 
 Como §1 y §2, con lo de 8B (`shared:1186`, `shared:1194`):
-- **Lista:** sin «Resúmenes». La sublínea de cada conversación es la última línea del Manager (no «Encargado
-  a…», que es 8C). Negrita si hay algo sin ver.
+- **Lista:** sin «Resúmenes». Cada conversación muestra su nombre, en negrita si hay algo sin ver, y la hora
+  de su última actividad; **sin vista previa del texto** (ni la última línea del Manager ni «Encargado a…»,
+  que es 8C).
+- **Fila «Manager» del inicio del teléfono:** su estado con las palabras de §11.6 («disponible», «detenido»,
+  «esperando login», «trabajando aquí»…) y la hora de su última actividad; tampoco muestra texto. En la
+  sidebar de escritorio la fila sigue en una línea: nombre, señales de §1 y hora.
+- **Por qué sin texto en 8B** (decisión de `@architect`, #10128): la lista que da el backend no trae texto
+  (contrato §9.3 de la adenda de ajustes a la especificación), y agregarlo costaría un campo y una consulta
+  en una lectura que corre en cada cambio. **Mejora posible después del piloto**, si la persona la echa de
+  menos.
+- Filas en el prototipo (`#d-8b-thread`, `#p-8b-list`, `#p-8b-start`): `shared:1331` (escritorio), `shared:1332`
+  y `shared:1333` (teléfono).
 - **Hilo:** tu mensaje y la respuesta con las marcas de §3; al pie, «Procedencia y fuentes ▾».
 - **Compositor:** «Escribile al Manager…», adjuntos y plantillas globales; sin «Para:».
 
 ### 11.4 Ajustes del Manager
 
-Guardado por campo (`CMP-16`), en ese orden (`shared:1188`, `shared:1197`):
+Guardado por campo (`CMP-16`), en ese orden (`shared:1460`, `shared:1462`):
 
 1. **Proyectos que puede leer.** Una casilla por proyecto activo. Ayuda fija: «Lee sus tareas, temas,
    conocimiento e historial. No escribe en ellos».
-   **Un proyecto archivado no tiene casilla** (`shared:1312`, `shared:1313`): una casilla destildada diría «sin
-   autorizar», y uno archivado no se puede autorizar. Su fila va al final de la lista, sin control: el
-   nombre y la palabra **«Archivado»** en `--c-muted` (7.1:1 sobre `--c-surface`, legible aunque atenuada),
-   alineados con los nombres de arriba. Si estaba autorizado cuando se archivó, la fila suma **«· deja de
-   leerse»**. Es texto: no es una parada de Tab ni se anuncia como control. Si se desarchiva, vuelve con su casilla en el estado que tenía (#930).
+   **Solo proyectos vivos** (decisión de `@architect`, #10418): archivar un proyecto le quita la
+   autorización y lo saca de la lista, sin fila atenuada. Si se desarchiva, aparece **destildado** y la
+   persona lo vuelve a autorizar si quiere: un permiso no reaparece sin que lo pida (`shared:1460`,
+   `shared:1462`).
 2. **Modelo y Esfuerzo:** las filas de los ajustes de un agente (`modelRow`, `effortRow`,
    `acpSettings.ts:472`), con sus estados de guardado. Ayuda: «Rige desde su próximo mensaje».
 3. **Su sesión:** «Cuenta del modelo: conectada | sin conectar · Conectar cuenta» y «Sesión: en marcha |
@@ -424,15 +433,12 @@ Guardado por campo (`CMP-16`), en ese orden (`shared:1188`, `shared:1197`):
 un toque y nada se borra (`CMP-14`: no se confirma lo que se deshace en un toque). Debajo del proyecto
 aparece el resultado, en `role="status"`, hasta salir de la página:
 
-> Quitaste Proyecto B. El Manager ya no puede leerlo ni lo usa en sus respuestas. Lo que ya leyó puede
-> seguir en su memoria hasta que la reinicies.
+> Quitaste Proyecto B. Desde ahora el Manager no puede leerlo. **No olvida lo que ya leyó:** puede seguir
+> en sus conversaciones y en su memoria, y aparecer en una respuesta.
 > **Deshacer** · **Ir a Memoria ›**
 
-- **Qué deja de poder leer** (sus tareas, temas, conocimiento e historial) y **qué pasa con una respuesta
-  que lo está leyendo en ese momento**: lo define la adenda de @architect (#930). En el prototipo es el
-  recuadro punteado «adenda #930»; el texto final reemplaza la segunda oración si hace falta.
-- Si #930 decide que quitar un proyecto **borra** algo (por ejemplo, lo que anotó sobre él), deja de ser
-  reversible y pasa a ser una confirmación `CMP-14` con el verbo «Quitar» y esta misma consecuencia.
+- Texto de la adenda de ajustes a la especificación (§4.3): la revocación corta las lecturas desde ese
+  momento y no borra nada; «olvidar» no se usa para describir ninguna acción.
 - Las conversaciones viejas que hablan de ese proyecto **quedan como están**: son historial tuyo.
 
 ### 11.5 Memoria
@@ -445,9 +451,8 @@ Tres bloques en 8B (`shared:1189`, `shared:1198`); Compromisos es 8D:
 | **Lo que anotó** | el conocimiento del espacio personal, con la línea de `CMP-24` («vigente · escrita por el Manager · verificada por vos») | como cualquier entrada de conocimiento: verificar, editar, archivar |
 | **Reiniciar la memoria** | borra los dos bloques de arriba; las conversaciones quedan | `.btn.danger`, «Reiniciar memoria…» → confirmación **irreversible** (`CMP-14`, `DEC-2`): escribir «reiniciar». Qué borra exactamente: #930 |
 
-Reiniciar es lo que vuelve verdadera la frase de §11.4: sin esta acción, «hasta que la reinicies» no
-tendría salida. Si el backend no la ofrece en 8B, la frase cambia a «… puede seguir en su memoria; pedile
-que lo olvide» y el bloque no se dibuja.
+En 8B son dos acciones, «Reiniciar contexto» y «Reiniciar memoria completa», con sus confirmaciones y lo que
+conserva cada una: adenda de ajustes a la especificación, §6.2. Ninguna se describe como «olvidar».
 
 ### 11.6 Estados de 8B
 
@@ -459,7 +464,7 @@ Como §8, con estas precisiones:
 | **Sin proyectos autorizados** (`shared:1191`) | el primer uso, con «Todavía no puede leer ningún proyecto · Elegí cuáles ›» y sugerencias que no piden encargar ni recordar |
 | **Error al leer** (`shared:1192`) | `stateBox("error")`: «No se pudo leer la conversación», «Lo que escribiste no se perdió», «Reintentar». Si ya había algo, queda lo último bueno con «sin actualizar» (`STA-8`) |
 | **Ocupado, detenido, envío fallido, interrumpido** | §8, sin cambios |
-| **Un proyecto autorizado se archiva o se elimina** | el Manager deja de leerlo como si lo hubieras quitado. Archivado: queda en Ajustes como fila «Archivado · deja de leerse», sin casilla (§11.4). Eliminado: sale de la lista. El detalle, en #930 |
+| **Un proyecto autorizado se archiva o se elimina** | el Manager deja de leerlo como si lo hubieras quitado. Archivado o eliminado: sale de la lista de Ajustes (§11.4). Desarchivado: vuelve a la lista **destildado** |
 
 ### 11.7 Lo que esta adenda le pasa a #932
 

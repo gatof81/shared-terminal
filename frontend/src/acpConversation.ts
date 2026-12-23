@@ -24,11 +24,21 @@ import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
+import { provenanceBlock } from "./managerProvenance.js";
+import {
+	composerNote,
+	firstUse,
+	managerProjects,
+	onManagerInfo,
+	readManagerInfo,
+} from "./managerTopic.js";
+import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
 	agentStopped,
 	dropConversation,
+	managerState,
 	mutedIcon,
 	onRailChange,
 	patchConversation,
@@ -148,10 +158,14 @@ thread.root.addEventListener("click", (e) => {
 	const t = e.target;
 	if (!(t instanceof Element)) return;
 	const who = t.closest<HTMLElement>(".acp-agent-id[data-agent]");
-	if (who?.dataset.agent) openAgentMenu(who.dataset.agent, who);
+	// The Manager has no Herramientas here: its session opens from its Ajustes.
+	if (who?.dataset.agent && !isManagerAgent(who.dataset.agent))
+		openAgentMenu(who.dataset.agent, who);
 });
 
 thread.titleOf = topicTitle;
+// paint() says a failed first read in the status line, with «Reintentar».
+thread.readErrorShown = true;
 thread.isStopped = agentStopped;
 thread.onOpenInbox = (opener) => openInbox(opener);
 thread.onOpenTopic = (conversationId, messageId) => {
@@ -216,6 +230,16 @@ export function topicPage(
 	pid = projectId;
 	cid = conversationId;
 	back.href = projectRouteHash({ projectId });
+	// The Manager's topics (Etapa 8B): one recipient and no «Para:», its
+	// answers with their provenance, a first use when empty.
+	const mgr = isPersonalSpace(projectId) ? managerRef() : null;
+	thread.fixedRecipient = mgr ? { name: mgr.name, label: MANAGER_LABEL } : null;
+	thread.resultBody = mgr ? (m) => provenanceBlock(m.result_text ?? "") : null;
+	thread.emptyContent = mgr ? firstUseEl : null;
+	const backLabel = mgr ? "Volver a las conversaciones" : "Volver al proyecto";
+	back.setAttribute("aria-label", backLabel);
+	back.title = backLabel;
+	if (mgr) void readManagerInfo();
 	if (messageId) {
 		// A link to a message (#147): opened once, then the address is the
 		// topic's (a reload does not jump again).
@@ -363,12 +387,18 @@ function paint(): void {
 	if (titleEl.textContent !== title) titleEl.textContent = title;
 	if (root.isConnected) setTitlePage(title);
 	titleEl.title = title;
+	const mgr = isPersonalSpace(pid);
+	paintManagerNote(mgr);
 	// "Proyecto · @a trabajando": who works here now, in the fixed words.
+	// The Manager's: «Manager · <its word>» (ux-manager §8, §11.6).
+	const word = mgr ? managerState() : null;
 	const here = railAgents()
 		.filter((a) => a.projectId === pid)
 		.filter((a) => agentState(a).label.startsWith("trabajando aquí"))
 		.map((a) => `@${a.name} trabajando`);
-	const sub = [projectName(pid) ?? "", ...here].filter(Boolean).join(" · ");
+	const sub = mgr
+		? [MANAGER_LABEL, word?.label ?? ""].filter(Boolean).join(" · ")
+		: [projectName(pid) ?? "", ...here].filter(Boolean).join(" · ");
 	if (subEl.textContent !== sub) subEl.textContent = sub;
 	paintGoal(pid, cid);
 	const isArchived = Boolean(c?.archivedAt);
@@ -393,7 +423,9 @@ function paint(): void {
 			: isArchived
 				? "Conversación archivada · solo lectura"
 				: state?.feed === "error"
-					? "No se pudo cargar la conversación."
+					? mgr
+						? "No se pudo leer la conversación. Lo que escribiste no se perdió."
+						: "No se pudo cargar la conversación."
 					: project === "error"
 						? "No se pudo leer la lista de proyectos; se vuelve a intentar sola."
 						: "";
@@ -444,6 +476,42 @@ function paintGoal(p: string, c: string): void {
 }
 
 /**
+ * The Manager's line over the field: rebuilt only when what it says changes
+ * (a rebuild would drop the focus from its button on every agents' read).
+ */
+let noteSaid = "";
+
+/** The first use, kept while what it says holds (a render must not drop its buttons' focus). */
+let firstUseKept: { key: string; el: HTMLElement } | null = null;
+function firstUseEl(): HTMLElement {
+	const key = JSON.stringify([cid, managerProjects()]);
+	if (firstUseKept?.key !== key)
+		firstUseKept = { key, el: firstUse((text) => thread.fillDraft(text)) };
+	return firstUseKept.el;
+}
+function paintManagerNote(on: boolean): void {
+	const a = on ? (railAgents().find((x) => isManagerAgent(x.name)) ?? null) : null;
+	const stopped = a ? agentStopped(a.name) : false;
+	const said = JSON.stringify([
+		a?.name,
+		a?.authRequired,
+		a?.loginMethods?.map((m) => m.id),
+		stopped,
+	]);
+	if (said === noteSaid) return;
+	noteSaid = said;
+	const note = composerNote(a, stopped, () => {
+		noteSaid = "";
+		paint();
+	});
+	thread.composerNote.replaceChildren(...(note ? [note] : []));
+	thread.composerNote.hidden = note === null;
+}
+onManagerInfo(() => {
+	if (root.isConnected && isPersonalSpace(pid)) thread.titlesChanged();
+});
+
+/**
  * Where the header row goes: on top of the topic (wide), or out of it — on
  * a phone projectsView puts it in the app's header, in the session bar's place.
  */
@@ -482,6 +550,9 @@ export function openTopicMenu(
 	// with the reason in sight; the rest (an open task) the server's 409 says.
 	const busy = topicInUse(c);
 	const reason = busy ? `${capitalised(reasonText(busy))}.` : undefined;
+	// The Manager has no Actividad (silencing would mean nothing) and no Archivo:
+	// its archived topics are under «Ver archivadas» (ux-manager §11.1).
+	const manager = isPersonalSpace(c.projectId);
 	openActionMenu({
 		title: c.title,
 		opener,
@@ -493,19 +564,23 @@ export function openTopicMenu(
 			...((c.unread ?? 0) > 0 ? [{ id: "read", label: "Marcar como leída" }] : []),
 			c.pinnedAt ? { id: "unpin", label: "Desfijar" } : { id: "pin", label: "Fijar arriba" },
 			{ id: "rename", label: "Renombrar…" },
-			c.mutedAt
-				? { id: "unmute", label: "Dejar de silenciar" }
-				: {
-						id: "mute",
-						label: "Silenciar",
-						hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
-					},
+			...(manager
+				? []
+				: [
+						c.mutedAt
+							? { id: "unmute", label: "Dejar de silenciar" }
+							: {
+									id: "mute",
+									label: "Silenciar",
+									hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
+								},
+					]),
 			{
 				id: "archive",
 				label: "Archivar…",
 				kind: "danger",
 				sepBefore: true,
-				hint: "Sale de la lista; su historial sigue legible en Archivo.",
+				hint: `Sale de la lista; su historial sigue legible en ${manager ? "«Ver archivadas»" : "Archivo"}.`,
 				enabled: !busy,
 				reason,
 			},
@@ -537,8 +612,9 @@ async function readTopic(c: AcpConversation): Promise<void> {
 	}
 }
 
-/** The project's agents, the ones working in this topic first. */
+/** The project's agents, the ones working in this topic first (none in the Manager's). */
 function teamForTools(): string[] {
+	if (isPersonalSpace(pid)) return [];
 	const team = railAgents().filter((a) => a.projectId === pid);
 	const here = (a: (typeof team)[number]) =>
 		a.runningIn?.some((r) => r.conversationId === cid) === true;
@@ -618,8 +694,11 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
 	const ok = await confirmDialog({
 		cancelLabel: "Cancelar",
 		title: `Archivar «${c.title}»`,
-		message:
-			"Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible en Archivo, en el panel del proyecto.",
+		message: `Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible en ${
+			isPersonalSpace(c.projectId)
+				? "«Ver archivadas», en la lista del Manager"
+				: "Archivo, en el panel del proyecto"
+		}.`,
 		confirmLabel: "Archivar",
 		danger: true,
 	}).catch(() => false);

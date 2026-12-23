@@ -185,13 +185,9 @@ button { font: inherit; color: inherit; }
 .chk { display: flex; align-items: center; gap: var(--s-3); min-height: 40px; font-size: var(--fs-m); }
 .chk input { width: 18px; height: 18px; accent-color: var(--c-accent); margin: 0; }
 .chk .s { color: var(--c-muted); font-size: var(--fs-s); }
-.arch { display: flex; align-items: center; gap: var(--s-3); min-height: 32px; font-size: var(--fs-m); color: var(--c-muted); }
-.arch .gap { width: 18px; flex: none; }
-.phone .arch { min-height: 40px; }
 .result { border-left: 2px solid var(--c-border-control); padding: var(--s-1) var(--s-3); font-size: var(--fs-m); color: var(--c-text-2); display: flex; flex-direction: column; gap: var(--s-1); }
 .result .acts { display: flex; gap: var(--s-4); flex-wrap: wrap; }
 .result .acts a { font-size: var(--fs-s); min-height: 28px; display: inline-flex; align-items: center; }
-.placeholder { border: 1px dashed var(--c-border-control); border-radius: var(--radius-s); padding: var(--s-1) var(--s-2); font-size: var(--fs-s); color: var(--c-muted); }
 .frow { display: grid; grid-template-columns: 9rem 1fr; gap: var(--s-2) var(--s-3); align-items: center; min-height: 40px; }
 .frow .lbl { font-size: var(--fs-s); color: var(--c-text-2); }
 .sel-box { height: 36px; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-bg); padding: 0 var(--s-3); display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-m); max-width: 18rem; }
@@ -576,9 +572,9 @@ button { font: inherit; color: inherit; }
    <div class="row c-mem"><svg class="ico"><use href="#i-book"/></svg>Memoria</div>
    <div class="row c-set"><svg class="ico"><use href="#i-gear"/></svg>Ajustes</div>
   </div>
-  <div class="row c-a"><span class="t"><span class="n">Qué cambió en Proyecto A</span><span class="s">Falta tu respuesta sobre el formato de fechas</span></span><span class="tm">10:06</span></div>
-  <div class="row c-b"><span class="t"><span class="n bold">Cómo va Proyecto B</span><span class="s">Sin eventos desde el 17-12</span></span><span class="tm">ayer</span></div>
-  <div class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span><span class="s">Anotado: listas cortas, primero lo trabado</span></span><span class="tm">18-12</span></div>
+  <div class="row c-a"><span class="t"><span class="n">Qué cambió en Proyecto A</span></span><span class="tm">10:06</span></div>
+  <div class="row c-b"><span class="t"><span class="n bold">Cómo va Proyecto B</span></span><span class="tm">ayer</span></div>
+  <div class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span></span><span class="tm">18-12</span></div>
   <div class="more">Ver archivadas (1)</div>
  </section>
 </template>
@@ -653,12 +649,9 @@ button { font: inherit; color: inherit; }
    <label class="chk"><input type="checkbox" checked> Proyecto A</label>
    <label class="chk"><input type="checkbox"> Proyecto B</label>
    <div class="result" role="status">
-    <span>Quitaste Proyecto B. El Manager ya no puede leerlo ni lo usa en sus respuestas. Lo que ya leyó puede seguir en su memoria hasta que la reinicies.</span>
+    <span>Quitaste Proyecto B. Desde ahora el Manager no puede leerlo. <b>No olvida lo que ya leyó:</b> puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.</span>
     <span class="acts"><a class="ref">Deshacer</a><a class="ref">Ir a Memoria ›</a></span>
-    <span class="placeholder">Detalle de qué deja de leer y qué pasa con un pedido en curso: adenda #930</span>
    </div>
-   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto C · Archivado · deja de leerse</span></div>
-   <div class="arch"><span class="gap" aria-hidden="true"></span><span>Proyecto D · Archivado</span></div>
   </div>
   <div class="card">
    <h2>Modelo</h2>
@@ -812,9 +805,9 @@ button { font: inherit; color: inherit; }
  <div class="list">
   <div class="pages"><div class="row"><svg class="ico"><use href="#i-book"/></svg>Memoria</div><div class="row"><svg class="ico"><use href="#i-gear"/></svg>Ajustes</div></div>
   <div class="sgroup">Conversaciones</div>
-  <div class="row"><span class="t"><span class="n">Qué cambió en Proyecto A</span><span class="s">Falta tu respuesta sobre el formato de fechas</span></span><span class="tm">10:06</span></div>
-  <div class="row"><span class="t"><span class="n bold">Cómo va Proyecto B</span><span class="s">Sin eventos desde el 17-12</span></span><span class="tm">ayer</span></div>
-  <div class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span><span class="s">Anotado: listas cortas, primero lo trabado</span></span><span class="tm">18-12</span></div>
+  <div class="row"><span class="t"><span class="n">Qué cambió en Proyecto A</span></span><span class="tm">10:06</span></div>
+  <div class="row"><span class="t"><span class="n bold">Cómo va Proyecto B</span></span><span class="tm">ayer</span></div>
+  <div class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span></span><span class="tm">18-12</span></div>
   <div class="more">Ver archivadas (1)</div>
  </div>
  <div class="pfoot"><span class="btn primary">+ Conversación nueva</span><span class="btn">Cuenta</span></div>
@@ -853,7 +846,7 @@ button { font: inherit; color: inherit; }
 <section class="screen phone" id="p-8b-start" data-dev="p" style="position:relative">
  <div data-t="t-phdr"></div>
  <div class="list">
-  <div class="row"><span class="av mgr" aria-hidden="true">M</span><span class="t"><span class="n bold">Manager</span><span class="s">Falta tu respuesta sobre el formato de fechas</span></span><span class="tm">10:06</span></div>
+  <div class="row"><span class="av mgr" aria-hidden="true">M</span><span class="t"><span class="n bold">Manager</span><span class="s">disponible</span></span><span class="tm">10:06</span></div>
   <div class="row"><svg class="ico"><use href="#i-grid"/></svg><span class="t"><span class="n">Resumen</span></span></div>
   <div class="sgroup"><span class="chev">⌄</span>Proyectos</div>
   <div class="indent"><div class="row"><span class="t"><span class="n">Proyecto A</span></span></div><div class="row"><span class="t"><span class="n">Proyecto B</span></span></div></div>

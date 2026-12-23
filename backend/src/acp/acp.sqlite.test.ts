@@ -285,7 +285,7 @@ async function call(
 	if ("user" in who) headers["x-test-user"] = who.user;
 	else headers.authorization = `Bearer ${credential(who.agent, path)}`;
 	// As the runner of this build claims, unless the case says otherwise.
-	if (path === "/runner/claim") body = { contract: 2, ...(body as object | undefined) };
+	if (path === "/runner/claim") body = { contract: 3, ...(body as object | undefined) };
 	// …and as its runner settles or releases: naming the claim it holds now, unless
 	// the case names one (#344).
 	const run = /^\/runner\/messages\/(\d+)\/(result|release)$/.exec(path);
@@ -6490,7 +6490,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		realFetch(`${base}/runner/claim`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
-			body: JSON.stringify({ contract: 2, wait: true }),
+			body: JSON.stringify({ contract: 3, wait: true }),
 			signal,
 		});
 	const until = async (cond: () => boolean) => {
@@ -6531,7 +6531,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			realFetch(`${base}/runner/claim`, {
 				method: "POST",
 				headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
-				body: JSON.stringify({ contract: 2, wait: true, open: "w-507" }),
+				body: JSON.stringify({ contract: 3, wait: true, open: "w-507" }),
 			});
 		const t0 = Date.now();
 		const pending = holding();
@@ -6626,7 +6626,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		realFetch(`${base}/runner/claim`, {
 			method: "POST",
 			headers: { authorization: `Bearer ${tokens[agent]}`, "content-type": "application/json" },
-			body: JSON.stringify({ contract: 2, wait: true, slot }),
+			body: JSON.stringify({ contract: 3, wait: true, slot }),
 		});
 	const settle = (agent: string, id: number) =>
 		call(as(agent), "POST", `/runner/messages/${id}/result`, { state: "done", text: "." });
@@ -6742,7 +6742,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 	it("#375: the slots a queued key is pinned to that run nothing — what asks for the probe; relaunched, that slot takes it", async () => {
 		const a = await newAgent("afin375", "e4000000-0000-4000-8000-000000000013", 2);
 		const claimIn = (slot: number) =>
-			call(as("afin375"), "POST", "/runner/claim", { contract: 2, slot });
+			call(as("afin375"), "POST", "/runner/claim", { contract: 3, slot });
 		const k1 = queue("afin375", "k");
 		// A key that never ran is pinned to no slot.
 		expect(await acp.affineIdleSlots(a)).toEqual([]);
@@ -6769,7 +6769,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await newAgent("reintento", "e4000000-0000-4000-8000-000000000010", 2);
 		const m = queue("reintento", "r");
 		const claimIn = (slot: number) =>
-			call(as("reintento"), "POST", "/runner/claim", { contract: 2, slot });
+			call(as("reintento"), "POST", "/runner/claim", { contract: 3, slot });
 		const release = (attempt: unknown) =>
 			call(as("reintento"), "POST", `/runner/messages/${m}/release`, { note: "x", attempt });
 		expect((await claimIn(1)).body).toMatchObject({ id: m, attempts: 1 });
@@ -6791,7 +6791,7 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		await newAgent("repost", "e4000000-0000-4000-8000-000000000012", 2);
 		const m = queue("repost", "r");
 		const claimIn = (slot: number) =>
-			call(as("repost"), "POST", "/runner/claim", { contract: 2, slot });
+			call(as("repost"), "POST", "/runner/claim", { contract: 3, slot });
 		const result = (attempt: unknown) =>
 			call(as("repost"), "POST", `/runner/messages/${m}/result`, {
 				state: "uncertain",
@@ -9113,5 +9113,159 @@ describe("one task, one work at a time per agent (#516)", () => {
 		expect(plan.join("\n")).toMatch(
 			/idx_agent_messages_task_active \(owner_user_id=\? AND task_id=\?\)/,
 		);
+	});
+});
+
+describe("indexed reads: the Manager's GET /changes goes by index (8B, #1082)", () => {
+	// Two authorised projects with a history each (topics, board, GitHub, knowledge),
+	// and the same in a project it does not read, so a plan bounded by the owner shows.
+	const SID_M = "e8b40000-0000-4000-8000-0000000c4a9e";
+	const READ = ["p-mgr-a", "p-mgr-b"];
+	beforeAll(async () => {
+		db.prepare(
+			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, 'gerente', 'st-gerente', 'running')",
+		).run(SID_M, OWNER);
+		const m = await acp.create(SID_M, OWNER, "gerente", { profile: "manager" });
+		tokens.gerente = acp.tokenFor(m.agent_id);
+		const t = (i: number) => new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString();
+		let i = 0;
+		for (const pid of [...READ, "p-mgr-x"]) {
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, ?, ?, 'h')",
+			).run(pid, OWNER, `Proyecto ${pid}`, `c-${pid}`);
+			if (READ.includes(pid))
+				db.prepare("INSERT INTO manager_projects (owner_user_id, project_id) VALUES (?, ?)").run(
+					OWNER,
+					pid,
+				);
+			const tasks: number[] = [];
+			for (let k = 0; k < 100; k++)
+				tasks.push(
+					Number(
+						db
+							.prepare(
+								"INSERT INTO tasks (owner_user_id, project_id, title, status, created_by, updated_by) VALUES (?, ?, ?, ?, 'owner', 'owner')",
+							)
+							.run(OWNER, pid, `t${k}`, ["todo", "doing", "review", "done"][k % 4]).lastInsertRowid,
+					),
+				);
+			const ev = db.prepare(
+				"INSERT INTO task_events (owner_user_id, task_id, actor, kind, data, created_at) VALUES (?, ?, 'ana', 'status', '{}', ?)",
+			);
+			for (let k = 0; k < 1000; k++, i++) ev.run(OWNER, tasks[k % tasks.length], t(i));
+			const w = Number(
+				db
+					.prepare(
+						"INSERT INTO external_waits (owner_user_id, project_id, agent, kind, ref, state, expires_at) VALUES (?, ?, 'ana', 'pr-checks', '7', 'open', '2099-01-01T00:00:00.000Z')",
+					)
+					.run(OWNER, pid).lastInsertRowid,
+			);
+			const wev = db.prepare(
+				"INSERT INTO external_wait_events (owner_user_id, project_id, wait_id, kind, data, created_at) VALUES (?, ?, ?, 'observed', '{}', ?)",
+			);
+			for (let k = 0; k < 500; k++, i++) wev.run(OWNER, pid, w, t(i));
+			for (let c = 0; c < 10; c++) {
+				const cid = `e1000000-0000-4000-8000-${pid.slice(-1).charCodeAt(0)}${String(c).padStart(9, "0")}`;
+				db.prepare(
+					"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash, last_activity_at) VALUES (?, ?, ?, ?, ?, 'h', ?)",
+				).run(cid, OWNER, pid, `T${c}`, `cr-${cid}`, t(i + 40));
+				const msg = db.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, created_at, finished_at, result_text) VALUES (?, 'owner', 'ana', 'request', 'x', 'done', ?, ?, ?, ?, 'r')",
+				);
+				for (let k = 0; k < 40; k++, i++) msg.run(OWNER, pid, cid, t(i), t(i + 1));
+			}
+			for (let k = 0; k < 30; k++, i++)
+				db.prepare(
+					"INSERT INTO knowledge (owner_user_id, project_id, title, text, category, state, author, updated_by, updated_at) VALUES (?, ?, ?, 'x', 'fact', 'current', 'ana', 'ana', ?)",
+				).run(OWNER, pid, `k${k}`, t(i));
+		}
+	});
+
+	async function changesPlans(path: string): Promise<Array<{ sql: string; plan: string[] }>> {
+		const got: Array<{ sql: string; params: unknown[] }> = [];
+		captured = got;
+		try {
+			const r = await call(as("gerente"), "GET", path);
+			expect(r.status, JSON.stringify(r.body)).toBe(200);
+		} finally {
+			captured = null;
+		}
+		// `runningIn` is the claim guard's primitive every agent write shares (its
+		// plan is checked with the claim's); here it only says whether a turn is on.
+		return got
+			.filter(
+				(s) =>
+					!/^SELECT m\.\* FROM agent_messages m WHERE m\.owner_user_id = \? AND m\.to_id = \? AND m\.state = 'running'/.test(
+						s.sql,
+					),
+			)
+			.map((s) => ({
+				sql: s.sql.replace(/\s+/g, " ").trim(),
+				plan: (
+					db.prepare(`EXPLAIN QUERY PLAN ${s.sql}`).all(...bindOf(s.params)) as Array<{
+						detail: string;
+					}>
+				).map((r) => r.detail),
+			}));
+	}
+	// No scan of a history, no read bounded only by the owner — the partial
+	// indexes of what waits for the person are bounded by their own predicate,
+	// and the owner's projects are a handful — except where AJ
+	// §11.1 accepts it: a PERIOD over the board's events (no index by time on
+	// purpose until it is measured slow; C7 in manager8b.sqlite.test.ts).
+	const BAD =
+		/^SCAN (task_events|e|external_wait_events|ev|agent_messages|m|knowledge|shared_files|tasks|conversations|c|q|agent_questions)\b|USING (?:COVERING )?INDEX (?!idx_agent_questions_state|idx_agent_messages_unreviewed|idx_external_waits_held|idx_projects_request|sqlite_autoindex_manager_projects_1)\w+ \(owner_user_id=\?\)$/;
+	const bad = (plans: Array<{ sql: string; plan: string[] }>, allowOwnerEvents: boolean) =>
+		plans.flatMap((p) =>
+			p.plan
+				.filter(
+					(l) =>
+						BAD.test(l) &&
+						!(
+							allowOwnerEvents &&
+							/^SEARCH e USING INDEX idx_task_events_task \(owner_user_id=\?\)$/.test(l)
+						),
+				)
+				.map((l) => `${l}  ←  ${p.sql}`),
+		);
+
+	describe.each([
+		["without statistics", false],
+		["after ANALYZE", true],
+	])("%s", (_label, analyze) => {
+		beforeAll(() => {
+			if (analyze) db.exec("ANALYZE");
+		});
+
+		it("since=last with a marker: every history by its id range or its project index", async () => {
+			const bound = db
+				.prepare(
+					"SELECT (SELECT MAX(id) FROM task_events) - 50 AS te, (SELECT MAX(id) FROM external_wait_events) - 50 AS we, (SELECT COALESCE(MAX(id), 0) FROM shared_files) AS sf",
+				)
+				.get() as { te: number; we: number; sf: number };
+			for (const pid of READ) {
+				db.prepare(
+					"UPDATE manager_projects SET cursor = ?, cursor_at = '2026-01-01T00:00:00.000Z' WHERE owner_user_id = ? AND project_id = ?",
+				).run(
+					`te=${bound.te};we=${bound.we};sf=${bound.sf};t=2026-01-01T00:00:00.000Z`,
+					OWNER,
+					pid,
+				);
+				const plans = await changesPlans(`/changes?project=${pid}&since=last`);
+				if (process.env.PLAN_DUMP)
+					for (const p of plans) console.log(`${p.sql}\n  ${p.plan.join("\n  ")}\n`);
+				expect(bad(plans, false)).toEqual([]);
+			}
+		});
+
+		it("a period, the first read (no marker) and the overview: the same, but for the board's events by the owner (AJ §11.1)", async () => {
+			db.prepare("UPDATE manager_projects SET cursor = NULL WHERE owner_user_id = ?").run(OWNER);
+			for (const path of [
+				"/changes?project=p-mgr-a&since=2026-01-01T00:00:00Z&until=2026-06-01T00:00:00Z",
+				"/changes?project=p-mgr-b&since=last",
+				"/changes",
+			])
+				expect(bad(await changesPlans(path), true), path).toEqual([]);
+		});
 	});
 });

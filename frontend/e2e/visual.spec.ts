@@ -1,7 +1,14 @@
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng, USERS } from "./mockBackend.js";
+import {
+	CONV_IDS,
+	MANAGER_IDS,
+	type MockBackend,
+	PROJECT_IDS,
+	solidPng,
+	USERS,
+} from "./mockBackend.js";
 import { topicStates } from "./scenes.js";
 
 /**
@@ -612,5 +619,128 @@ test.describe("visual", () => {
 		await page.click("#new-session-btn");
 		await expect(page.locator("#new-session-modal")).toHaveClass(/open/);
 		await shot(page, "new-session");
+	});
+
+	test("new session dialog: «Crear mi Manager» checked", async ({ app, page }) => {
+		await app.login("alice");
+		await app.openSidebar();
+		await page.click("#new-session-btn");
+		await page.locator("#new-session-manager").check();
+		await expect(page.locator("#new-session-acp-model")).toBeVisible();
+		await shot(page, "new-session-manager");
+	});
+
+	// ── The Manager (Etapa 8B, #1086): only screens that did not exist ──
+
+	test("Manager: a conversation, provenance closed", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
+		await expect(page.locator(".mgr-answer .mgr-mark").first()).toBeVisible();
+		await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
+		await shot(page, "manager-thread");
+	});
+
+	test("Manager: «Procedencia y fuentes» open", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
+		await page.getByRole("button", { name: "Procedencia y fuentes ▾" }).click();
+		await expect(page.locator(".mgr-prov-block")).toBeVisible();
+		await page.locator(".mgr-prov-block").scrollIntoViewIfNeeded();
+		await shot(page, "manager-provenance");
+	});
+
+	test("Manager: without an account connected", async ({ app, backend, page }) => {
+		backend.enableManager();
+		const m = backend.acpAgents.find((a) => a.profile === "manager")!;
+		m.authRequired = true;
+		m.loginMethods = [{ id: "claude-login", name: "Claude", description: "Cuenta de Claude" }];
+		const waiting = backend.addAcpMessage({
+			to_id: "manager",
+			body: "¿Cómo va Educación HZ?",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.prefs,
+		});
+		backend.queueWait("manager", waiting.id, { reason: "login-needed" });
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.prefs}`);
+		await expect(page.locator(".mgr-note-login")).toBeVisible();
+		await expect(page.locator(".acp-post .acp-rs").last()).toContainText("esperando login");
+		// What was on screen is marked read (wide, where the list shows): its row's
+		// bold goes at a time the read mark's answer decides — wait for it.
+		await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
+		await shot(page, "manager-login");
+	});
+
+	test("Manager: first use, no project to read", async ({ app, backend, page }) => {
+		backend.enableManager({ projects: [] });
+		backend.acpConversations.push({
+			id: "c0000000-0000-4000-8000-0000000000a3",
+			projectId: MANAGER_IDS.space,
+			title: "Primera",
+			createdAt: "2026-10-31T10:29:00.000Z",
+			archivedAt: null,
+			readAt: null,
+			recipients: null,
+		});
+		await app.login("alice", "#/manager/c/c0000000-0000-4000-8000-0000000000a3");
+		await expect(page.locator(".mgr-first-projects")).toHaveText(
+			"Todavía no puede leer ningún proyecto. Elegí cuáles ›",
+		);
+		await shot(page, "manager-first");
+	});
+
+	test("Manager: its list on a phone", async ({ app, backend, page }) => {
+		test.skip(!app.mobile, "wide, the list is beside the thread (manager-thread)");
+		backend.enableManager();
+		await app.login("alice", "#/manager");
+		await expect(page.locator(".rail-convs a.rail-conv")).toHaveCount(2);
+		await expect(page.locator("#header-project .rail-manager-word")).toHaveText("disponible");
+		await shot(page, "manager-list");
+	});
+
+	// ── Its Ajustes, Memoria and «Pantalla inicial» (Etapa 8B, #1087): only new screens ──
+
+	test("Manager: Ajustes, a project just taken away", async ({ app, backend, page }) => {
+		backend.enableManager();
+		backend.projects.push({
+			projectId: "6b1f2c3d-0000-4000-8000-0000000000b2",
+			ownerUserId: "u-alice",
+			name: "Proyecto B",
+			createdAt: "2026-10-31T09:00:00.000Z",
+		});
+		backend.managerProjects = [
+			PROJECT_IDS.hz,
+			"6b1f2c3d-0000-4000-8000-0000000000b2",
+			MANAGER_IDS.archived,
+		];
+		await app.login("alice", "#/manager/settings");
+		await page.getByRole("checkbox", { name: "Proyecto B" }).uncheck();
+		await expect(page.locator(".mp-removed")).toBeVisible();
+		await expect(page.locator(".mp-page .acp-chat-model select")).toBeVisible();
+		await shot(page, "manager-settings");
+	});
+
+	test("Manager: Memoria", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice", "#/manager/memory");
+		await expect(page.locator(".mp-page .mp-memline")).toHaveCount(2);
+		await expect(page.locator(".mp-page .mp-note-row")).toHaveCount(2);
+		await shot(page, "manager-memory");
+	});
+
+	test("Manager: «Reiniciar memoria completa»", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice", "#/manager/memory");
+		await page.getByRole("button", { name: "Reiniciar memoria completa…" }).click();
+		await expect(page.getByRole("alertdialog")).toBeVisible();
+		await page.getByRole("alertdialog").getByRole("textbox").fill("reiniciar");
+		await shot(page, "manager-reset-memory");
+	});
+
+	test("Cuenta › «Pantalla inicial»", async ({ app, backend, page }) => {
+		backend.enableManager();
+		await app.login("alice");
+		await app.openUserMenu();
+		await expect(page.getByRole("group", { name: "Pantalla inicial" })).toBeVisible();
+		await shot(page, "account-home-screen");
 	});
 });

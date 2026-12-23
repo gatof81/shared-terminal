@@ -34,7 +34,8 @@ import { createDialog, type Dialog } from "./components/dialog.js";
 import { fileIcon } from "./fileIcons.js";
 import { formatBytes, libraryDate } from "./format.js";
 import { authorText, CATEGORY_WORD, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
-import { currentProject, projectName, projects } from "./projectDirectory.js";
+import { isPersonalSpace, MANAGER_LABEL } from "./personalSpace.js";
+import { currentProject, projects } from "./projectDirectory.js";
 import { navigateProject, readProjectRoute } from "./router.js";
 import { SavedList } from "./savedList.js";
 import { agentAvatar } from "./searchAvatar.js";
@@ -120,7 +121,8 @@ export function openSearch(opener?: Element | null): void {
 	fillProjects();
 	// From a project: that project chosen (the person can pick «Todos»).
 	const here = readProjectRoute()?.projectId ?? currentProject();
-	projectSel.value = here && projectName(here) ? here : "";
+	// Only a project of the list: the Manager's space is no option (ux-manager §11.1).
+	projectSel.value = here && projects().some((p) => p.projectId === here) ? here : "";
 	render();
 	dialog!.open(opener ?? document.activeElement);
 	input.select();
@@ -583,6 +585,11 @@ function openResult(k: SearchGroupName, item: unknown, opener: HTMLElement): voi
 	else openFile(item as SearchFile, opener);
 }
 
+/** Where a result is: its project's name, and the Manager's space by what it is (ux-manager §2). */
+function placeName(projectId: string | null | undefined, name: string | null): string | null {
+	return isPersonalSpace(projectId) ? MANAGER_LABEL : name;
+}
+
 function resultEl(k: SearchGroupName, item: unknown): HTMLElement {
 	const row = el("div", `search-row is-${k}`);
 	const text = el("div", "search-row-text");
@@ -591,7 +598,7 @@ function resultEl(k: SearchGroupName, item: unknown): HTMLElement {
 	if (k === "topics") {
 		const t = item as SearchTopic;
 		title.append(...snippetNodes(t.title));
-		meta.textContent = [t.projectName, libraryDate(t.lastActivityAt, false)]
+		meta.textContent = [placeName(t.projectId, t.projectName), libraryDate(t.lastActivityAt, false)]
 			.concat(t.archived ? ["archivado"] : [])
 			.join(" · ");
 		text.append(title, meta);
@@ -633,7 +640,7 @@ function resultEl(k: SearchGroupName, item: unknown): HTMLElement {
 			other: who(m.from === "owner" ? m.to : m.from),
 			conversationTitle: m.conversationTitle,
 			conversationId: m.conversationId,
-			projectName: m.projectName,
+			projectName: placeName(m.projectId, m.projectName),
 			createdAt: m.createdAt,
 			archived: m.archived,
 		});

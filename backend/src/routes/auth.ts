@@ -1,6 +1,7 @@
 /**
  * routes/auth.ts — public auth surface (#311): /auth/status, /auth/register,
- * /auth/login, /auth/logout. Split out of routes.ts verbatim; the handler
+ * /auth/login, /auth/logout; and the account's start screen,
+ * PUT /auth/home-screen (signed in, Etapa 8B). Split out of routes.ts verbatim; the handler
  * bodies reference the rate limiters / username limiter by the same local
  * names the old closure used, re-bound from `ctx` below.
  */
@@ -8,6 +9,7 @@
 import type { Request, Response, Router } from "express";
 import {
 	AUTH_COOKIE_NAME,
+	type AuthedRequest,
 	clearAuthCookie,
 	extractTokenFromCookieHeader,
 	hasAnyUsers,
@@ -15,6 +17,7 @@ import {
 	InviteRequiredError,
 	loginUser,
 	registerUser,
+	requireAuth,
 	setAuthCookie,
 	UsernameTakenError,
 	verifyJwt,
@@ -74,9 +77,10 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		// rejection to the error handler.
 		const [adminLookup, leadLookup, anyUsers] = await Promise.all([
 			payload
-				? dbQuery<{ is_admin: number }>("SELECT is_admin FROM users WHERE id = ?", [
-						payload.sub,
-					]).catch(() => null)
+				? dbQuery<{ is_admin: number; home_screen: string }>(
+						"SELECT is_admin, home_screen FROM users WHERE id = ?",
+						[payload.sub],
+					).catch(() => null)
 				: Promise.resolve(null),
 			payload ? groups.isUserLead(payload.sub).catch(() => false) : Promise.resolve(false),
 			hasAnyUsers().catch((err: unknown) => {
@@ -89,6 +93,9 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			return;
 		}
 		const isAdmin = adminLookup?.results[0]?.is_admin === 1;
+		// Etapa 8B (ajustes §9.1): where the app opens, stored per account (not
+		// localStorage, ux-manager §11.2). A failed lookup is the default.
+		const homeScreen = adminLookup?.results[0]?.home_screen === "manager" ? "manager" : "overview";
 		const isLead = leadLookup === true;
 		// #200: surface the effective per-session resource caps so the
 		// frontend's create-session form can advertise the operator-
@@ -109,12 +116,40 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			isAdmin,
 			isLead,
 			resourceCaps,
+			...(authenticated ? { homeScreen } : {}),
 			// No frontend reads it any more; it stays constant because the host's
 			// deploy kit compares it with host.conf FEATURE_ON (01-preflight
 			// against the old backend, 05-verify against the new one).
 			features: { projectChat: true, acpAgents: true },
 		});
 	});
+
+	// PUT /auth/home-screen {homeScreen: "overview" | "manager"} (ajustes §9.1).
+	// "manager" needs the account's Manager, checked in the same statement: no
+	// row written = no Manager (409), never a start screen that cannot open.
+	router.put(
+		"/auth/home-screen",
+		authStatusIp,
+		requireAuth,
+		async (req: Request, res: Response) => {
+			const want = (req.body as { homeScreen?: unknown } | undefined)?.homeScreen;
+			if (want !== "overview" && want !== "manager")
+				return void res.status(400).json({ error: "bad-home-screen" });
+			try {
+				const r = await dbQuery<{ home_screen: string }>(
+					`UPDATE users SET home_screen = ?1 WHERE id = ?2
+				 AND (?1 = 'overview' OR EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?2 AND a.profile = 'manager'))
+				 RETURNING home_screen`,
+					[want, (req as AuthedRequest).userId],
+				);
+				if (!r.results[0]) return void res.status(409).json({ error: "no-manager" });
+				res.json({ homeScreen: r.results[0].home_screen });
+			} catch (err) {
+				logger.error(`[auth] home-screen failed: ${(err as Error).message}`);
+				res.status(500).json({ error: "Internal error" });
+			}
+		},
+	);
 
 	router.post("/auth/register", registerIp, async (req: Request, res: Response) => {
 		const { username, password, inviteCode } = req.body as {

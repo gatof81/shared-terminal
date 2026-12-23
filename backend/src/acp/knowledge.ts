@@ -292,8 +292,17 @@ export class AcpKnowledge {
 		return p ? p.archived_at === null : null;
 	}
 
-	/** One entry the caller may see, or the same 404 for missing and foreign. */
-	private async visible(ownerUserId: string, actor: TaskActor, id: unknown): Promise<KnowledgeRow> {
+	/**
+	 * One entry the caller may see, or the same 404 for missing and foreign.
+	 * `read`: also an entry of a project the Manager may read (8B, L4) — only
+	 * `show` passes it; a write keeps the agent's own project.
+	 */
+	private async visible(
+		ownerUserId: string,
+		actor: TaskActor,
+		id: unknown,
+		read = false,
+	): Promise<KnowledgeRow> {
 		const n = typeof id === "string" ? Number(id.replace(/^k/, "")) : id;
 		if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= 0)
 			throw new KnowledgeError(404, "not-found");
@@ -303,7 +312,15 @@ export class AcpKnowledge {
 			 AND (?3 IS NULL OR project_id IS NULL OR project_id = ?3)`,
 			[n, ownerUserId, project],
 		);
-		const k = r.results[0];
+		let k = r.results[0];
+		if (!k && read && actor.kind === "agent" && actor.agent.profile === "manager") {
+			const other = await this.row(ownerUserId, n);
+			if (
+				other?.project_id &&
+				(await this.acp.readableProject(actor.agent, other.project_id)) !== null
+			)
+				k = other;
+		}
 		if (!k) throw new KnowledgeError(404, "not-found");
 		return k;
 	}
@@ -638,6 +655,24 @@ export class AcpKnowledge {
 		return this.written(ownerUserId, k, r.results[0]);
 	}
 
+	/**
+	 * «Reiniciar memoria completa» (ajustes §6.2): every live entry of the
+	 * Manager's space becomes `invalidated`, the row and its history kept. An
+	 * invalidated entry is never injected, searched (without `--all`) nor
+	 * offered as similar (§6.3). Repeating it is a no-op. Returns how many.
+	 */
+	async archiveSpace(ownerUserId: string, spaceId: string, reason: string): Promise<number> {
+		const r = await dbQuery<KnowledgeRow>(
+			`UPDATE knowledge SET state = 'invalidated', invalid_reason = ?1,
+				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_by = 'owner', version = version + 1
+			 WHERE owner_user_id = ?2 AND project_id = ?3 AND state IN ('current', 'unverified')
+			 RETURNING *`,
+			[reason, ownerUserId, spaceId],
+		);
+		for (const k of r.results) await this.publish(ownerUserId, k);
+		return r.results.length;
+	}
+
 	/** The person removes an entry WITH its history (25.08); one event without text stays (trigger). */
 	async purge(ownerUserId: string, actor: TaskActor, id: unknown): Promise<void> {
 		if (actor.kind !== "owner") throw new KnowledgeError(403, "owner-only");
@@ -676,7 +711,19 @@ export class AcpKnowledge {
 	 */
 	async list(ownerUserId: string, actor: TaskActor, query: Record<string, unknown>) {
 		let projectId: string | null;
-		if (actor.kind === "agent") projectId = this.agentProject(actor);
+		const named = query.project ?? query.projectId;
+		if (
+			actor.kind === "agent" &&
+			actor.agent.profile === "manager" &&
+			typeof named === "string" &&
+			named
+		) {
+			// 8B (L4, ajustes §9.4): a project on its list, by id or exact name; any
+			// other the same 404, so the list says nothing of what exists.
+			const pid = await this.acp.readableProject(actor.agent, named);
+			if (pid === null) throw new KnowledgeError(404, "project-not-found");
+			projectId = pid;
+		} else if (actor.kind === "agent") projectId = this.agentProject(actor);
 		else {
 			projectId = typeof query.projectId === "string" && query.projectId ? query.projectId : null;
 			if (projectId !== null && (await this.projectLive(ownerUserId, projectId)) === null)
@@ -831,7 +878,7 @@ export class AcpKnowledge {
 
 	/** One entry whole (ux-detalle §9 «Detalle»): its text, source, history and why it is offered. */
 	async show(ownerUserId: string, actor: TaskActor, id: unknown) {
-		const k = await this.visible(ownerUserId, actor, id);
+		const k = await this.visible(ownerUserId, actor, id, true);
 		const [events, next, offered, source] = await Promise.all([
 			dbQuery<EventRow>(
 				"SELECT id, actor, kind, data, created_at FROM knowledge_events WHERE owner_user_id = ? AND knowledge_id = ? ORDER BY id",

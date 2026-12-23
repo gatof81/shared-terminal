@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { resetManager, setManager } from "./personalSpace.js";
 import {
 	appRouteHash,
 	clear,
@@ -6,6 +7,7 @@ import {
 	depth,
 	enableProjectRoutes,
 	fromHistory,
+	MANAGER_PENDING,
 	mapSessionAddress,
 	navigate,
 	navigateProject,
@@ -27,6 +29,7 @@ const SID = "aaaaaaaa-1111-4111-8111-111111111111";
 
 beforeEach(() => {
 	resetForTests();
+	resetManager();
 	history.replaceState(null, "", "/");
 });
 
@@ -415,5 +418,53 @@ describe("project routes", () => {
 		window.dispatchEvent(new PopStateEvent("popstate"));
 		expect(seen).toEqual([]);
 		expect(currentRoute()).toEqual({ sessionId: SID, view: "git", detail: null });
+	});
+});
+
+describe("the Manager's routes (Etapa 8B)", () => {
+	const SPACE = "5ace0000-0000-4000-8000-0000000000a1";
+	const CID = "c0000000-0000-4000-8000-0000000000a1";
+
+	it("wait for the space while the agents are not read", () => {
+		expect(parseProjectRoute("#/manager")).toEqual({ projectId: MANAGER_PENDING, page: "home" });
+		expect(projectRouteHash({ projectId: MANAGER_PENDING })).toBe("#/manager");
+	});
+
+	it("name the space once known, and the space's project address is theirs", () => {
+		setManager({ name: "manager", sessionId: "s", spaceId: SPACE });
+		expect(parseProjectRoute("#/manager")).toEqual({ projectId: SPACE, page: "home" });
+		expect(parseProjectRoute(`#/manager/c/${CID}/m/12`)).toEqual({
+			projectId: SPACE,
+			page: "conversation",
+			conversationId: CID,
+			messageId: 12,
+		});
+		expect(projectRouteHash({ projectId: SPACE, page: "conversation", conversationId: CID })).toBe(
+			`#/manager/c/${CID}`,
+		);
+		// `#/projects/<space>` parses, and its canonical form is the Manager's (I-15).
+		const r = parseProjectRoute(`#/projects/${SPACE}/c/${CID}`)!;
+		expect(projectRouteHash(r)).toBe(`#/manager/c/${CID}`);
+		// The space has no other page in 8B.
+		expect(projectRouteHash({ projectId: SPACE, page: "tasks" })).toBe("#/manager");
+		for (const bad of ["#/manager/", "#/manager/x", "#/manager/c/", "#/manager/c/a/m/x"])
+			expect(parseProjectRoute(bad)).toBeNull();
+		expect(appRouteHash(`#/manager/c/${CID}`)).toBe(`#/manager/c/${CID}`);
+	});
+
+	it("its Memoria and Ajustes are its own pages (8B·9), also from the space's address", () => {
+		setManager({ name: "manager", sessionId: "s", spaceId: SPACE });
+		expect(parseProjectRoute("#/manager/memory")).toEqual({ projectId: SPACE, page: "memory" });
+		expect(parseProjectRoute("#/manager/settings")).toEqual({ projectId: SPACE, page: "settings" });
+		expect(projectRouteHash({ projectId: SPACE, page: "memory" })).toBe("#/manager/memory");
+		expect(projectRouteHash({ projectId: MANAGER_PENDING, page: "settings" })).toBe(
+			"#/manager/settings",
+		);
+		// The space's project settings are its Ajustes, never a project's.
+		expect(projectRouteHash(parseProjectRoute(`#/projects/${SPACE}/settings`)!)).toBe(
+			"#/manager/settings",
+		);
+		for (const bad of ["#/manager/memory/", "#/manager/settings/x"])
+			expect(parseProjectRoute(bad)).toBeNull();
 	});
 });

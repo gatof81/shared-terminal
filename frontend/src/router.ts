@@ -1,7 +1,8 @@
 /**
  * router.ts — the URL as the app's address (UI unification, PR 5; design
- * §5.4). Leaf module: no app imports, so main.ts, sessionCore.ts,
- * viewSwitch.ts and the views can all use it without a cycle.
+ * §5.4). Leaf module: no app imports but another leaf (personalSpace.ts),
+ * so main.ts, sessionCore.ts, viewSwitch.ts and the views can all use it
+ * without a cycle.
  *
  *   #/sessions/<id>                       the session (short form, #419)
  *   #/sessions/<id>/<view>                view ∈ terminal | files | git
@@ -33,6 +34,8 @@
  * one is in the address, `current` keeps naming that session and the
  * session listeners are not told anything (projectsView.ts owns the page).
  */
+
+import { isPersonalSpace, managerRef } from "./personalSpace.js";
 
 export type RouteView = "terminal" | "files" | "git";
 const ROUTE_VIEWS: readonly RouteView[] = ["terminal", "files", "git"];
@@ -147,7 +150,9 @@ export type ProjectPage =
 	| "settings"
 	| "shared"
 	| "saved"
-	| "knowledge";
+	| "knowledge"
+	/** The Manager's only (`#/manager/memory`, Etapa 8B). */
+	| "memory";
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -205,7 +210,47 @@ export interface KnowledgeRoute {
 }
 export const KNOWLEDGE_KEYS = ["q", "scope", "author", "category", "state"] as const;
 
+/**
+ * The Manager's pages (Etapa 8B, spec-8b §4.7) are the project pages of its
+ * personal space under an address of their own — the space is no project
+ * (ux-manager §11.1):
+ *   #/manager                  its conversations (wide: the last one opens)
+ *   #/manager/c/<cid>[/m/<id>] one of them, or a link to one of its messages
+ *   #/manager/memory           its Memoria (page "memory", PR 9: #1087)
+ *   #/manager/settings         its Ajustes (page "settings": its own, not a project's)
+ * The space's id is known once the agents are read (personalSpace.ts); until
+ * then the route names MANAGER_PENDING and projectsView.ts waits for it.
+ * `#/projects/<space>` parses as a project route whose canonical form is
+ * `#/manager` (projectRouteHash), so the page puts that in its place.
+ */
+export const MANAGER_PENDING = "~manager";
+
+/** A route of the Manager's pages: its space, or the space not known yet. */
+export function isManagerRoute(r: Pick<ProjectRoute, "projectId"> | null): boolean {
+	return r !== null && (r.projectId === MANAGER_PENDING || isPersonalSpace(r.projectId));
+}
+
+function parseManagerRoute(hash: string): ProjectRoute | null | undefined {
+	const projectId = managerRef()?.spaceId ?? MANAGER_PENDING;
+	if (hash === "#/manager/memory") return { projectId, page: "memory" };
+	if (hash === "#/manager/settings") return { projectId, page: "settings" };
+	const m = /^#\/manager(?:\/c\/([^/?#]+)(?:\/m\/(\d{1,15}))?)?$/.exec(hash);
+	if (!m) return undefined;
+	if (m[1] === undefined) return { projectId, page: "home" };
+	const conversationId = decode(m[1]);
+	if (!conversationId) return null;
+	const messageId = m[2] ? Number(m[2]) : 0;
+	return {
+		projectId,
+		page: "conversation",
+		conversationId,
+		...(messageId > 0 ? { messageId } : {}),
+	};
+}
+
 export function parseProjectRoute(hash: string): ProjectRoute | null {
+	const mgr = parseManagerRoute(hash);
+	if (mgr !== undefined) return mgr;
 	const t =
 		/^#\/projects\/([^/?#]+)(?:\/c\/([^/?#]+))?\/tools\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)(?:\/(.+))?$/.exec(
 			hash,
@@ -296,8 +341,17 @@ export function isArchiveKey(s: string): boolean {
 }
 
 export function projectRouteHash(route: ProjectRoute): string {
-	const base = `#/projects/${encodeURIComponent(route.projectId)}`;
 	const page = route.page ?? "home";
+	// The space has no other page in 8B: any other names its conversations.
+	if (isManagerRoute(route))
+		return page === "conversation" && route.conversationId
+			? `#/manager/c/${encodeURIComponent(route.conversationId)}${
+					route.messageId ? `/m/${route.messageId}` : ""
+				}`
+			: page === "memory" || page === "settings"
+				? `#/manager/${page}`
+				: "#/manager";
+	const base = `#/projects/${encodeURIComponent(route.projectId)}`;
 	// A key is `project` or `@<agent name>` (isArchiveKey): written as it reads.
 	if (page === "archive")
 		return route.archive && isArchiveKey(route.archive)
@@ -671,6 +725,15 @@ export function navigateProject(route: ProjectRoute, opts: { replace?: boolean }
  * session row or on the session bar): a new entry with that session's
  * route — or none when no session is open — so Back returns to the page.
  */
+/**
+ * The address names nothing that exists (`#/manager` without a Manager): the
+ * main level in its place — no entry, so Back does not return to it.
+ */
+export function replaceWithHome(): void {
+	history.replaceState({ st: { n: depth() } }, "", bare());
+	for (const l of writeListeners) l();
+}
+
 /**
  * A new entry for the main level with no address — the phone's home (the
  * list) — over whatever is open underneath, which stays as it is.

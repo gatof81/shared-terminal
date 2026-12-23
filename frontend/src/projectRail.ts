@@ -37,6 +37,13 @@ import { openActionMenu } from "./components/actionMenu.js";
 import { fileIcon } from "./fileIcons.js";
 import { libraryDate, listTime } from "./format.js";
 import { sessions } from "./main.js";
+import {
+	managerProjects,
+	noProjectsNotice,
+	onManagerInfo,
+	readManagerInfo,
+} from "./managerTopic.js";
+import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.js";
@@ -88,7 +95,18 @@ let pid: string | null = null;
 /** The topic on screen («trabajando aquí»; its row is the current one). */
 let here: string | null = null;
 /** The Archive or the task board is on screen (its row is the current one). */
-let page: "archive" | "tasks" | "shared" | "saved" | "knowledge" | null = null;
+let page: RailPage | null = null;
+/** A page of the rail's strip; «memory» and «settings» are the Manager's (Etapa 8B). */
+export type RailPage =
+	| "archive"
+	| "tasks"
+	| "shared"
+	| "saved"
+	| "knowledge"
+	| "memory"
+	| "settings";
+/** The rail on screen is the Manager's (its personal space): conversations only. */
+let manager = false;
 let gen = 0;
 let convs: AcpConversation[] = [];
 let convsRead: "loading" | "ok" | "error" = "loading";
@@ -168,6 +186,21 @@ export function agentStopped(name: string): boolean {
 	return s !== undefined && s.status !== "running";
 }
 
+/**
+ * The Manager's word (ux-manager §8, §11.6): «esperando login» while its
+ * model has no account, «detenido» while its session is stopped — both say
+ * the message waits in line, not that writing is closed — else the words
+ * every agent has. Null until the agents are read.
+ */
+export function managerState(): TeamState | null {
+	const m = managerRef();
+	const a = m ? agents.find((x) => x.name === m.name) : undefined;
+	if (!a) return null;
+	if (a.authRequired) return { label: "esperando login", tone: "warn" };
+	if (agentStopped(a.name)) return { label: "detenido", tone: "idle" };
+	return agentState(a);
+}
+
 /** An agent's state in the fixed words, as of now, with `here` the topic on screen. */
 export function agentState(a: AcpAgentInfo): TeamState {
 	return teamState(a, {
@@ -199,7 +232,15 @@ const selectorName = el("span", "rail-project-name");
 selector.append(selectorName, chevronDown());
 selector.addEventListener("click", () => openSelector());
 
-railHead.append(back, selector);
+// The Manager's head (Etapa 8B): its name and its word, no selector — its
+// space is no project to switch from (ux-manager §11.1).
+const mgrHead = el("div", "rail-manager");
+const mgrName = el("h2", "rail-manager-name", MANAGER_LABEL);
+const mgrWord = el("span", "rail-manager-word");
+mgrHead.append(mgrName, mgrWord);
+mgrHead.hidden = true;
+
+railHead.append(back, selector, mgrHead);
 
 /** The sidebar sections' chevron (`.sgroup-toggle`), pointing down. */
 function chevronDown(): SVGSVGElement {
@@ -231,10 +272,16 @@ boardLink.append(" ", boardPill, boardWaits);
 const libraryLink = pageLink("shared", "Biblioteca", fileIcon("clip"), "rail-library-row");
 const savedLink = pageLink("saved", "Guardados", fileIcon("bookmark"), "rail-saved-row");
 const knowledgeLink = pageLink("knowledge", "Conocimiento", fileIcon("book"), "rail-knowledge-row");
-pagesNav.append(boardLink, libraryLink, savedLink, knowledgeLink);
+// The Manager's two pages (ux-manager §1, CMP-13 with two cells): the only
+// ones its strip shows, and none of the project's.
+const memoryLink = pageLink("memory", "Memoria", fileIcon("book"), "rail-memory-row");
+const mgrSettingsLink = pageLink("settings", "Ajustes", fileIcon("gear"), "rail-mgr-settings-row");
+const PROJECT_PAGES = [boardLink, libraryLink, savedLink, knowledgeLink];
+const MANAGER_PAGES = [memoryLink, mgrSettingsLink];
+pagesNav.append(...PROJECT_PAGES);
 
 function pageLink(
-	to: "tasks" | "shared" | "saved" | "knowledge",
+	to: "tasks" | "shared" | "saved" | "knowledge" | "memory" | "settings",
 	label: string,
 	face: Element,
 	cls: string,
@@ -276,6 +323,14 @@ convMore.addEventListener("click", () =>
 convHead.head.querySelector(".rail-add")?.before(convMore);
 const convList = el("ul", "rail-list rail-convs");
 const convNote = el("p", "rail-note");
+// The Manager with no project to read (ux-manager §8): said under its list,
+// which is the whole screen on a phone; wide, its empty page says it
+// (manager.css shows this one only on a phone).
+const mgrNoProjects = el("div", "rail-mgr-noprojects");
+let mgrNoProjectsFor = "";
+onManagerInfo(() => {
+	if (pid && manager) render();
+});
 // «Hace más de 7 días (N)»: what has been quiet a week folds at the end.
 const olderToggle = el("button", "rail-more rail-older", "");
 olderToggle.type = "button";
@@ -319,6 +374,14 @@ const foot = el("div", "rail-foot");
 const settingsBtn = el("button", "rail-foot-btn", "Cuenta");
 settingsBtn.type = "button";
 settingsBtn.addEventListener("click", () => actions?.settings(settingsBtn));
+// The Manager's screen on a phone: «+ Conversación nueva» in the thumb's
+// zone (ux-manager §1, MOB-3); its section's + says the same wide.
+// In the foot only on the Manager's rail (a project's foot is «Cuenta» alone).
+const footNew = el("button", "btn primary rail-foot-new", "+ Conversación nueva");
+footNew.type = "button";
+footNew.addEventListener("click", () => {
+	if (pid) actions?.newConversation(pid);
+});
 foot.append(settingsBtn);
 
 // Placed first on a phone while the project has no agent (rail.css): adding
@@ -328,13 +391,10 @@ teamSection.classList.add("rail-section-team");
 
 const worksSection = section(worksHead, worksList, worksNote, closedToggle);
 
+const convSection = section(convHead, convList, convNote, mgrNoProjects, olderToggle);
+const archiveSection = section(archiveHead, archivedToggle, archivedList, archiveList);
 const scroll = el("div", "rail-scroll");
-scroll.append(
-	section(convHead, convList, convNote, olderToggle),
-	teamSection,
-	worksSection,
-	section(archiveHead, archivedToggle, archivedList, archiveList),
-);
+scroll.append(convSection, teamSection, worksSection, archiveSection);
 railBody.append(pagesNav, scroll, foot);
 
 // ── Folding (the sidebar's sections' shape, TYP-6) ─────────────────────────
@@ -477,11 +537,13 @@ function paintFold(h: SectionHead, sum: string, tone = ""): void {
 export function showRail(
 	projectId: string,
 	topic: string | null,
-	on: "archive" | "tasks" | "shared" | "saved" | "knowledge" | null = null,
+	on: RailPage | null = null,
 ): void {
 	const changed = projectId !== pid;
 	here = topic;
 	page = on;
+	manager = isPersonalSpace(projectId);
+	if (manager && changed) void readManagerInfo();
 	if (changed) {
 		gen++;
 		pid = projectId;
@@ -811,6 +873,7 @@ function render(): void {
 function paint(): void {
 	const p = pid;
 	if (!p) return;
+	paintManagerMode();
 	const name = projectName(p) ?? "Proyecto";
 	selectorName.textContent = name;
 	selector.title = `${name} · cambiar de proyecto`;
@@ -823,6 +886,8 @@ function paint(): void {
 		[libraryLink, "shared"],
 		[savedLink, "saved"],
 		[knowledgeLink, "knowledge"],
+		[memoryLink, "memory"],
+		[mgrSettingsLink, "settings"],
 	] as const) {
 		a.href = projectRouteHash({ projectId: p, page: to });
 		if (page === to) a.setAttribute("aria-current", "page");
@@ -862,6 +927,12 @@ function paint(): void {
 			: convsRead === "error"
 				? "No se pudieron cargar las conversaciones; reintentando."
 				: "Sin conversaciones todavía. Creá una con +.";
+	const noProjects = manager && managerProjects()?.length === 0;
+	mgrNoProjects.hidden = !noProjects;
+	if (noProjects && mgrNoProjectsFor !== p) {
+		mgrNoProjectsFor = p;
+		mgrNoProjects.replaceChildren(noProjectsNotice("rail-note"));
+	}
 	olderToggle.hidden = older.length === 0;
 	olderToggle.textContent = showOlder
 		? "Ocultar los de hace más de 7 días"
@@ -893,7 +964,7 @@ function paint(): void {
 	// listing it, and with nothing left the section is not drawn. Its
 	// Herramientas address still says it is no longer there (toolsView.ts).
 	const mine = works.filter((w) => w.projectId === p && w.state !== "cleaned");
-	worksSection.hidden = mine.length === 0;
+	worksSection.hidden = manager || mine.length === 0;
 	const open = mine.filter((w) => OPEN_WORK.has(w.state));
 	const closed = mine.filter((w) => !OPEN_WORK.has(w.state));
 	const shownWorks = showClosed ? [...open, ...closed] : open;
@@ -923,8 +994,10 @@ function paint(): void {
 	// Archive of what was written before topics (acpArchive.ts).
 	const nArchived = archived?.length;
 	archivedToggle.textContent = showArchived
-		? "Ocultar conversaciones archivadas"
-		: `Conversaciones archivadas${nArchived !== undefined ? ` (${nArchived})` : ""}`;
+		? manager
+			? "Ocultar archivadas"
+			: "Ocultar conversaciones archivadas"
+		: `${manager ? "Ver archivadas" : "Conversaciones archivadas"}${nArchived !== undefined ? ` (${nArchived})` : ""}`;
 	archivedToggle.setAttribute("aria-expanded", String(showArchived));
 	const archRows: HTMLElement[] = [];
 	if (showArchived) {
@@ -967,6 +1040,38 @@ function paint(): void {
 	]);
 }
 
+/**
+ * The Manager's rail (ux-manager §2, §11.3): its conversations and «Ver
+ * archivadas», nothing else — no selector, pages, Equipo, Trabajos nor the
+ * Archive of agents. The archived toggle moves under Conversaciones then.
+ */
+function paintManagerMode(): void {
+	railBody.classList.toggle("is-manager", manager);
+	railBody.setAttribute("aria-label", manager ? MANAGER_LABEL : "Proyecto");
+	selector.hidden = manager;
+	mgrHead.hidden = !manager;
+	pagesNav.setAttribute("aria-label", manager ? "Páginas del Manager" : "Páginas del proyecto");
+	// The strip holds one set or the other, never both (a hidden link still counts as one).
+	const strip = manager ? MANAGER_PAGES : PROJECT_PAGES;
+	if (pagesNav.firstChild !== strip[0]) pagesNav.replaceChildren(...strip);
+	teamSection.hidden = manager;
+	archiveSection.hidden = manager;
+	if (manager && footNew.parentElement !== foot) foot.prepend(footNew);
+	else if (!manager) footNew.remove();
+	back.setAttribute("aria-label", manager ? "Volver a la lista" : "Volver a proyectos");
+	back.title = back.getAttribute("aria-label")!;
+	const convBody = convSection.querySelector<HTMLElement>(".rail-section-body")!;
+	const archBody = archiveSection.querySelector<HTMLElement>(".rail-section-body")!;
+	if (manager) {
+		if (archivedToggle.parentElement !== convBody) convBody.append(archivedToggle, archivedList);
+	} else if (archivedToggle.parentElement !== archBody)
+		archBody.prepend(archivedToggle, archivedList);
+	if (!manager) return;
+	const st = managerState();
+	mgrWord.textContent = st ? (st.short ?? st.label) : "";
+	mgrWord.className = `rail-manager-word${st ? ` tone-${st.tone}` : ""}`;
+}
+
 /** «Hace más de 7 días»: a topic with no activity in that long. */
 const OLDER_MS = 7 * 86_400_000;
 
@@ -1003,7 +1108,8 @@ function convRow(
 	const muted = !isArchived && Boolean(c.mutedAt);
 	const busy = !isArchived && agentsIn(c.id);
 	const when = listTime(c.lastActivityAt, now);
-	const who = participants(c);
+	// The Manager's topics all go to it: its row says no recipient.
+	const who = manager ? "" : participants(c);
 	const unread = c.unread;
 	return row(
 		`c:${c.id}`,
@@ -1180,7 +1286,7 @@ export function convStatus(c: AcpConversation): { label: string; tone: string } 
 			.flatMap((a) => a.runningIn ?? [])
 			.find((r) => r.conversationId === c.id && r.work)?.work;
 		return {
-			label: `${working.map((a) => `@${a.name}`).join(", ")} trabajando…${inWork ? ` · trabajo ${inWork}` : ""}`,
+			label: `${working.map((a) => (isManagerAgent(a.name) ? MANAGER_LABEL : `@${a.name}`)).join(", ")} trabajando…${inWork ? ` · trabajo ${inWork}` : ""}`,
 			tone: "busy",
 		};
 	}

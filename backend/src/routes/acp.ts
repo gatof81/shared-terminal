@@ -23,7 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
-import { readAgentMemory } from "../acp/agentMemory.js";
+import { memoryEntries, readAgentMemory } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -43,6 +43,7 @@ import {
 	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
+import { ChangesError, ManagerChanges } from "../acp/changes.js";
 import { claimPause } from "../acp/claimPause.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
 import { readyCounts, scopedTask } from "../acp/continuation.js";
@@ -56,6 +57,7 @@ import {
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -106,8 +108,11 @@ const CLAIM_WAIT_MS = 20_000;
 /**
  * What a claim and its answer mean, as acp-runtime/runner.mjs sends it
  * (`CONTRACT`): raise both when a runner of before would misread an answer.
+ * 3 (8B): the answer carries the profile to apply (X-ST-Profile) and the
+ * context epoch; a runner of before would run a Manager's message with the
+ * developer's tools, so it gets nothing (ajustes §2).
  */
-const RUNNER_CONTRACT = 2;
+const RUNNER_CONTRACT = 3;
 /** `st share` per agent (or person) and minute (ACP_SHARE_PER_MINUTE). */
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
@@ -181,6 +186,14 @@ declare module "express-serve-static-core" {
 	}
 }
 
+/**
+ * Memory in files (P16): N′ passed on the adapter of the release (#1084,
+ * lab-herramientas.md §8), so 8B ships with it (ajustes §7). False would be:
+ * GET /manager says so and «memoria completa» deletes no files and needs no
+ * running session.
+ */
+const MANAGER_NATIVE_MEMORY = true;
+
 export function buildAcpRouter(
 	acp: AcpAgents,
 	works: AcpWorks,
@@ -193,6 +206,7 @@ export function buildAcpRouter(
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
 	const knowledge = new AcpKnowledge(acp);
+	const changes = new ManagerChanges(acp);
 	const waits = new ExternalWaits(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
@@ -318,6 +332,17 @@ export function buildAcpRouter(
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
+	/**
+	 * The Manager's other door to a message (8B, L5): one of a TOPIC of a
+	 * project on its list — archived topics too (archiving is not revoking).
+	 * Never a direct message between other agents: those belong to no topic.
+	 */
+	const topicReadable = async (agent: AgentRow, msg: MessageRow) =>
+		agent.profile === "manager" &&
+		msg.conversation_id !== null &&
+		msg.project_id !== null &&
+		msg.project_id !== agent.project_id &&
+		(await acp.readableProject(agent, msg.project_id)) !== null;
 	/** A message an agent may read: to it or from it, during its life (#209). */
 	const agentsMessage = (agent: AgentRow, msg: MessageRow) =>
 		(msg.to_id === agent.name || msg.from_id === agent.name) && ofAgentLife(agent, msg);
@@ -352,6 +377,7 @@ export function buildAcpRouter(
 		maxConcurrency: a.max_concurrency,
 		parallelConversations: a.parallel_conversations === 1,
 		projectId: a.project_id ?? null,
+		profile: a.profile,
 		runnerSeenAt: acp.runnerSeenAt(a.agent_id),
 		running: loads.get(a.name)?.running ?? [],
 		pending: loads.get(a.name)?.pending ?? 0,
@@ -405,15 +431,51 @@ export function buildAcpRouter(
 				return void res.json(rows.map((a) => agentView(a, loads, open, ready, pause)));
 			// An agent sees itself and its project's agents whole; of the rest only
 			// who they are and where (what `st agents` prints), never their queue,
-			// sessions or questions (#209).
-			const project = acp.current(c.agent).project_id;
+			// sessions or questions (#209). The Manager is nowhere (8B, E7c): its
+			// space is no project an agent may name.
+			const me = acp.current(c.agent);
+			const project = me.project_id;
+			// The Manager sees itself and the agents of its authorised projects, whole,
+			// and nobody else — not even by name (ajustes §4.1, cambia SPEC L6). The
+			// list is read now, as every authorised read (no cache: a removed project
+			// is gone from the next call).
+			if (me.profile === "manager") {
+				const allowed = new Set((await acp.managerProjects(owner)).map((p) => p.projectId));
+				return void res.json(
+					rows
+						.filter(
+							(a) =>
+								a.agent_id === me.agent_id || (a.project_id !== null && allowed.has(a.project_id)),
+						)
+						.map((a) => agentView(a, loads, open, ready, pause)),
+				);
+			}
 			res.json(
 				rows.map((a) =>
 					a.agent_id === c.agent.agent_id || (project !== null && a.project_id === project)
 						? agentView(a, loads, open, ready, pause)
-						: { name: a.name, projectId: a.project_id ?? null },
+						: { name: a.name, projectId: a.profile === "manager" ? null : (a.project_id ?? null) },
 				),
 			);
+		}),
+	);
+
+	// GET /changes?project=&since=last|<ISO>&until=<ISO> — «qué cambió» (8B,
+	// ajustes §9.5); without `project`, the overview. Only the Manager's
+	// credential: it reads projects on its list, nobody else's.
+	router.get(
+		"/changes",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
+				return void res.status(403).json({ error: "manager-only" });
+			res.setHeader("Cache-Control", "no-store");
+			try {
+				res.json(await changes.read(acp.current(c.agent), c.key, req.query));
+			} catch (err) {
+				if (!(err instanceof ChangesError)) throw err;
+				res.status(err.status).json({ error: err.code });
+			}
 		}),
 	);
 
@@ -460,6 +522,10 @@ export function buildAcpRouter(
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
+			// 8B: the Manager writes to nobody (ajustes §9.3, N2). Its answer to the
+			// person is the turn's result, which the runner delivers by another route.
+			if (c.kind === "agent" && c.agent.profile === "manager")
+				return void res.status(403).json({ error: "manager-no-send" });
 			// Attachments (#894): the person's own uploads; a message that carries
 			// some may have no text. An agent shares with `st share` and a reference.
 			const hasAttachments = attachments !== undefined && attachments !== null;
@@ -530,6 +596,11 @@ export function buildAcpRouter(
 					targets.push(a);
 				}
 			}
+			// …and only the person writes to the Manager (N5): an agent of a project
+			// could otherwise ask it about another project and read the answer, with
+			// or without a conversation (`recipient-other-project` needs one).
+			if (c.kind === "agent" && targets.some((a) => a.profile === "manager"))
+				return void res.status(403).json({ error: "manager-owner-only" });
 			const hasWork = work !== undefined && work !== null;
 			if (hasWork && targets.length > 1)
 				return void res.status(400).json({ error: "work-needs-one-recipient" });
@@ -591,7 +662,9 @@ export function buildAcpRouter(
 			}
 			if (c.kind === "owner") {
 				if (!conv && projectId !== undefined && projectId !== null) {
-					if (typeof projectId !== "string" || !(await acp.ownsProject(owner, projectId)))
+					// The space opens here only towards the Manager: the next line wants the
+					// recipient IN the project, and only the Manager can be in a space (v60 trigger).
+					if (typeof projectId !== "string" || !(await acp.ownsProjectOrSpace(owner, projectId)))
 						return void res.status(404).json({ error: "project-not-found" });
 					if (target.project_id !== projectId)
 						return void res.status(400).json({ error: "not-in-project", agent: target.name });
@@ -905,7 +978,10 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const c = caller(res);
 			const msg = await acp.message(ownerOf(c), Number(req.params.id));
-			if (!msg || (c.kind === "agent" && !agentsMessage(c.agent, msg)))
+			if (
+				!msg ||
+				(c.kind === "agent" && !agentsMessage(c.agent, msg) && !(await topicReadable(c.agent, msg)))
+			)
 				return void res.status(404).json({ error: "not-found" });
 			res.json(msg);
 		}),
@@ -1270,6 +1346,92 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// ── Manager (8B; the person only, ajustes §9.3) ─────────────────────────
+
+	// GET /manager — the person's Manager: its session, its space (for the topic
+	// routes of today), the projects it may read, its context epoch.
+	router.get(
+		"/manager",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const m = await acp.managerOf(owner);
+			if (!m) return void res.status(404).json({ error: "no-manager" });
+			res.json({
+				name: m.name,
+				sessionId: m.session_id,
+				spaceId: m.project_id,
+				projects: await acp.managerProjects(owner),
+				contextEpoch: m.context_epoch,
+				nativeMemory: MANAGER_NATIVE_MEMORY,
+			});
+		}),
+	);
+
+	// POST /manager/reset {scope: "context"} | {scope: "memory", confirm: "reiniciar"}
+	// — the two resets (acp/managerReset.ts, ajustes §6.2). Each answer names
+	// what it did; a failure half-way says the step, and repeating completes it.
+	// Without a way into the container (no docker here), «memoria completa»
+	// refuses at its session check instead of archiving and saying done with
+	// the files still there.
+	const managerFiles: ManagerMemoryFiles = disk
+		? {
+				running: (a) => disk.isRunning(a),
+				entries: (a) => memoryEntries(a.session_id),
+				remove: (a, e) => disk.deleteStateEntry(a, e.rel, e.dir),
+			}
+		: {
+				running: async () => {
+					throw new ManagerResetError(503, "unavailable");
+				},
+				entries: async () => [],
+				remove: async () => false,
+			};
+	router.post(
+		"/manager/reset",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			try {
+				res.json(
+					await resetManager(
+						{ acp, knowledge, files: MANAGER_NATIVE_MEMORY ? managerFiles : null },
+						owner,
+						req.body,
+					),
+				);
+			} catch (err) {
+				if (!(err instanceof ManagerResetError)) throw err;
+				res.status(err.status).json({ error: err.code, ...err.detail });
+			}
+		}),
+	);
+
+	// PUT /manager/projects {projectIds} — replaces the list, by difference
+	// (ajustes §5: a project that stays keeps its marker). Every id must be a
+	// live common project of the person, or nothing is written: the same 404 as
+	// one that does not exist for an archived, personal or foreign one.
+	router.put(
+		"/manager/projects",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			const ids = (req.body as { projectIds?: unknown } | undefined)?.projectIds;
+			if (
+				!Array.isArray(ids) ||
+				ids.length > 200 ||
+				!ids.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64)
+			)
+				return void res.status(400).json({ error: "bad-projects" });
+			if (!(await acp.managerOf(owner))) return void res.status(404).json({ error: "no-manager" });
+			if (!(await acp.setManagerProjects(owner, ids as string[])))
+				return void res.status(404).json({ error: "project-not-found" });
+			res.json({ projects: await acp.managerProjects(owner) });
+		}),
+	);
+
 	// PATCH /agents/:name {projectId?: string | null, model?: string,
 	// effort?: string | null, maxConcurrency?: 1..MAX_SLOTS,
 	// parallelConversations?: boolean} — join / leave a project; change the model
@@ -1319,6 +1481,9 @@ export function buildAcpRouter(
 				return void res.status(400).json({ error: "model must be a model id" });
 			if (hasProject && projectId !== null && !(await acp.ownsProject(owner, projectId as string)))
 				return void res.status(404).json({ error: "project-not-found" });
+			// The Manager lives in its space for good (v60 trigger): say it, not a 500.
+			if (hasProject && (await acp.byName(owner, req.params.name))?.profile === "manager")
+				return void res.status(409).json({ error: "manager-project-fixed" });
 			let row = hasProject
 				? await acp.setProject(owner, req.params.name, projectId as string | null)
 				: null;
@@ -1818,6 +1983,18 @@ export function buildAcpRouter(
 	// only for that project's chains (403 `chain-outside-project`, #209): being
 	// in the project is not enough — an agent of another project could otherwise
 	// send it a direct request and have it run a command with the values.
+	//
+	// The Manager never reads secrets (8B, N1): refused by its profile before
+	// anything else, so this holds even if its space someday passed the
+	// project check below (that check, and a space that admits no secrets, are
+	// the other two locks). `managerSecrets` runs first in both routes.
+	const managerSecrets = (res: Response): boolean => {
+		const c = caller(res);
+		if (c.kind !== "agent" || c.agent.profile !== "manager") return false;
+		res.setHeader("Cache-Control", "no-store");
+		res.status(404).json({ error: "no-project" });
+		return true;
+	};
 	const agentSecrets = async (res: Response) => {
 		const c = caller(res);
 		if (c.kind !== "agent") {
@@ -1849,6 +2026,7 @@ export function buildAcpRouter(
 	router.get(
 		"/secrets",
 		wrap(async (_req, res) => {
+			if (managerSecrets(res)) return;
 			const a = await agentSecrets(res);
 			if (!a) return;
 			res.json(
@@ -1863,6 +2041,7 @@ export function buildAcpRouter(
 	router.get(
 		"/secrets/values",
 		wrap(async (req, res) => {
+			if (managerSecrets(res)) return;
 			let only: string[] | null = null;
 			if (req.query.only !== undefined) {
 				try {
@@ -1914,7 +2093,7 @@ export function buildAcpRouter(
 	router.get(
 		"/projects/:pid/conversations",
 		conversationRoute(async (owner, req, res) => {
-			if (!(await acp.ownsProject(owner, req.params.pid)))
+			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
 			const rows = await conversations.list(owner, req.params.pid, req.query.archived === "1");
 			res.json(rows.map(conversationView));
@@ -1960,7 +2139,7 @@ export function buildAcpRouter(
 			}
 			const projectId = body.projectId;
 			if (projectId !== undefined && projectId !== null) {
-				if (typeof projectId !== "string" || !(await acp.ownsProject(owner, projectId)))
+				if (typeof projectId !== "string" || !(await acp.ownsProjectOrSpace(owner, projectId)))
 					return void res.status(404).json({ error: "project-not-found" });
 				return void res.json(await conversations.readAll(owner, projectId));
 			}
@@ -2003,7 +2182,7 @@ export function buildAcpRouter(
 	router.delete(
 		"/projects/:pid/archive",
 		conversationRoute(async (owner, req, res) => {
-			if (!(await acp.ownsProject(owner, req.params.pid)))
+			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
 			res.json(await conversations.emptyArchive(owner, { projectId: req.params.pid }));
 		}),
@@ -2118,7 +2297,7 @@ export function buildAcpRouter(
 			const project = req.query.project;
 			if (project !== undefined && (typeof project !== "string" || project.length > 64))
 				return void res.status(400).json({ error: "invalid-project" });
-			if (project && !(await acp.ownsProject(owner, project)))
+			if (project && !(await acp.ownsProjectOrSpace(owner, project)))
 				return void res.status(404).json({ error: "project-not-found" });
 			const tzRaw = req.query.tz;
 			const tz = tzRaw === undefined ? 0 : Number(tzRaw);
@@ -2455,7 +2634,10 @@ export function buildAcpRouter(
 						projectId = conv.project_id;
 						conversationId = conv.id;
 					} else if (q.projectId !== undefined) {
-						if (typeof q.projectId !== "string" || !(await acp.ownsProject(c.userId, q.projectId)))
+						if (
+							typeof q.projectId !== "string" ||
+							!(await acp.ownsProjectOrSpace(c.userId, q.projectId))
+						)
 							return void res.status(404).json({ error: "project-not-found" });
 						projectId = q.projectId;
 					}
@@ -2565,7 +2747,7 @@ export function buildAcpRouter(
 		const libraryOwner = async (req: Request, res: Response): Promise<string | null> => {
 			const owner = ownerOnly(res);
 			if (!owner) return null;
-			if (!(await acp.ownsProject(owner, req.params.pid as string))) {
+			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid as string))) {
 				res.status(404).json({ error: "project-not-found" });
 				return null;
 			}
@@ -2798,12 +2980,20 @@ export function buildAcpRouter(
 			const now = acp.current(agent);
 			res.setHeader("X-ST-Model", now.model ?? acp.config.defaultModel);
 			res.setHeader("X-ST-Effort", now.effort ?? "default");
+			// 8B (ajustes §2, §9.6): the profile the runner must apply, from the row on
+			// every claim (nothing of it in the runner's memory), and the context epoch
+			// past which it opens new sessions («Reiniciar contexto»).
+			res.setHeader("X-ST-Profile", now.profile);
 			// A slot past a lowered cap claims nothing more, and any slot may take its
 			// key: it closes whatever session it keeps (idle, with no open task).
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
 			else if (typeof open === "string" && (await closedOpen()))
 				res.setHeader("X-ST-Release", open);
-			if (msg) return void res.json(await withContext(agent, msg));
+			if (msg)
+				return void res.json({
+					...(await withContext(agent, msg)),
+					contextEpoch: now.context_epoch,
+				});
 			if (running) return void res.status(409).json({ error: "running", id: running.id });
 			res.status(204).end();
 		}),
@@ -2821,9 +3011,12 @@ export function buildAcpRouter(
 			if (typeof note !== "string" || typeof body !== "string" || !body)
 				return void res.status(400).json({ error: "bad-report" });
 			const msg = await acp.interrupt(agent, Number(req.params.id), slot, note, body);
-			msg
-				? res.json(await withContext(agent, msg))
-				: res.status(409).json({ error: "not-running" });
+			if (!msg) return void res.status(409).json({ error: "not-running" });
+			// The report opens its session here, not through a claim: it needs the
+			// same profile and epoch a claim gives (ajustes §2, §9.6).
+			const now = acp.current(agent);
+			res.setHeader("X-ST-Profile", now.profile);
+			res.json({ ...(await withContext(agent, msg)), contextEpoch: now.context_epoch });
 		}),
 	);
 

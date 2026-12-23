@@ -138,7 +138,7 @@ export class ProjectDirectory {
 			const r = await dbQuery(
 				`INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, created_at)
 				 SELECT ?, ?, ?, ?, ?, ?
-				 WHERE (SELECT COUNT(*) FROM projects WHERE owner_user_id = ? AND archived_at IS NULL) < ?`,
+				 WHERE (SELECT COUNT(*) FROM projects WHERE owner_user_id = ? AND archived_at IS NULL AND kind = 'project') < ?`,
 				[
 					projectId,
 					ownerId,
@@ -198,7 +198,7 @@ export class ProjectDirectory {
 			agent_count: number;
 		}>(
 			`SELECT p.project_id, p.name, p.created_at, p.request_hash, ${AGENT_COUNT}
-			 FROM projects p WHERE p.owner_user_id = ? AND p.client_request_id = ?`,
+			 FROM projects p WHERE p.owner_user_id = ? AND p.client_request_id = ? AND p.kind = 'project'`,
 			[ownerId, clientRequestId],
 		);
 		const row = r.results[0];
@@ -226,7 +226,7 @@ export class ProjectDirectory {
 		}>(
 			`SELECT p.project_id, p.name, p.created_at, ${AGENT_COUNT}
 			 FROM projects p
-			 WHERE p.owner_user_id = ? AND p.archived_at IS NULL
+			 WHERE p.owner_user_id = ? AND p.archived_at IS NULL AND p.kind = 'project'
 			 ORDER BY p.created_at, p.project_id`,
 			[ownerId],
 		);
@@ -271,7 +271,7 @@ export class ProjectDirectory {
 			agent_count: number;
 		}>(
 			`UPDATE projects SET name = ?
-			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL
+			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'
 			 RETURNING project_id, name, created_at,
 			   (SELECT COUNT(*) FROM acp_agents a WHERE a.project_id = projects.project_id) AS agent_count`,
 			[name, projectId, ownerId],
@@ -304,10 +304,11 @@ export class ProjectDirectory {
 		);
 	}
 
+	/** A live common project: the personal space is neither renamed nor archived (8B, E8). */
 	async ownsProject(ownerId: string, projectId: string): Promise<boolean> {
 		if (!isDirectoryId(projectId)) return false;
 		const r = await dbQuery<{ one: number }>(
-			"SELECT 1 AS one FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL",
+			"SELECT 1 AS one FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'",
 			[projectId, ownerId],
 		);
 		return r.results.length > 0;

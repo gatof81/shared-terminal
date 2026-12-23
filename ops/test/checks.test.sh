@@ -182,5 +182,44 @@ expect_false "gives up (rc 1) if something keeps using it" 'PATH="$T/bin:$PATH" 
 mkdir "$T/bad"; printf '#!/bin/bash\necho "Cannot connect to the Docker daemon" >&2; exit 1\n' >"$T/bad/docker"; chmod +x "$T/bad/docker"
 PATH="$T/bad:$PATH" wait_image_unused st-backup-tool:x 2; expect_eq "an unreachable daemon is rc 2, not 'unused'" "$?" 2
 
+# ── manager_rollback_gate (8B, RB0): refuses unless every Manager is down and none of it runs ──
+G="$T/gate"; mkdir "$G"
+printf 'end\t0\n' >"$G/none"; printf '0\n' >"$G/zero"; printf '1\n' >"$G/one"
+printf 'manager-a\tstopped\nend\t1\n' >"$G/stopped"
+printf 'manager-a\tterminated\nend\t1\n' >"$G/terminated"
+printf 'manager-a\trunning\nend\t1\n' >"$G/running"
+printf 'manager-a\tstopped\nmanager-b\tfailed\nend\t2\n' >"$G/failed"
+expect_true "no Manager and 0 running ⇒ goes on" 'manager_rollback_gate "$G/none" "$G/zero" >/dev/null'
+expect_true "a stopped Manager, 0 running ⇒ goes on" 'manager_rollback_gate "$G/stopped" "$G/zero" >/dev/null'
+expect_true "a terminated (soft-deleted) Manager, 0 running ⇒ goes on" 'manager_rollback_gate "$G/terminated" "$G/zero" >/dev/null'
+expect_eq "nothing printed when it goes on" "$(manager_rollback_gate "$G/stopped" "$G/zero")" ""
+out=$(manager_rollback_gate "$G/running" "$G/zero"); rc=$?
+expect_eq "its session running ⇒ refused" "$rc" 1
+expect_true "…naming the Manager and the status" '[[ "$out" == *"Manager [manager-a]: its session is [running], not stopped"* ]]'
+expect_false "a session in any other status (failed) ⇒ refused" 'manager_rollback_gate "$G/failed" "$G/zero" >/dev/null'
+out=$(manager_rollback_gate "$G/stopped" "$G/one"); rc=$?
+expect_eq "a message of it running ⇒ refused" "$rc" 1
+expect_true "…saying how many" '[[ "$out" == *"1 message(s) of a Manager still running"* ]]'
+# A read that failed is a refusal, never a zero.
+: >"$G/empty"
+printf 'manager-a\tstopped\n' >"$G/noend"
+printf 'end\t0\n' >"$G/lies"; printf 'manager-a\trunning\n' >>"$G/lies"
+printf 'manager-a\tstopped\nend\t2\n' >"$G/count"
+printf 'manager-a\tstopped\nend\t01\n' >"$G/octal"
+printf 'end\t0\n\n' >"$G/blank"
+expect_false "an EMPTY Managers' read (the query failed) ⇒ refused, not 'no Manager'" 'manager_rollback_gate "$G/empty" "$G/zero" >/dev/null'
+expect_false "a Managers' read without its end line (cut short) ⇒ refused" 'manager_rollback_gate "$G/noend" "$G/zero" >/dev/null'
+expect_false "an end line that is not the last ⇒ refused" 'manager_rollback_gate "$G/lies" "$G/zero" >/dev/null'
+expect_false "an end count that disagrees with the lines ⇒ refused" 'manager_rollback_gate "$G/count" "$G/zero" >/dev/null'
+expect_false "an end count that is not plain decimal ⇒ refused" 'manager_rollback_gate "$G/octal" "$G/zero" >/dev/null'
+expect_false "a trailing blank line ⇒ refused" 'manager_rollback_gate "$G/blank" "$G/zero" >/dev/null'
+expect_false "a missing Managers' read ⇒ refused" 'manager_rollback_gate "$G/nope" "$G/zero" >/dev/null'
+printf '\n' >"$G/blankcount"; printf 'x\n' >"$G/word"; printf '0\n0\n' >"$G/two"
+for f in empty blankcount word two nope; do
+	expect_false "a running count read [$f] ⇒ refused" 'manager_rollback_gate "$G/none" "$G/$f" >/dev/null'
+done
+out=$(manager_rollback_gate "$G/running" "$G/one")
+expect_eq "every reason is printed, one line each" "$(printf '%s\n' "$out" | grep -c '^  refused: ')" 2
+
 echo "checks.test.sh: $pass passed, $failed failed"
 [ "$failed" = 0 ]

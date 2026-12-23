@@ -186,6 +186,10 @@ export interface AgentRow {
 	max_concurrency: number;
 	/** 1 = conversations may run at once in the main checkout (v31); 0 = one at a time there. */
 	parallel_conversations: number;
+	/** `developer`, or `manager`: the person's Manager, in their personal space (v60, 8B). */
+	profile: string;
+	/** Raised by «Reiniciar contexto» (v60, ajustes §6): the runner opens new sessions past it. */
+	context_epoch: number;
 }
 
 export type MessageState = "pending" | "running" | "done" | "failed" | "uncertain";
@@ -723,6 +727,8 @@ export class AcpAgents {
 			effort?: string | null;
 			runtime?: string;
 			projectId?: string | null;
+			/** The Manager (8B): born in its owner's personal space, created here if missing. */
+			profile?: "manager";
 		} = {},
 	): Promise<AgentRow> {
 		// Messages are addressed by name and outlive a hard-deleted agent: what
@@ -731,9 +737,12 @@ export class AcpAgents {
 		// fails when one does). The hard delete itself closes them (onPurged);
 		// this catches a delete whose close failed.
 		await this.failInbox(ownerUserId, name, { onlyIfUnheld: true });
+		const manager = opts.profile === "manager";
+		const projectId = manager ? await this.personalSpace(ownerUserId) : (opts.projectId ?? null);
 		const row = (
 			await dbQuery<AgentRow>(
-				"INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, model, project_id, effort) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+				// `profile` named only for the Manager: an ordinary agent takes the column's default.
+				`INSERT INTO acp_agents (agent_id, session_id, owner_user_id, name, runtime, model, project_id, effort${manager ? ", profile" : ""}) VALUES (?, ?, ?, ?, ?, ?, ?, ?${manager ? ", 'manager'" : ""}) RETURNING *`,
 				[
 					randomUUID(),
 					sessionId,
@@ -741,7 +750,7 @@ export class AcpAgents {
 					name,
 					opts.runtime ?? this.config.defaultRuntime,
 					opts.model ?? this.config.defaultModel,
-					opts.projectId ?? null,
+					projectId,
 					opts.effort ?? null,
 				],
 			)
@@ -749,6 +758,35 @@ export class AcpAgents {
 		this.byId.set(row.agent_id, row);
 		this.publish(ownerUserId, { type: "agents" });
 		return row;
+	}
+
+	/**
+	 * The owner's personal space (8B, AD §2.2), created on first call. Its
+	 * `client_request_id` is not a UUID, so no `POST /projects` replay can ever
+	 * read it back as a project; one per owner by v60's partial unique index, so
+	 * two calls at once leave one row. Named «Manager»: the label that search
+	 * and push read from `projects.name` where it would otherwise say a project.
+	 */
+	private async personalSpace(ownerUserId: string): Promise<string> {
+		await dbQuery(
+			`INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, kind)
+			 VALUES (?, ?, 'Manager', 'personal', 'personal', 'personal') ON CONFLICT DO NOTHING`,
+			[randomUUID(), ownerUserId],
+		);
+		const r = await dbQuery<{ project_id: string }>(
+			"SELECT project_id FROM projects WHERE owner_user_id = ? AND kind = 'personal'",
+			[ownerUserId],
+		);
+		return r.results[0].project_id;
+	}
+
+	/** The owner's Manager, if they created one (at most one: v60's unique index). */
+	async managerOf(ownerUserId: string): Promise<AgentRow | null> {
+		const r = await dbQuery<AgentRow>(
+			"SELECT * FROM acp_agents WHERE owner_user_id = ? AND profile = 'manager'",
+			[ownerUserId],
+		);
+		return r.results[0] ?? null;
 	}
 
 	/** Adapter bundles installed in the runtime dir (one dir each, with an `agent` entry). */
@@ -1554,13 +1592,141 @@ export class AcpAgents {
 		};
 	}
 
-	/** Live (not archived) project of this owner. */
+	/**
+	 * Live (not archived) COMMON project of this owner. Deny by default (8B,
+	 * AD §2.3): the personal space is not a project here, so every route that
+	 * checks with this answers it the same 404 as a project that does not exist.
+	 * A route that has to accept the space says so with `ownsProjectOrSpace`.
+	 */
 	async ownsProject(ownerUserId: string, projectId: string): Promise<boolean> {
+		const r = await dbQuery(
+			"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'",
+			[projectId, ownerUserId],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * A live common project of this owner, or their personal space: the explicit
+	 * second control of the routes AD §2.3 opens to the space (the Manager's
+	 * conversations, their attachments, Metrics' filter, search). Every caller is
+	 * a person-only route; the route-decision test in manager8b.sqlite.test.ts
+	 * lists them.
+	 */
+	async ownsProjectOrSpace(ownerUserId: string, projectId: string): Promise<boolean> {
 		const r = await dbQuery(
 			"SELECT 1 FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL",
 			[projectId, ownerUserId],
 		);
 		return r.results.length > 0;
+	}
+
+	/**
+	 * The project `want` (its id, or a live project's exact name) when `agent`
+	 * may READ it: its own, or — for the Manager only — a live common project
+	 * on its owner's list (8B, SPEC §4.2 «Lecturas autorizadas»). Null is the
+	 * same 404 as a project that does not exist. Writes never come here: they
+	 * stay tied to the agent's own project.
+	 *
+	 * The list is read here, on every call, in the statement that resolves the
+	 * project — never kept in `byId` or any cache: removing a project must cut
+	 * the very next read, even mid-turn (ajustes §4.2). `manager_projects` is
+	 * per owner, not per agent, so the profile gate is what keeps an ordinary
+	 * agent of the same owner from reading through the Manager's list.
+	 */
+	async readableProject(agent: AgentRow, want: string): Promise<string | null> {
+		const a = this.current(agent);
+		if (a.project_id !== null && want === a.project_id) return a.project_id;
+		if (a.profile !== "manager" || !want) return null;
+		const r = await dbQuery<{ project_id: string }>(
+			`SELECT p.project_id FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+			 WHERE mp.owner_user_id = ?1 AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'
+				AND mp.project_id = COALESCE((SELECT x.project_id FROM projects x WHERE x.project_id = ?2),
+					(SELECT x.project_id FROM projects x WHERE x.owner_user_id = ?1 AND x.name = ?2 AND x.archived_at IS NULL AND x.kind = 'project' LIMIT 1))`,
+			[a.owner_user_id, want],
+		);
+		return r.results[0]?.project_id ?? null;
+	}
+
+	/** The projects on the owner's Manager list that are still live and common, by name. */
+	async managerProjects(ownerUserId: string): Promise<Array<{ projectId: string; name: string }>> {
+		const r = await dbQuery<{ project_id: string; name: string }>(
+			`SELECT p.project_id, p.name FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+			 WHERE mp.owner_user_id = ?1 AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'
+			 ORDER BY p.name COLLATE NOCASE, p.project_id`,
+			[ownerUserId],
+		);
+		return r.results.map((x) => ({ projectId: x.project_id, name: x.name }));
+	}
+
+	/**
+	 * PUT /manager/projects: the list becomes `ids`, by difference (ajustes §5):
+	 * a project that stays keeps its row and its marker, one that leaves loses
+	 * both, one that enters starts with no marker. False = some id is not a live
+	 * common project of the owner, and nothing was written.
+	 *
+	 * `dbQuery` has no transaction across calls, so the order is what makes a
+	 * cut safe: check, then remove, then add. A death after the DELETE leaves
+	 * LESS authorised than asked, never more; and the INSERT re-checks each
+	 * project itself, so one archived after the check never enters (its
+	 * archive's trigger would remove it anyway).
+	 */
+	async setManagerProjects(ownerUserId: string, ids: string[]): Promise<boolean> {
+		const want = JSON.stringify([...new Set(ids)]);
+		const live = `p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'`;
+		const ok = await dbQuery<{ n: number }>(
+			`SELECT COUNT(*) AS n FROM json_each(?2) j CROSS JOIN projects p ON p.project_id = j.value WHERE ${live}`,
+			[ownerUserId, want],
+		);
+		if (Number(ok.results[0]?.n ?? 0) !== new Set(ids).size) return false;
+		await dbQuery(
+			`DELETE FROM manager_projects WHERE owner_user_id = ?1
+			 AND project_id NOT IN (SELECT value FROM json_each(?2))`,
+			[ownerUserId, want],
+		);
+		await dbQuery(
+			`INSERT INTO manager_projects (owner_user_id, project_id)
+			 SELECT ?1, p.project_id FROM json_each(?2) j CROSS JOIN projects p ON p.project_id = j.value
+			 WHERE ${live} ON CONFLICT DO NOTHING`,
+			[ownerUserId, want],
+		);
+		this.publish(ownerUserId, { type: "agents" });
+		return true;
+	}
+
+	/** Whether the agent has a turn in course (any slot). */
+	async hasRunning(agent: AgentRow): Promise<boolean> {
+		const r = await dbQuery<{ x: number }>(
+			"SELECT 1 AS x FROM agent_messages INDEXED BY idx_agent_messages_running WHERE state = 'running' AND owner_user_id = ? AND to_id = ? LIMIT 1",
+			[agent.owner_user_id, agent.name],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * «Reiniciar contexto» (ajustes §6.2): +1 on the agent's context epoch, so
+	 * the runner opens a new ACP session for every conversation at its next
+	 * message instead of resuming one saved with the old number. The "no turn
+	 * in course" guard is in the same statement: a check apart from the write
+	 * would let a claim slip in between and run on with the context the person
+	 * just asked to drop. Null = busy (or the agent is gone).
+	 */
+	async raiseContextEpoch(agent: AgentRow): Promise<AgentRow | null> {
+		const r = await dbQuery<AgentRow>(
+			`UPDATE acp_agents SET context_epoch = context_epoch + 1
+			 WHERE owner_user_id = ?1 AND agent_id = ?2
+				AND NOT EXISTS (SELECT 1 FROM agent_messages y INDEXED BY idx_agent_messages_running
+					WHERE y.state = 'running' AND y.owner_user_id = ?1 AND y.to_id = ?3)
+			 RETURNING *`,
+			[agent.owner_user_id, agent.agent_id, agent.name],
+		);
+		const row = r.results[0] ?? null;
+		if (row) {
+			this.byId.set(row.agent_id, row);
+			this.publish(row.owner_user_id, { type: "agents" });
+			logger.info(`[acp] @${row.name} context_epoch → ${row.context_epoch}`);
+		}
+		return row;
 	}
 
 	/** The message running with one session key of this agent (at most one: the claim's guard). */
@@ -1764,8 +1930,10 @@ export class AcpAgents {
 		);
 		// Again: the shutdown (or a pause) may have started during the SELECT.
 		if (!queued.results.length || this.waitingClosed || claimPause()) return null;
+		// `profile_attempt` is what lets the Manager's message pass the v60 profile
+		// guard (db.ts MANAGER_8B_DDL); the interruption report below writes it too.
 		const r = await dbQuery<MessageRow>(
-			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, started_at = ${NOW}, slot = ?3
+			`UPDATE agent_messages SET state = 'running', attempts = attempts + 1, profile_attempt = attempts + 1, started_at = ${NOW}, slot = ?3
 			 WHERE id = (WITH ${LAST_OF_SLOT}
 				SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'pending'
 				AND (?4 IS NULL OR ${keySql("m")} = ?4)
@@ -1806,8 +1974,8 @@ export class AcpAgents {
 	): Promise<MessageRow | null> {
 		const body = await redactSecrets(agent.owner_user_id, rawBody);
 		await dbQuery(
-			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
-			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, context, recovery_of, conversation_id, project_id, task_id, root_id, depth)
+			 SELECT ?1, 'system', ?2, 'request', ?4, 'running', 1, 1, ${NOW}, ?3, o.context, o.id, o.conversation_id, o.project_id, o.task_id, COALESCE(o.root_id, o.id), o.depth
 			 FROM agent_messages o WHERE o.owner_user_id = ?1 AND o.to_id = ?2 AND o.id = ?5
 			 AND o.state = 'running' AND o.slot = ?3
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages r WHERE r.owner_user_id = ?1 AND r.recovery_of = o.id AND r.state = 'running')`,

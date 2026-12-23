@@ -474,7 +474,10 @@ export class AcpSearch {
 	}
 
 	private async checkScope(owner: string, scope: SearchScope): Promise<void> {
-		if (scope.projectId !== undefined && !(await this.acp.ownsProject(owner, scope.projectId)))
+		if (
+			scope.projectId !== undefined &&
+			!(await this.acp.ownsProjectOrSpace(owner, scope.projectId))
+		)
 			throw new SearchError(404, "project-not-found");
 	}
 
@@ -702,7 +705,7 @@ export class AcpSearch {
 			if (!m) throw new SearchError(400, "invalid-cursor");
 			after = [m[1] as string, Number(m[2])];
 		}
-		if (projectId !== null && !(await this.acp.ownsProject(owner, projectId)))
+		if (projectId !== null && !(await this.acp.ownsProjectOrSpace(owner, projectId)))
 			throw new SearchError(404, "project-not-found");
 		const idx = projectId === null ? "idx_saved_messages_owner" : "idx_saved_messages_project";
 		const r = await dbQuery<SavedRow>(

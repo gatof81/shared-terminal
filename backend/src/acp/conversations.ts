@@ -49,7 +49,9 @@ const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != '
 		AND o.owner_user_id = m.owner_user_id AND o.cancelled_at <= m.created_at))
 	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.kind') IS NOT 'continuation')`;
 const UNSEEN_RESULT = `m.finished_at > COALESCE(c.read_at, '') AND m.from_id = 'owner' AND m.state = 'done' AND m.result_text IS NOT NULL`;
-const UNREAD = `(SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_OTHERS})
+// Exported for the Manager's «temas con novedades que no viste» (acp/changes.ts):
+// the same count the person's list shows, read and never written (ajustes §5, M1).
+export const UNREAD_SQL = `(SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_OTHERS})
 	+ (SELECT COUNT(*) FROM agent_messages m WHERE m.owner_user_id = c.owner_user_id AND m.conversation_id = c.id AND ${UNSEEN_RESULT})`;
 // CROSS JOIN fixes SQLite's join order: from the few open questions (v28
 // index) to their message, never from every message of the topic to its questions.
@@ -58,7 +60,7 @@ const NEEDS_ACTION = `(EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user
 	OR EXISTS (SELECT 1 FROM agent_questions q CROSS JOIN agent_messages m ON m.id = q.message_id AND m.owner_user_id = q.owner_user_id
 		WHERE q.owner_user_id = c.owner_user_id AND q.state = 'open' AND m.conversation_id = c.id))`;
 const SUMMARY = `c.*,
-	${UNREAD} AS unread,
+	${UNREAD_SQL} AS unread,
 	${NEEDS_ACTION} AS needs_action`;
 
 export class ConversationError extends Error {
@@ -330,7 +332,10 @@ export class AcpConversations {
 			throw new ConversationError(400, "invalid-client-request-id");
 		const title = cleanTitle(b.title);
 		const projectId = b.projectId;
-		if (typeof projectId !== "string" || !(await this.acp.ownsProject(ownerUserId, projectId)))
+		if (
+			typeof projectId !== "string" ||
+			!(await this.acp.ownsProjectOrSpace(ownerUserId, projectId))
+		)
 			throw new ConversationError(404, "project-not-found");
 		const hash = createHash("sha256")
 			.update(JSON.stringify([projectId, title]))
