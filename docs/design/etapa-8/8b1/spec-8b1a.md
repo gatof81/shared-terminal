@@ -39,7 +39,7 @@ Sin fila, valen los valores por defecto: un Manager existente sigue funcionando 
   (`ux-8b1a-detalle.md` §1.4): `bad-display-name` (vacío, más de 32, `@`, control, carácter invisible o
   salto de línea; el navegador los distingue antes de enviar), `display-name-reserved`,
   `display-name-taken` con `agent` (el agente con el que choca), `bad-hue`, `bad-style`, `bad-detail`,
-  `bad-initiative`, `bad-instructions` (más de 2 048 bytes, enmienda 2), `bad-timezone` y `bad-profile` (cuerpo vacío o con un campo
+  `bad-initiative`, `bad-instructions` (más de 1 500 bytes, enmiendas 2 y 6), `bad-timezone` y `bad-profile` (cuerpo vacío o con un campo
   desconocido). Con un campo mal no se escribe ninguno.
 - `GET /api/acp/manager` suma `displayName` y `hue`.
 - El pedido de trabajo (claim) de un mensaje al Manager lleva el perfil vigente, leído en cada claim, sin
@@ -159,5 +159,26 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
    «Reiniciar contexto», con la frase de que una conversación abierta puede conservarlo hasta entonces.
 5. **Nombre en la primera línea (R4).** Queda como está; lo decide el caso CF3 de la batería. Si falla, el
    nombre baja al bloque de preferencias.
+6. **Tope medido (decisión de @architect, #11734).** `instructions` ≤ **1 500 bytes** de UTF-8 (reemplaza los
+   2 048 de la enmienda 2) y protocolo más preferencias ≤ **2 450 tokens** (reemplaza los 2 200 de §3). El
+   protocolo es el condensado del PR 2: las mismas reglas de §3 y de la enmienda 1, con frases más cortas.
+   Medido con el contador de la Etapa 7 (`experiments/e7-context/tokcount.mjs`), adaptador 0.108.0, Haiku,
+   2026-12-23. «Instrucciones» es prosa castellana real cortada al tope; «adverso», emoji, CJK y dígitos:
+
+   | Pieza | Bytes | Tokens |
+   |---|---|---|
+   | Protocolo como lo pedía §3 (sin condensar) | 4 786 | 1 906 |
+   | … más preferencias e instrucciones de 2 048 bytes | 7 121 | 2 836 |
+   | Primer condensado, más instrucciones de 2 048 bytes | 6 525 | 2 624 |
+   | Instrucciones de 1 500 bytes | 1 500 | 591 |
+   | Instrucciones adversas de 1 495 bytes | 1 495 | 817 |
+   | **Protocolo final** (condensado, con los matices de «Decir» e «Informe» restituidos) | 4 280 | 1 730 |
+   | Final más preferencias por defecto | 4 500 | 1 830 |
+   | **Final más instrucciones de 1 500 bytes** | 6 039 | **2 438** |
+   | Final más instrucciones adversas | 6 034 | 2 664 |
+
+   El test de tamaño lo fija en bytes con la relación medida (0,404 tokens por byte): ≤ 6 060 bytes con las
+   instrucciones realistas al tope (hoy 6 039). Un texto adverso pesa más por byte (0,55): con 1 500 bytes de
+   emoji o CJK el total llega a ≈ 2 660 tokens.
 
 — `@architect` (Shared Terminal)

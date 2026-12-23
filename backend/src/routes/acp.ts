@@ -113,8 +113,13 @@ const CLAIM_WAIT_MS = 20_000;
  * 3 (8B): the answer carries the profile to apply (X-ST-Profile) and the
  * context epoch; a runner of before would run a Manager's message with the
  * developer's tools, so it gets nothing (ajustes §2).
+ * 4 (8B.1-a): a Manager's message carries the person's profile
+ * (`managerProfile`), read on every claim. A runner of 3 would run the
+ * Manager without the person's name, time zone and preferences, so it gets
+ * nothing either; and a backend rolled back to 3 leaves a runner of 4 idle the
+ * same way — the 8B deploy and rollback procedure, unchanged.
  */
-const RUNNER_CONTRACT = 3;
+const RUNNER_CONTRACT = 4;
 /** `st share` per agent (or person) and minute (ACP_SHARE_PER_MINUTE). */
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
@@ -316,6 +321,17 @@ export function buildAcpRouter(
 				: null,
 		};
 	};
+	// A message as the runner gets it (claim and interruption report): its
+	// context, the epoch and — contract 4, the Manager's only — the person's
+	// profile in force, read now and never cached, so a change in Ajustes
+	// reaches the very next message.
+	const runnerMessage = async (agent: AgentRow, now: AgentRow, msg: MessageRow) => ({
+		...(await withContext(agent, msg)),
+		contextEpoch: now.context_epoch,
+		...(now.profile === "manager"
+			? { managerProfile: await acp.managerProfile(agent.owner_user_id) }
+			: {}),
+	});
 	const refuse = (res: Response, err: unknown) => {
 		if (err instanceof ConversationError)
 			return void res.status(err.status).json({ error: err.code, ...err.detail });
@@ -3071,11 +3087,7 @@ export function buildAcpRouter(
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
 			else if (typeof open === "string" && (await closedOpen()))
 				res.setHeader("X-ST-Release", open);
-			if (msg)
-				return void res.json({
-					...(await withContext(agent, msg)),
-					contextEpoch: now.context_epoch,
-				});
+			if (msg) return void res.json(await runnerMessage(agent, now, msg));
 			if (running) return void res.status(409).json({ error: "running", id: running.id });
 			res.status(204).end();
 		}),
@@ -3098,7 +3110,7 @@ export function buildAcpRouter(
 			// same profile and epoch a claim gives (ajustes §2, §9.6).
 			const now = acp.current(agent);
 			res.setHeader("X-ST-Profile", now.profile);
-			res.json({ ...(await withContext(agent, msg)), contextEpoch: now.context_epoch });
+			res.json(await runnerMessage(agent, now, msg));
 		}),
 	);
 

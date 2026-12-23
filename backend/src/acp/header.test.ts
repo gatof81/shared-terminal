@@ -108,3 +108,24 @@ describe("the prompt's header", () => {
 		expect(h.length - plain.length).toBeLessThanOrEqual(500);
 	});
 });
+
+describe("the Manager's header (8B.1-a, amendment R1)", () => {
+	it("says the local time in the person's zone; UTC for a zone Intl does not take; nothing for a developer", async () => {
+		const { marker } = await load();
+		const msg = {
+			id: 9,
+			from_id: "owner",
+			kind: "request",
+			conversation: { id: "c", title: "Hoy" },
+		};
+		const at = new Date("2026-12-24T02:10:00.000Z");
+		expect(marker({ ...msg, managerProfile: { timezone: "America/Montevideo" } }, cwdOf, at)).toBe(
+			"[st-msg #9 de @owner · conversación «Hoy» · ahora 23:10 en America/Montevideo]",
+		);
+		expect(marker({ ...msg, managerProfile: { timezone: "Mars/Olympus" } }, cwdOf, at)).toContain(
+			" · ahora 02:10 en UTC]",
+		);
+		expect(marker({ ...msg, managerProfile: {} }, cwdOf, at)).toContain(" · ahora 02:10 en UTC]");
+		expect(marker(msg, cwdOf, at)).not.toContain("ahora");
+	});
+});

@@ -1063,6 +1063,41 @@ describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", ()
 		expect(logs.get("rm")).toContain(`(c:${C1})`);
 	}, 60_000);
 
+	it("8B.1-a the person's profile: name and zone reach the session; a change reaches it once, on the next message", async () => {
+		const sessionId = () =>
+			(
+				JSON.parse(readFileSync(path.join(stateOf("rm"), "conv", `${C1}.json`), "utf8")) as {
+					sessionId: string;
+				}
+			).sessionId;
+		const protocolUpdates = () =>
+			(
+				JSON.parse(
+					readFileSync(
+						path.join(stateOf("rm"), "test-agent", `session-${sessionId()}.json`),
+						"utf8",
+					),
+				) as { protocolUpdates?: number }
+			).protocolUpdates ?? 0;
+		const before = await settled((await post("rm", "sin perfil", C1)).id);
+		expect(before.result_text).toContain("nombre Manager · zona UTC");
+		const updates = protocolUpdates();
+		await acp.setManagerProfile(OWNER, { displayName: "Ada", timezone: "Europe/Madrid" });
+		try {
+			// Same conversation, same session (resumed, not new): the new text once, the new env.
+			const changed = await settled((await post("rm", "con perfil", C1)).id);
+			expect(changed.state).toBe("done");
+			expect(changed.result_text).toContain("zona Europe/Madrid");
+			expect(count(changed)).toBe(count(before) + 1);
+			expect(protocolUpdates()).toBe(updates + 1);
+			const again = await settled((await post("rm", "otra vez", C1)).id);
+			expect(protocolUpdates()).toBe(updates + 1);
+			expect(again.result_text).toContain("zona Europe/Madrid");
+		} finally {
+			db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		}
+	}, 90_000);
+
 	it("an interrupted turn: the report opens its session with the profile too", async () => {
 		const exited = new Promise((ok) => runners.get("rm")?.once("exit", ok));
 		const cut = await post("rm", "adaptador muere", C1);

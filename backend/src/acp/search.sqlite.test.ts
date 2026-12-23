@@ -241,7 +241,7 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 		expect(ids(await search("q=berenjena"))).toEqual([id]);
 
 		const runner = acp.tokenFor(agentIds.dev as string);
-		const claim = await call("POST", "/runner/claim", { contract: 3 }, { token: runner });
+		const claim = await call("POST", "/runner/claim", { contract: 4 }, { token: runner });
 		expect(claim.body.id).toBe(id);
 		const done = await call(
 			"POST",
@@ -639,7 +639,7 @@ describe("a damaged index never stops the backend (#147 review)", () => {
 		expect(ids(r)).not.toContain(gone);
 		// The settle (the update trigger 'delete's values the index never had).
 		const runner = acp.tokenFor(agentIds.dev as string);
-		expect((await call("POST", "/runner/claim", { contract: 3 }, { token: runner })).body.id).toBe(
+		expect((await call("POST", "/runner/claim", { contract: 4 }, { token: runner })).body.id).toBe(
 			id,
 		);
 		const done = await call(
