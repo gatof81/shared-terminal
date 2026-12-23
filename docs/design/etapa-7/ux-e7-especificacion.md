@@ -47,7 +47,7 @@ Ya la empezó `@developer`. Esto es lo que voy a revisar.
 **Qué cambia**
 
 1. Calificadores de un número, en Métricas, Tablero, detalle de tarea y Pendientes: «máx.», «pocos datos», «sin dato», «N interrumpidos», «en N de M mensajes» y textos parecidos. Pasan de `--fs-xs` + `--c-muted` a `--fs-s` + `--c-text-2`. Es un escalón, no más.
-2. Cabecera de grupo de Pendientes en el teléfono (≤ 600 px): **dos líneas**, el proyecto arriba y el tema abajo, cada una con su propia elipsis. Hoy recorta los dos en una sola línea («Educació… › Archivo · …»).
+2. Cabecera de grupo de Pendientes en el teléfono (≤ 600 px): **dos líneas**, el proyecto arriba y el tema abajo, cada una con su propia elipsis. Hoy recorta los dos en una sola línea («Plataform… › Archivo · …»).
 3. Resumen: «N decisiones te esperan» no se parte en tres líneas a 360 px y 125 %. Si hace falta, «Abrir Pendientes ›» pasa a su propia línea.
 
 **Criterios de aceptación**
