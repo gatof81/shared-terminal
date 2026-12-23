@@ -16,19 +16,70 @@ export interface ManagerRef {
 	spaceId: string;
 }
 
-/** What the interface calls it, in every place a project's name would go. */
-export const MANAGER_LABEL = "Manager";
+/**
+ * How the person named it and its colour (8B.1-a, `manager_profile`): read
+ * with the agents (acpStatusFeed.ts). The defaults are the backend's, so a
+ * person who never saved a profile sees «Manager» in the rose it always had.
+ */
+export interface ManagerIdentity {
+	displayName: string;
+	hue: number;
+}
+export const DEFAULT_MANAGER_NAME = "Manager";
+/** `agentHue("manager")` before 8B.1-a (the backend's DEFAULT_MANAGER_HUE). */
+export const DEFAULT_MANAGER_HUE = 341;
+const DEFAULT_IDENTITY: ManagerIdentity = {
+	displayName: DEFAULT_MANAGER_NAME,
+	hue: DEFAULT_MANAGER_HUE,
+};
 
 let manager: ManagerRef | null = null;
+let identity: ManagerIdentity = DEFAULT_IDENTITY;
 let known = false;
+/** What `setManager` last reported: a new name or colour counts as a change too. */
+let reported = "";
 
 /** From a read of the agents: the Manager, or null when the person has none. True when it changed. */
 export function setManager(m: ManagerRef | null): boolean {
-	const before = JSON.stringify(manager);
 	manager = m ? { name: m.name, sessionId: m.sessionId, spaceId: m.spaceId } : null;
-	const changed = !known || before !== JSON.stringify(manager);
+	const now = JSON.stringify([manager, identity]);
+	const changed = !known || reported !== now;
+	reported = now;
 	known = true;
 	return changed;
+}
+
+/**
+ * From a read of the profile. The screens hear it with the next
+ * `setManager` (the agents' read it travels with), never on its own.
+ */
+export function setManagerIdentity(i: ManagerIdentity): void {
+	identity = { displayName: i.displayName, hue: i.hue };
+}
+
+/** What the interface calls it, in every place a project's name would go: the name the person gave it. */
+export function managerLabel(): string {
+	return identity.displayName;
+}
+
+export function managerHue(): number {
+	return identity.hue;
+}
+
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+/**
+ * The avatar's letter: the first grapheme that is a letter or a digit, in
+ * upper case («Ñandú» → «Ñ», «#2 Ada» → «2»); with none, the first grapheme.
+ * By grapheme, not by code unit: an accent written apart or an emoji is one
+ * piece, never half of one (ux-8b1a-detalle §2).
+ */
+export function nameInitial(name: string): string {
+	const parts = [...new Intl.Segmenter("es", { granularity: "grapheme" }).segment(name.trim())].map(
+		(g) => g.segment,
+	);
+	const first = parts.find((g) => LETTER_OR_DIGIT.test(g)) ?? parts[0] ?? "";
+	return first.toLocaleUpperCase("es");
 }
 
 export function managerRef(): ManagerRef | null {
@@ -55,5 +106,7 @@ export function isManagerSession(sessionId: string | null | undefined): boolean 
 /** Logout: nothing of the previous account's Manager stays. */
 export function resetManager(): void {
 	manager = null;
+	identity = DEFAULT_IDENTITY;
 	known = false;
+	reported = "";
 }

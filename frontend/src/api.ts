@@ -3945,6 +3945,9 @@ export const acpAnswer = (
 /** `GET /api/acp/manager` (Etapa 8B, spec-8b-ajustes §9.3): the person's Manager. 404 `no-manager`. */
 export interface AcpManager {
 	name: string;
+	/** How the person named it, and its colour (8B.1-a, its profile). */
+	displayName: string;
+	hue: number;
 	sessionId: string;
 	spaceId: string;
 	/** The projects it may read. */
@@ -3953,6 +3956,26 @@ export interface AcpManager {
 	nativeMemory: boolean;
 }
 export const acpManager = () => acpJson<AcpManager>("/manager");
+/**
+ * `GET/PUT /api/acp/manager/profile` (8B.1-a, spec-8b1a §1–§2): the person's
+ * only, with or without a Manager. A PUT takes any subset of the fields and
+ * answers the whole profile; a refused one is a 400 whose `code` says which
+ * case (`display-name-taken` adds `agent`, the one it collides with).
+ */
+export interface AcpManagerProfile {
+	displayName: string;
+	hue: number;
+	style: "directo" | "cercano" | "formal";
+	detail: "breve" | "normal" | "completo";
+	initiative: "pregunta" | "sugiere";
+	instructions: string;
+	timezone: string;
+	/** Null while the person never saved one. */
+	updatedAt: string | null;
+}
+export const acpManagerProfile = () => acpJson<AcpManagerProfile>("/manager/profile");
+export const acpSetManagerProfile = (patch: Partial<Omit<AcpManagerProfile, "updatedAt">>) =>
+	acpJson<AcpManagerProfile>("/manager/profile", { method: "PUT", body: JSON.stringify(patch) });
 /** Replaces the projects it may read (§9.3): 404 `project-not-found` writes nothing. */
 export const acpSetManagerProjects = (projectIds: string[]) =>
 	acpJson<{ projects: AcpManager["projects"] }>("/manager/projects", {

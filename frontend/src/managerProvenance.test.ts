@@ -14,7 +14,7 @@ describe("parseLabel", () => {
 			since: "2026-12-12",
 			length: 26,
 		});
-		for (const k of ["persona", "inferencia", "contradicción", "incierto"] as const)
+		for (const k of ["persona", "inferencia", "contradicción", "incierto", "opinión"] as const)
 			expect(parseLabel(`[${k}] x`)?.kind).toBe(k);
 		// Not at the start, unknown, or malformed: text.
 		for (const t of [" [hecho] x", "x [hecho]", "[Hecho] x", "[hecho x", "[declarado] x", "[ ] x"])

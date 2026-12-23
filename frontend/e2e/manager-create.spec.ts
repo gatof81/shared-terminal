@@ -121,39 +121,96 @@ test.describe("Manager create", () => {
 		await expect(page.locator("#new-session-modal")).not.toHaveClass(/open/);
 	});
 
-	test("@manager taken by a common agent: its internal name is asked, then it is created", async ({
+	test("8B.1-a · «Nombre» names it: its profile saves the name and the device's zone", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice");
+		await openDialog(page, app);
+		await option(page).check();
+		const name = page.locator("#new-session-input");
+		await expect(page.locator("#new-session-input-label")).toHaveText("Nombre");
+		await expect(name).toHaveAccessibleDescription(
+			"Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.",
+		);
+		await name.fill("Ada");
+		await page.click("#new-session-submit");
+		await expect(page).toHaveURL(/#\/manager(\/c\/[^/]+)?$/);
+		expect(posts[0]).toEqual({
+			name: "Ada",
+			acpAgent: { name: "manager", profile: "manager", model: "claude-sonnet-5-5" },
+		});
+		await expect
+			.poll(() => backend.managerProfileWrites)
+			.toEqual([
+				{
+					displayName: "Ada",
+					timezone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
+				},
+			]);
+		// Its page says its name, never «Manager».
+		await expect(page.locator(".rail-manager-name")).toHaveText("Ada");
+		// Unchecked, the field is the session's again.
+		await page.goto("/");
+		await openDialog(page, app);
+		await expect(page.locator("#new-session-input-label")).toHaveText("Nombre de la sesión");
+	});
+
+	test("8B.1-a · a name it cannot have is said under the field, one text per case; nothing is sent", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.acpAgents.push({
+			name: "dev",
+			sessionId: "5e550000-0000-4000-8000-0000000000d1",
+			runtime: "claude-acp-0.108.0",
+			model: "claude-sonnet-5-5",
+			projectId: null,
+			runnerSeenAt: null,
+			running: [],
+			pending: 0,
+			maxConcurrency: 1,
+			parallelConversations: false,
+			effort: "medium",
+		});
+		await app.login("alice");
+		await openDialog(page, app);
+		await option(page).check();
+		const name = page.locator("#new-session-input");
+		const error = page.locator("#new-session-input-error");
+		for (const [value, text] of [
+			["Ada@casa", "Sin «@»: se confundiría con una mención."],
+			["a".repeat(40), "Hasta 32 caracteres (tiene 40)."],
+			["Owner", "Owner lo usa Shared Terminal. Elegí otro nombre."],
+			["Dev", "Ya tenés un agente que se llama así (@dev). Elegí otro nombre."],
+			["  ", "Escribí un nombre."],
+		]) {
+			await name.fill(value!);
+			await page.click("#new-session-submit");
+			await expect(error).toHaveText(text!);
+			await expect(name).toHaveAttribute("aria-invalid", "true");
+			await expect(name).toBeFocused();
+		}
+		expect(posts).toHaveLength(0);
+	});
+
+	test("8B.1-a · @manager taken by a common agent: no «Nombre interno», the next id is used", async ({
 		app,
 		page,
 	}) => {
-		taken = ["manager"];
+		taken = ["manager", "manager-2"];
 		await app.login("alice");
 		await openDialog(page, app);
 		await option(page).check();
 		await page.click("#new-session-submit");
-		const agent = page.locator("#new-session-acp-agent");
-		await expect(agent).toBeVisible();
-		await expect(agent).toBeFocused();
-		await expect(agent).toHaveValue("");
-		await expect(page.locator("label", { has: agent })).toContainText("Nombre interno");
-		await expect(page.locator("#new-session-acp-agent-error")).toHaveText(
-			"Ya hay un agente @manager que no es tu Manager. Elegí otro nombre interno para el Manager; en la interfaz igual se llama «Manager».",
-		);
-		// The same checks as ever, the choices kept.
-		await expect(option(page)).toBeChecked();
-		await expect(page.locator("#new-session-acp-project")).toBeHidden();
-		await agent.fill("Mi_Manager");
-		await page.click("#new-session-submit");
-		await expect(page.locator("#new-session-acp-agent-error")).toHaveText(
-			/Minúsculas, números y guiones/,
-		);
-		expect(posts).toHaveLength(1);
-		await agent.fill("asistente");
-		await page.click("#new-session-submit");
 		await expect(page).toHaveURL(/#\/manager(\/c\/[^/]+)?$/);
-		expect(posts[1]).toEqual({
-			name: "Manager",
-			acpAgent: { name: "asistente", profile: "manager", model: "claude-sonnet-5-5" },
-		});
+		expect(posts.map((p) => (p.acpAgent as { name: string }).name)).toEqual([
+			"manager",
+			"manager-2",
+			"manager-3",
+		]);
 	});
 
 	// MOB-4: 44 px for a finger; @designer measured its row at 16–20 px.

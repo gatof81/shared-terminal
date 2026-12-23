@@ -10,7 +10,7 @@
  */
 
 import { onInbox } from "./acpInboxStore.js";
-import { agentHue, sidebarAgentStatus } from "./acpModel.js";
+import { agentHue, agentInitial, sidebarAgentStatus } from "./acpModel.js";
 import { acpAgentsLoaded, acpAgentsReadAt, acpEntry } from "./acpRegistry.js";
 import { readAcpAgents, requestAcpAgentsRead, startAcpStatusFeed } from "./acpStatusFeed.js";
 import { openObserversModalFor } from "./admin.js";
@@ -57,7 +57,13 @@ import {
 import { renderSidebarObservables } from "./myGroups.js";
 import { openBootstrapLogModal } from "./newSession.js";
 import { openObserveModalFor } from "./observeModal.js";
-import { isManagerSession, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
+import {
+	isManagerAgent,
+	isManagerSession,
+	isPersonalSpace,
+	managerLabel,
+	managerRef,
+} from "./personalSpace.js";
 import { openPortsModalFor } from "./ports.js";
 import {
 	canCreateProject,
@@ -842,21 +848,24 @@ function buildManagerRow(spaceId: string): HTMLElement {
 	a.className = "project-row overview-row manager-row";
 	a.dataset.projectId = spaceId;
 	a.dataset.role = "manager";
-	a.dataset.name = MANAGER_LABEL;
+	const name = managerLabel();
+	a.dataset.name = name;
 	a.href = projectRouteHash({ projectId: spaceId });
 	if (currentProject() === spaceId) a.setAttribute("aria-current", "page");
-	const NS = "http://www.w3.org/2000/svg";
-	const icon = document.createElementNS(NS, "svg");
-	icon.setAttribute("viewBox", "0 0 16 16");
-	icon.setAttribute("aria-hidden", "true");
-	icon.classList.add("overview-row-icon");
-	// A speech bubble: the Manager is a conversation, not a project.
-	const path = document.createElementNS(NS, "path");
-	path.setAttribute("d", "M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z");
-	icon.append(path);
+	// Its avatar where a section's icon goes (8B.1-a): the initial and the
+	// colour the person chose. Drawn by CSS (attr()), as an agent row's face:
+	// as text it would be a word the accessible name does not start with.
+	const face = document.createElement("span");
+	face.className = "acp-avatar manager-row-face";
+	const agent = managerRef()?.name ?? "";
+	face.dataset.initial = agentInitial(agent);
+	face.style.setProperty("--acp-hue", String(agentHue(agent)));
+	face.setAttribute("aria-hidden", "true");
 	const label = document.createElement("span");
 	label.className = "project-row-name";
-	label.textContent = MANAGER_LABEL;
+	label.textContent = name;
+	// A name of 32 is cut with an ellipsis: whole on hover.
+	label.title = name;
 	// Its word and the time of its last activity (@architect, #10130): the
 	// phone's home shows it (manager.css); never its last line in 8B.
 	const sub = document.createElement("span");
@@ -865,7 +874,7 @@ function buildManagerRow(spaceId: string): HTMLElement {
 	const text = document.createElement("span");
 	text.className = "manager-row-text";
 	text.append(label, sub);
-	a.append(icon, text);
+	a.append(face, text);
 	a.addEventListener("click", (e) => {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
@@ -920,7 +929,7 @@ function paintManagerRow(): void {
 	if (sub.textContent !== text) sub.textContent = text;
 	sub.className = `manager-row-sub${st ? ` tone-${st.tone}` : ""}`;
 	if (text)
-		row.setAttribute("aria-label", `${row.getAttribute("aria-label") ?? MANAGER_LABEL}, ${text}`);
+		row.setAttribute("aria-label", `${row.getAttribute("aria-label") ?? managerLabel()}, ${text}`);
 }
 
 /** Proyectos' "+": a new project (projectsView.ts listens). */
@@ -1203,7 +1212,7 @@ function buildSessionItem(s: SessionInfo): HTMLElement {
 		// The initial is drawn by CSS (attr()): as text it would be a word of
 		// the row's visible label that the accessible name does not start
 		// with (WCAG 2.5.3, axe label-content-name-mismatch).
-		face.dataset.initial = acp.name.slice(0, 1).toUpperCase();
+		face.dataset.initial = agentInitial(acp.name);
 		face.style.setProperty("--acp-hue", String(agentHue(acp.name)));
 		face.setAttribute("aria-hidden", "true");
 		// The rail's model (#896 H13): the state's colour as a dot on the face,
@@ -1698,9 +1707,11 @@ function paintBarIdentity(): void {
 		terminalStatusBadge.removeAttribute("title");
 		return;
 	}
-	terminalSessionName.textContent = `@${acp.name}`;
+	// The Manager by its name, never its id (spec-8b1a §4).
+	const who = isManagerAgent(acp.name) ? managerLabel() : `@${acp.name}`;
+	terminalSessionName.textContent = who;
 	nameFloor(terminalSessionName);
-	terminalSessionName.title = `@${acp.name} — sesión ${s.name}`;
+	terminalSessionName.title = `${who} — sesión ${s.name}`;
 	terminalSessionName.style.setProperty("--acp-hue", String(agentHue(acp.name)));
 	if (s.status === "running" && badge === "running") {
 		const st = sidebarAgentStatus(acp, acpAgentsReadAt(), startedAt(s.sessionId));

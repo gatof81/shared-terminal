@@ -9,7 +9,7 @@
  */
 
 import type { ProjectSummary } from "./api.js";
-import { isPersonalSpace, MANAGER_LABEL } from "./personalSpace.js";
+import { isPersonalSpace, managerLabel } from "./personalSpace.js";
 
 // Keyed by projectId in a Map (ids are server strings: never `obj[id]`).
 let byId = new Map<string, ProjectSummary>();
@@ -48,7 +48,7 @@ export function projectsLoaded(): boolean {
 
 /** The Manager's personal space is never in the list: it is named «Manager» (ux-manager §11.1). */
 export function projectName(projectId: string): string | null {
-	if (isPersonalSpace(projectId)) return MANAGER_LABEL;
+	if (isPersonalSpace(projectId)) return managerLabel();
 	return byId.get(projectId)?.name ?? null;
 }
 

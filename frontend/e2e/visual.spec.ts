@@ -649,6 +649,20 @@ test.describe("visual", () => {
 		await shot(page, "manager-provenance");
 	});
 
+	// 8B.1-a (#1355): the name and colour the person gave it, and «Mi lectura» marked as opinion.
+	test("Manager: its name and colour, «Mi lectura» unfolded", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 265 });
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
+		await page.getByRole("button", { name: "Procedencia y fuentes ▾" }).click();
+		const opinion = page.locator(".mgr-answer li.mgr-line").last();
+		await expect(opinion.locator(".mgr-prov")).toHaveText(
+			" — opinión de Ada, no un dato registrado",
+		);
+		await expect(page.locator(".rail-conv[aria-current]")).not.toHaveClass(/\bhas-unread\b/);
+		await page.locator(".mgr-prov-block").scrollIntoViewIfNeeded();
+		await shot(page, "manager-identity");
+	});
+
 	test("Manager: without an account connected", async ({ app, backend, page }) => {
 		backend.enableManager();
 		const m = backend.acpAgents.find((a) => a.profile === "manager")!;

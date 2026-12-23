@@ -16,6 +16,7 @@ import {
 	acpListAgents,
 	acpManager,
 	acpRuntimes,
+	acpSetManagerProfile,
 	createProject,
 	createSession,
 	createTemplate,
@@ -40,8 +41,9 @@ import {
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
+import { NEW_MANAGER_NAME_HELP, nameError, nameProblem } from "./managerWords.js";
 import { setManageTemplates, showMessagePanel } from "./messageTemplates.js";
-import { managerRef } from "./personalSpace.js";
+import { managerRef, setManagerIdentity } from "./personalSpace.js";
 import { MANAGER_PENDING, navigateProject } from "./router.js";
 import { addCreatedSession, openSession, refreshSessions } from "./sessionCore.js";
 
@@ -299,14 +301,18 @@ let managerCheck: HTMLInputElement | null = null;
 let managerExists: HTMLElement | null = null;
 /** Each open's number: an answer from an earlier open shows nothing. */
 let managerAsk = 0;
-/** The agent's name the backend gets for the Manager (its field is hidden). */
-const MANAGER_AGENT_NAME = "manager";
 /**
- * A common agent already has that name (409 `agent-name-taken`): the field
- * shows, as «Nombre interno», for another one. The interface still calls it
- * «Manager» everywhere: personalSpace.ts knows it by its profile, not its name.
+ * The agent's name the backend gets for the Manager: never asked (8B.1-a,
+ * no «Nombre interno»). A common agent already called that (409
+ * `agent-name-taken`, answered before anything is created) moves it to
+ * `manager-2`, `manager-3`… — the interface knows it by its profile and
+ * shows the name the person wrote, so the id is seen only in Ajustes.
  */
-let managerNamed = false;
+const MANAGER_AGENT_NAME = "manager";
+const MANAGER_AGENT_TRIES = 9;
+/** «Nombre de la sesión» becomes «Nombre», with its help, while the Manager is checked. */
+let sessionNameCap: HTMLElement | null = null;
+let managerNameHint: HTMLElement | null = null;
 
 function managerOn(): boolean {
 	return managerCheck?.checked === true && managerField?.hidden === false;
@@ -322,37 +328,29 @@ function applyManager(on: boolean): void {
 	if (on) setActiveSessionTab("basics");
 	saveTemplateBtn.hidden = on;
 	acpAgentLabel.hidden = on;
-	// Back from «Nombre interno» to what applyAgentMode set.
-	managerNamed = false;
-	acpAgentInput.required = agentMode;
-	const cap = acpAgentLabel.querySelector(".session-field-label");
-	if (cap) cap.textContent = agentMode ? "Nombre del agente" : "Agente (opcional)";
 	clearFieldError(acpAgentInput, acpAgentError);
 	acpAgentInput.value = "";
-	// The session is named «Manager» until the person writes one of their own.
+	// Its name (ux-8b1a-detalle §1.5): «Manager», selected, until the person
+	// writes one of their own; it names its session and its profile.
+	sessionNameCap ??= document.getElementById("new-session-input-label");
+	if (sessionNameCap) sessionNameCap.textContent = on ? "Nombre" : "Nombre de la sesión";
+	if (!managerNameHint) {
+		managerNameHint = document.createElement("span");
+		managerNameHint.className = "modal-hint";
+		managerNameHint.id = "new-session-manager-name-hint";
+		managerNameHint.textContent = NEW_MANAGER_NAME_HELP;
+		newSessionInput.after(managerNameHint);
+	}
+	managerNameHint.hidden = !on;
+	if (on) newSessionInput.dataset.describedBy = managerNameHint.id;
+	else delete newSessionInput.dataset.describedBy;
 	const name = newSessionInput.value.trim();
 	if (on && name === "") newSessionInput.value = "Manager";
 	else if (!on && name === "Manager") newSessionInput.value = "";
-	clearFieldError(newSessionInput, sessionNameError);
+	if (on && newSessionInput.value === "Manager" && document.activeElement === newSessionInput)
+		newSessionInput.select();
+	clearFieldError(newSessionInput, sessionNameError, true);
 	acpSyncFields();
-}
-
-/** The 409 with the Manager checked: its internal name, written by the person. */
-function askManagerName(): void {
-	if (!acpAgentInput || !acpAgentLabel || !acpAgentError) return;
-	managerNamed = true;
-	acpAgentLabel.hidden = false;
-	const cap = acpAgentLabel.querySelector(".session-field-label");
-	if (cap) cap.textContent = "Nombre interno";
-	acpAgentInput.required = true;
-	acpAgentInput.value = "";
-	setFieldError(
-		acpAgentInput,
-		acpAgentError,
-		`Ya hay un agente @${MANAGER_AGENT_NAME} que no es tu Manager. Elegí otro nombre interno para el Manager; en la interfaz igual se llama «Manager».`,
-	);
-	setActiveSessionTab("basics");
-	acpAgentInput.focus();
 }
 
 /** Shows the option when the person has no Manager (and this open still wants it). */
@@ -444,17 +442,23 @@ function fieldError(id: string): HTMLElement {
 	return e;
 }
 
+// A field's own help (`data-described-by`) stays described next to its error.
 function setFieldError(input: HTMLInputElement, error: HTMLElement, text: string): void {
 	error.textContent = text;
 	input.setAttribute("aria-invalid", "true");
-	input.setAttribute("aria-describedby", error.id);
+	input.setAttribute(
+		"aria-describedby",
+		[error.id, input.dataset.describedBy].filter(Boolean).join(" "),
+	);
 }
 
-function clearFieldError(input: HTMLInputElement, error: HTMLElement): void {
-	if (!input.hasAttribute("aria-invalid")) return;
+/** `always`: its help is put back even with no error to clear (the help itself changed). */
+function clearFieldError(input: HTMLInputElement, error: HTMLElement, always = false): void {
+	if (!always && !input.hasAttribute("aria-invalid")) return;
 	error.textContent = "";
 	input.removeAttribute("aria-invalid");
-	input.removeAttribute("aria-describedby");
+	if (input.dataset.describedBy) input.setAttribute("aria-describedby", input.dataset.describedBy);
+	else input.removeAttribute("aria-describedby");
 }
 
 const sessionNameError = fieldError("new-session-input-error");
@@ -474,7 +478,7 @@ function validateBasics(): boolean {
 	const bad: HTMLInputElement[] = [];
 	const agent = acpAgentInput && editingTemplateId === null ? acpAgentInput.value.trim() : "";
 	if (acpAgentInput && acpAgentError && editingTemplateId === null) {
-		if ((agentMode || (managerNamed && managerOn())) && agent === "") {
+		if (agentMode && agent === "") {
 			setFieldError(acpAgentInput, acpAgentError, "Escribí el nombre del agente.");
 			bad.push(acpAgentInput);
 		} else if (agent !== "" && !AGENT_NAME_RE.test(agent)) {
@@ -486,7 +490,17 @@ function validateBasics(): boolean {
 			bad.push(acpAgentInput);
 		} else clearFieldError(acpAgentInput, acpAgentError);
 	}
-	if (newSessionInput.value.trim() === "") {
+	// The Manager's name is its profile's too: its rules (ux-8b1a-detalle §1.4).
+	const managerProblem = managerOn()
+		? nameProblem(
+				newSessionInput.value,
+				acpKnownAgents.filter((a) => a.profile !== "manager").map((a) => a.name),
+			)
+		: null;
+	if (managerProblem) {
+		setFieldError(newSessionInput, sessionNameError, managerProblem);
+		bad.push(newSessionInput);
+	} else if (newSessionInput.value.trim() === "") {
 		setFieldError(
 			newSessionInput,
 			sessionNameError,
@@ -557,7 +571,7 @@ async function acpAgentForCreate(): Promise<
 		const model = acpModelSelect?.value || undefined;
 		const effort = acpEffortSelect?.value;
 		return {
-			name: managerNamed ? (acpAgentInput?.value.trim() ?? "") : MANAGER_AGENT_NAME,
+			name: MANAGER_AGENT_NAME,
 			profile: "manager",
 			...(model ? { model } : {}),
 			...(effort && effort !== "default" ? { effort } : {}),
@@ -1593,9 +1607,31 @@ newSessionForm.addEventListener("submit", async (e) => {
 		if (!manager) showToast(agentMode ? "Creando agente…" : "Creando la sesión…");
 		// The Manager takes nothing of the other tabs (they are hidden while it is checked).
 		const config = manager ? undefined : buildSessionConfigPayload();
-		const acpAgent = await acpAgentForCreate();
-		const session = await createSession(name, undefined, config, acpAgent);
+		let acpAgent = await acpAgentForCreate();
+		let session: Awaited<ReturnType<typeof createSession>> | null = null;
+		for (let n = 2; !session; n++) {
+			try {
+				session = await createSession(name, undefined, config, acpAgent);
+			} catch (err) {
+				// Taken by a common agent (refused before anything is created): the next id.
+				if (!manager || !acpAgent || (err as Error).message !== "agent-name-taken") throw err;
+				if (n > MANAGER_AGENT_TRIES) throw new Error("No se pudo crear: probá de nuevo.");
+				acpAgent = { ...acpAgent, name: `${MANAGER_AGENT_NAME}-${n}` };
+			}
+		}
 		if (manager) {
+			// Its name is its profile's (spec-8b1a §4), saved with the device's
+			// time zone — the first save carries it (amendment R3). A failure
+			// leaves «Manager»; Ajustes offers the name again («¿Lo llamamos …?»).
+			if (!session.replayed)
+				await acpSetManagerProfile({ displayName: name, timezone: deviceTimeZone() }).then(
+					(p) => setManagerIdentity(p),
+					(err: { code?: string; body?: { agent?: string } }) =>
+						showToast(
+							`No se guardó su nombre: ${nameError(err.code, err.body?.agent, name)}`,
+							true,
+						),
+				);
 			// The agents' read names the Manager and its space, which `#/manager` opens.
 			await acpListAgents().then(setAcpAgents, () => {});
 			if (session.replayed) {
@@ -1632,11 +1668,6 @@ newSessionForm.addEventListener("submit", async (e) => {
 		newSessionSubmitBtn.disabled = false;
 		// The backend's 409: that name is taken. Said where the name is,
 		// like the checks above; what was written stays.
-		// A common agent already has the Manager's name: the person picks another.
-		if ((err as Error).message === "agent-name-taken" && managerOn()) {
-			askManagerName();
-			return;
-		}
 		if ((err as Error).message === "agent-name-taken" && acpAgentInput && acpAgentError) {
 			setFieldError(
 				acpAgentInput,
@@ -2318,3 +2349,12 @@ export {
 	closeTemplatesModal,
 	openBootstrapLogModal,
 };
+
+/** The device's IANA zone (amendment R3: the profile's first save carries it). */
+function deviceTimeZone(): string {
+	try {
+		return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+	} catch {
+		return "UTC";
+	}
+}

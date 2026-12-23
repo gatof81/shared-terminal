@@ -50,12 +50,12 @@ import {
 import {
 	memoryLineText,
 	REMOVED_TEXT,
-	RESET_CONTEXT_TEXT,
+	resetContextText,
 	resetDoneText,
 	resetMemoryText,
 	resetRefusal,
 } from "./managerWords.js";
-import { managerRef } from "./personalSpace.js";
+import { managerLabel, managerRef } from "./personalSpace.js";
 import { projects } from "./projectDirectory.js";
 import { navigateProject, routeHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
@@ -75,7 +75,7 @@ const titles = el("div", "ps-topic-titles");
 const titleEl = el("h2", "pv-title ps-topic-title");
 titleEl.id = "mp-page-title";
 titleEl.tabIndex = -1;
-const subEl = el("p", "ps-topic-sub", "Manager");
+const subEl = el("p", "ps-topic-sub");
 titles.append(titleEl, subEl);
 managerHeader.append(back, titles);
 back.addEventListener("click", (e) => {
@@ -151,7 +151,9 @@ export function placeManagerHeader(inPage: boolean): void {
 
 /** The page's title for the document (projectsView's setTitlePage). */
 export function managerPageTitle(page: ManagerPage): string {
-	return page === "memory" ? "Memoria del Manager" : "Ajustes del Manager";
+	// «Ajustes de Manager» with the default name: accepted, so that no text
+	// carries an article tied to the name (ux-8b1a-detalle §1).
+	return `${page === "memory" ? "Memoria" : "Ajustes"} de ${managerLabel()}`;
 }
 
 const repaint = () => {
@@ -174,6 +176,7 @@ function render(): void {
 	const wide = headerInPage;
 	titleEl.textContent = wide ? managerPageTitle(shown) : shown === "memory" ? "Memoria" : "Ajustes";
 	subEl.hidden = wide;
+	subEl.textContent = managerLabel();
 	// The focus survives a re-render: it goes back to the same control.
 	const focused = document.activeElement as HTMLElement | null;
 	const which = focused && root.contains(focused) ? focused.dataset.ctl : undefined;
@@ -184,7 +187,7 @@ function render(): void {
 	else if (!info)
 		parts = managerInfoFailed()
 			? [
-					errorState("No se pudo leer el Manager", "Probá de nuevo en un momento.", () => {
+					errorState(`No se pudo leer ${managerLabel()}`, "Probá de nuevo en un momento.", () => {
 						void readManagerInfo();
 					}),
 				]
@@ -217,8 +220,8 @@ function settingsSections(): HTMLElement[] {
 			"mp-set-model-h",
 			...(a
 				? [
-						modelRow(a, MANAGER_VOICE),
-						effortRow(a, MANAGER_VOICE),
+						modelRow(a, managerVoice()),
+						effortRow(a, managerVoice()),
 						el("p", "pset-help", "Se aplica desde su próximo mensaje."),
 					]
 				: [stateBox("loading", "Cargando…")]),
@@ -228,7 +231,7 @@ function settingsSections(): HTMLElement[] {
 	];
 }
 
-const MANAGER_VOICE = { who: "el Manager", plain: true } as const;
+const managerVoice = () => ({ who: managerLabel(), plain: true }) as const;
 
 function managerAgent(): AcpAgentInfo | null {
 	const m = managerRef();
@@ -373,7 +376,7 @@ function sessionSection(a: AcpAgentInfo | null): HTMLElement {
 			go.setAttribute("aria-busy", "true");
 			void startSession(m.sessionId)
 				.then(() => refreshSessions())
-				.catch(() => showToast("No se pudo poner en marcha el Manager.", true))
+				.catch(() => showToast(`No se pudo poner en marcha ${managerLabel()}.`, true))
 				.finally(() => render());
 		});
 		go.dataset.ctl = "start";
@@ -503,11 +506,11 @@ function notesSection(): HTMLElement {
 	return section("Lo que anotó", "mp-mem-notes-h", ...body);
 }
 
-/** «vigente · escrita por el Manager · verificada por vos · 15-12» (CMP-24). */
+/** «vigente · escrita por Ada · verificada por vos · 15-12» (CMP-24). */
 export function noteLine(k: KnowledgeEntry, managerName: string): string {
 	const by =
 		k.author === managerName
-			? `escrita por el Manager${k.verifiedBy ? ` · verificada por ${k.verifiedBy === "owner" ? "vos" : `@${k.verifiedBy}`}` : ""}`
+			? `escrita por ${managerLabel()}${k.verifiedBy ? ` · verificada por ${k.verifiedBy === "owner" ? "vos" : `@${k.verifiedBy}`}` : ""}`
 			: authorText(k);
 	return [STATE_WORD[k.state], by, libraryDate(k.updatedAt, false)].join(" · ");
 }
@@ -558,8 +561,7 @@ function noteRow(k: KnowledgeEntry): HTMLElement {
 async function archiveNote(k: KnowledgeEntry): Promise<void> {
 	const archived = await confirmDialog({
 		title: `Archivar «${k.title}»`,
-		message:
-			"Deja de usarse: el Manager ya no la encuentra al buscar. Queda en el historial; la fila no se borra.",
+		message: `Deja de usarse: ${managerLabel()} ya no la encuentra al buscar. Queda en el historial; la fila no se borra.`,
 		confirmLabel: "Archivar",
 		cancelLabel: "Cancelar",
 		onConfirm: async () => {
@@ -610,7 +612,7 @@ async function reset(scope: "context" | "memory", nativeMemory: boolean): Promis
 	try {
 		await confirmDialog({
 			title: scope === "context" ? "Reiniciar contexto" : "Reiniciar memoria completa",
-			message: scope === "context" ? RESET_CONTEXT_TEXT : resetMemoryText(nativeMemory),
+			message: scope === "context" ? resetContextText() : resetMemoryText(nativeMemory),
 			confirmLabel: scope === "context" ? "Reiniciar contexto" : "Reiniciar memoria",
 			cancelLabel: "Cancelar",
 			...(scope === "memory"
