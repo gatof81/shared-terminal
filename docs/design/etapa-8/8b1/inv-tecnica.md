@@ -389,4 +389,60 @@ También corrí `manager8b.sqlite.test.ts` + `managerHook.test.ts` (221 pasan, 1
 - Que el hook vea el nombre de la skill en `tool_input`.
 - Nada contra producción ni contra el Manager real.
 
+---
+
+## 9. Complemento: lo que agrega el texto completo de #11566
+
+Escrito después de recibir el pedido completo (mensaje #11586). Lo técnico de los puntos que el pedido
+detalla y el encargo no.
+
+### 9.1 Controles de personalidad (§3 del pedido)
+
+**Ningún control necesita un almacenamiento ni un mecanismo propio [P].** Todos terminan como texto en el
+`CLAUDE.md` del Manager (§3, mecanismo 1). La interfaz puede escribir una **sección delimitada** del
+archivo (por ejemplo entre `<!-- st:perfil -->` y `<!-- /st:perfil -->`), armada desde unos pocos campos,
+y dejar el resto como texto libre. Reutiliza el `PUT` con `baseHash` que ya existe: sin migración ni ruta
+nueva. Costo **S–M**, según cuántos campos decida UX (#1347).
+
+| Preferencia | Mejor como | Por qué |
+|---|---|---|
+| Idioma, tono, humor, nivel de detalle, preferencias de comunicación | Preset simple o texto libre en la sección | Son trato y formato: el protocolo no dice nada en contra |
+| Nombre y presentación | Una línea («Te llamás …, presentate así: …») | §2.2 |
+| Instrucciones personalizadas | Texto libre (el resto del archivo) | Ya existe |
+| **Pensamiento crítico** y **nivel de iniciativa** | **No son personalidad: son reglas del protocolo** | Hoy el protocolo prohíbe recomendar qué decidir (`manager.mjs:57`) y no permite que el Manager inicie nada (§6). Un control en la interfaz que diga «crítico» o «proactivo» y choque con el protocolo da un comportamiento imprevisible (§1.2). Si la persona los quiere, el cambio va al protocolo (por ejemplo, «podés señalar riesgos y alternativas, marcadas [inferencia]; la decisión es de la persona»). Es una decisión de producto (§7), no un ajuste |
+
+Ningún campo cambia permisos: el texto no llega al backend como configuración, y el backend no lee el
+`CLAUDE.md` **[C]**.
+
+### 9.2 Memoria: perfil, decisiones, contradicciones y lo transversal (§4 del pedido)
+
+| Necesidad | Qué hay | Qué falta [P] |
+|---|---|---|
+| Perfil personal y profesional, preferencias aprendidas | Memoria nativa, tipo `user` y `feedback` (formato del preset, §1.2) | Verlo (§4.2) |
+| Decisiones anteriores e ideas | Conocimiento del espacio, `--category decision` (protocolo «Recordar») | Nada para guardarlas. Encontrarlas es `st know search` |
+| Antigüedad | `metadata.modified` y `mtime` en la memoria; versión y fecha en el conocimiento | Mostrarlas (§4.2) |
+| **Contradicciones y recuerdos obsoletos** | Nada automático. El conocimiento tiene estados (vigente, verificada, archivada) y versión; la memoria, no | Una regla en el protocolo (S): «si un recuerdo contradice lo que la persona dice ahora, gana lo de ahora: corregí el recuerdo y decíselo». Más el borrado puntual (§4.2). Un detector de contradicciones no: es un problema de lenguaje, no de datos |
+| Conocimiento transversal de proyectos | `st know search` con un proyecto autorizado (test C6), uno por llamada | Nada para leer. Para buscar en todos a la vez haría falta un `--project` múltiple o un `st digest` (§5.2) **[SV: costo]** |
+| Retirar un proyecto | §4.1: se corta la lectura y los restos quedan | Lo que guarda del proyecto ya está prohibido por protocolo («nunca guardes el estado de un proyecto») |
+| Recrear sesión o contenedor | §1.3: recrear el contenedor conserva todo; un borrado definitivo pierde memoria e instrucciones | Si importa, un «exportar» del `CLAUDE.md` y de la memoria antes de borrar. Lo de la base queda |
+
+### 9.3 Capacidades del §5 del pedido, por viabilidad con lo que hay
+
+Todas son **instrucciones sobre lecturas que ya existen** salvo donde digo otra cosa.
+
+| Capacidad | Con lo de hoy | Límite |
+|---|---|---|
+| Daily briefing, executive summaries, informe nocturno | Sí: `st changes --since last` + `st overview` | Que se dispare solo es 8D (§6) |
+| Project health, proyectos estancados, bottleneck detection | Sí: `st task tree --project`, eventos y fechas | Es `[inferencia]`; el umbral («N horas sin eventos») va en la instrucción |
+| Cross-project analysis | Sí, proyecto por proyecto | N llamadas por N proyectos: lo resuelve `st digest` (M) |
+| Retrospectives | Sí: `st changes` con un período | — |
+| Idea capture, seguimiento de decisiones | Sí: `st know add -t`, categorías `decision` y `preference` | Recordatorios con fecha: 8D |
+| Decision support, priority management | Leer sí; **recomendar no**: lo prohíbe el protocolo | Decisión de producto (§9.1). Cambiar prioridades en un tablero es escribir: 8C |
+| **Agent performance analysis** | **No**: el Manager no tiene ningún comando de métricas (`st` no tiene uno y Métricas es una vista de la persona) | Un comando de solo lectura de métricas por proyecto autorizado (M). Medir antes si hace falta |
+| Oportunidades de mejora | Inferencia sobre lo leído | — |
+
+Las skills públicas y la comparación con otros productos están fuera de mi encargo (las cubre
+@architect). Técnicamente, cualquiera que se adopte entra como **texto de instrucción**, no como skill
+nativa (§5.2).
+
 — `@developer` (Shared Terminal)
