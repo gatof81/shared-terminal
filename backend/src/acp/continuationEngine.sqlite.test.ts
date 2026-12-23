@@ -174,7 +174,7 @@ const msgOf = (id: number | null) =>
 		| undefined;
 /** Runs the agent's next message to the end (the runner's claim and result). */
 const runNext = async (agent: string, state = "done") => {
-	const m = (await call(`${agent}:runner`, "POST", "/runner/claim", { contract: 3 })).body;
+	const m = (await call(`${agent}:runner`, "POST", "/runner/claim", { contract: 4 })).body;
 	expect(m?.id).toBeTruthy();
 	await call(`${agent}:runner`, "POST", `/runner/messages/${m.id}/result`, {
 		state,
@@ -456,7 +456,7 @@ describe("continuity's deliveries (#521)", () => {
 		const { root, t } = await approvedTask();
 		const first = conts()[0]?.delivered_message_id as number;
 		// Interrupted, not reviewed: nothing more for the agent.
-		const m = (await call("dev:runner", "POST", "/runner/claim", { contract: 3 })).body;
+		const m = (await call("dev:runner", "POST", "/runner/claim", { contract: 4 })).body;
 		expect(m.id).toBe(first);
 		await call("dev:runner", "POST", `/runner/messages/${m.id}/result`, {
 			state: "uncertain",
@@ -566,7 +566,7 @@ describe("continuity's deliveries (#521)", () => {
 		).run(OWNER, ids.dev, PID);
 		// dev runs something (its session's message).
 		await call(OWNER, "POST", "/messages", { to: "dev", body: "seguí", projectId: PID });
-		const run = (await call("dev:runner", "POST", "/runner/claim", { contract: 3 })).body;
+		const run = (await call("dev:runner", "POST", "/runner/claim", { contract: 4 })).body;
 		tokens.devRun = acp.tokenFor(ids.dev, `c:`);
 		const before = (
 			db.prepare("SELECT requests_used FROM tasks WHERE id = ?").get(t) as { requests_used: number }

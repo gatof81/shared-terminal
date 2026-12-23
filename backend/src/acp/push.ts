@@ -104,13 +104,21 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 		} else if (ev.type === "message" && ev.message.state === "uncertain") {
 			const m = ev.message;
 			if (m.reviewed_at || !once(`uncertain:${m.id}`)) return;
-			void deliver(owner, {
-				title: "Ejecución interrumpida",
-				body: `@${m.to_id} no terminó un mensaje: revisalo.`,
-				url: placeOf(m),
-				tag: `acp-uncertain-${m.id}`,
-				kind: "uncertain",
-			});
+			void (async () => {
+				// The Manager by the name the person gave it (8B.1-a, spec §2), never @manager.
+				const agent = await acp.byName(owner, m.to_id).catch(() => null);
+				const who =
+					agent?.profile === "manager"
+						? (await acp.managerProfile(owner)).displayName
+						: `@${m.to_id}`;
+				await deliver(owner, {
+					title: "Ejecución interrumpida",
+					body: `${who} no terminó un mensaje: revisalo.`,
+					url: placeOf(m),
+					tag: `acp-uncertain-${m.id}`,
+					kind: "uncertain",
+				});
+			})();
 		} else if (ev.type === "wait") {
 			// 5C (UX B4): only when a row of Pendientes is born — a held result or
 			// a deploy that never arrived; never a delivery, an observation, an

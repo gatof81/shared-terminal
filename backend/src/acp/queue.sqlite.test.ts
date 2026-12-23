@@ -133,7 +133,7 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 }
 const post = async (to: string | string[], body = "hacé algo", extra: object = {}) =>
 	(await call("owner", "POST", "/messages", { to, body, conversationId: conv, ...extra })).body;
-const claim = (agent: string) => call(agent, "POST", "/runner/claim", { contract: 3 });
+const claim = (agent: string) => call(agent, "POST", "/runner/claim", { contract: 4 });
 const settle = (agent: string, id: number, state = "done") =>
 	call(agent, "POST", `/runner/messages/${id}/result`, {
 		state,

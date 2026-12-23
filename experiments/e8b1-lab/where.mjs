@@ -3,7 +3,7 @@
 // system block index, or message index/role. Usage: where.mjs <req.json>...
 import { readFileSync } from "node:fs";
 
-const MARKS = /CANARIO-[A-Z-]+|Sos @[\w-]+, el Manager|\[st-protocolo\]|BLOQUE-PERSONAL/g;
+const MARKS = /CANARIO-[A-Z-]+|Sos .+? \(@[\w-]+\), el asistente|\[st-protocolo\]|BLOQUE-PERSONAL/g;
 const flat = (c) => (typeof c === "string" ? c : (c ?? []).map((b) => b.text ?? (b.content ? flat(b.content) : "")).join("\n"));
 for (const f of process.argv.slice(2)) {
 	const { body } = JSON.parse(readFileSync(f, "utf8"));

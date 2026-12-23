@@ -161,7 +161,7 @@ async function running(agent: string, ownerId = OWNER) {
 			"content-type": "application/json",
 			authorization: `Bearer ${acp.tokenFor(agentIds[agent] as string)}`,
 		},
-		body: JSON.stringify({ contract: 3 }),
+		body: JSON.stringify({ contract: 4 }),
 	});
 	expect(claim.status).toBe(200);
 }
@@ -863,7 +863,7 @@ describe("knowledge (#523)", () => {
 			await fetch(`${base}/runner/claim`, {
 				method: "POST",
 				headers: runner,
-				body: JSON.stringify({ contract: 3 }),
+				body: JSON.stringify({ contract: 4 }),
 			})
 		).json()) as { id: number };
 		const ctx = (await (
