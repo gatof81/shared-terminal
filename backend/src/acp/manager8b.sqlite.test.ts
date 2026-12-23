@@ -246,6 +246,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 	if (param === "name" && seg === "agents") return t.agent;
 	if (param === "name" && seg === "secrets") return t.secret;
 	if (param === "skill") return "coordinar";
+	// 8B.1-a: a memory file of the Manager (DELETE /manager/memory/:file).
+	if (param === "file" && seg === "memory") return "recuerdo.md";
 	if (param === "projectId" || param === "id") {
 		const byResource: Record<string, string | undefined> = {
 			projects: t.pid,
