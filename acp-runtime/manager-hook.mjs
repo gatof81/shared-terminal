@@ -17,6 +17,8 @@
 //   metacharacter, no expansion), never -f/--file (reads any file and sends
 //   it), never --all (brings back archived knowledge, ajustes §6.3), and
 //   `know add` only with -t. `secret` and `shared get` are simply not listed.
+//   `page` prints a part of a read st itself kept (bin/st, pageOutput): the
+//   way to the rest of a long output without opening tool-results (#1350).
 // - Read, Write, Edit: only a regular file inside the memory dir, by its exact
 //   real path: no `..`, no link anywhere on the way. The credential and
 //   settings.json sit two levels above it (LAB L, M).
@@ -29,7 +31,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ALLOWED = new Set(["changes", "overview", "agents", "status", "get", "list", "task show", "task tree", "know search", "know show", "know add"]);
+const ALLOWED = new Set(["changes", "overview", "page", "agents", "status", "get", "list", "task show", "task tree", "know search", "know show", "know add"]);
 const FILE_TOOLS = new Set(["Read", "Write", "Edit"]);
 
 /** Plain words of a command, or null when it holds anything a shell would interpret. */
