@@ -116,16 +116,19 @@ la sesión del Manager no es «Manager» (spec §4).
 ### 1.4 Errores del nombre
 
 Debajo del campo, en `--c-err-text`, con `aria-invalid` (CMP-3). Los cuatro primeros se detectan en el
-navegador antes de enviar; los dos últimos los dice el backend **[H]** (los códigos los fija #1352).
+navegador antes de enviar; el resto los dice el backend con su código (spec-8b1a §2, PR #1377):
+`bad-display-name`, `display-name-reserved` y `display-name-taken` (este trae `agent`, el agente con el que
+choca).
 
-| Caso | Texto |
-|---|---|
-| vacío | «Escribí un nombre.» |
-| más de 32 | «Hasta 32 caracteres (tiene 40).» |
-| con `@` | «Sin «@»: se confundiría con una mención.» |
-| salto de línea o caracteres invisibles | «Solo letras, números, espacios y signos, en una línea.» |
-| reservado (`owner`, `system`, `all`, `persona`, `vos`, `sistema`, `shared terminal`) | «‹Nombre› lo usa Shared Terminal. Elegí otro nombre.» |
-| igual a otro agente | «Ya tenés un agente que se llama así (@dev). Elegí otro nombre.» |
+| Caso | Código | Texto |
+|---|---|---|
+| vacío | `bad-display-name` | «Escribí un nombre.» |
+| más de 32 | `bad-display-name` | «Hasta 32 caracteres (tiene 40).» |
+| con `@` | `bad-display-name` | «Sin «@»: se confundiría con una mención.» |
+| salto de línea o caracteres invisibles | `bad-display-name` | «Solo letras, números, espacios y signos, en una línea.» |
+| `bad-display-name` del backend sin que el navegador lo haya visto (otra pestaña, una regla distinta) | `bad-display-name` | «Ese nombre no se puede usar: una línea, hasta 32 caracteres y sin «@».» |
+| reservado (`owner`, `system`, `all`, `persona`, `vos`, `sistema`, `shared terminal`) | `display-name-reserved` | «‹Nombre› lo usa Shared Terminal. Elegí otro nombre.» |
+| igual a otro agente | `display-name-taken` | «Ya tenés un agente que se llama así (@dev). Elegí otro nombre.» (el `@dev` sale de `agent`) |
 
 ### 1.5 Alta en «Sesión nueva»
 
@@ -343,7 +346,7 @@ Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
 |---|---|
 | `PROFILE_TITLE` | «Perfil» |
 | `NAME_HELP` | «Cómo lo ves en Shared Terminal y cómo se presenta. Cambiarlo no borra su memoria ni sus conversaciones.» |
-| `nameError(code, extra)` | los seis de §1.4 |
+| `nameError(code, agent?)` | los de §1.4, por código: `bad-display-name` (los cuatro del navegador y el genérico del backend), `display-name-reserved`, `display-name-taken` (con `agent`) |
 | `COLOR_NAMES` | Rosa · Ocre · Oliva · Verde · Azul · Violeta |
 | `STYLE_EXAMPLES` | las tres frases de §1.2 |
 | `CRITICAL_PROMISE` | «Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.» |
