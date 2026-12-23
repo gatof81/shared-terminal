@@ -8,7 +8,7 @@ import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS } from "./mockBackend.js";
 import { expectTarget } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const SECTION = "section.ov-goals";
 
 async function openOverview(page: Page, mobile: boolean): Promise<void> {
@@ -34,10 +34,10 @@ test.describe("Resumen: «Objetivos abiertos» (I-16)", () => {
 		await expect(lines).toHaveCount(2);
 		// #30 spent its budget: said in words, in the warn tone.
 		await expect(lines.nth(0)).toHaveAccessibleName(
-			/^Optimización de CI · Educación HZ — \d+ de \d+ hechas · 150 de 150 pedidos \(agotado\)( · \d+ decisi(ón|ones))?$/,
+			/^Optimización de CI · Plataforma web — \d+ de \d+ hechas · 150 de 150 pedidos \(agotado\)( · \d+ decisi(ón|ones))?$/,
 		);
 		await expect(lines.nth(0).locator(".tone-warn")).toHaveText("150 de 150 pedidos (agotado)");
-		await expect(lines.nth(1)).toHaveAccessibleName(/^Login con OAuth · Educación HZ — /);
+		await expect(lines.nth(1)).toHaveAccessibleName(/^Login con OAuth · Plataforma web — /);
 		await expect(sec).not.toContainText(/costo|gasto|\$|€/i);
 		for (const line of await lines.all())
 			expectTarget(await line.boundingBox(), 44, "a goal's line");
@@ -47,7 +47,7 @@ test.describe("Resumen: «Objetivos abiertos» (I-16)", () => {
 				path: `${process.env.ACP_SHOTS}/goals-${app.mobile ? "phone" : "wide"}.png`,
 			});
 		await lines.nth(1).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/20$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks/20$`));
 		expect(app.errors).toEqual([]);
 	});
 
