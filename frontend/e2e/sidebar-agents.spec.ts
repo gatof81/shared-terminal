@@ -39,25 +39,28 @@ test.describe("sidebar: agents and their state", () => {
 		await app.login("alice");
 		await app.openSidebar();
 		const state = (name: string) => app.sessionRow(name).locator(".session-agent-status");
-		await expect(app.sessionRow("hz-architect").locator(".session-agent-tag")).toHaveText("@arq");
-		await expect(state("hz-architect")).toHaveText("disponible");
-		await expect(state("hz-dev-2")).toHaveText("trabajando");
-		await expect(state("hz-design")).toHaveText("login");
+		await expect(app.sessionRow("web-architect").locator(".session-agent-tag")).toHaveText("@arq");
+		await expect(state("web-architect")).toHaveText("disponible");
+		await expect(state("web-developer")).toHaveText("trabajando");
+		await expect(state("web-designer")).toHaveText("login");
 		await expect(state("scratch")).toHaveText("te espera");
 		await expect(state("scratch")).toHaveClass(/asks/);
-		await expect(state("hz-dev-2")).not.toHaveClass(/asks/);
+		await expect(state("web-developer")).not.toHaveClass(/asks/);
 		// The full label: tooltip and accessible name, which starts with the
 		// row's words; the session's name is said there, not shown.
-		const select = app.sessionRow("hz-dev-2").locator(".session-select");
-		await expect(select).toHaveAttribute("title", /^hz-dev-2\n[\s\S]*Agente: trabajando en #12/);
+		const select = app.sessionRow("web-developer").locator(".session-select");
+		await expect(select).toHaveAttribute(
+			"title",
+			/^web-developer\n[\s\S]*Agente: trabajando en #12/,
+		);
 		await expect(select).toHaveAttribute(
 			"aria-label",
-			/^@dev trabajando, sesión hz-dev-2 en marcha, agente: trabajando en #12$/,
+			/^@dev trabajando, sesión web-developer en marcha, agente: trabajando en #12$/,
 		);
-		await expect(app.sessionRow("hz-dev-2").locator(".session-name")).toHaveText("@dev");
+		await expect(app.sessionRow("web-developer").locator(".session-name")).toHaveText("@dev");
 		// The rail's model (#896 H13): the face with its state's dot, the state
 		// in words on a grey second line — no chip, no session dot.
-		for (const name of ["hz-architect", "hz-dev-2", "hz-design", "scratch"]) {
+		for (const name of ["web-architect", "web-developer", "web-designer", "scratch"]) {
 			const row = app.sessionRow(name);
 			await expect(row.locator(".session-avatar")).toBeVisible();
 			await expect(row.locator(".session-avatar > .rail-dot")).toBeVisible();
@@ -67,12 +70,12 @@ test.describe("sidebar: agents and their state", () => {
 			const state_ = await row.locator(".session-agent-status").boundingBox();
 			expect(state_!.y, "the state under the name").toBeGreaterThan(name_!.y + name_!.height - 2);
 		}
-		await expect(app.sessionRow("hz-dev-2").locator(".session-avatar > .rail-dot")).toHaveClass(
-			/tone-busy/,
-		);
-		await expect(state("hz-dev-2")).toHaveCSS(
+		await expect(
+			app.sessionRow("web-developer").locator(".session-avatar > .rail-dot"),
+		).toHaveClass(/tone-busy/);
+		await expect(state("web-developer")).toHaveCSS(
 			"color",
-			await state("hz-architect").evaluate((e) => getComputedStyle(e).color),
+			await state("web-architect").evaluate((e) => getComputedStyle(e).color),
 		);
 		// Traditional: no agent part, the same name as before.
 		await expect(app.sessionRow("my-project").locator(".session-agent-line")).toHaveCount(0);
@@ -89,7 +92,7 @@ test.describe("sidebar: agents and their state", () => {
 	}) => {
 		await app.login("alice");
 		await app.openSidebar();
-		const arq = app.sessionRow("hz-architect").locator(".session-agent-status");
+		const arq = app.sessionRow("web-architect").locator(".session-agent-status");
 		await expect(arq).toHaveText("disponible");
 		const row = backend.addAcpMessage({ to_id: "arq", body: "@arq revisá", state: "running" });
 		backend.acpAgents.find((a) => a.name === "arq")!.running = [row.id];
@@ -104,7 +107,7 @@ test.describe("sidebar: agents and their state", () => {
 		await expect(arq).toHaveText("te espera");
 		const head = page.locator(`.sgroup[data-group="~agents"] .sgroup-head`);
 		await head.locator(".sgroup-toggle").click();
-		await expect(app.sessionRow("hz-architect")).toBeHidden();
+		await expect(app.sessionRow("web-architect")).toBeHidden();
 		const flag = head.locator(".sgroup-asks");
 		// How many wait (the warn pill, as a project row's), then who (for a
 		// screen reader, through aria-describedby).
@@ -144,7 +147,7 @@ test.describe("sidebar: agents and their state", () => {
 		await app.login("alice");
 		await app.openSidebar();
 		await expect(app.sessionRow("recien").locator(".session-agent-status")).toHaveText("iniciando");
-		await expect(app.sessionRow("hz-architect").locator(".session-agent-status")).toHaveText(
+		await expect(app.sessionRow("web-architect").locator(".session-agent-status")).toHaveText(
 			"sin señal",
 		);
 	});
@@ -187,7 +190,7 @@ test.describe("sidebar: agent state re-reads (clock running)", { tag: "@any-view
 		backend.acpAgents.find((a) => a.name === "arq")!.waitingInput = true;
 		await app.login("alice");
 		await app.openSidebar();
-		const arq = app.sessionRow("hz-architect").locator(".session-agent-status");
+		const arq = app.sessionRow("web-architect").locator(".session-agent-status");
 		await expect(arq).toHaveText("te espera");
 		await expect.poll(() => reads(backend)).toBeGreaterThanOrEqual(1);
 		// Closed less than 3 s after that read (and with the socket's
@@ -205,7 +208,7 @@ test.describe("sidebar: agent state re-reads (clock running)", { tag: "@any-view
 		backend.acpAgents.find((a) => a.name === "arq")!.waitingInput = true;
 		await app.login("alice");
 		await app.openSidebar();
-		const arq = app.sessionRow("hz-architect").locator(".session-agent-status");
+		const arq = app.sessionRow("web-architect").locator(".session-agent-status");
 		await expect(arq).toHaveText("te espera");
 		// Let the start's re-reads settle, then hold the next read's answer:
 		// it carries the list as it was when the request arrived.
@@ -238,7 +241,7 @@ test.describe("sidebar: agent state re-reads (clock running)", { tag: "@any-view
 		backend.acpAgents.find((a) => a.name === "dev")!.running = [12];
 		await app.login("alice");
 		await app.openSidebar();
-		await expect(app.sessionRow("hz-dev-2").locator(".session-agent-status")).toHaveText(
+		await expect(app.sessionRow("web-developer").locator(".session-agent-status")).toHaveText(
 			"trabajando",
 		);
 		// Past the start's reads (landing, socket connect).

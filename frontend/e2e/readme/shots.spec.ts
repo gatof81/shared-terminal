@@ -8,15 +8,15 @@ import { topicStates } from "../scenes.js";
  * The README's screenshots (docs/images/readme/<name>.png), regenerated with
  * `npm run docs:shots` (playwright.readme.config.ts; not part of CI), then
  * shrunk with `python3 e2e/readme/optimize.py`. Everything on them is the e2e
- * mock backend: one fictitious project («Educación HZ») and the same team of
+ * mock backend: one fictitious project («Plataforma web») and the same team of
  * four in every image (@arq, @dev, @qa, @ux — the board assigns work to all
  * of them). Unlike the visual baselines the terminal is not masked: its
  * prompt and output are the mock's.
  */
 
 const OUT = fileURLToPath(new URL("../../../docs/images/readme/", import.meta.url));
-const hz = PROJECT_IDS.hz;
-const topic = `#/projects/${hz}/c/${CONV_IDS.backend}`;
+const web = PROJECT_IDS.web;
+const topic = `#/projects/${web}/c/${CONV_IDS.backend}`;
 
 /** Adds whoever of @qa and @ux the scene has not added yet, both idle. */
 function team(backend: MockBackend): void {
@@ -30,7 +30,7 @@ function team(backend: MockBackend): void {
 				...dev,
 				name,
 				sessionId,
-				projectId: hz,
+				projectId: web,
 				running: [],
 				pending: 0,
 				runningIn: [],
@@ -51,7 +51,7 @@ function heroTopic(backend: MockBackend, interrupted = false): void {
 		body: "Mañana reviso el prototipo con ustedes: anoten acá lo que los bloquea.",
 		client_id: "team-post",
 		team: 1,
-		project_id: hz,
+		project_id: web,
 		conversation_id: CONV_IDS.backend,
 		state: "done",
 		result_text: "Nada me bloquea: los chips de estado ya pasan contraste AA.",
@@ -61,22 +61,16 @@ function heroTopic(backend: MockBackend, interrupted = false): void {
 }
 
 /**
- * The mock's short handles (@arq, @dev, @ux) and project name read as
- * insider shorthand to a visitor: the README shows the roles spelled out and
- * a generic project. Renamed in the mock's state once the scene is built —
- * only here, so the specs and their baselines keep the seed as it is.
+ * The mock's short handles (@arq, @dev, @ux) read as insider shorthand to a
+ * visitor: the README shows the roles spelled out. Renamed in the mock's state
+ * once the scene is built — only here, so the specs and their baselines keep
+ * the seed as it is.
  */
 const NAMES: Record<string, string> = { arq: "architect", dev: "developer", ux: "designer" };
-const PROJECT_NAME = "Plataforma web";
 
 function rename(text: string): string {
 	if (text in NAMES) return NAMES[text]!;
-	return text
-		.replace(/@(arq|dev|ux)\b/g, (_, n: string) => `@${NAMES[n]}`)
-		.replace(/Educación HZ/g, PROJECT_NAME)
-		.replace(/^hz-dev-2$/, "web-developer")
-		.replace(/^hz-architect$/, "web-architect")
-		.replace(/^hz-design$/, "web-designer");
+	return text.replace(/@(arq|dev|ux)\b/g, (_, n: string) => `@${NAMES[n]}`);
 }
 
 function fictionalize(value: unknown, seen = new Set<unknown>()): unknown {
@@ -122,7 +116,7 @@ async function shot(page: Page, name: string): Promise<void> {
 	await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 	await page.mouse.move(0, 0);
 	// Nothing of the seed's shorthand is left on screen.
-	await expect(page.locator("body")).not.toContainText(/Educación HZ|\bhz-|@(arq|dev|ux)\b/);
+	await expect(page.locator("body")).not.toContainText(/@(arq|dev|ux)\b/);
 	await page.screenshot({ path: `${OUT}${name}.png`, animations: "disabled", caret: "hide" });
 }
 
@@ -170,7 +164,7 @@ test.describe("desktop", () => {
 		backend.enableTasks();
 		team(backend);
 		fictionalize(backend);
-		await app.login("alice", `#/projects/${hz}/tasks`);
+		await app.login("alice", `#/projects/${web}/tasks`);
 		await expect(page.locator(".tb-wait-row").first()).toBeVisible();
 		await shot(page, "board-desktop");
 	});
@@ -180,7 +174,7 @@ test.describe("desktop", () => {
 		backend.enableWorks();
 		team(backend);
 		fictionalize(backend);
-		await app.login("alice", `#/projects/${hz}/c/${CONV_IDS.ci}/tools/developer/~/terminal`);
+		await app.login("alice", `#/projects/${web}/c/${CONV_IDS.ci}/tools/developer/~/terminal`);
 		await app.expectTerminalReady();
 		const sock = backend.terminalSockets.find((s) => !s.closed)!;
 		backend.pushTerminalOutput(

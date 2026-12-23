@@ -6,8 +6,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const LIB = `#/projects/${HZ}/shared`;
+const WEB = PROJECT_IDS.web;
+const LIB = `#/projects/${WEB}/shared`;
 const rows = (page: Page) => page.locator(".sl-list .sl-row");
 
 function many(backend: MockBackend, n: number): void {
@@ -29,7 +29,7 @@ test.describe("the Biblioteca", () => {
 	}) => {
 		backend.enableConversations();
 		many(backend, 120);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator(".rail-library-row").click();
 		await expect(page).toHaveURL(new RegExp(`${LIB}$`));
 		await expect(page.locator("#ps-library-title")).toHaveText("Biblioteca");
@@ -106,7 +106,7 @@ test.describe("the Biblioteca", () => {
 		await page.getByRole("button", { name: "Acciones de login-error.png" }).click();
 		await page.getByRole("menuitem", { name: "Eliminar" }).click();
 		await expect(app.toast("login-error.png eliminado")).toBeVisible();
-		const topic = `#/projects/${HZ}/c/${CONV_IDS.backend}`;
+		const topic = `#/projects/${WEB}/c/${CONV_IDS.backend}`;
 		await page.evaluate((h) => {
 			window.location.hash = h;
 		}, topic);
@@ -130,7 +130,7 @@ test.describe("the Biblioteca", () => {
 	test("from «Ajustes del proyecto»", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableShared();
-		await app.login("alice", `#/projects/${HZ}/settings`);
+		await app.login("alice", `#/projects/${WEB}/settings`);
 		await page.getByRole("link", { name: "Abrir la Biblioteca" }).click();
 		await expect(page).toHaveURL(new RegExp(`${LIB}$`));
 		await expect(page.locator("#ps-library-title")).toHaveText("Biblioteca");

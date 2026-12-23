@@ -9,7 +9,7 @@ import { CONV_IDS, PROJECT_IDS } from "./mockBackend.js";
  * delete).
  */
 
-const TOPIC = `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`;
+const TOPIC = `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`;
 const P = "#project-view .ps-topic";
 
 test.describe("message templates", () => {
@@ -50,14 +50,14 @@ test.describe("message templates", () => {
 		]);
 		// The button menu's groups and headings: this project's, then the rest.
 		await expect(list.getByRole("group")).toHaveCount(2);
-		await expect(list.getByRole("group", { name: "Educación HZ" }).getByRole("option")).toHaveCount(
-			1,
-		);
+		await expect(
+			list.getByRole("group", { name: "Plataforma web" }).getByRole("option"),
+		).toHaveCount(1);
 		await expect(
 			list.getByRole("group", { name: "Todos los proyectos" }).getByRole("option"),
 		).toHaveCount(2);
 		await expect(list.locator(".acp-slash-head")).toHaveText([
-			"Educación HZ",
+			"Plataforma web",
 			"Todos los proyectos",
 		]);
 		// A11Y-13: a textbox that offers a list, the active option named.
@@ -145,7 +145,7 @@ test.describe("message templates", () => {
 			"Hola. Contame qué hiciste hoy y qué te falta.",
 		);
 		// The topic's project is the default scope.
-		await expect(editor.locator("select")).toHaveValue(PROJECT_IDS.hz);
+		await expect(editor.locator("select")).toHaveValue(PROJECT_IDS.web);
 		await editor.getByRole("button", { name: "Guardar" }).click();
 		await expect(editor.getByText("Escribí un nombre.")).toBeVisible();
 		await editor.getByLabel("Nombre").fill("Plan de release");
@@ -156,7 +156,7 @@ test.describe("message templates", () => {
 		await expect(editor).toBeHidden();
 		await expect(app.toast("Plantilla «Saludo» guardada")).toBeVisible();
 		expect(backend.messageTemplates.find((t) => t.name === "Saludo")?.projectId).toBe(
-			PROJECT_IDS.hz,
+			PROJECT_IDS.web,
 		);
 		// The draft is untouched.
 		await expect(input).toHaveValue("Hola. Contame qué hiciste hoy y qué te falta.");
@@ -182,7 +182,7 @@ test.describe("message templates", () => {
 			"Revisión de PR",
 			"Plan de release",
 		]);
-		await expect(rows.nth(2).locator(".mt-scope")).toHaveText("Educación HZ");
+		await expect(rows.nth(2).locator(".mt-scope")).toHaveText("Plataforma web");
 		await expect(rows.first().locator(".mt-scope")).toHaveText("Todos los proyectos");
 
 		// Edit.

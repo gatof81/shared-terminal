@@ -129,7 +129,7 @@ test.describe("Files editor with an agent at work", () => {
 	}) => {
 		// @dev runs a message in its principal workspace (the mock's seed).
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tools/dev/~/files/README.md`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tools/dev/~/files/README.md`);
 		// In Herramientas its strip is the context line: no second one.
 		await expect(page.locator("#files-context")).toBeHidden();
 		await expect(page.locator("#files-agent")).toContainText(

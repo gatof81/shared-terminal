@@ -8,8 +8,8 @@ import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
  * is unfolded remembered per project, the search and the filters keeping the
  * context, and the Columns view filtered by the same bar.
  */
-const HZ = PROJECT_IDS.hz;
-const BOARD = `#/projects/${HZ}/tasks`;
+const WEB = PROJECT_IDS.web;
+const BOARD = `#/projects/${WEB}/tasks`;
 
 const row = (page: Page, id: number) => page.locator(`.tb-trow[data-task="${id}"]`);
 const chevOf = (page: Page, id: number) => row(page, id).locator(".tb-chev");

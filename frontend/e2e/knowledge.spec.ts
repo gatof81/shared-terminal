@@ -7,8 +7,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, type MockKnowledge, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const KN = `#/projects/${HZ}/knowledge`;
+const WEB = PROJECT_IDS.web;
+const KN = `#/projects/${WEB}/knowledge`;
 const rows = (page: Page) => page.locator(".kn-row");
 
 let next = 1;
@@ -16,7 +16,7 @@ function entry(backend: MockBackend, k: Partial<MockKnowledge> & { title: string
 	const at = k.updatedAt ?? "2026-12-12T10:14:00Z";
 	const e: MockKnowledge = {
 		id: next++,
-		projectId: HZ,
+		projectId: WEB,
 		text: "Texto.",
 		category: "decision",
 		state: "current",
@@ -80,7 +80,7 @@ test.describe("Conocimiento", () => {
 			if (app.mobile) await page.setViewportSize({ width: 360, height: 760 });
 			if (size === "xlarge")
 				await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
-			await app.login("alice", `#/projects/${HZ}`);
+			await app.login("alice", `#/projects/${WEB}`);
 			const links = page.locator(".rail-pages .rail-page");
 			await expect(links).toHaveText(["Tablero", "Biblioteca", "Guardados", "Conocimiento"]);
 			const check = async () => {
@@ -115,7 +115,7 @@ test.describe("Conocimiento", () => {
 		page,
 	}) => {
 		seed(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator(".rail-knowledge-row").click();
 		await expect(page).toHaveURL(new RegExp(`${KN}$`));
 		await expect(page.locator("#ps-knowledge-title")).toHaveText("Conocimiento");
@@ -168,7 +168,7 @@ test.describe("Conocimiento", () => {
 		backend.pushAcp({ type: "knowledge", knowledge: backend.knowledgeView(k) });
 		await expect(rows(page).locator(".kn-title")).toHaveText(["Los agentes leen esto"]);
 		await expect(page.locator(".kn-count")).toHaveText("1 entrada");
-		backend.pushAcp({ type: "knowledge", purged: { id: k.id, projectId: HZ } });
+		backend.pushAcp({ type: "knowledge", purged: { id: k.id, projectId: WEB } });
 		await expect(rows(page)).toHaveCount(0);
 	});
 
@@ -395,7 +395,7 @@ test.describe("Conocimiento", () => {
 			"El deploy se verifica con el servidor",
 		);
 		const w = backend.knowledgeWrites.at(-1)!;
-		expect(w.body).toMatchObject({ distinct: true, projectId: HZ, category: "procedure" });
+		expect(w.body).toMatchObject({ distinct: true, projectId: WEB, category: "procedure" });
 	});
 
 	test("a secret in the text is named, never shown; an edit gone stale keeps what was typed", async ({
@@ -477,7 +477,7 @@ test.describe("«Guardar como conocimiento…» (ux-detalle §2)", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ci}`);
 		const answer = page.locator("#project-view .ps-topic .acp-chat-thread .acp-result").first();
 		await answer.hover();
 		await answer.getByRole("button", { name: "Acciones del mensaje" }).click();
@@ -488,7 +488,7 @@ test.describe("«Guardar como conocimiento…» (ux-detalle §2)", () => {
 		);
 		await expect(dialog.getByRole("radio")).toHaveCount(0);
 		await expect(dialog.locator(".kf-line").first()).toHaveText(
-			"Se guarda en Educación HZ. Lo global se escribe a mano desde Conocimiento.",
+			"Se guarda en Plataforma web. Lo global se escribe a mano desde Conocimiento.",
 		);
 		await expect(dialog.locator(".kf-line").nth(1)).toHaveText(
 			/^Fuente: mensaje de @dev en «Optimización de CI», \d+ \w+ \d\d:\d\d$/,
@@ -501,7 +501,7 @@ test.describe("«Guardar como conocimiento…» (ux-detalle §2)", () => {
 		await expect(dialog).toBeHidden();
 		const w = backend.knowledgeWrites.at(-1)!;
 		expect(w.body).toMatchObject({
-			projectId: HZ,
+			projectId: WEB,
 			category: "fact",
 			source: { kind: "message" },
 		});
@@ -537,7 +537,7 @@ test.describe("the «Conocimiento» group in Búsqueda (ux-detalle §3)", () => 
 			state: "superseded",
 			updatedAt: "2026-11-01T09:00:00Z",
 		});
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.getByRole("button", { name: /^Buscar \((Ctrl\+K|⌘K)\)$/ }).click();
 		const d = page.getByRole("dialog", { name: "Buscar" });
 		await page.getByRole("combobox", { name: "Buscar" }).fill("servidor");
@@ -555,7 +555,7 @@ test.describe("the «Conocimiento» group in Búsqueda (ux-detalle §3)", () => 
 		);
 		await expect(first.locator(".search-row-title .sr-hit")).toHaveText("servidor");
 		await expect(first.locator(".sr-meta")).toHaveText(
-			"vigente · decisión · Educación HZ · escrita por vos · 12 dic",
+			"vigente · decisión · Plataforma web · escrita por vos · 12 dic",
 		);
 		const second = group.getByRole("option").nth(1);
 		await expect(second.locator(".search-kn-snippet .sr-hit")).toHaveText("servidor");

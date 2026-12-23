@@ -91,7 +91,7 @@ test.describe("accessibility — axe on the main views", () => {
 
 	test("the project's rail and a topic with news", async ({ app, backend, page }) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await expect(page.locator(".rail-body .rail-agent")).toHaveCount(2);
 		await expectClean(page, "project rail");
 		// In the same document, as the app navigates: WebKit's page.goto to a
@@ -100,7 +100,7 @@ test.describe("accessibility — axe on the main views", () => {
 		// divider is (rightly) gone.
 		await page.evaluate((h) => {
 			location.hash = h;
-		}, `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+		}, `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}`);
 		await expect(page.locator("#project-view .acp-divider")).toBeVisible();
 		await expectClean(page, "topic");
 		// The @ list open: the field stays a textbox (no aria-expanded, which
@@ -124,7 +124,7 @@ test.describe("accessibility — axe on the main views", () => {
 			body: "Le pido a @arq que revise el arreglo.\n\nEstá en el PR #1083.\n\nPara @owner: se publica hoy con tu OK.\n\nY en #1155, #1067, #20, #21 y #22.",
 			result_text: "Está bien.\n\nNo toca el router.",
 			state: "done",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 		});
 		// A first-level delegation: its answer is «para vos» (#418 b).
@@ -133,7 +133,7 @@ test.describe("accessibility — axe on the main views", () => {
 			body: "@arq pedile a @dev que mire los menús",
 			result_text: "Hecho.",
 			state: "done",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 		});
 		backend.addAcpMessage({
@@ -144,10 +144,10 @@ test.describe("accessibility — axe on the main views", () => {
 			body: "Le pido a @dev que mire los menús.\n\nEl owner lo pidió.",
 			result_text: "Lo arreglo hoy.\n\nQueda en un PR.",
 			state: "done",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 		});
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await expect(page.locator("#project-view .acp-for-owner")).toBeVisible();
 		await expect(page.locator("#project-view .acp-nested.acp-for-you")).toBeVisible();
 		// «Para vos» (#419): accent on the bubble and on the paragraph's accent fill,
@@ -167,7 +167,7 @@ test.describe("accessibility — axe on the main views", () => {
 	test("the task board: its list or Kanban, and «Te esperan»", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableTasks();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks`);
 		await expect(page.locator(".tb-card")).toHaveCount(app.mobile ? 10 : 8);
 		await expect(page.locator(".tb-wait")).toBeVisible();
 		await expectClean(page, "task board");
@@ -187,7 +187,7 @@ test.describe("accessibility — axe on the main views", () => {
 	}) => {
 		backend.enableConversations();
 		backend.enableTaskTree();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks`);
 		await expect(page.locator(".tb-card").first()).toBeVisible();
 		await page.getByRole("button", { name: "Árbol", exact: true }).click();
 		for (const id of [20, 60, 61])
@@ -209,18 +209,18 @@ test.describe("accessibility — axe on the main views", () => {
 		backend.enableTasks();
 		backend.enableWorks();
 		backend.enableTaskDetails();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/21`);
 		await expect(page.locator(".tb-history li")).toHaveCount(5);
 		await expectClean(page, "task detail");
 		await page.evaluate((h) => {
 			location.hash = h;
-		}, `#/projects/${PROJECT_IDS.hz}/tasks/30`);
+		}, `#/projects/${PROJECT_IDS.web}/tasks/30`);
 		// Two open; the done one folded (#1022 §6.4).
 		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await expectClean(page, "goal detail");
 		await page.evaluate((h) => {
 			location.hash = h;
-		}, `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		}, `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await expect(page.locator(".acp-task-chip")).toBeVisible();
 		await expectClean(page, "topic with a task chip and its goal");
 	});
@@ -230,7 +230,7 @@ test.describe("accessibility — axe on the main views", () => {
 		backend.enableTasks();
 		backend.enableWorks();
 		backend.enableTaskDetails();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/21`);
 		await expect(page.locator(".tb-history li")).toHaveCount(5);
 		await page.getByRole("button", { name: "Acciones de la tarea" }).click();
 		await expectClean(page, "task menu", [".action-menu"]);
@@ -275,7 +275,7 @@ test.describe("accessibility — axe on the main views", () => {
 
 	test("sidebar tree and a project page", async ({ app, backend, page }) => {
 		backend.enableProjects();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await expect(page.locator(".rail-project-name")).toBeVisible();
 		await expectClean(page, "project page");
 		// The tree: the sidebar of a session (a wide project page puts its rail there).
@@ -288,7 +288,7 @@ test.describe("accessibility — axe on the main views", () => {
 
 	test("the new-agent dialog with its field errors", async ({ app, backend, page }) => {
 		backend.enableAcp();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		// The rail's Equipo "+".
 		await page
 			.locator(".rail-body")
@@ -329,7 +329,7 @@ test.describe("accessibility — axe on the main views", () => {
 	test("the agent's settings dialog, a refused model flagged", async ({ app, backend, page }) => {
 		backend.enableAcp();
 		const solo = backend.acpAgents.find((a) => a.name === "solo")!;
-		solo.projectId = PROJECT_IDS.hz;
+		solo.projectId = PROJECT_IDS.web;
 		solo.model = "claude-opus-5-5";
 		solo.modelApplied = { requested: "claude-opus-5-5", current: null, error: "no disponible" };
 		await app.login("alice", `#/sessions/${PROJECT_SESSION_IDS.scratch}`);
@@ -370,12 +370,12 @@ test.describe("accessibility — axe on the main views", () => {
 		backend.addAcpMessage({
 			to_id: "dev",
 			body: "cancelado",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.ui,
 			state: "failed",
 			cancelled_at: "2026-10-31T10:28:00Z",
 		});
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}`);
 		const more = page.getByRole("button", { name: "Acciones del mensaje pendiente" });
 		await expect(page.locator(".acp-use-text")).toBeVisible();
 		await expectClean(page, "topic with a cancelled and a pending message");
@@ -397,9 +397,9 @@ test.describe("accessibility — axe on the main views", () => {
 		page,
 	}) => {
 		backend.enableAcp();
-		const hz = PROJECT_IDS.hz;
+		const web = PROJECT_IDS.web;
 		// @solo's direct messages are listed in the Archive of the project it is in.
-		backend.acpAgents.find((a) => a.name === "solo")!.projectId = hz;
+		backend.acpAgents.find((a) => a.name === "solo")!.projectId = web;
 		// The previous Project Chat: a post to two agents, a consult and its delivered
 		// reply, a reply whose consult is elsewhere, work with activity, a question,
 		// a queued message.
@@ -407,7 +407,7 @@ test.describe("accessibility — axe on the main views", () => {
 			to_id: "arq",
 			body: "@arq @dev ¿cómo encaramos el login?",
 			client_id: "p1",
-			project_id: hz,
+			project_id: web,
 			state: "done",
 			result_text: "Propongo **OAuth**.",
 		});
@@ -415,7 +415,7 @@ test.describe("accessibility — axe on the main views", () => {
 			to_id: "dev",
 			body: "@arq @dev ¿cómo encaramos el login?",
 			client_id: "p1",
-			project_id: hz,
+			project_id: web,
 			state: "done",
 			result_text: "Falta el callback.",
 		});
@@ -423,7 +423,7 @@ test.describe("accessibility — axe on the main views", () => {
 			from_id: "arq",
 			to_id: "dev",
 			body: "¿El callback está?",
-			project_id: hz,
+			project_id: web,
 			depth: 1,
 			state: "done",
 			result_text: "Todavía no.",
@@ -434,7 +434,7 @@ test.describe("accessibility — axe on the main views", () => {
 			kind: "reply",
 			reply_to: consult.id,
 			body: "Todavía no.",
-			project_id: hz,
+			project_id: web,
 			depth: 1,
 			state: "done",
 			result_text: "Anotado.",
@@ -445,7 +445,7 @@ test.describe("accessibility — axe on the main views", () => {
 			kind: "reply",
 			reply_to: 999,
 			body: "El refresh sigue rojo.",
-			project_id: hz,
+			project_id: web,
 			depth: 1,
 			state: "done",
 			result_text: "Lo miro.",
@@ -453,7 +453,7 @@ test.describe("accessibility — axe on the main views", () => {
 		const running = backend.addAcpMessage({
 			to_id: "dev",
 			body: "@dev implementá el callback",
-			project_id: hz,
+			project_id: web,
 			state: "running",
 		});
 		backend.acpActivity = {
@@ -473,7 +473,7 @@ test.describe("accessibility — axe on the main views", () => {
 		const asking = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq elegí el proveedor",
-			project_id: hz,
+			project_id: web,
 			state: "running",
 		});
 		backend.acpQuestions = [
@@ -497,7 +497,7 @@ test.describe("accessibility — axe on the main views", () => {
 				note: null,
 			},
 		];
-		backend.addAcpMessage({ to_id: "dev", body: "@dev después los tests", project_id: hz });
+		backend.addAcpMessage({ to_id: "dev", body: "@dev después los tests", project_id: web });
 		// A direct chat: done, uncertain (with its note), failed, queued.
 		backend.addAcpMessage({
 			to_id: "solo",
@@ -512,10 +512,10 @@ test.describe("accessibility — axe on the main views", () => {
 			note: "Error del adaptador.",
 		});
 		backend.addAcpMessage({ to_id: "solo", body: "En cola" });
-		await app.login("alice", `#/projects/${hz}/archive/project`);
+		await app.login("alice", `#/projects/${web}/archive/project`);
 		await expect(page.locator("#project-view .acp-question-open")).toBeVisible();
 		await expectClean(page, "Archive: previous Project Chat");
-		await page.goto(`/#/projects/${hz}/archive/@solo`);
+		await page.goto(`/#/projects/${web}/archive/@solo`);
 		await expect(page.locator("#project-view .acp-msg", { hasText: "Interrumpido" })).toBeVisible();
 		await expectClean(page, "Archive: an agent's direct messages");
 	});

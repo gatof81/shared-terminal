@@ -9,8 +9,8 @@ import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
 const SHOTS = process.env.PROJECT_SHOTS;
-const HZ = PROJECT_IDS.hz;
-const SETTINGS = `#/projects/${HZ}/settings`;
+const WEB = PROJECT_IDS.web;
+const SETTINGS = `#/projects/${WEB}/settings`;
 const VALUE = "s3cr3t-valor-que-no-se-ve";
 
 const resizes = (backend: MockBackend) =>
@@ -29,7 +29,7 @@ async function valueNowhere(page: Page, value: string): Promise<void> {
 
 function seed(backend: MockBackend, names: string[]): void {
 	backend.projectSecrets.set(
-		HZ,
+		WEB,
 		names.map((name) => ({
 			name,
 			createdAt: "2026-12-01T10:00:00.000Z",
@@ -47,7 +47,7 @@ test.describe("project settings", () => {
 		backend,
 	}, info) => {
 		seed(backend, ["API_TOKEN"]);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		const r0 = resizes(backend);
 		// The rail's foot is the account's: never a second «Ajustes».
 		await expect(page.locator(".rail-foot-btn")).toHaveText("Cuenta");
@@ -82,7 +82,7 @@ test.describe("project settings", () => {
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-settings.png` });
 		if (app.mobile) {
 			await page.getByRole("link", { name: "Volver al proyecto" }).click();
-			await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}$`));
+			await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}$`));
 		} else {
 			await page.goBack();
 			await expect(page).not.toHaveURL(/settings/);
@@ -174,8 +174,8 @@ test.describe("project settings", () => {
 		await row(page, "DB_PASSWORD").getByRole("button", { name: "Acciones de DB_PASSWORD" }).click();
 		await page.getByRole("menuitem", { name: "Reemplazar valor…" }).click();
 		backend.projectSecrets.set(
-			HZ,
-			backend.projectSecrets.get(HZ)!.filter((s) => s.name !== "DB_PASSWORD"),
+			WEB,
+			backend.projectSecrets.get(WEB)!.filter((s) => s.name !== "DB_PASSWORD"),
 		);
 		await page.getByLabel("Valor nuevo").fill("otro-valor");
 		await page.getByRole("button", { name: "Reemplazar" }).click();
@@ -230,7 +230,7 @@ test.describe("project settings", () => {
 
 	test("archiving the project says how many secrets go with it", async ({ page, app, backend }) => {
 		seed(backend, ["A_TOKEN", "B_TOKEN"]);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator(".rail-project").click();
 		await page.getByRole("menuitem", { name: "Archivar proyecto…" }).click();
 		await expect(page.locator(".dialog-card .dialog-body")).toContainText(
@@ -238,7 +238,7 @@ test.describe("project settings", () => {
 		);
 		await page.locator(".dialog-card .dialog-cancel").click();
 		// None: no line.
-		backend.projectSecrets.set(HZ, []);
+		backend.projectSecrets.set(WEB, []);
 		await page.locator(".rail-project").click();
 		await page.getByRole("menuitem", { name: "Archivar proyecto…" }).click();
 		await expect(page.locator(".dialog-card .dialog-body")).not.toContainText("secreto");

@@ -8,7 +8,7 @@ import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
  * focus drawn on the surface, its states (empty, text, sending, error).
  */
 
-const TOPIC = `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`;
+const TOPIC = `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`;
 const P = "#project-view .ps-topic";
 
 const box = async (l: Locator) => (await l.boundingBox())!;

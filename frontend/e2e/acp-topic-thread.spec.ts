@@ -15,8 +15,8 @@ import {
 } from "./mockBackend.js";
 import { expectMinPx } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const ROOT = "#project-view .ps-topic";
 const THREAD = `${ROOT} .acp-chat-thread`;
 const T0 = Date.parse("2026-10-31T10:00:00Z");
@@ -97,7 +97,7 @@ function fill(
 			body: `@dev pregunta ${i}`,
 			state: "done",
 			result_text: answer(i) ?? `Respuesta ${i}.\n\nUna línea más para que ocupe lugar.\n\nY otra.`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: conv,
 			created_at: at(i),
 			finished_at: at(i),
@@ -107,7 +107,7 @@ function fill(
 
 function inTopic(backend: MockBackend, m: Parameters<MockBackend["addAcpMessage"]>[0]) {
 	const row = backend.addAcpMessage({
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		created_at: at(1790),
 		...m,
@@ -351,7 +351,7 @@ test.describe("5 · phone, the field focused: the first tap does what it says", 
 			to_id: "dev",
 			body: "@dev elegí el proveedor",
 			state: "running",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(100),
 		});
@@ -425,7 +425,7 @@ test.describe("6 · scroll", () => {
 		const running = backend.addAcpMessage({
 			to_id: "dev",
 			body: "@dev pregunta en curso",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(200),
 		});
@@ -504,7 +504,7 @@ test.describe("6 · scroll", () => {
 				client_id: "k-404",
 				state: "running",
 				started_at: at(1795),
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(200),
 			}),
@@ -652,7 +652,7 @@ test.describe("6 · scroll", () => {
 			from_id: "arq",
 			to_id: "dev",
 			body: "@dev ¿Cómo seguimos?",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(200),
 		});
@@ -717,7 +717,7 @@ test.describe("6 · scroll", () => {
 			to_id: "dev",
 			body: "@dev elegí",
 			state: "running",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(100),
 		});
@@ -770,7 +770,7 @@ test("6b · «↑ Tu último mensaje»: only while it is 1.5 views above; a tap 
 		body: "@dev ¿Cerramos la migración hoy?",
 		state: "done",
 		result_text: "Sí, esta tarde.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		created_at: at(100),
 		finished_at: at(101),
@@ -787,7 +787,7 @@ test("6b · «↑ Tu último mensaje»: only while it is 1.5 views above; a tap 
 			body: `Consulta ${i}.\n\nCon una segunda línea.\n\nY otra.`,
 			state: "done",
 			result_text: `Hecho ${i}.`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(200 + i),
 			finished_at: at(200 + i),
@@ -913,7 +913,7 @@ test("6b · no «↑» in a topic where the person wrote nothing loaded", async 
 			body: `Consulta ${i}.\n\nCon una segunda línea.\n\nY otra.`,
 			state: "done",
 			result_text: `Hecho ${i}.`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(200 + i),
 			finished_at: at(200 + i),
@@ -1104,7 +1104,7 @@ function forYouAmongTraffic(backend: MockBackend): void {
 	const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
 		backend.addAcpMessage({
 			state: "done",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(sec),
 			finished_at: at(sec + 1),
@@ -1188,7 +1188,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			to_id: "arq",
 			body: text,
 			state: "done",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(25),
 			finished_at: at(26),
@@ -1206,7 +1206,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			to_id: "owner",
 			body: "Te aviso: quedó listo.\n\nEl PR es el #1135.\n\nNo necesito respuesta.",
 			state: "done",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(25),
 			finished_at: at(25),
@@ -1217,7 +1217,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			body: "Le pido a @arq que revise.\n\nEl diff es chico.",
 			state: "done",
 			result_text: "Está bien.\n\nNo toca el router.",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(27),
 			finished_at: at(28),
@@ -1255,7 +1255,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			backend.addAcpMessage({
 				from_id: "dev",
 				state: "done",
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(sec),
 				finished_at: at(sec),
@@ -1348,7 +1348,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
 			backend.addAcpMessage({
 				state: "done",
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(sec),
 				finished_at: at(sec + 1),
@@ -1492,7 +1492,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
 			backend.addAcpMessage({
 				state: "done",
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(sec),
 				finished_at: at(sec + 1),
@@ -1600,7 +1600,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			body: "@arq revisá",
 			state: "done",
 			result_text: "Hecho.",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(1),
 			finished_at: at(2),
@@ -1613,7 +1613,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 			notice: 1,
 			body: "Te aviso.\n\nDetalle.\n\nPara @owner: se publica hoy con tu OK.",
 			state: "done",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(5),
 			finished_at: at(6),
@@ -1649,7 +1649,7 @@ test.describe("8 · an agent's message shows its first paragraph; the rest folds
 		const add = (m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
 			backend.addAcpMessage({
 				state: "done",
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(sec),
 				finished_at: at(sec + 1),
@@ -2063,7 +2063,7 @@ test.describe("9 · a run of messages between agents reads as one row", () => {
 	const add = (backend: MockBackend, m: Parameters<MockBackend["addAcpMessage"]>[0], sec: number) =>
 		backend.addAcpMessage({
 			state: "done",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(sec),
 			finished_at: at(sec),

@@ -7,7 +7,7 @@ import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS } from "./mockBackend.js";
 
 const SHOTS = process.env.PROJECT_SHOTS;
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 
 /** Renombrar / Archivar live in the selector's menu. */
 async function openMenuItem(page: import("@playwright/test").Page, item: string): Promise<void> {
@@ -21,20 +21,20 @@ test.describe("project management", () => {
 		app,
 		backend,
 	}, info) => {
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		const name = page.locator(".rail-project-name");
-		await expect(name).toHaveText("Educación HZ");
+		await expect(name).toHaveText("Plataforma web");
 
 		await openMenuItem(page, "Renombrar…");
 		const field = page.locator(".dialog-card .modal-field input");
-		await expect(field).toHaveValue("Educación HZ");
-		await field.fill("HZ 2026");
+		await expect(field).toHaveValue("Plataforma web");
+		await field.fill("Web 2026");
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-rename.png` });
 		await page.locator(".dialog-card .modal-primary-action").click();
 		await expect(page.locator(".dialog-card")).toHaveCount(0);
-		await expect(name).toHaveText("HZ 2026");
-		await expect(page).toHaveTitle(/HZ 2026/);
-		await expect(page.locator("a.project-row", { hasText: "HZ 2026" })).toHaveCount(1);
+		await expect(name).toHaveText("Web 2026");
+		await expect(page).toHaveTitle(/Web 2026/);
+		await expect(page.locator("a.project-row", { hasText: "Web 2026" })).toHaveCount(1);
 
 		// The project was archived elsewhere meanwhile: the error is by the field.
 		backend.projects[0]!.archivedAt = "2026-11-19T00:00:00Z";
@@ -45,18 +45,18 @@ test.describe("project management", () => {
 			"El proyecto ya no existe o fue archivado.",
 		);
 		await page.locator(".dialog-card .dialog-cancel").click();
-		await expect(name).toHaveText("HZ 2026");
+		await expect(name).toHaveText("Web 2026");
 	});
 
 	test("the archive dialog says it cannot be undone", async ({ page, app }, info) => {
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await openMenuItem(page, "Archivar proyecto…");
 		const body = page.locator(".dialog-card .dialog-body");
 		await expect(body).toContainText("no se puede deshacer desde la app");
 		await expect(body).toContainText("Sus agentes quedan sin proyecto");
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-archive-dialog.png` });
 		await page.locator(".dialog-card .dialog-cancel").click();
-		await expect(page.locator(".rail-project-name")).toHaveText("Educación HZ");
+		await expect(page.locator(".rail-project-name")).toHaveText("Plataforma web");
 	});
 
 	test("the selector is a menu anchored under the head: radios, ✓ on the current one, keyboard, a switch", async ({
@@ -70,7 +70,7 @@ test.describe("project management", () => {
 			name: "Otro proyecto",
 			createdAt: "2026-10-31T08:00:00Z",
 		});
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		const selector = page.locator(".rail-project");
 		await expect(selector).toHaveAttribute("aria-expanded", "false");
 		await selector.click();
@@ -80,7 +80,7 @@ test.describe("project management", () => {
 		await expect(menu).toHaveAccessibleName("Cambiar de proyecto");
 		const radios = menu.getByRole("menuitemradio");
 		await expect(radios).toHaveCount(2);
-		const current = radios.filter({ hasText: "Educación HZ" });
+		const current = radios.filter({ hasText: "Plataforma web" });
 		await expect(current).toHaveAttribute("aria-checked", "true");
 		await expect(current.locator(".action-menu-check")).toHaveText("✓");
 		await expect(radios.filter({ hasText: "Otro proyecto" })).toHaveAttribute(
@@ -145,7 +145,7 @@ test.describe("project management", () => {
 				});
 		};
 		add(1);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		// Short enough that the menu meets its max-height.
 		const vw = page.viewportSize()!.width;
 		await page.setViewportSize({ width: vw, height: app.mobile ? 420 : 340 });

@@ -6,8 +6,8 @@ import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
  * epic's detail, time open, the tokens its adapters reported and its bugs as
  * corrections and findings, with the notes. Text only, never a cost.
  */
-const HZ = PROJECT_IDS.hz;
-const GOAL = `#/projects/${HZ}/tasks/30`;
+const WEB = PROJECT_IDS.web;
+const GOAL = `#/projects/${WEB}/tasks/30`;
 
 function seed(backend: MockBackend): void {
 	backend.enableConversations();
@@ -52,7 +52,7 @@ test.describe("a goal's Balance (I-16)", () => {
 		await expect(fields.last()).toHaveText("Balance");
 		await expect(page.locator(".tb-fields")).not.toContainText(/gasto|[$€]/i);
 		// A task is not a goal: no Balance.
-		await app.login("alice", `#/projects/${HZ}/tasks/32`);
+		await app.login("alice", `#/projects/${WEB}/tasks/32`);
 		await expect(page.locator(".tb-fields")).toBeVisible();
 		await expect(page.locator(".tb-balance")).toHaveCount(0);
 		expect(app.errors).toEqual([]);

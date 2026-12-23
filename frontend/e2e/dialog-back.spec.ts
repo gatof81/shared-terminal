@@ -9,8 +9,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const INBOX = ".acp-inbox-card";
 const T0 = Date.parse("2026-11-01T10:00:00Z");
@@ -25,7 +25,7 @@ function seed(backend: MockBackend): void {
 			body: `nota ${i}`,
 			state: "done",
 			result_text: `listo ${i}`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ci,
 			created_at: at(i * 60),
 			finished_at: at(i * 60 + 30),
@@ -35,7 +35,7 @@ function seed(backend: MockBackend): void {
 		body: "@dev medí el endpoint de sesiones",
 		state: "done",
 		result_text: "El endpoint tarda 40 ms en p95.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		finished_at: at(5000),
 	});
@@ -144,8 +144,8 @@ test.describe("Back with a dialog open (#333)", () => {
 		page,
 	}) => {
 		seed(backend);
-		await app.login("alice", `#/projects/${HZ}/tasks`);
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks$`));
+		await app.login("alice", `#/projects/${WEB}/tasks`);
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks$`));
 		const origin = page.url();
 
 		await page.locator("#inbox-btn").click();
@@ -185,7 +185,7 @@ test.describe("Back with a dialog open (#333)", () => {
 		backend.enableConversations();
 		backend.enableShared();
 		await app.login("alice", topic(CONV_IDS.ci));
-		const lib = `#/projects/${HZ}/shared`;
+		const lib = `#/projects/${WEB}/shared`;
 		await page.evaluate((h) => {
 			window.location.hash = h;
 		}, lib);

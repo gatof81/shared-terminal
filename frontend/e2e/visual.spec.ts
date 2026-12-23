@@ -121,7 +121,7 @@ test.describe("visual", () => {
 		// keeps its unread: entering bare would open the most recent and read it).
 		await app.login(
 			"alice",
-			`#/projects/${PROJECT_IDS.hz}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
+			`#/projects/${PROJECT_IDS.web}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
 		);
 		await expect(page.locator(".rail-body .rail-agent")).toHaveCount(2);
 		await expect(page.locator(".rail-body .rail-conv.has-unread")).toHaveCount(1);
@@ -129,11 +129,11 @@ test.describe("visual", () => {
 	});
 
 	test("project settings", async ({ app, backend, page }) => {
-		backend.projectSecrets.set(PROJECT_IDS.hz, [
+		backend.projectSecrets.set(PROJECT_IDS.web, [
 			{ name: "API_TOKEN", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-31T10:00:00Z" },
 			{ name: "DB_PASSWORD", createdAt: "2026-10-30T10:00:00Z", updatedAt: "2026-10-30T10:00:00Z" },
 		]);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
 		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-row")).toHaveCount(
 			2,
 		);
@@ -149,7 +149,7 @@ test.describe("visual", () => {
 		backend.enableTasks();
 		backend.enableWorks();
 		backend.enableWaits();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
 		await expect(page.locator(".pset-wait")).toHaveCount(5);
 		await shot(page, "project-automation");
 	});
@@ -165,7 +165,7 @@ test.describe("visual", () => {
 		backend.enableTasks();
 		backend.enableWorks();
 		backend.enableWaits();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
 		await expect(page.locator(".pset-wait")).toHaveCount(5);
 		await page
 			.locator(".pset-sub")
@@ -178,7 +178,7 @@ test.describe("visual", () => {
 		backend.enableConversations();
 		await app.login(
 			"alice",
-			`#/projects/${PROJECT_IDS.hz}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
+			`#/projects/${PROJECT_IDS.web}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`,
 		);
 		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
 		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
@@ -205,7 +205,7 @@ test.describe("visual", () => {
 		// In use by what the rail does not read (a work, a task): the server's 409.
 		backend.convInUse = ["work-open"];
 		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.backend });
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await page.locator(".ps-topic-head .pv-menu-btn").click();
 		await page.getByRole("menuitem", { name: /^Archivar/ }).click();
 		await page.locator(".dialog-card .modal-danger-action").click();
@@ -246,10 +246,10 @@ test.describe("visual", () => {
 			from_id: "dev",
 			to_id: "arq",
 			body: "¿Los tokens nuevos ya están en `tokens.css`?",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.ui,
 		});
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}`);
 		await expect(page.locator("#project-view .acp-divider")).toBeVisible();
 		await expect(page.locator("#ps-topic-title")).toHaveText("Rediseño de UI/UX");
 		// What was on screen is marked read: the open topic's count goes (wide,
@@ -261,7 +261,7 @@ test.describe("visual", () => {
 	test("topic: shared files", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableShared();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		const answer = page.locator("#project-view .acp-chat-thread article", {
 			hasText: "Reproduje el error",
 		});
@@ -278,7 +278,7 @@ test.describe("visual", () => {
 	test("shared image viewer", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableShared();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await page.getByRole("button", { name: /^Ver imagen: Pantalla/ }).click();
 		await expect(page.locator(".shared-viewer .sv-img")).toBeVisible();
 		await shot(page, "shared-viewer");
@@ -287,7 +287,7 @@ test.describe("visual", () => {
 	test("shared library", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableShared();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/shared`);
 		await expect(page.locator(".sl-row")).toHaveCount(11);
 		await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
 		await shot(page, "shared-library");
@@ -302,7 +302,7 @@ test.describe("visual", () => {
 			backend.enableConversations();
 			backend.enableShared();
 			backend.librarySpace = { quotaBytes: 2048 * 1024 * 1024, usedBytes: used * 1024 * 1024 };
-			await app.login("alice", `#/projects/${PROJECT_IDS.hz}/shared`);
+			await app.login("alice", `#/projects/${PROJECT_IDS.web}/shared`);
 			await expect(page.locator(".sl-row")).toHaveCount(11);
 			await expect(page.locator(".sl-thumb:visible")).toHaveCount(6);
 			await expect(page.getByRole("meter", { name: "Espacio usado" })).toBeVisible();
@@ -312,7 +312,7 @@ test.describe("visual", () => {
 	test("composer with attachments", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.uploadRefusals.set("dump.sql", { status: 415, body: { error: "unsupported-type" } });
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		const chooser = page.waitForEvent("filechooser");
 		await page.getByRole("button", { name: "Adjuntar archivos" }).click();
 		await (await chooser).setFiles([
@@ -335,7 +335,7 @@ test.describe("visual", () => {
 		backend.enableWorks();
 		await app.login(
 			"alice",
-			`#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}/tools/dev/ci-cache/git`,
+			`#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}/tools/dev/ci-cache/git`,
 		);
 		await expect(page.locator("#git-list")).toContainText("ci.yml");
 		await expect(page.locator("#tools-strip")).toContainText("tema «Optimización de CI»");
@@ -347,7 +347,7 @@ test.describe("visual", () => {
 		backend.enableWorks();
 		await app.login(
 			"alice",
-			`#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}/tools/dev/ci-cache/git`,
+			`#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}/tools/dev/ci-cache/git`,
 		);
 		await page.locator("#git-list .git-row", { hasText: "ci.yml" }).click();
 		await expect(page.locator("#git-diff")).toContainText("actions/cache@v4");
@@ -357,7 +357,7 @@ test.describe("visual", () => {
 	test("tools: a work that is gone (a deep link)", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableWorks();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tools/dev/old-try/files`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tools/dev/old-try/files`);
 		await expect(page.locator(".tools-gone-state")).toContainText("Ver workspace principal");
 		await expect(page.locator("#tools-strip")).toContainText("puertos —");
 		await shot(page, "tools-work-gone");
@@ -366,7 +366,7 @@ test.describe("visual", () => {
 	test("tools: Terminal, the whole session", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableWorks();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}/tools/dev/~/terminal`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}/tools/dev/~/terminal`);
 		await app.expectTerminalReady();
 		await expect(page.locator(".tools-term-note")).toBeVisible();
 		await shot(page, "tools-terminal");
@@ -374,7 +374,7 @@ test.describe("visual", () => {
 
 	test("topic: recipients and their states", async ({ app, backend, page }) => {
 		topicStates(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await expect(page.locator("#project-view .acp-post .acp-rs")).toHaveCount(4);
 		await expect(page.locator("#project-view .acp-late")).toBeVisible();
 		await expect(page.locator("#project-view .acp-to-chips")).toContainText("Todo el equipo · 3");
@@ -383,7 +383,7 @@ test.describe("visual", () => {
 
 	test("Pendientes", async ({ app, backend, page }) => {
 		topicStates(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		// The interruption has its report: only to see, no badge (I-15).
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
 			"aria-label",
@@ -400,7 +400,7 @@ test.describe("visual", () => {
 
 	test("Pendientes: Actividad", async ({ app, backend, page }) => {
 		topicStates(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(".acp-inbox-card");
 		await panel.getByRole("tab", { name: /^Actividad/ }).click();
@@ -410,7 +410,7 @@ test.describe("visual", () => {
 
 	test("review of an interruption", async ({ app, backend, page }) => {
 		topicStates(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await page.getByRole("button", { name: "Revisar interrupción" }).click();
 		const review = page.locator(".acp-review-card");
 		await expect(review.locator(".acp-review-tech")).toContainText("última actividad");
@@ -423,7 +423,7 @@ test.describe("visual", () => {
 	test("task board", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableTasks();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks`);
 		await expect(page.locator(".tb-card")).toHaveCount(app.mobile ? 10 : 8);
 		// «Te esperan», folded at two, over the columns.
 		await expect(page.locator(".tb-wait-row")).toHaveCount(2);
@@ -449,7 +449,7 @@ test.describe("visual", () => {
 		page,
 	}) => {
 		withDeliveries(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		const note = page.locator(".acp-wait-note");
 		await expect(note).toBeVisible();
 		await note.evaluate((e) => e.scrollIntoView({ block: "start" }));
@@ -463,7 +463,7 @@ test.describe("visual", () => {
 	test("5C: Pendientes › «Retenidos»", async ({ app, backend, page }) => {
 		withDeliveries(backend);
 		// The project cannot be read either: its row too.
-		const a = backend.automation.get(PROJECT_IDS.hz)!;
+		const a = backend.automation.get(PROJECT_IDS.web)!;
 		a.read = {
 			state: "unreadable",
 			reason: "no-token",
@@ -471,7 +471,7 @@ test.describe("visual", () => {
 			lastReadAt: null,
 		};
 		// Over Ajustes: a still page behind the panel (a topic's scroll is timing).
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
 		await expect(page.locator(".pset-wait").first()).toBeVisible();
 		await page.locator("#inbox-btn").click();
 		const held = page.getByRole("dialog").locator(".acp-ib-item.is-held");
@@ -485,7 +485,7 @@ test.describe("visual", () => {
 		backend.automationStop = { stopped: true, since: "2026-10-31T09:02:00Z", by: "u-alice" };
 		USERS.alice!.isAdmin = true;
 		try {
-			await app.login("alice", `#/projects/${PROJECT_IDS.hz}/settings`);
+			await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
 			await expect(page.getByRole("button", { name: "Reanudar" })).toBeVisible();
 			await shot(page, "project-automation-stopped");
 		} finally {
@@ -496,7 +496,7 @@ test.describe("visual", () => {
 	test("a task's detail with «Esperas» (5B)", async ({ app, backend, page }) => {
 		withDetails(backend);
 		backend.enableWaits();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/21`);
 		await page.getByRole("button", { name: "2 esperas anteriores" }).click();
 		await expect(page.locator(".tb-ext-row")).toHaveCount(3);
 		// The section at the top of the detail's scroller, wherever the panel stood.
@@ -509,7 +509,7 @@ test.describe("visual", () => {
 
 	test("a task's detail", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/21`);
 		await expect(page.locator(".tb-history li")).toHaveCount(5);
 		await expect(page.locator(".tb-links")).toContainText("Herramientas");
 		await expect(page.locator(".tb-links")).toContainText("Mejoras del backend");
@@ -518,7 +518,7 @@ test.describe("visual", () => {
 
 	test("a goal's detail", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/30`);
 		// Two open; the done one folded (#1022 §6.4).
 		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await expect(page.locator(".tb-links")).toContainText("Optimización de CI");
@@ -527,7 +527,7 @@ test.describe("visual", () => {
 
 	test("topic: a task's chip and the goal", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await expect(page.locator(".acp-task-chip")).toContainText("Callback OAuth");
 		await expect(page.locator(".ps-goal-pill")).toContainText("1/5");
 		await shot(page, "topic-tasks");
@@ -541,7 +541,7 @@ test.describe("visual", () => {
 		test.skip(!app.mobile, "the phone's header");
 		await page.addInitScript(() => localStorage.setItem("st:text-size", "large"));
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		await expect(page.locator(".acp-task-chip")).toContainText("Callback OAuth");
 		await expect(page.locator(".ps-goal-pill")).toContainText("1/5");
 		await shot(page, "topic-tasks-large");
@@ -549,7 +549,7 @@ test.describe("visual", () => {
 
 	test("a card's menu", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks`);
 		await expect(page.locator(".tb-wait-row")).toHaveCount(2);
 		await page.getByRole("button", { name: /^Acciones de #21/ }).click();
 		await expect(page.locator(".action-menu")).toBeVisible();
@@ -558,7 +558,7 @@ test.describe("visual", () => {
 
 	test("reassign over a run in course", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/21`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/21`);
 		await expect(page.locator(".tb-history li")).toHaveCount(5);
 		await detailSettled(page);
 		await page.getByRole("button", { name: "Reasignar" }).click();
@@ -568,7 +568,7 @@ test.describe("visual", () => {
 
 	test("raise a goal's budget", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/30`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/30`);
 		// Two open; the done one folded (#1022 §6.4).
 		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await detailSettled(page);
@@ -580,7 +580,7 @@ test.describe("visual", () => {
 
 	test("a change that lost to another (409)", async ({ app, backend, page }) => {
 		withDetails(backend);
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/tasks/22`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/tasks/22`);
 		await expect(page.locator(".tb-history li")).toHaveCount(1);
 		backend.beforeTaskWrite.set(22, () => {
 			Object.assign(backend.acpTasks.find((x) => x.id === 22)!, { status: "doing", version: 2 });
@@ -599,7 +599,7 @@ test.describe("visual", () => {
 	test("the Archive's list", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableArchive();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/archive`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/archive`);
 		await expect(page.locator(".ps-archive-row")).toHaveCount(2);
 		await shot(page, "archive-list");
 	});
@@ -607,7 +607,7 @@ test.describe("visual", () => {
 	test("an Archive chat, read-only", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableArchive();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/archive/@arq`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/archive/@arq`);
 		await expect(page.locator("#project-view .acp-result")).toHaveCount(1);
 		await expect(page.locator(".ps-readonly")).toBeVisible();
 		await shot(page, "archive-thread");
@@ -656,7 +656,7 @@ test.describe("visual", () => {
 		m.loginMethods = [{ id: "claude-login", name: "Claude", description: "Cuenta de Claude" }];
 		const waiting = backend.addAcpMessage({
 			to_id: "manager",
-			body: "¿Cómo va Educación HZ?",
+			body: "¿Cómo va Plataforma web?",
 			project_id: MANAGER_IDS.space,
 			conversation_id: MANAGER_IDS.prefs,
 		});
@@ -708,7 +708,7 @@ test.describe("visual", () => {
 			createdAt: "2026-10-31T09:00:00.000Z",
 		});
 		backend.managerProjects = [
-			PROJECT_IDS.hz,
+			PROJECT_IDS.web,
 			"6b1f2c3d-0000-4000-8000-0000000000b2",
 			MANAGER_IDS.archived,
 		];

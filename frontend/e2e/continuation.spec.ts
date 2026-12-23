@@ -5,7 +5,7 @@
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 
 function withContinuity(backend: MockBackend): void {
 	backend.enableConversations();
@@ -22,7 +22,7 @@ test.describe("the note in the topic (§4.1)", () => {
 		page,
 	}) => {
 		withContinuity(backend);
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		const note = page.locator(".acp-cont-note");
 		await expect(note).toHaveCount(1);
 		await expect(note).toContainText("Shared Terminal · @dev sigue con #21");
@@ -37,7 +37,7 @@ test.describe("the note in the topic (§4.1)", () => {
 		// The message's status row, as always (queued here).
 		await expect(note).toContainText("en cola");
 		await note.getByRole("button", { name: "Abrir la tarea #21" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks/21$`));
 	});
 
 	test("a continuation is no news: no «Nuevos desde tu última visita», the topic not bold", async ({
@@ -46,7 +46,7 @@ test.describe("the note in the topic (§4.1)", () => {
 		page,
 	}) => {
 		withContinuity(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		const conv = page.locator(`.rail-conv[data-conversation="${CONV_IDS.backend}"]`);
 		await expect(conv).toBeVisible();
 		await expect(conv).not.toHaveClass(/\bhas-unread\b/);
@@ -73,7 +73,7 @@ test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
 		dev.queue = [];
 		dev.pending = 0;
 		dev.externalWaits = [];
-		await app.login("alice", `#/projects/${HZ}/tasks/23`);
+		await app.login("alice", `#/projects/${WEB}/tasks/23`);
 		// Equipo in the rail (desktop): the short form; its accessible name says the whole state.
 		if ((page.viewportSize()?.width ?? 0) > 768)
 			await expect(page.getByText("2 tareas listas").first()).toBeVisible();
@@ -81,13 +81,13 @@ test.describe("Equipo and «Ahora» (§4.2, §4.3)", () => {
 		const now = page.locator(".tb-now");
 		await expect(now).toContainText("No sigue sola: espera a #21.");
 		// #31: its held continuation, with the short why and the way to Pendientes.
-		await page.goto(`/#/projects/${HZ}/tasks/31`);
+		await page.goto(`/#/projects/${WEB}/tasks/31`);
 		await expect(now).toContainText(
 			"No sigue sola hasta que des por vista su continuación retenida (sin avances)",
 		);
 		await expect(now.getByRole("button", { name: "Pendientes ›" })).toBeVisible();
 		// #21 runs because Shared Terminal asked.
-		await page.goto(`/#/projects/${HZ}/tasks/21`);
+		await page.goto(`/#/projects/${WEB}/tasks/21`);
 		await expect(now).toContainText("siguió solo: terminó lo anterior y es su próxima tarea lista");
 	});
 });
@@ -99,7 +99,7 @@ test.describe("Pendientes: a held continuation (§4.5)", () => {
 		page,
 	}) => {
 		withContinuity(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const box = page.getByRole("dialog");
 		await expect(box.getByRole("heading", { name: /^Para ver · \d+/ })).toBeVisible();
@@ -121,7 +121,7 @@ test.describe("Pendientes: a held continuation (§4.5)", () => {
 		await expect(cap).toHaveCount(0);
 		expect(backend.automationWrites).toContainEqual({ review: 64 });
 		await loop.getByRole("button", { name: "Abrir la tarea #21" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks/21$`));
 	});
 });
 
@@ -133,7 +133,7 @@ test.describe("Contexto (§5)", () => {
 	}) => {
 		withContinuity(backend);
 		backend.enableContext();
-		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		await app.login("alice", `#/projects/${WEB}/tasks/21`);
 		const note = page.locator(".tb-note");
 		await expect(note.locator(".tb-sec-h")).toContainText(
 			/Nota de @dev\s+sin verificar · \d+ \w+ \d\d:\d\d/,
@@ -153,7 +153,7 @@ test.describe("Contexto (§5)", () => {
 		// Its place: after «Descripción»'s neighbours and before «Enlaces»; the history says it.
 		await expect(page.locator(".tb-history")).toContainText("@dev dejó una nota");
 		// A task without a note has no section.
-		await page.goto(`/#/projects/${HZ}/tasks/23`);
+		await page.goto(`/#/projects/${WEB}/tasks/23`);
 		await expect(page.locator(".tb-now")).toBeVisible();
 		await expect(page.locator(".tb-note")).toHaveCount(0);
 	});
@@ -165,7 +165,7 @@ test.describe("Contexto (§5)", () => {
 	}) => {
 		withContinuity(backend);
 		const id = backend.enableContext();
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		const row = page.locator(`article[data-ids~="${id}"]`, { hasText: "Valida el estado" });
 		await row.hover();
 		await row.getByRole("button", { name: "Acciones del mensaje" }).click();
@@ -211,7 +211,7 @@ test.describe("Deploy (§6)", () => {
 			// /agents says until when (#526 §6.1); the e2e runs in UTC.
 			claimPause: { until: "2026-12-15T10:42:00.000Z" },
 		});
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		// Equipo (the rail, desktop): @dev also waits for GitHub; the pause is what holds it.
 		if ((page.viewportSize()?.width ?? 0) > 768)
 			await expect(page.getByText("1 en cola · pausa hasta 10:42").first()).toBeVisible();

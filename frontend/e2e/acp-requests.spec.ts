@@ -11,11 +11,11 @@ import type { Page } from "@playwright/test";
 import { expect, FIXED_NOW, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const FEED = (id: string) => `/acp/conversations/${id}/feed`;
-const TOPICS = `/acp/projects/${HZ}/conversations`;
+const TOPICS = `/acp/projects/${WEB}/conversations`;
 
 /** GET requests by path (no query) since index `from`. */
 function tally(backend: MockBackend, from = 0): Record<string, number> {
@@ -75,7 +75,7 @@ test.describe("a topic's request budget (clock running)", { tag: "@any-viewport"
 			body: "@dev el esquema",
 			state: "done",
 			result_text: "Listo.",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 		});
 		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.readAt = FIXED_NOW;
@@ -142,7 +142,7 @@ test.describe("a topic's request budget (clock running)", { tag: "@any-viewport"
 			message: backend.addAcpMessage({
 				to_id: "arq",
 				body: "@arq una pregunta más",
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.ui,
 			}),
 		});
@@ -166,7 +166,7 @@ test.describe("a topic's request budget (clock running)", { tag: "@any-viewport"
 			message: backend.addAcpMessage({
 				to_id: "arq",
 				body: "@arq mientras no mirás",
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.ui,
 			}),
 		});

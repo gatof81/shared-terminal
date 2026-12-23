@@ -8,13 +8,13 @@
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const PANEL = ".acp-inbox-card";
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
 /** Wide, a project opens its most recent topic (and reads it): land on «Optimización de CI», already read. */
 const landing = (mobile: boolean) =>
-	mobile ? `#/projects/${HZ}` : `#/projects/${HZ}/c/${CONV_IDS.ci}`;
+	mobile ? `#/projects/${WEB}` : `#/projects/${WEB}/c/${CONV_IDS.ci}`;
 
 /** A second topic with news: «Mejoras del backend», answered by @dev after «Rediseño». */
 function seedNews(backend: MockBackend): void {
@@ -24,7 +24,7 @@ function seedNews(backend: MockBackend): void {
 		body: "@dev medí el endpoint de sesiones",
 		state: "done",
 		result_text: "El endpoint tarda 40 ms en p95.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		finished_at: at(1000),
 	});
@@ -51,7 +51,7 @@ test.describe("Pendientes: two tabs", () => {
 		await expect(decide).toHaveAttribute("aria-selected", "true");
 		await expect(decide).toHaveText(`${app.mobile ? "Decidir" : "Requiere tu decisión"} · 3`);
 		await expect(activity).toHaveText("Actividad · 2 temas");
-		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Plataforma web"]);
 		const tasks = panel.locator(".acp-ib-tasks");
 		await expect(tasks).toContainText("1 tarea espera tu aprobación");
 		// A spent budget: one row per cap, «Ampliar…» and no «Dar por vista».
@@ -77,7 +77,7 @@ test.describe("Pendientes: two tabs", () => {
 		// Actividad: one row per topic, the newest first, under its project.
 		await activity.click();
 		await expect(activity).toHaveAttribute("aria-selected", "true");
-		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Plataforma web"]);
 		const rows = panel.locator(".acp-ib-topicrow");
 		await expect(rows.locator(".acp-ib-topictitle")).toHaveText([
 			"Mejoras del backend",
@@ -106,9 +106,9 @@ test.describe("Pendientes: two tabs", () => {
 
 		// «Abrir tablero ›» from the decisions: the project's board.
 		await decide.click();
-		await tasks.getByRole("button", { name: "Abrir tablero de Educación HZ" }).click();
+		await tasks.getByRole("button", { name: "Abrir tablero de Plataforma web" }).click();
 		await expect(panel).toBeHidden();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks$`));
 		expect(app.errors).toEqual([]);
 	});
 
@@ -202,7 +202,7 @@ test.describe("Pendientes: two tabs", () => {
 		const activity = panel.getByRole("tab", { name: /^Actividad/ });
 		await expect(activity).toHaveText("Actividad · 2 temas");
 		await activity.click();
-		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(panel.locator(".acp-inbox-proj")).toHaveText(["Plataforma web"]);
 		await expect(panel.locator(".acp-ib-topictitle")).toHaveText([
 			"Mejoras del backend",
 			"Rediseño de UI/UX",
