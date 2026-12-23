@@ -414,4 +414,33 @@ nombre visible no se pueda usar para hacerse pasar por `@owner` o `@system` en u
 | Safari / iOS | **no inspeccionado** |
 | Textos con un modelo real (presentación, informe, «Mi lectura») | **no inspeccionado**: escritos a mano |
 
+## 10. Adenda: contraste con el texto completo de #11566
+
+Este documento se escribió con el resumen del encargo; después llegó el texto completo del pedido de la persona.
+Lo que su §2, §4, §6 y §8 piden de la experiencia y este documento no cubría, completado acá:
+
+- **§2, identificador técnico.** La persona prefiere conservar `@manager` como identificador técnico y mostrar
+  el nombre elegido: es exactamente la capa de §2.1. Sin cambios.
+- **§4, perfil personal y profesional.** En Memoria, el bloque «Sobre vos y cómo trabajás» se parte en dos
+  subtítulos: **«Quién sos»** (rol, proyectos que te importan, horarios) y **«Cómo trabajás»** (preferencias
+  aprendidas). Es el mismo componente de lista; el tipo lo da el encabezado del archivo de memoria (`type`, que ya
+  llega al frontend, `frontend/src/api.ts:3409`). **UI S**, sin backend si el protocolo le pide escribir el tipo. **[R]**
+- **§4, contradicciones y recuerdos obsoletos.** Dos líneas de memoria que no coinciden se muestran juntas con la
+  marca **«no coincide»** (la de la procedencia) y una sola acción, «Preguntarle cuál vale…», que abre una
+  conversación con el pedido escrito. Detectarlas lo hace el modelo al leer su memoria (regla del protocolo), no
+  la interfaz: la interfaz solo dibuja lo que el archivo marque. Lo obsoleto, como en §4.4 («del 02-08 · ¿sigue
+  valiendo?»). **[R]**, supone del backend un campo en el archivo de memoria **[H]** S.
+- **§4, decisiones anteriores.** Ya están en «Lo que anotó» (categoría `decision` del conocimiento del espacio,
+  `acp-runtime/manager.mjs:62`). Propuesta: un filtro de una línea «Todas · Decisiones · Ideas» arriba de ese
+  bloque, solo si pasan de diez entradas. **UI S**.
+- **§6, sin editar archivos desde una terminal.** Todo lo de §4 se administra desde Perfil, Memoria, Acceso y
+  Técnico. Lo único que sigue en la terminal es «Abrir su sesión», para diagnóstico.
+- **§8, proyectos open source** (faltaban en §5):
+
+| Proyecto | Qué hace (fuente) | Tomar / adaptar / descartar |
+|---|---|---|
+| **Open WebUI** | Memoria en Ajustes › Personalización: agregar, editar y borrar a mano; el modelo también guarda y actualiza con herramientas; un interruptor por usuario y otro global ([docs.openwebui.com/features/memory](https://docs.openwebui.com/features/memory)) | **Tomar** que la persona y el modelo editen la misma lista (Corregir y Borrar de §4.4). **Descartar** el interruptor global: hay una sola persona |
+| **LibreChat** | Pestaña «Memories» en Ajustes: ver, crear, editar y borrar; muestra el uso cuando hay un tope y avisa «Memory Storage Full»; memoria propia por agente, separada de la compartida ([librechat.ai/docs/features/memory](https://www.librechat.ai/docs/features/memory)) | **Adaptar** el aviso de tope: si la memoria del Manager tiene límite, decirlo en Memoria antes de que falle, no después |
+| **Letta** | Dos bloques fijos en el prompt: `persona` (cómo es el agente) y `human` (qué sabe de la persona), que el agente lee y actualiza con herramientas ([docs.letta.com/guides/agents/memory-blocks](https://docs.letta.com/guides/agents/memory-blocks)) | **Adaptar** la separación: Perfil es la «persona» (la escribe la persona, el modelo no la toca) y Memoria es lo que sabe de vos (la escriben los dos). Que el modelo no pueda reescribir su propia personalidad es una garantía, no una limitación |
+
 — `@designer` (Shared Terminal)
