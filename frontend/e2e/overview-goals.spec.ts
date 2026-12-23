@@ -1,6 +1,6 @@
 // Resumen's «Objetivos abiertos» (I-16, ux-e7-especificacion §5.2): one line
 // per open goal of a live project, newest change first, five at most with
-// «Ver los N objetivos ›»; the whole line leads to the goal's detail. Text
+// «Ver los N objetivos»; the whole line leads to the goal's detail. Text
 // only: no bars, no tokens, no cost.
 
 import type { Page } from "@playwright/test";
@@ -51,7 +51,7 @@ test.describe("Resumen: «Objetivos abiertos» (I-16)", () => {
 		expect(app.errors).toEqual([]);
 	});
 
-	test("more than five: the newest five and «Ver los N objetivos ›», which shows them all", async ({
+	test("more than five: the newest five and «Ver los N objetivos», which shows them all", async ({
 		app,
 		backend,
 		page,
@@ -68,7 +68,7 @@ test.describe("Resumen: «Objetivos abiertos» (I-16)", () => {
 		await openOverview(page, app.mobile);
 		const sec = page.locator(SECTION);
 		await expect(sec.locator("a.ov-goal")).toHaveCount(5);
-		const more = sec.getByRole("button", { name: "Ver los 7 objetivos ›" });
+		const more = sec.getByRole("button", { name: "Ver los 7 objetivos" });
 		await expect(more).toHaveAttribute("aria-expanded", "false");
 		await more.click();
 		await expect(sec.locator("a.ov-goal")).toHaveCount(7);

@@ -156,7 +156,7 @@ let works: AcpWork[] = [];
 const summaries = new Map<string, AcpTaskSummary | "error">();
 /** The open goals; null until read — and while the backend has no such read, it stays null: no section. */
 let goals: { goals: AcpGoal[]; total: number } | null = null;
-/** «Ver los N objetivos ›» pressed: every goal read, not only the first five. */
+/** «Ver los N objetivos» pressed: every goal read, not only the first five. */
 let goalsAll = false;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** The projects' order, fixed when Resumen is shown (PRF-5). */
@@ -520,7 +520,7 @@ function paintGoals(): void {
 	);
 	const total = Math.max(goals?.total ?? 0, list.length);
 	goalsMore.hidden = total <= GOALS_SHOWN;
-	goalsMore.textContent = goalsAll ? "Ver menos" : `Ver los ${total} objetivos ›`;
+	goalsMore.textContent = goalsAll ? "Ver menos" : `Ver los ${total} objetivos`; // No «›»: it opens in place, it leads nowhere.
 	goalsMore.setAttribute("aria-expanded", String(goalsAll));
 }
 
