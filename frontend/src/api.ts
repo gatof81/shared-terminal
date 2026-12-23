@@ -3811,6 +3811,20 @@ export const acpMetrics = (window: "24h" | "7d" | "30d", projectId: string | nul
 };
 export const acpTaskSummary = (projectId: string) =>
 	acpJson<AcpTaskSummary>(`/tasks/summary?project=${encodeURIComponent(projectId)}`);
+/** An open goal of a live project, for Resumen (GET /tasks/goals, I-16 §5.2). */
+export interface AcpGoal {
+	id: number;
+	projectId: string;
+	title: string;
+	/** Leaves of the subtree, as the board's progress. */
+	total: number;
+	done: number;
+	budget: { used: number; limit: number; exhausted: boolean; warn: boolean };
+	lastActivityAt: string;
+	/** What of the subtree waits for the person, per kind (waitsModel counts the decisions). */
+	waits: { questions: number; approvals: number; budgets: number; interrupted: number[] };
+}
+export const acpGoals = () => acpJson<{ goals: AcpGoal[]; total: number }>("/tasks/goals");
 export const acpSetProject = (name: string, projectId: string | null) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",

@@ -9,7 +9,7 @@
 // changes: every project, or one.
 
 import { reportState } from "./acpModel.js";
-import type { AcpInbox } from "./api.js";
+import type { AcpGoal, AcpInbox } from "./api.js";
 
 export interface Waits {
 	decisions: number;
@@ -60,6 +60,16 @@ export function inboxWaits(box: AcpInbox | null, projectId?: string): Waits {
 		decisions: questions + interruptions - reported + approvals + budgets,
 		toSee: held + reported,
 	};
+}
+
+/**
+ * The decisions of one goal's subtree (Resumen, I-16 §5.2), by the same rule:
+ * an interruption is one until its report is finished.
+ */
+export function goalDecisions(g: AcpGoal, box: AcpInbox | null): number {
+	const w = g.waits;
+	const cut = w.interrupted.filter((id) => interruptionDecides(box, id)).length;
+	return w.questions + w.approvals + w.budgets + cut;
 }
 
 /** «1 decisión» / «3 decisiones». */

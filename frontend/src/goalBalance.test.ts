@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AcpTask } from "./api.js";
-import { bugCount, bugsText, openedText, tokensText } from "./goalBalance.js";
+import {
+	bugCount,
+	bugsText,
+	goalBudgetText,
+	goalProgressText,
+	openedText,
+	tokensText,
+} from "./goalBalance.js";
 
 function task(id: number, t: Partial<AcpTask>): AcpTask {
 	return {
@@ -91,6 +98,31 @@ describe("goalBalance: corrections and findings (O6)", () => {
 		expect(tokensText({ reported: 0, missing: 0, truncated: false })).toEqual({
 			main: "Tokens de salida: sin dato",
 			missing: null,
+		});
+	});
+});
+
+describe("a goal's line in Resumen (I-16 §5.2)", () => {
+	const b = (used: number, limit: number, warn = false) => ({
+		used,
+		limit,
+		exhausted: used >= limit,
+		warn,
+	});
+	it("progress counts the leaves done; nothing for a goal with no tasks", () => {
+		expect(goalProgressText({ total: 30, done: 12 })).toBe("12 de 30 hechas");
+		expect(goalProgressText({ total: 0, done: 0 })).toBeNull();
+	});
+	it("the budget says its state in words, not only in tone", () => {
+		expect(goalBudgetText(b(100, 300))).toEqual({ text: "100 de 300 pedidos", warn: false });
+		expect(goalBudgetText(b(240, 300, true))).toEqual({
+			text: "240 de 300 pedidos (80 %)",
+			warn: true,
+		});
+		expect(goalBudgetText(b(299, 300, true)).text).toBe("299 de 300 pedidos (99 %)");
+		expect(goalBudgetText(b(300, 300))).toEqual({
+			text: "300 de 300 pedidos (agotado)",
+			warn: true,
 		});
 	});
 });

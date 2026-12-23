@@ -1,8 +1,9 @@
 // goalBalance.ts — a goal's Balance (I-16, ux-e7-especificacion §5.1): how
 // long it has been open, the tokens its subtree's adapters reported and its
-// bugs split into corrections and findings. Text only: no chart, no cost.
+// bugs split into corrections and findings; and a goal's line in Resumen.
+// Text only: no chart, no cost.
 
-import type { AcpTask, TaskTokens } from "./api.js";
+import type { AcpGoal, AcpTask, TaskTokens } from "./api.js";
 import { duration, tokens } from "./metricsModel.js";
 
 export interface BugCount {
@@ -74,4 +75,23 @@ export function bugsText(c: BugCount): string {
 	if (total === 0) return c.truncated ? "Ningún bug en lo leído" : "Sin bugs";
 	const head = `${c.truncated ? "Al menos " : ""}${plural(total, "bug", "bugs")}`;
 	return `${head}: ${plural(c.fixes, "corrección", "correcciones")} · ${plural(c.findings, "hallazgo", "hallazgos")}`;
+}
+
+// ── A goal's line in Resumen (§5.2) ─────────────────────────────────────────
+
+/** «12 de 30 hechas»; nothing for a goal with no tasks yet. */
+export function goalProgressText(g: Pick<AcpGoal, "total" | "done">): string | null {
+	return g.total > 0 ? `${g.done} de ${g.total} hechas` : null;
+}
+
+/**
+ * «240 de 300 pedidos», with its word when it says something: «(80 %)» at or
+ * past the notice, «(agotado)» spent — the state is never told by color alone.
+ * The backend decides `warn` and `exhausted`; the percentage is only its label.
+ */
+export function goalBudgetText(b: AcpGoal["budget"]): { text: string; warn: boolean } {
+	const base = `${b.used} de ${b.limit} pedidos`;
+	if (b.exhausted) return { text: `${base} (agotado)`, warn: true };
+	if (b.warn) return { text: `${base} (${Math.floor((b.used * 100) / b.limit)} %)`, warn: true };
+	return { text: base, warn: false };
 }

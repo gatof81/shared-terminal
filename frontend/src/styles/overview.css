@@ -165,6 +165,85 @@ body.metrics-on #actions-btn {
   outline: none;
 }
 
+/* «Objetivos abiertos» (I-16 §5.2): one link per goal — its name and project,
+   then its numbers; 44 px tall. Text, no bars (it is not a panel). */
+.ov-goal-row + .ov-goal-row {
+  border-top: 1px solid var(--c-border-soft);
+}
+.ov-goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.3em;
+  min-height: 2.75rem;
+  padding: var(--s-2) var(--s-2);
+  box-sizing: border-box;
+  border-radius: var(--radius-s);
+  color: var(--c-text);
+  text-decoration: none;
+  touch-action: manipulation;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ov-goal:hover {
+    background: var(--c-surface-2);
+  }
+}
+.ov-goal:active {
+  background: var(--c-surface-2);
+}
+.ov-goal:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
+.ov-goal-head {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.ov-goal-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ov-goal-project {
+  flex-shrink: 0;
+  white-space: pre;
+  color: var(--c-text-2);
+}
+.ov-goal-facts {
+  color: var(--c-text-2);
+  font-size: var(--fs-s);
+}
+.ov-goal-facts::before {
+  content: "— ";
+}
+.ov-goal-part {
+  white-space: nowrap;
+}
+.ov-goal-facts .tone-warn {
+  color: var(--c-warn);
+}
+.ov-goals-more[hidden] {
+  display: none;
+}
+.ov-goals-more {
+  margin-top: var(--s-1);
+  font-size: var(--fs-s);
+}
+/* A phone: the name and project on the first line, the numbers on the second. */
+@media (max-width: 600px) {
+  .ov-goal {
+    flex-direction: column;
+    align-items: stretch;
+    padding: var(--s-2) 0;
+  }
+  .ov-goal-facts::before {
+    content: none;
+  }
+}
+
 /* A project: its head, then one row per agent. */
 .ov-group {
   margin-bottom: var(--s-4);
