@@ -2631,12 +2631,14 @@ export class AcpTasks {
 	 * waits for the person, per kind — the app counts its decisions with the
 	 * same rule as everywhere else (waitsModel), which needs the interrupted
 	 * runs by id (one with its report finished is only to see). A page of
-	 * `GOALS_MAX`; `total` is the real number.
+	 * `GOALS_MAX`, chosen by id (the newest goals) and only then sorted by
+	 * last change: past 100 open goals, an old one with recent activity is
+	 * left out. `total` is the real number.
 	 *
 	 * The roots by the open-tasks index; the open questions and unreviewed
-	 * interruptions, few, by their own; then ONE walk down `idx_tasks_parent`
-	 * over every subtree, which only names those few hits — never a row per
-	 * task of the subtree.
+	 * interruptions, few, by their own; then two walks down `idx_tasks_parent`
+	 * over the same subtrees: `progressOf` (the board's own) and one that only
+	 * names those few hits — never a row per task of the subtree.
 	 */
 	async goals(ownerUserId: string) {
 		const cfg = this.acp.config;
