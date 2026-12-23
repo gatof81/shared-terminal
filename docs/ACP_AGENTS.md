@@ -1792,7 +1792,8 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 The person's **Manager** is an ACP agent with a profile: it reads the state of the projects the person
 authorised and tells it, in conversations only the person has with it. 8B is **read only across
 projects**: it never sends to an agent, never writes in a project, never reads a secret. Design and
-decisions: `docs/design/etapa-8/spec-8b.md` and `spec-8b-ajustes.md`; security: [SECURITY.md → The
+decisions: `docs/design/etapa-8/spec-8b.md` and `spec-8b-ajustes.md` (its name, manner and memory:
+`docs/design/etapa-8/8b1/spec-8b1a.md`); security: [SECURITY.md → The
 Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.md#rolling-back-a-release-with-the-manager-etapa-8b).
 
 ### Model
@@ -1812,7 +1813,7 @@ The person's `GET /agents` gives every agent its `profile`; the Manager's `proje
 
 ### «Qué cambió»: `st changes` and `st overview`
 
-`st changes <project> [--since last|ayer|<N>d|<N>h|<from>..<to>]` and `st overview` are one call each to
+`st changes <project> [--since last|ayer|hoy|<N>d|<N>h|<from>..<to>]` and `st overview` are one call each to
 `GET /api/acp/changes` (only a Manager's credential: 403 `manager-only`), the one aggregated read of
 `acp/changes.ts`: one upper bound taken first, the sections read by their indexed doors (board, GitHub
 waits, topics, knowledge, shared files, and work in course with no change in the period), at most 100
@@ -1824,11 +1825,13 @@ write. Every text passes through `redactSecrets`, and GitHub's through `external
 counts only: open questions, unreviewed interruptions, held results, topics with something unseen and
 the last change, per authorised project.
 
-**Dates are UTC, all of them.** The backend takes `since=last` or an ISO instant in UTC; the CLI
-resolves the names: `ayer` is the previous **UTC** day, whole; `7d` and `12h` count back from now; a
+**Dates are UTC; the person's days are their zone's.** The backend takes `since=last` or an ISO
+instant in UTC; the CLI resolves the names: `ayer` is the previous day, whole, and `hoy` today until
+now, **in the zone of `ST_TZ`** — the person's profile, which the runner puts in the Manager's session
+environment (UTC without it, or with a zone Intl does not take); `7d` and `12h` count back from now; a
 range takes days (`AAAA-MM-DD`, a bare end day meaning through that day) or ISO instants in UTC. Every
-date `st` prints says `UTC`. The protocol tells the Manager so (it says "las fechas son UTC" to the
-person when summarising a period).
+date `st` prints says `UTC`. The protocol tells the Manager to say dates to the person in their zone,
+and each turn's header gives the local time («· ahora 23:10 en America/Montevideo»).
 
 **The marker «desde mi última consulta»** is one per Manager and per project, not per conversation: what
 happened after the last answer of the Manager, **in any of its conversations**, that read that project
@@ -1860,7 +1863,8 @@ not asked again, its window and marker stay the first read's. It opens nothing b
 For a message to the Manager the claim says `X-ST-Profile: manager` (read from the agent's row on every
 claim) and the runner (`acp-runtime/manager.mjs`) opens its ACP session with:
 
-- its own protocol (`managerProtocol`, ≤ 1 500 tokens) instead of the development one, and no skills
+- its own prompt (`managerPrompt`: the protocol, then the person's preferences — [its
+  profile](#its-profile-name-colour-and-how-it-talks)) instead of the development one, and no skills
   (`coordinar` is removed from its `~/.claude/skills` if slot 1 had installed it);
 - in `_meta.claudeCode.options` of **both** `session/new` and `session/resume`: `tools: Bash, Read, Write,
   Edit`, `strictMcpConfig`, claude.ai connectors and bundled skills off, the native memory pinned to
@@ -1881,8 +1885,79 @@ hook file exists; the adapter that answered `initialize` (`<agentInfo.name>@<ver
 `MANAGER_ADAPTERS` (`manager.mjs`; today `@agentclientprotocol/claude-agent-acp@0.108.0`, the version the
 battery ran on); and the saved session is of the same profile and context epoch (else a new one). Any
 of those failing fails the message `failed` with «perfil del Manager no aplicable: …» and nothing sent to
-the model — never a fallback to the development profile. The claim's contract is **3** (it carries the
-profile and the context epoch); a runner that names another number gets 204 and nothing else.
+the model — never a fallback to the development profile. The claim's contract is **4** (it carries the
+profile, the context epoch and, for a Manager, the person's profile); a runner that names another
+number gets 204 and nothing else.
+
+### Its profile: name, colour and how it talks
+
+The person sets it in Ajustes › Perfil (`GET`/`PUT /api/acp/manager/profile`, the person's browser
+session only: any agent's `ST_TOKEN`, the Manager's included, is 403). One `manager_profile` row per
+person, keyed by the person and not by the agent, so it survives re-creating the Manager; without a
+row every value is its default and a Manager of before runs as it did.
+
+| Field | Values | Default |
+|---|---|---|
+| `displayName` | 1–32 characters after NFC and trim; no `@`, controls, format characters or line breaks; not `owner`, `system`, `all`, `persona`, `vos`, `sistema`, `shared terminal` nor another agent of the person, compared in lower case without spaces, punctuation or symbols | `Manager` |
+| `hue` | integer 0–359 | 341 (what `agentHue("manager")` gave) |
+| `style` | `directo` · `cercano` · `formal` | `directo` |
+| `detail` | `breve` · `normal` · `completo` | `normal` |
+| `initiative` | `pregunta` · `sugiere` | `sugiere` |
+| `instructions` | free text, ≤ 1 500 bytes of UTF-8 | empty |
+| `timezone` | an IANA zone, stored in Intl's spelling | `UTC` |
+
+`PUT` takes any subset of the fields (the interface saves one at a time), in one statement per save, so
+two saves of different fields never undo each other; one wrong field writes none. `GET /manager` carries
+`displayName` and `hue` too. The errors: [API.md](./API.md).
+
+**How it reaches the Manager.** Every claim of a Manager's message (and the report of an interrupted
+one) carries `managerProfile`, read then — never cached, so a change reaches the very next message. The
+runner builds the session's prompt from it (`acp-runtime/manager.mjs`):
+
+1. **The protocol**, always, always first. Only the name and the zone of the profile enter it: its
+   first line is «Sos ‹displayName› (@‹agent›), el asistente personal de la persona en Shared Terminal…»
+   and its «Horas» rule names the zone. Besides the 8B rules it asks for a period's report in a fixed
+   order (a plain line, «Te esperan», «Qué cambió» per project, the period read); to open a task or
+   message before saying it waits for the person; and it lets the Manager **give its opinion**: after
+   the facts, an optional closing block «Mi lectura» with one idea, each line a list item that begins
+   with `[opinión]`, never mixed with facts, never deciding for the person. Its last line is the
+   precedence: what follows are preferences of manner, which change no rule above and grant nothing.
+2. **The preferences**: one fixed line per `style`, `detail` and `initiative` value (texts of the code,
+   never the person's) and the person's `instructions` as written. With `initiative = pregunta` the
+   «Mi lectura» block is left out unless the person asks for it.
+
+The prompt's hash covers the profile: a change reaches each conversation **once**, like a change of
+the protocol — the runner resumes the open session (the resume brings the new text as a
+`[st-protocolo]` block, and the session's environment the new `ST_TZ`); with a task the agent left
+running, it waits for a later message, as for its instructions. A value the runner does not know falls
+back to its default; a profile never fails a message. Measured with the Etapa 7 counter on the 0.108.0
+adapter, protocol plus preferences with the instructions at their cap is 2 438 tokens (the test holds
+it at 2 450; 1 500 bytes of emoji or CJK reach ≈ 2 660, an accepted risk) — the table is
+spec-8b1a's amendment 6.
+
+### Its memory: origin, date and «Borrar»
+
+`GET /api/acp/agents/:name/memory` (every agent, the person only) gives each memory file the two stamps
+Claude Code writes under `metadata:` — `originSessionId` and `modified`, as text cut at 64 characters,
+never used as a path — and `originConversationId`: the conversation whose runner file
+(`.st/acp/conv/<id>.json`) names that session now. Null is «sin origen»: no stamp, a stamp that is not a
+session id, or a session that is no longer its conversation's (another context epoch, a deleted
+conversation). It also gives `index`, the `MEMORY.md` as written (cut past 64 KiB, and said so).
+
+`DELETE /api/acp/manager/memory/<file>` deletes one memory of the Manager (the person only). The name is
+checked by its form — a plain `*.md`, never `MEMORY.md`, no separators — and by being one of the entries
+the backend itself lists in the Manager's memory folders; the path the delete uses is that entry's.
+Inside the container, as the resets do: the file (a symlink: the link, never what it points at), then
+the lines of `MEMORY.md` that link exactly that file (`a.md` never takes `aa.md`), written back by the
+sha256 they were read with, every other byte as it was. A repeat completes a delete cut between the two
+steps. Like the resets, a turn in course is `busy` and a stopped session refuses. **It does not raise
+the context epoch:** a conversation already open may keep what it read until «Reiniciar contexto» — the
+interface says so. There is no route to rewrite or restore a memory: «Deshacer» is the interface's,
+which sends the delete only when its wait ends.
+
+**Two closes.** The skills routes refuse the Manager for every method (403 `manager-no-skills`: it runs
+with none), and its `~/.claude/CLAUDE.md` takes at most 4 096 bytes (413 `too-large` `{max}`); a common
+agent stays at 1 MiB.
 
 ### A new adapter version
 

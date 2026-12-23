@@ -558,6 +558,16 @@ person authorised. Every limit on it belongs to one of three classes, and only t
   (`manager-owner-only`), so an agent of one project cannot ask it about another and read the answer.
 - **Secrets are closed**: refused by profile before any other check, in a space that admits none.
 - **Writes stay in its space**: reading a project gives no write in it.
+- **Its profile is the person's**: `GET`/`PUT /manager/profile` take only the person's browser session;
+  any agent's `ST_TOKEN`, the Manager's included, is 403 — the Manager cannot rewrite the preferences
+  that frame its own protocol. Those preferences are manner, never permission: the protocol says so in
+  its last line, and every limit above holds whatever they say.
+- **Deleting a memory reaches only its memory**: `DELETE /manager/memory/<file>` is the person's, takes
+  a plain `*.md` name that must also be one of the entries the backend lists in the Manager's memory
+  folders, and deletes inside the container — a symlink itself, never its target; the index is
+  rewritten by the hash it was read with. Nothing outside those folders is named by the request.
+- **No skills, a short instructions file**: the skills routes refuse the Manager for every method, and
+  its `~/.claude/CLAUDE.md` takes at most 4 KiB (a common agent's, 1 MiB).
 
 **Residual risk accepted for the personal pilot: the model's credential.** The Manager's Claude login is
 in its container's `~/.claude`, like every agent's. The hook keeps `Read` and `-f` away from it, but that
@@ -574,7 +584,7 @@ undoes nothing earlier:
 | What was already sent to the model | It left the installation with each call | It cannot be withdrawn |
 | The context of open and resumable sessions | It is the conversation's history with the model | «Reiniciar contexto» |
 | The messages of the Manager's conversations | They are the person's history; the Manager can reread them | Delete the conversation |
-| Its native memory | Files in its workspace | «Reiniciar memoria completa» (deletes them) |
+| Its native memory | Files in its workspace | «Borrar» one (it deletes that file and its index line, but an open conversation may keep what it read until «Reiniciar contexto»), or «Reiniciar memoria completa» (deletes them all) |
 | The knowledge of its space | Rows in the database | «Reiniciar memoria completa» **archives** it: archived is not deleted — the rows stay, and in backups |
 | Backups | Earlier copies | They do not change |
 
