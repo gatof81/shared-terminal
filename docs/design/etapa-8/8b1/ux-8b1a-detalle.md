@@ -45,7 +45,7 @@ Separación entre campos: `--s-4`; dentro de un campo, `--s-1`.
 | *(promesa)* | texto fijo debajo de Estilo, con una regla izquierda de 2 px `--c-border-control`; no es un control | «Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.» |
 | **Detalle** | segmentado CMP-9 (reusar `.acp-inbox-tabs` como dice CMP-9, con `aria-pressed`) | Ayuda según el elegido: Breve «Lo esencial, en pocas líneas.» · Normal «Lo importante y por qué.» · Completo «Todo lo que encontró, con sus fuentes.» |
 | **Iniciativa** | segmentado en escritorio; **radios de 44 px** en el teléfono (los dos rótulos no entran a 360 px, CMP-9) | «Solo lo que pregunto» · «Sugiere qué mirar». Ayuda según el elegido: «No suma opiniones salvo que se las pidas.» / «Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.» |
-| **Instrucciones** | `textarea` (CMP-3, no el editor CMP-22: es un campo, no un archivo), 5 líneas, crece hasta 40 % del alto y después hace scroll | Espacio restante + ayuda en una línea: «Queda el 94 % del espacio · Orientan cómo te habla; no le dan permisos.» Placeholder: «Por ejemplo: primero lo trabado; sin emojis.» |
+| **Instrucciones** | `textarea` (CMP-3, no el editor CMP-22: es un campo, no un archivo), 5 líneas, crece hasta 40 % del alto y después hace scroll | Espacio restante + ayuda en una línea: «Queda el 92 % del espacio · Orientan cómo te habla; no le dan permisos.» Placeholder: «Por ejemplo: primero lo trabado; sin emojis.» |
 | **Zona horaria** | texto; botón solo si el dispositivo está en otra (§1.1, «Zona horaria») | «Zona horaria: ‹zona guardada›. Te dice las horas en esa zona.» El nombre sale de `Intl.DateTimeFormat("es", { timeZoneName: "longGeneric" })` («hora de Argentina»); el identificador IANA va en el `title` |
 
 **Guardado por campo, como CMP-16 [R].** Cada campo tiene su «Guardar», que aparece **solo cuando el valor
@@ -60,7 +60,7 @@ nombre, Enter también guarda. Mientras guarda, campo y botón deshabilitados (S
 ocurrida, `aria-describedby`), con `saveErrorText("su perfil", err)` (`frontend/src/acpModel.ts:1268`). Sin
 toast.
 
-**Espacio de instrucciones (enmienda 2 de la spec, R2):** el tope es 2 048 bytes de UTF-8, no caracteres
+**Espacio de instrucciones (enmienda 2 de la spec, R2):** el tope es **1 500 bytes** de UTF-8 (bajó de 2 048: con ese tope el costo por llamada pasaba el límite, medido por `@developer`), no caracteres
 (una «ñ» o una tilde ocupan dos). La interfaz **no dice «bytes»** (TYP-7): muestra el espacio que queda, en
 porcentaje y redondeado hacia abajo, contado con `new TextEncoder().encode(texto).length`, igual que el
 backend.
