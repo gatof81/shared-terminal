@@ -1128,6 +1128,15 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// GET /tasks/goals — the person only: every live project's open goals, for Resumen (acp/tasks.ts goals).
+	router.get(
+		"/tasks/goals",
+		taskRoute(async (owner, actor, _req, res) => {
+			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
+			res.json(await tasks.goals(owner));
+		}),
+	);
+
 	// GET /tasks/next[?agent=] — `st task next` (#520): read only.
 	router.get(
 		"/tasks/next",

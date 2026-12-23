@@ -5617,19 +5617,29 @@ describe("indexed reads: the board goes by index (v29)", () => {
 			);
 			// Pendientes, per owner: only what is open or held, never the history.
 			const inbox = await plans("/inbox");
+			// Resumen's open goals (I-16 §5.2): the roots by the open-tasks index, the
+			// subtrees down `idx_tasks_parent`, interruptions by their partial index.
+			const goals = await plans("/tasks/goals");
+			const g = goals.flatMap((p) => p.plan).join("\n");
+			expect(g).toMatch(/idx_tasks_open \(owner_user_id=\?\)/);
+			expect(g).toMatch(/idx_tasks_parent \(owner_user_id=\? AND parent_id=\?\)/);
 			// Its held and expired-deploy waits are read `INDEXED BY` their partial
 			// indexes (externalWaits.ts inbox): SQLite refuses the statement rather
 			// than plan it any other way. Its tasks in review, by the open-tasks index.
 			expect(inbox.flatMap((p) => p.plan).join("\n")).toMatch(
 				/idx_tasks_open \(owner_user_id=\?\)/,
 			);
-			for (const ps of [tree, archived, inbox]) {
+			for (const ps of [tree, archived, inbox, goals]) {
 				const bad = ps.flatMap((p) =>
 					p.plan
 						.filter(
 							(l) =>
 								// The open tasks of every project: bounded by what is open, not by the history.
-								(BAD.test(l) && !/INDEX idx_tasks_open \(owner_user_id=\?\)$/.test(l)) ||
+								// So are the unreviewed interruptions, by their partial index (Resumen's goals).
+								(BAD.test(l) &&
+									!/INDEX idx_(tasks_open|agent_messages_unreviewed) \(owner_user_id=\?\)$/.test(
+										l,
+									)) ||
 								/^SCAN (external_waits|external_wait_events|w)\b/.test(l) ||
 								/USING (?:COVERING )?INDEX idx_external_waits_(?:agent|project) \(owner_user_id=\?\)$/.test(
 									l,
@@ -7911,6 +7921,110 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 		expect(await rows()).toEqual([]);
 		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PB);
 		db.prepare("DELETE FROM tasks WHERE id IN (?, ?, ?, ?)").run(done, fine, child, root);
+	});
+
+	it("the open goals of every live project, with what of each subtree waits for the person (I-16 §5.2)", async () => {
+		expect((await call(as("bea"), "GET", "/tasks/goals")).status).toBe(403);
+		const ins = db.prepare(
+			`INSERT INTO tasks (owner_user_id, project_id, parent_id, type, title, status, reviewer, done_at,
+				budget_used, budget_limit, requests_used, requests_limit, updated_at, created_by, updated_by)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'owner', 'owner')`,
+		);
+		const add = (
+			parent: number | null,
+			type: string,
+			title: string,
+			status: string,
+			o: { reviewer?: string; used?: number; limit?: number; reqs?: number; at?: string } = {},
+		) =>
+			Number(
+				ins.run(
+					OWNER,
+					PB,
+					parent,
+					type,
+					title,
+					status,
+					o.reviewer ?? null,
+					status === "done" ? "2026-01-02T00:00:00.000Z" : null,
+					o.used ?? 0,
+					o.limit ?? null,
+					o.reqs ?? 0,
+					o.reqs === undefined ? null : 10,
+					o.at ?? "2026-01-01T00:00:00.000Z",
+				).lastInsertRowid,
+			);
+		// Etapa: 1 of 3 leaves done, at 80 %, under a story; its subtree holds a
+		// question, two interruptions, a task to approve and a task's own cap spent.
+		const goal = add(null, "epic", "Etapa", "doing", { used: 120, limit: 150 });
+		const story = add(goal, "story", "Historia", "doing");
+		const leafDone = add(story, "task", "Hecha", "done", { at: "2026-01-03T00:00:00.000Z" });
+		const asking = add(story, "task", "Pregunta", "doing", { reqs: 10 });
+		const review = add(goal, "task", "Revisar", "review");
+		// Reviewed by an agent: not the person's to approve.
+		const byBea = add(goal, "task", "Revisa bea", "review", { reviewer: "bea" });
+		// Another goal, spent, older; a loose task and a done epic are no goals.
+		const spent = add(null, "epic", "Agotada", "todo", { used: 150, limit: 150 });
+		const loose = add(null, "task", "Suelta", "todo");
+		const closed = add(null, "epic", "Cerrada", "done");
+		const onTask = (id: number, m: number) =>
+			db.prepare("UPDATE agent_messages SET task_id = ? WHERE id = ?").run(id, m);
+		const asked = msg(t[0], "running");
+		onTask(asking, asked);
+		db.prepare(
+			"INSERT INTO agent_questions (owner_user_id, agent, message_id, request, state) VALUES (?, 'bea', ?, '{}', 'open')",
+		).run(OWNER, asked);
+		const cut = [msg(t[0], "uncertain"), msg(t[0], "uncertain")];
+		onTask(asking, cut[0]);
+		onTask(goal, cut[1]);
+		const reviewed = msg(t[0], "uncertain");
+		onTask(goal, reviewed);
+		db.prepare(
+			"UPDATE agent_messages SET reviewed_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+		).run(reviewed);
+
+		const read = async () => {
+			const r = await call(owner, "GET", "/tasks/goals");
+			expect(r.status).toBe(200);
+			return r.body as {
+				total: number;
+				goals: Array<{ id: number; waits: { interrupted: number[] } } & Record<string, unknown>>;
+			};
+		};
+		const mine = (b: Awaited<ReturnType<typeof read>>) =>
+			b.goals.filter((g) => [goal, spent, loose, closed].includes(g.id));
+		const body = await read();
+		expect(body.total).toBeGreaterThanOrEqual(2);
+		const [g, s] = mine(body);
+		expect(mine(body).map((x) => x.id)).toEqual([goal, spent]);
+		expect({ ...g, waits: { ...g.waits, interrupted: [...g.waits.interrupted].sort() } }).toEqual({
+			id: goal,
+			projectId: PB,
+			title: "Etapa",
+			total: 4,
+			done: 1,
+			budget: { used: 120, limit: 150, exhausted: false, warn: true },
+			// The newest change of the subtree, a done task's included.
+			lastActivityAt: "2026-01-03T00:00:00.000Z",
+			waits: { questions: 1, approvals: 1, budgets: 1, interrupted: [...cut].sort() },
+		});
+		expect(s).toMatchObject({
+			id: spent,
+			total: 0,
+			done: 0,
+			budget: { used: 150, limit: 150, exhausted: true, warn: false },
+			waits: { questions: 0, approvals: 0, budgets: 1, interrupted: [] },
+		});
+		// An archived project waits for no one.
+		db.prepare(
+			"UPDATE projects SET archived_at = '2026-01-01T00:00:00.000Z' WHERE project_id = ?",
+		).run(PB);
+		expect(mine(await read())).toEqual([]);
+		db.prepare("UPDATE projects SET archived_at = NULL WHERE project_id = ?").run(PB);
+		db.prepare("DELETE FROM agent_questions WHERE message_id = ?").run(asked);
+		db.prepare("DELETE FROM agent_messages WHERE id IN (?, ?, ?, ?)").run(asked, ...cut, reviewed);
+		for (const id of [leafDone, asking, review, byBea, story, goal, spent, loose, closed])
+			db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
 	});
 
 	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {

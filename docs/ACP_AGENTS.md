@@ -1033,6 +1033,15 @@ person = in review with no reviewer; `archived` = archived epics), one statement
 `/ws/acp` carries the changed task, so a client keeps it without rereading. «Espera tu aprobación» is
 also counted per project in `GET /inbox` (`tasksAwaiting`) and in its counter (#893). The board also takes `project=` for `projectId=`.
 
+`GET /api/acp/tasks/goals` — the person only (403 `owner-only`), for Resumen (I-16): the open goals (an open epic root)
+of every live project, newest change of the subtree first, a page of 100 with `total` the real number. Each:
+`{id, projectId, title, total, done, budget: {used, limit, exhausted, warn}, lastActivityAt, waits}` — `total`/`done`
+the leaves, as the board's progress; `lastActivityAt` the newest `updated_at` of the subtree; `waits` what of the
+subtree waits for the person, per kind: `{questions, approvals, budgets, interrupted: [messageId]}` (open questions,
+in review with no reviewer, spent caps as `/inbox` lists them, unreviewed interruptions by id — the app counts its
+decisions with the rule of «te esperan», where an interruption with its report finished is only to see). The roots
+by the open-tasks index, then one walk down `idx_tasks_parent` over the subtrees.
+
 A 409 `stale` answers the whole current task (as a read shows it) and `lastEvent` — who changed what.
 
 ### Backup

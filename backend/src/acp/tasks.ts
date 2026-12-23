@@ -93,6 +93,8 @@ const SUBTREE_MAX = 500;
 const TOKEN_ROWS_MAX = 2000;
 /** Open descendants a 409 `open-children` lists at most. */
 const OPEN_CHILDREN_MAX = 50;
+/** The open goals Resumen reads at most (`goals`); `total` says how many there are. */
+const GOALS_MAX = 100;
 
 export interface TaskRow {
 	id: number;
@@ -2620,5 +2622,95 @@ export class AcpTasks {
 			awaitingOwner: Number(x?.awaiting ?? 0),
 			archived: Number(x?.archived ?? 0),
 		};
+	}
+
+	/**
+	 * GET /tasks/goals — the person's open goals (an open epic root) of every
+	 * live project, for Resumen (ux-e7-especificacion §5.2): progress, budget,
+	 * the last change in the subtree (newest first) and what of the subtree
+	 * waits for the person, per kind — the app counts its decisions with the
+	 * same rule as everywhere else (waitsModel), which needs the interrupted
+	 * runs by id (one with its report finished is only to see). A page of
+	 * `GOALS_MAX`; `total` is the real number.
+	 *
+	 * The roots by the open-tasks index; the open questions and unreviewed
+	 * interruptions, few, by their own; then ONE walk down `idx_tasks_parent`
+	 * over every subtree, which only names those few hits — never a row per
+	 * task of the subtree.
+	 */
+	async goals(ownerUserId: string) {
+		const cfg = this.acp.config;
+		const live = `EXISTS (SELECT 1 FROM projects p WHERE p.project_id = t.project_id
+			AND p.owner_user_id = t.owner_user_id AND p.archived_at IS NULL)`;
+		const [roots, count, questions, interrupted] = await Promise.all([
+			dbQuery<TaskRow>(
+				// INDEXED BY: with no statistics SQLite prefers `idx_tasks_parent` for
+				// `parent_id IS NULL`, which walks every root ever made, done ones too.
+				`SELECT t.* FROM tasks t INDEXED BY idx_tasks_open WHERE t.owner_user_id = ?1 AND t.status != 'done'
+				 AND t.parent_id IS NULL AND t.type = 'epic' AND ${live}
+				 ORDER BY t.id DESC LIMIT ?2`,
+				[ownerUserId, GOALS_MAX],
+			),
+			dbQuery<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM tasks t INDEXED BY idx_tasks_open WHERE t.owner_user_id = ?1 AND t.status != 'done'
+				 AND t.parent_id IS NULL AND t.type = 'epic' AND ${live}`,
+				[ownerUserId],
+			),
+			dbQuery<{ task_id: number }>(
+				`SELECT m.task_id FROM agent_questions q
+				 CROSS JOIN agent_messages m ON m.id = q.message_id AND m.owner_user_id = q.owner_user_id
+				 WHERE q.owner_user_id = ?1 AND q.state = 'open' AND m.task_id IS NOT NULL`,
+				[ownerUserId],
+			),
+			dbQuery<{ id: number; task_id: number }>(
+				`SELECT id, task_id FROM agent_messages INDEXED BY idx_agent_messages_unreviewed
+				 WHERE owner_user_id = ?1 AND state = 'uncertain' AND reviewed_at IS NULL AND task_id IS NOT NULL`,
+				[ownerUserId],
+			),
+		]);
+		const ids = JSON.stringify(roots.results.map((r) => r.id));
+		const hits = [...new Set([...questions.results, ...interrupted.results].map((x) => x.task_id))];
+		const [walk, progress] = roots.results.length
+			? await Promise.all([
+					dbQuery<{ root: number; last: string; approvals: number; spent: number; hits: string }>(
+						`WITH RECURSIVE d(root, id) AS (
+							SELECT value, value FROM json_each(?2)
+							UNION ALL SELECT d.root, c.id FROM d CROSS JOIN tasks c ON c.owner_user_id = ?1 AND c.parent_id = d.id)
+						 SELECT d.root, MAX(t.updated_at) AS last,
+							SUM(t.status = 'review' AND t.reviewer IS NULL) AS approvals,
+							SUM(t.status != 'done' AND t.requests_used >= COALESCE(t.requests_limit, ?3)) AS spent,
+							json_group_array(t.id) FILTER (WHERE t.id IN (SELECT value FROM json_each(?4))) AS hits
+						 FROM d CROSS JOIN tasks t ON t.id = d.id GROUP BY d.root`,
+						[ownerUserId, ids, cfg.taskBudget, JSON.stringify(hits)],
+					),
+					this.progressOf(ownerUserId, ids),
+				])
+			: [{ results: [] }, new Map<number, Progress>()];
+		const of = new Map(walk.results.map((w) => [w.root, w]));
+		const goals = roots.results.map((t) => {
+			const w = of.get(t.id);
+			const mine = new Set<number>(w ? (JSON.parse(w.hits) as number[]) : []);
+			const limit = t.budget_limit ?? cfg.goalBudget;
+			const exhausted = t.budget_used >= limit;
+			const p = progress.get(t.id);
+			return {
+				id: t.id,
+				projectId: t.project_id,
+				title: t.title,
+				total: p?.total ?? 0,
+				done: p?.done ?? 0,
+				budget: { used: t.budget_used, limit, exhausted, warn: budgetWarn(t.budget_used, limit) },
+				lastActivityAt: w?.last ?? t.updated_at,
+				waits: {
+					questions: questions.results.filter((q) => mine.has(q.task_id)).length,
+					approvals: Number(w?.approvals ?? 0),
+					// One row per spent cap, as /inbox lists them: the goal's and each task's own.
+					budgets: (exhausted ? 1 : 0) + Number(w?.spent ?? 0),
+					interrupted: interrupted.results.filter((m) => mine.has(m.task_id)).map((m) => m.id),
+				},
+			};
+		});
+		goals.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || b.id - a.id);
+		return { goals, total: Number(count.results[0]?.n ?? 0) };
 	}
 }
