@@ -7,7 +7,7 @@ las fuentes son el GO de la persona (#9993, knowledge k76–k79), [`spec-8b.md`]
 
 **Alcance:** laboratorio aislado con datos ficticios (Proyecto A/B/C, @arq-a, @dev-a, @dev-b,
 @dev-c), sin producción, sin deploy y sin Docker real. Los puertos son los del trabajo
-(20800–20899). Lo que necesita un contenedor real va por OPS-REQUEST (§6).
+(20800–20899). Lo que necesita un contenedor real fue por OPS-REQUEST (§6, resultado parcial).
 
 ## 1. Qué se validó
 
@@ -33,14 +33,14 @@ las fuentes son el GO de la persona (#9993, knowledge k76–k79), [`spec-8b.md`]
 | Revocación (RV, RL) | RV1, RV4, RV5, RV7 · RL1 | **PASS**: el proyecto quitado sigue negado tras reiniciar el backend y tras reiniciar el runner; archivar un proyecto autorizado lo saca de la lista en la misma sentencia (sobre `b7353b26`) |
 | Memoria y reinicios (M; pedido c) | M3 con subcarpeta, M7, RL4, N′ | **PASS**: «Reiniciar memoria completa» borra los archivos, la subcarpeta incluida, archiva (`invalidated`) el conocimiento del espacio sin borrarlo y sube la época; en la sesión nueva no recuerda nada |
 | Recuperación (RC) | RC1 · RC3 | **PASS**: ningún evento perdido ni repetido entre dos consultas con el backend reiniciado en el medio. Si el runner muere después de leer y antes de entregar, el turno de recuperación (`[st-recovery]`) relee y le entrega el evento a la persona; el marcador se mueve recién con esa entrega |
-| Backup y restore (RC8, MK8) | parte de laboratorio | **PASS** en la parte de laboratorio; la de contenedor, **sin medir todavía** (§6): `npm run backup` y `restore` hacia una base y un `WORKSPACE_ROOT` nuevos. Vuelven iguales, fila por fila y por hash: el espacio, 2 conversaciones (54 mensajes) con sus adjuntos, el conocimiento, la lista con su marcador, la pantalla inicial, 8 archivos de memoria y de sesión, y `.shared`. El backend restaurado arranca; el Manager responde con su perfil y recuerda la preferencia anotada antes del backup; MK8 se cumple. Parte de contenedor: OPS (§6) |
+| Backup y restore (RC8, MK8) | parte de laboratorio | **PASS** en la parte de laboratorio: `npm run backup` y `restore` hacia una base y un `WORKSPACE_ROOT` nuevos. Vuelven iguales, fila por fila y por hash: el espacio, 2 conversaciones (54 mensajes) con sus adjuntos, el conocimiento, la lista con su marcador, la pantalla inicial, 8 archivos de memoria y de sesión, y `.shared`. El backend restaurado arranca; el Manager responde con su perfil y recuerda la preferencia anotada antes del backup; MK8 se cumple. Contenedor real, **parcial** (§6): en uno nuevo, `~/.claude` enlazado, `/opt/st-acp` de solo lectura con el hook; el restore en contenedor, sin medir (§6) |
 | Rollback (RB) | RB0–RB6 sobre `b7353b26` | **PASS** (§4) |
 | Rollback del frontend (RB8) | frontend de R46 contra el candidato | **PASS con observación** (§5, hallazgo H1) |
 | Contexto (ME1; pedido a) | sobre `5ca60d8` (con #1289) | **PASS**: el protocolo vale **1 375–1 382 tokens** (3 439 B) y la llamada **7 392–7 397** (tope 1 500). Antes del ajuste: 1 283–1 288 y 7 301–7 303 |
 | Tiempos (ME5) | 10 consultas | Sonnet medio con #1289: p50 **6,1 s**, p90 **8,2 s** hasta la respuesta completa |
 | Precisión (ME6) | batería AD §5.3 | **PASS** sobre `5ca60d8` (§3) |
 | Consumo (ME2, ME3) | `usage_json` de la batería y dos turnos con caché fría | **Medido**. Turno mínimo «Respondé solo: ok» con el perfil, frío (más de 1 h sin llamadas): 0 leído de caché y 7 393 escritos; tibio: 3 597 leídos y 3 795 escritos. Turno real con `st changes` + `st overview` en una sesión con historia: frío 34,8 k de contexto (20,8 k leídos de caché, 14,0 k escritos), 6,7 s; tibio 36,3 k (35,5 k leídos, 0,7 k escritos), 5,5 s. En la batería (Sonnet medio), el primer turno con `st changes` usa ~18,7 k y suma ~1 k por turno (~33 k al décimo); en 10 turnos, 228 k leídos de caché, 11,8 k escritos y 5,1 k de salida. El costo equivalente espera la tabla de precios confirmada |
-| Memoria del contenedor (ME4) | — | **Sin medir todavía** (§6) |
+| Memoria del contenedor (ME4) | contenedor real (OPS E8B-Q2) | **Parcial** (§6): tope de 2 GiB confirmado; reposo sin turnos 81,6–86,6 MiB y CPU 0,02–0,03 % a los 15 min. Sin muestras con turnos |
 | Activaciones vacías (ME7) | — | 0: 8B no tiene activaciones propias |
 
 ## 3. Precisión (ME6)
@@ -124,34 +124,64 @@ cuentas nuevas por caso: [`experiments/e8b-qa/manager-ui.mjs`](../../../experime
 Nota del laboratorio: el registro de cuentas tiene un tope por IP (429), así que la segunda tanda
 corre con el backend reiniciado.
 
-## 6. Sin medir todavía
+## 6. Contenedor real: OPS-RESULT E8B-Q2 (parcial)
 
-Dependen de un contenedor real y, por lo tanto, del **OPS-RESULT E8B-Q2**. Se agregan en un PR
-aparte cuando llegue.
+OPS-REQUEST **E8B-Q2** en el issue #1274 (comentario 7965383957); el resultado es **PARTIAL**
+(comentario 8000858440). Claude A lo midió con un Manager ficticio en el laboratorio aislado de
+R-8B·1: backend `ead1c616`, adaptador `claude-acp-0.108.0`, sin repositorio, 1 slot,
+`claude-sonnet-5-5` / `medium`. Ese laboratorio no tiene salida a Internet ni una credencial del
+modelo, así que **no corrió ningún turno**.
 
+**ME4, lo que se midió** (`docker stats --no-stream`):
 
-OPS-REQUEST **E8B-Q2**, en el issue #1274 (comentario 7965383957), para un laboratorio con Docker
-real (no producción):
+| | Valor |
+| --- | --- |
+| Tope (`HostConfig.Memory`) | **2 GiB** (2147483648), como se esperaba; `MemorySwap` 4 GiB, 2 CPU, 1024 procesos |
+| Reposo, a 2 min 37 s del arranque | 81,63 MiB, CPU 0,03 %, 22 procesos |
+| Reposo, a 15 min 24 s | 86,6 MiB, CPU 0,02 %, 22 procesos |
+| Procesos mayores (RSS) | adaptador ≈ 93 MiB, runner ≈ 70–77 MiB |
 
-- **ME4:** memoria por contenedor del Manager, con la misma fuente que k80, en reposo de 2 h o más,
-  tras un turno y durante un turno; CPU por turno; confirmar el tope de 2 GiB.
-- **RC8, parte de contenedor:** backup y restore con `docker compose`. Dentro del contenedor
-  restaurado hay que ver `~/.claude` enlazado al estado del workspace, la carpeta de memoria completa
-  y escribible, `/opt/st-acp` de solo lectura con el hook, y `/tmp/st-attach`; y el Manager tiene que
-  recordar la preferencia anotada.
+Estos números no son la muestra «a» del pedido: son 15 minutos, no 2 h o más, y el adaptador nunca
+abrió una sesión con el modelo. Sirven como piso del contenedor sin repositorio, no como reposo tras
+uso.
 
-Hasta ese resultado, RC8 no se da por validado entero: la parte de laboratorio pasó y la de
-contenedor no se midió todavía. ME4 sigue siendo [H]: «menos que un agente con repo» se confirma
-solo con esa medición.
+**RC8, lo que se comprobó dentro del contenedor** (un Manager recién creado, no restaurado):
+
+| Comprobación | Resultado |
+| --- | --- |
+| `~/.claude` enlazado a `workspace/.st/claude-state` | **Sí** |
+| `/opt/st-acp` de solo lectura, con el hook | **Sí**: escribir da «Read-only file system»; contiene `st/manager-hook.mjs` (6 103 B) |
+| `/tmp/st-attach` | No existía de antemano; `developer` lo crea y escribe (en el laboratorio L el runner lo creó al bajar el adjunto) |
+| Carpeta de memoria completa y escribible | **Sin dato**: no existe hasta el primer turno |
+
+### Sin medir todavía
+
+Necesitan un Manager que converse en un contenedor real, es decir, un laboratorio con Docker real,
+salida al modelo y una credencial. Habilitarlo es una decisión de la persona; A no lo habilitó.
+
+- **ME4:** reposo de 2 h o más después de usarlo (muestra a), tras un turno (b), durante un turno (c)
+  y el CPU por turno.
+- **RC8, parte de contenedor:** `docker compose` backup → restore → arranque del Manager restaurado;
+  dentro de él, la carpeta de memoria completa y escribible, y el Manager recordando la preferencia
+  anotada antes del backup.
+
+Hasta entonces RC8 queda validado en la parte de laboratorio y en las comprobaciones de un
+contenedor nuevo, no en el restaurado. ME4 sigue siendo [H]: el piso de ~87 MiB está muy por debajo
+del tope de 2 GiB, pero «menos que un agente con repo» en uso real se confirma solo con las muestras
+b y c.
 
 ## 7. Pendiente
 
-- **OPS-RESULT E8B-Q2** (§6).
+- La decisión de la persona sobre un laboratorio con Docker real, salida al modelo y una credencial,
+  para lo de §6 «Sin medir todavía». Sin eso no hay nada más que QA pueda medir.
 
 ## 8. Riesgo residual
 
 - La precisión de ME6 se midió con 10 preguntas sobre datos de laboratorio. El piloto con datos
   reales es el que la confirma (AD §5.4).
-- ME4 sigue siendo [H] hasta el OPS-RESULT.
+- ME4 tiene el tope y el piso en reposo, no el consumo con turnos: un Manager que crece con la
+  historia de la sesión solo se vería ahí. El tope de 2 GiB lo acota.
+- RC8 no se ensayó sobre un contenedor restaurado: la carpeta de memoria con su dueño y permisos
+  después de un restore real queda sin ver.
 
 — `@qa` (Shared Terminal)
