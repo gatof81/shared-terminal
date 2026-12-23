@@ -35,6 +35,13 @@ mensaje): `message-info.sh <id> [<agente>]` (el mensaje del operador que se excl
 `from_id = owner`, va a ese agente y su texto es exactamente `ok r<RELEASE>-<sha7>`, o `@<agente> ok r<RELEASE>-<sha7>`
 como lo escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena).
 
+`rollback.sh <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
+protegió 03, y solo se corre cuando una persona lo decide. Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
+adelante: el de operaciones y, si la imagen a la que se vuelve es anterior al Manager (8B), las dos lecturas y
+`manager_rollback_gate` (`ops/lib/checks.sh`); si ese control se niega, no mueve nada. Después del `up` comprueba
+la imagen, el dist, health y que los archivos del runner sean los de ese backend (`[acp] runner installed in …` en
+el arranque y el mismo `CONTRACT`). Lee a través del backend: si el backend no responde, `ROLLBACK.md` a mano.
+
 `02c-finish.sh <LOG>` es solo para recuperar: vuelve a correr el final de 02 cuando 02 se detuvo después de que su
 manifiesto ya había pasado.
 
@@ -48,6 +55,7 @@ manifiesto ya había pasado.
 | 05 | solo lectura | Compara con las fotos de 01 y con los datos de la release. |
 | 06 | datos de prueba | Aceptación ACP por la API con `st-test-agent`. Al final borra sus dos sesiones y archiva su proyecto. |
 | 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. |
+| rollback | **cambia producción** | Solo por decisión de una persona. Gates (operaciones, Manager), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
 
 ## Códigos de salida y última línea
 
@@ -62,7 +70,7 @@ RESULT <paso> <OK|FAIL|USAGE|BUSY> rc=<n>
 | 0 | OK | Pasaron todos los checks. Con `--detach`, OK significa que la unidad arrancó. |
 | 1 | FAIL | Falló un check o un gate dijo STOP. El paso se detiene: no reintenta ni hace rollback automático. Si el estado original no era 1 (por ejemplo 143 tras una señal), ese número queda en `rc=` de la línea, pero el código de salida es 1. |
 | 2 | USAGE | Argumentos mal, o un archivo de datos inválido o con dueño o modo inseguro. No se hizo nada. |
-| 3 | BUSY | El gate de operaciones encontró algo en curso. **No cambió nada**: se reintenta más tarde. Solo lo devuelven 01 y 04. |
+| 3 | BUSY | El gate de operaciones encontró algo en curso. **No cambió nada**: se reintenta más tarde. Solo lo devuelven 01, 04 y `rollback`. |
 
 Excepciones y casos particulares:
 
