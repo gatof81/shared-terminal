@@ -787,7 +787,7 @@ test.describe("visual", () => {
 		});
 		await app.login("alice", "#/manager/c/c0000000-0000-4000-8000-0000000000a3");
 		await expect(page.locator(".mgr-first-projects")).toHaveText(
-			"Todavía no puede leer ningún proyecto.",
+			"Todavía no puede leer ningún proyecto. Elegí cuáles ›",
 		);
 		await shot(page, "manager-first");
 	});

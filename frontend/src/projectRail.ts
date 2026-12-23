@@ -37,6 +37,12 @@ import { openActionMenu } from "./components/actionMenu.js";
 import { fileIcon } from "./fileIcons.js";
 import { libraryDate, listTime } from "./format.js";
 import { sessions } from "./main.js";
+import {
+	managerProjects,
+	noProjectsNotice,
+	onManagerInfo,
+	readManagerInfo,
+} from "./managerTopic.js";
 import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
@@ -317,6 +323,14 @@ convMore.addEventListener("click", () =>
 convHead.head.querySelector(".rail-add")?.before(convMore);
 const convList = el("ul", "rail-list rail-convs");
 const convNote = el("p", "rail-note");
+// The Manager with no project to read (ux-manager §8): said under its list,
+// which is the whole screen on a phone; wide, its empty page says it
+// (manager.css shows this one only on a phone).
+const mgrNoProjects = el("div", "rail-mgr-noprojects");
+let mgrNoProjectsFor = "";
+onManagerInfo(() => {
+	if (pid && manager) render();
+});
 // «Hace más de 7 días (N)»: what has been quiet a week folds at the end.
 const olderToggle = el("button", "rail-more rail-older", "");
 olderToggle.type = "button";
@@ -377,7 +391,7 @@ teamSection.classList.add("rail-section-team");
 
 const worksSection = section(worksHead, worksList, worksNote, closedToggle);
 
-const convSection = section(convHead, convList, convNote, olderToggle);
+const convSection = section(convHead, convList, convNote, mgrNoProjects, olderToggle);
 const archiveSection = section(archiveHead, archivedToggle, archivedList, archiveList);
 const scroll = el("div", "rail-scroll");
 scroll.append(convSection, teamSection, worksSection, archiveSection);
@@ -529,6 +543,7 @@ export function showRail(
 	here = topic;
 	page = on;
 	manager = isPersonalSpace(projectId);
+	if (manager && changed) void readManagerInfo();
 	if (changed) {
 		gen++;
 		pid = projectId;
@@ -912,6 +927,12 @@ function paint(): void {
 			: convsRead === "error"
 				? "No se pudieron cargar las conversaciones; reintentando."
 				: "Sin conversaciones todavía. Creá una con +.";
+	const noProjects = manager && managerProjects()?.length === 0;
+	mgrNoProjects.hidden = !noProjects;
+	if (noProjects && mgrNoProjectsFor !== p) {
+		mgrNoProjectsFor = p;
+		mgrNoProjects.replaceChildren(noProjectsNotice("rail-note"));
+	}
 	olderToggle.hidden = older.length === 0;
 	olderToggle.textContent = showOlder
 		? "Ocultar los de hace más de 7 días"

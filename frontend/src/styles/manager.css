@@ -247,8 +247,47 @@
 .mgr-first-note {
   color: var(--c-muted);
 }
+/* No project to read (ux-manager §8): a bordered line with the way to its
+   Ajustes — in its first use, its empty page wide and its list on a phone. */
+.mgr-noprojects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  color: var(--c-text);
+  text-align: start;
+}
+.mgr-noprojects-link {
+  color: var(--c-accent);
+  text-decoration: none;
+}
+.mgr-noprojects-link:hover {
+  text-decoration: underline;
+}
+.rail-mgr-noprojects .mgr-noprojects {
+  margin: var(--s-2) var(--s-2) 0;
+  font-size: var(--fs-s);
+}
+.rail-mgr-noprojects[hidden],
+.ps-home-noprojects[hidden] {
+  display: none;
+}
+/* Wide, its empty page (or the conversation's first use) says it. */
+@media (min-width: 769px) {
+  .rail-mgr-noprojects {
+    display: none;
+  }
+}
 @media (max-width: 768px) {
   .mgr-first-sugg .btn {
+    min-height: 44px;
+  }
+  .mgr-noprojects-link {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
 }
@@ -375,4 +414,7 @@ p.mp-lead {
     padding-block: 0;
     margin-block: 0;
   }
+}
+.ps-home .mgr-noprojects {
+  justify-content: center;
 }

@@ -74,7 +74,12 @@ import {
 	placeManagerHeader,
 	suspendManagerPage,
 } from "./managerPages.js";
-import { resetManagerInfo } from "./managerTopic.js";
+import {
+	managerProjects,
+	noProjectsNotice,
+	onManagerInfo,
+	resetManagerInfo,
+} from "./managerTopic.js";
 import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
@@ -323,7 +328,11 @@ const homeAddAgent = button("Agregar agente", "btn sm primary", () => {
 			}),
 		);
 });
-homeEl.append(homeTitle, homeNote, homeNew, homeAddAgent);
+// The Manager with no project to read: its first use says so (ux-manager §8).
+const homeNoProjects = el("div", "ps-home-noprojects");
+let homeNoProjectsFor = "";
+homeEl.append(homeTitle, homeNote, homeNoProjects, homeNew, homeAddAgent);
+onManagerInfo(() => paintSpace());
 const phoneMq = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 768px)") : null;
 phoneMq?.addEventListener?.("change", () => placeSpace());
 // manager.css's breakpoint for the Manager's own column.
@@ -543,6 +552,7 @@ function paintSpace(): void {
 			: empty
 				? "Sin conversaciones todavía"
 				: "";
+	homeNoProjects.hidden = true;
 	homeNote.textContent = gone
 		? "No existe o fue archivado."
 		: noTeam
@@ -575,6 +585,12 @@ function paintManagerHome(empty: boolean): void {
 	homeNote.textContent = empty
 		? "Te cuenta qué pasa en los proyectos que le autorices y recuerda cómo preferís las cosas. Solo lee: no escribe en los proyectos ni decide por vos."
 		: "";
+	const noProjects = empty && managerProjects()?.length === 0;
+	homeNoProjects.hidden = !noProjects;
+	if (noProjects && homeNoProjectsFor !== shown) {
+		homeNoProjectsFor = shown!;
+		homeNoProjects.replaceChildren(noProjectsNotice("ps-home-note"));
+	}
 	homeNew.hidden = !empty;
 	homeAddAgent.hidden = true;
 	document.body.classList.remove("ps-gone");

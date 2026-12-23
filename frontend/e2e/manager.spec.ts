@@ -416,6 +416,10 @@ test.describe("Manager · estados", () => {
 		const first = page.locator(".mgr-first");
 		await expect(first.getByRole("heading", { name: "Hablá con el Manager" })).toBeVisible();
 		await expect(first).toContainText("Todavía no puede leer ningún proyecto.");
+		await expect(first.getByRole("link", { name: "Elegí cuáles ›" })).toHaveAttribute(
+			"href",
+			"#/manager/settings",
+		);
 		const before = backend.acpMessages.length;
 		await first.getByRole("button", { name: "Prefiero los resúmenes en listas cortas" }).click();
 		await expect(page.locator(".ps-topic textarea")).toHaveValue(
@@ -424,5 +428,28 @@ test.describe("Manager · estados", () => {
 		// It filled the field and sent nothing.
 		expect(backend.acpMessages.length).toBe(before);
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-manager-first.png` });
+	});
+});
+
+test.describe("Manager · sin proyectos", () => {
+	test("#1329 · new, with no project to read: «Elegí cuáles ›» leads to its Ajustes", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableManager({ projects: [] });
+		backend.acpConversations = backend.acpConversations.filter(
+			(c) => c.projectId !== MANAGER_IDS.space,
+		);
+		await app.login("alice", "#/manager");
+		// The phone: its list is the screen and says it; wide, its empty page.
+		const where = app.mobile ? page.locator(".rail-mgr-noprojects") : page.locator(".ps-home");
+		const hidden = app.mobile
+			? page.locator(".ps-home-noprojects")
+			: page.locator(".rail-mgr-noprojects");
+		await expect(where).toContainText("Todavía no puede leer ningún proyecto.");
+		await expect(hidden).toBeHidden();
+		await where.getByRole("link", { name: "Elegí cuáles ›" }).click();
+		await expect(page).toHaveURL(/#\/manager\/settings$/);
 	});
 });
