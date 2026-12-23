@@ -317,6 +317,17 @@ reservados (`acp/agents.ts:139-147`), único por persona (409 `agent-name-taken`
 notificaciones usan `@${agent}` (`push.ts:97`) y cortan el cuerpo a 140 caracteres (`push.ts:20`). El DOM se
 arma con `textContent` (invariante): un nombre no inyecta HTML.
 
+**La preferencia de la persona** (#11566 §2) es conservar `@manager` como identificador técnico y
+mostrar aparte un nombre visible. Desde el riesgo, es la mejor opción [P]:
+
+- El identificador queda fijo y ASCII, que es lo que deciden el remitente, las rutas y los textos del
+  sistema.
+- El nombre visible es solo presentación.
+- Cambiarlo es actualizar un campo en la base: no recrea la sesión ni toca la memoria.
+
+Lo que hay que cuidar es que el nombre visible nunca reemplace al identificador donde algo decide quién
+habla.
+
 ### 4.2 Riesgos de un nombre visible libre («Ada», con mayúsculas, espacios, emoji)
 
 | Riesgo | Ejemplo | Dónde pega |
@@ -372,6 +383,14 @@ viaja en el push (el ícono del push es el de la app).
   - Son contenido de terceros en su workspace, que cambia sin pasar por nadie.
   - [SV] No sé si pasa igual en un contenedor real: el host del laboratorio tiene su propia
     configuración gestionada de Claude Code.
+  - **Choca con un pedido explícito de la persona:** «No habilites indiscriminadamente las skills de
+    desarrollo, las de mi cuenta ni herramientas adicionales» (#11566 §5).
+    - Hoy no están habilitadas: falta `Skill`.
+    - Pero están ahí, a una línea de `tools` de estarlo.
+    - [P] Antes de cualquier trabajo de skills:
+      - confirmarlo en el contenedor real, con un pedido de solo lectura;
+      - si se confirma, apagar la sincronización para el perfil del Manager;
+      - y sumar a la batería B1–B7 una verificación de que el Manager no tiene comandos de la cuenta.
 
 ### 5.2 Las tres vías
 
