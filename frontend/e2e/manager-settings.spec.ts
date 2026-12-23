@@ -85,7 +85,7 @@ test.describe("Manager · Ajustes", () => {
 		await expect.poll(() => backend.managerProjectWrites).toEqual([[]]);
 		const said = page.locator(".mp-removed[role=status]");
 		await expect(said).toContainText(
-			"Quitaste Educación HZ. Desde ahora el Manager no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.",
+			"Quitaste Educación HZ. Desde ahora Manager no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.",
 		);
 		await expect(hz).not.toBeChecked();
 		await said.getByRole("button", { name: "Deshacer" }).click();
@@ -148,7 +148,7 @@ test.describe("Manager · Memoria", () => {
 			"Los informes de Educación HZ se revisan los jueves",
 		]);
 		await expect(page.locator(`${PAGE} .mp-note-sub`).first()).toContainText(
-			"vigente · escrita por el Manager · verificada por vos",
+			"vigente · escrita por Manager · verificada por vos",
 		);
 		await expect(page.locator(PAGE)).not.toContainText("Una idea que ya no vale");
 		expect(app.errors).toEqual([]);
@@ -181,7 +181,7 @@ test.describe("Manager · Memoria", () => {
 		await page.getByRole("button", { name: "Reiniciar contexto…" }).click();
 		const dialog = page.getByRole("dialog", { name: "Reiniciar contexto" });
 		await expect(dialog).toContainText(
-			"El Manager empieza cada conversación sin recordar lo conversado.",
+			"Manager empieza cada conversación sin recordar lo conversado.",
 		);
 		await expect(dialog).toContainText(
 			"Se conserva: tus conversaciones, su memoria y lo que anotó.",
@@ -237,7 +237,7 @@ test.describe("Manager · Memoria", () => {
 		const go = dialog.getByRole("button", { name: "Reiniciar contexto" });
 		await go.dblclick();
 		await expect(dialog.locator(".modal-field-error")).toHaveText(
-			"El Manager está respondiendo. Probá de nuevo cuando termine: no se cambió nada.",
+			"Manager está respondiendo. Probá de nuevo cuando termine: no se cambió nada.",
 		);
 		await expect(dialog).toBeVisible();
 		const posts = backend.requests.filter(

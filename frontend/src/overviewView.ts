@@ -32,7 +32,7 @@
 import { openInbox } from "./acpInbox.js";
 import { inboxNow, inboxReadFailed, onInbox, refreshInbox } from "./acpInboxStore.js";
 import { subscribeAcp } from "./acpLive.js";
-import { agentHue, type TeamState, teamState } from "./acpModel.js";
+import { agentHue, agentInitial, type TeamState, teamState } from "./acpModel.js";
 import {
 	acpAgentsList,
 	onAcpAgentsRead,
@@ -710,7 +710,7 @@ function agentRow(a: AcpAgentInfo, pid: string | null): HTMLElement {
 			});
 		} else link.href = routeHash({ sessionId: a.sessionId, view: "terminal", detail: null });
 		const face = el("span", "acp-avatar ov-face");
-		face.dataset.initial = a.name.slice(0, 1).toUpperCase();
+		face.dataset.initial = agentInitial(a.name);
 		face.setAttribute("aria-hidden", "true");
 		const name = el("span", "ov-name", `@${a.name}`);
 		name.title = `@${a.name}`;

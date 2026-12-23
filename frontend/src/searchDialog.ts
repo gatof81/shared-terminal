@@ -34,7 +34,7 @@ import { createDialog, type Dialog } from "./components/dialog.js";
 import { fileIcon } from "./fileIcons.js";
 import { formatBytes, libraryDate } from "./format.js";
 import { authorText, CATEGORY_WORD, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
-import { isPersonalSpace, MANAGER_LABEL } from "./personalSpace.js";
+import { isPersonalSpace, managerLabel } from "./personalSpace.js";
 import { currentProject, projects } from "./projectDirectory.js";
 import { navigateProject, readProjectRoute } from "./router.js";
 import { SavedList } from "./savedList.js";
@@ -587,7 +587,7 @@ function openResult(k: SearchGroupName, item: unknown, opener: HTMLElement): voi
 
 /** Where a result is: its project's name, and the Manager's space by what it is (ux-manager §2). */
 function placeName(projectId: string | null | undefined, name: string | null): string | null {
-	return isPersonalSpace(projectId) ? MANAGER_LABEL : name;
+	return isPersonalSpace(projectId) ? managerLabel() : name;
 }
 
 function resultEl(k: SearchGroupName, item: unknown): HTMLElement {

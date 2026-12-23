@@ -16,7 +16,7 @@
 // phone's rail foot or at the bottom of a wide main area.
 
 import { watchAcpEvents } from "./acpLive.js";
-import { agentHue, isReplyNews } from "./acpModel.js";
+import { agentHue, agentInitial, isReplyNews } from "./acpModel.js";
 import type { AcpMessage } from "./api.js";
 import { projectName } from "./projectDirectory.js";
 import { topicTitle } from "./projectRail.js";
@@ -117,7 +117,7 @@ function paint(): void {
 	// One agent's avatar only when every answer is that agent's: a group of
 	// several agents under one face would read as one agent answering twice.
 	const oneAgent = news.every((n) => n.agent === last.agent);
-	const avatar = oneAgent ? el("span", "acp-avatar", last.agent.slice(0, 1).toUpperCase()) : null;
+	const avatar = oneAgent ? el("span", "acp-avatar", agentInitial(last.agent)) : null;
 	avatar?.style.setProperty("--acp-hue", String(agentHue(last.agent)));
 	avatar?.setAttribute("aria-hidden", "true");
 	let text: string;

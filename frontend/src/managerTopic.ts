@@ -6,7 +6,7 @@
 
 import { type AcpAgentInfo, type AcpManager, acpLogin, acpManager, startSession } from "./api.js";
 import { showToast } from "./components/toast.js";
-import { managerRef } from "./personalSpace.js";
+import { managerLabel, managerRef } from "./personalSpace.js";
 import { projectRouteHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
 import { button, el } from "./ui.js";
@@ -105,7 +105,7 @@ export function composerNote(
 			el(
 				"p",
 				undefined,
-				"El Manager no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla.",
+				`${managerLabel()} no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla.`,
 			),
 		);
 		const acts = el("div", "mgr-note-acts");
@@ -136,7 +136,7 @@ export function composerNote(
 			go.setAttribute("aria-busy", "true");
 			void startSession(a.sessionId)
 				.then(() => refreshSessions())
-				.catch(() => showToast("No se pudo poner en marcha el Manager.", true))
+				.catch(() => showToast(`No se pudo poner en marcha ${managerLabel()}.`, true))
 				.finally(() => {
 					go.disabled = false;
 					go.removeAttribute("aria-busy");
@@ -145,7 +145,11 @@ export function composerNote(
 		});
 		const acts = el("div", "mgr-note-acts");
 		acts.append(go);
-		box.append(el("p", undefined, "El Manager está detenido: tu mensaje queda en cola."), acts);
+		box.append(
+			// «Su sesión … detenida», not «detenido»: no gender tied to the name.
+			el("p", undefined, `La sesión de ${managerLabel()} está detenida: tu mensaje queda en cola.`),
+			acts,
+		);
 		return box;
 	}
 	return null;
@@ -163,7 +167,7 @@ export function firstUse(fill: (text: string) => void): HTMLElement {
 	const box = el("div", "mgr-first");
 	box.setAttribute("role", "status");
 	box.append(
-		el("h2", "mgr-first-title", "Hablá con el Manager"),
+		el("h2", "mgr-first-title", `Hablá con ${managerLabel()}`),
 		el(
 			"p",
 			undefined,

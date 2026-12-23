@@ -2,7 +2,8 @@
 // ux-manager §3, P13): the Manager writes its claims as a list, each line
 // starting with a label of the CLI (`[hecho]`, `[persona]`, `[declarado @x]`,
 // `[viejo, desde F]`) or of its own judgement (`[inferencia]`,
-// `[contradicción]`, `[incierto]`). The label is recognised ONLY as a
+// `[contradicción]`, `[incierto]`, and `[opinión]` — the lines of its «Mi
+// lectura», 8B.1-a: always marked, never a source nor a fact). The label is recognised ONLY as a
 // literal prefix of a list item's text — the text is never interpreted —
 // and drawn one of two ways: what needs care gets a mark with its word at
 // the start of the line; the rest shows nothing until «Procedencia y
@@ -13,6 +14,7 @@
 // (textContent only) and only its first text node is trimmed here.
 
 import { markdownBlock } from "./chatMarkdown.js";
+import { managerLabel } from "./personalSpace.js";
 import { el } from "./ui.js";
 
 export type ProvenanceKind =
@@ -22,6 +24,7 @@ export type ProvenanceKind =
 	| "inferencia"
 	| "contradicción"
 	| "incierto"
+	| "opinión"
 	| "viejo";
 
 export interface ProvenanceLabel {
@@ -35,7 +38,7 @@ export interface ProvenanceLabel {
 }
 
 const LABEL =
-	/^\[(hecho|persona|inferencia|contradicción|incierto|declarado @([a-z][a-z0-9-]{1,31})|viejo, desde ([^\]\n]{1,32}))\][ \t]*/;
+	/^\[(hecho|persona|inferencia|contradicción|incierto|opinión|declarado @([a-z][a-z0-9-]{1,31})|viejo, desde ([^\]\n]{1,32}))\][ \t]*/;
 
 /** The label a line starts with, literally; null when it starts with none. */
 export function parseLabel(text: string): ProvenanceLabel | null {
@@ -76,11 +79,13 @@ export function lineLook(
 		case "declarado":
 			return { mark: null, prov: `según @${label.agent}` };
 		case "inferencia":
-			return { mark: "inferencia", prov: "deducido por el Manager" };
+			return { mark: "inferencia", prov: `deducido por ${managerLabel()}` };
 		case "contradicción":
 			return { mark: "no coincide", prov: "las fuentes no coinciden" };
 		case "incierto":
 			return { mark: "sin confirmar", prov: "sin confirmar" };
+		case "opinión":
+			return { mark: "opinión", prov: `opinión de ${managerLabel()}, no un dato registrado` };
 		case "viejo": {
 			const d = shortDate(label.since ?? "");
 			return { mark: `dato del ${d}`, prov: `último dato del ${d}` };
@@ -116,7 +121,9 @@ export function provenanceBlock(text: string): HTMLElement {
 		const line = li.textContent ?? "";
 		const refs = [...line.matchAll(REF)].map((m) => m[0].replace(/\s+/, " "));
 		const links = [...li.querySelectorAll("a")].map((a) => a.textContent ?? "").filter(Boolean);
-		for (const r of [...refs, ...links]) sources.add(r);
+		// An opinion names what it is about, but nothing backs it: its
+		// references are no sources of the answer (ux-8b1a-detalle §4.2).
+		if (label.kind !== "opinión") for (const r of [...refs, ...links]) sources.add(r);
 		if (label.kind === "declarado" && label.agent) sources.add(`@${label.agent}`);
 		const look = lineLook(label, refs.length + links.length > 0);
 		labelled++;

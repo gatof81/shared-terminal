@@ -113,7 +113,7 @@ test.describe("Manager", () => {
 		await expect(page.locator(".acp-pick-btn")).toBeHidden();
 		await expect(page.locator(".ps-topic textarea")).toHaveAttribute(
 			"placeholder",
-			"Escribile al Manager…",
+			"Escribile a Manager…",
 		);
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-manager-thread.png` });
 	});
@@ -138,7 +138,7 @@ test.describe("Manager", () => {
 		await expect(archive).toContainText("su historial sigue legible en «Ver archivadas».");
 		await archive.click();
 		const dialog = page.getByRole("alertdialog", { name: `Archivar «${title}»` });
-		await expect(dialog).toContainText("legible en «Ver archivadas», en la lista del Manager.");
+		await expect(dialog).toContainText("legible en «Ver archivadas», en la lista de Manager.");
 		await expect(dialog).not.toContainText("Archivo,");
 		await dialog.getByRole("button", { name: "Cancelar" }).click();
 		await expect(dialog).toBeHidden();
@@ -165,9 +165,10 @@ test.describe("Manager · procedencia", () => {
 			"sin confirmar",
 			"inferencia",
 			"sin confirmar",
+			"opinión",
 		]);
 		const lines = answer.locator("li.mgr-line");
-		await expect(lines).toHaveCount(9);
+		await expect(lines).toHaveCount(10);
 		// The label is gone from the text: a literal prefix, never shown as typed.
 		await expect(answer).not.toContainText("[hecho]");
 		await expect(answer).not.toContainText("[declarado");
@@ -183,6 +184,10 @@ test.describe("Manager · procedencia", () => {
 		await expect(btn).toHaveAttribute("aria-expanded", "true");
 		await expect(lines.nth(2).locator(".mgr-prov")).toHaveText(" — según @arq");
 		await expect(lines.first().locator(".mgr-prov")).toHaveText(" — comprobado en el tablero");
+		// Its opinion says whose it is; its #43 is no source (8B.1-a, ux-8b1a-detalle §4.2).
+		await expect(lines.last().locator(".mgr-prov")).toHaveText(
+			" — opinión de Manager, no un dato registrado",
+		);
 		await expect(answer.locator(".mgr-prov-sources")).toHaveText(
 			"Fuentes: PR #41 · #43 · @arq · #45",
 		);
@@ -308,7 +313,7 @@ test.describe("Manager · estados", () => {
 		await expect(page.locator(".ps-topic-sub")).toHaveText("Manager · esperando login");
 		const note = page.locator(".mgr-note-login");
 		await expect(note).toContainText(
-			"El Manager no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla.",
+			"Manager no puede responder hasta que conectes su cuenta. Tu mensaje queda en cola y se responde solo al conectarla.",
 		);
 		await expect(note.getByRole("button", { name: "Conectar cuenta · Claude" })).toBeVisible();
 		const box = page.locator(".ps-topic textarea");
@@ -340,9 +345,11 @@ test.describe("Manager · estados", () => {
 		backend.pushAcp({ type: "message", message: waiting });
 		await expect(
 			page.locator(`${THREAD} .acp-post`, { hasText: "¿Qué quedó trabado?" }).locator(".acp-rs"),
-		).toContainText("en cola — el Manager está detenido");
+		).toContainText("en cola — la sesión de Manager está detenida");
 		const note = page.locator(".mgr-note-stopped");
-		await expect(note).toContainText("El Manager está detenido: tu mensaje queda en cola.");
+		await expect(note).toContainText(
+			"La sesión de Manager está detenida: tu mensaje queda en cola.",
+		);
 		await expect(page.locator(".ps-topic textarea")).toBeEnabled();
 		await note.getByRole("button", { name: "Ponelo en marcha" }).click();
 		await expect(note).toBeHidden();
@@ -381,7 +388,7 @@ test.describe("Manager · estados", () => {
 		await expect(page.locator(".ps-topic .acp-chat-error")).toBeHidden();
 	});
 
-	test("F7 · a send that fails keeps the draft: «No se envió al Manager.»", async ({
+	test("F7 · a send that fails keeps the draft: «No se envió a Manager.»", async ({
 		app,
 		page,
 	}) => {
@@ -393,7 +400,7 @@ test.describe("Manager · estados", () => {
 		const box = page.locator(".ps-topic textarea");
 		await box.fill("Anotá que los jueves reviso informes");
 		await page.locator(".ps-topic .acp-chat-send").click();
-		await expect(page.locator(".acp-chat-error")).toContainText("No se envió al Manager.");
+		await expect(page.locator(".acp-chat-error")).toContainText("No se envió a Manager.");
 		await expect(box).toHaveValue("Anotá que los jueves reviso informes");
 	});
 
@@ -414,7 +421,7 @@ test.describe("Manager · estados", () => {
 		});
 		await app.login("alice", "#/manager/c/c0000000-0000-4000-8000-0000000000a3");
 		const first = page.locator(".mgr-first");
-		await expect(first.getByRole("heading", { name: "Hablá con el Manager" })).toBeVisible();
+		await expect(first.getByRole("heading", { name: "Hablá con Manager" })).toBeVisible();
 		await expect(first).toContainText("Todavía no puede leer ningún proyecto.");
 		await expect(first.getByRole("link", { name: "Elegí cuáles ›" })).toHaveAttribute(
 			"href",

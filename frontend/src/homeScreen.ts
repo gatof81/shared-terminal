@@ -10,11 +10,12 @@
 
 import { type HomeScreen, homeScreenPref, setHomeScreen } from "./api.js";
 import { showToast } from "./components/toast.js";
-import { managerRef } from "./personalSpace.js";
+import { managerLabel, managerRef } from "./personalSpace.js";
 
-const OPTIONS: ReadonlyArray<{ id: HomeScreen; label: string }> = [
+/** The Manager's option by the name the person gave it (8B.1-a). */
+const OPTIONS = (): ReadonlyArray<{ id: HomeScreen; label: string }> => [
 	{ id: "overview", label: "Resumen" },
-	{ id: "manager", label: "Manager" },
+	{ id: "manager", label: managerLabel() },
 ];
 
 /** What it opens now: «Resumen» without a Manager, whatever was stored. */
@@ -23,7 +24,7 @@ export function homeScreen(): HomeScreen {
 }
 
 export const homeScreenLabel = (h: HomeScreen = homeScreen()) =>
-	OPTIONS.find((o) => o.id === h)?.label ?? "Resumen";
+	OPTIONS().find((o) => o.id === h)?.label ?? "Resumen";
 
 /** Told after a change is saved (Ajustes del Manager repeats the value). */
 export const HOME_SCREEN_EVENT = "st:home-screen";
@@ -63,7 +64,7 @@ export function homeScreenControl(): HTMLElement | null {
 			b.setAttribute("aria-disabled", String(saving));
 		}
 	};
-	for (const o of OPTIONS) {
+	for (const o of OPTIONS()) {
 		const b = document.createElement("button");
 		b.type = "button";
 		b.className = "text-size-opt";

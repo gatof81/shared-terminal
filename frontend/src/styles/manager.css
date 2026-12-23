@@ -47,10 +47,29 @@
 .manager-row-sub {
   display: none;
 }
+/* Its avatar in the place of a section's icon (overview.css: 24px wide,
+   2.75rem on the phone), centred in that slot so its name lines up with
+   «Resumen». */
+.manager-row-face {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 2px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.manager-row-face::before {
+  content: attr(data-initial);
+}
 .manager-row-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+.manager-row .project-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Something unseen: its one signal is the bold (STA-11, never a number).
    overview.css sets the row's name at 600 after projects.css's .psig-news
@@ -59,6 +78,12 @@
   font-weight: 700;
 }
 @media (max-width: 768px) {
+  .manager-row-face {
+    width: 24px;
+    height: 24px;
+    margin: 0 calc((2.75rem - 24px) / 2);
+    font-size: var(--fs-xs);
+  }
   .manager-row-sub:not(:empty) {
     display: block;
     padding: 0 2px;
@@ -74,10 +99,12 @@
   }
 }
 
-/* Its head: «Manager» and its word (ux-manager §1, STA-11). */
+/* Its head: its avatar, its name and its word (ux-manager §1, STA-11;
+   ux-8b1a-detalle §4.1: a long name in one line, with an ellipsis). */
 .rail-manager {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
   flex: 1 1 auto;
   min-width: 0;
   padding: 0 var(--s-2);
@@ -85,11 +112,28 @@
 .rail-manager[hidden] {
   display: none;
 }
+.rail-manager-face {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  font-size: var(--fs-s);
+}
+.rail-manager-face::before {
+  content: attr(data-initial);
+}
+.rail-manager-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .rail-manager-name {
   margin: 0;
   font-size: var(--fs-m);
   font-weight: 600;
   color: var(--c-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .rail-manager-word {
   font-size: var(--fs-s);

@@ -15,7 +15,7 @@
 
 import { inboxNow, onInbox } from "./acpInboxStore.js";
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
-import { agentHue, type TeamState, teamState } from "./acpModel.js";
+import { agentHue, agentInitial, type TeamState, teamState } from "./acpModel.js";
 import {
 	acpAgentsList,
 	acpAgentsReading,
@@ -43,7 +43,7 @@ import {
 	onManagerInfo,
 	readManagerInfo,
 } from "./managerTopic.js";
-import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
+import { isManagerAgent, isPersonalSpace, managerLabel, managerRef } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.js";
@@ -232,12 +232,16 @@ const selectorName = el("span", "rail-project-name");
 selector.append(selectorName, chevronDown());
 selector.addEventListener("click", () => openSelector());
 
-// The Manager's head (Etapa 8B): its name and its word, no selector — its
-// space is no project to switch from (ux-manager §11.1).
+// The Manager's head (Etapa 8B): its avatar, its name and its word, no
+// selector — its space is no project to switch from (ux-manager §11.1).
 const mgrHead = el("div", "rail-manager");
-const mgrName = el("h2", "rail-manager-name", MANAGER_LABEL);
+const mgrFace = el("span", "acp-avatar rail-manager-face");
+mgrFace.setAttribute("aria-hidden", "true");
+const mgrName = el("h2", "rail-manager-name");
 const mgrWord = el("span", "rail-manager-word");
-mgrHead.append(mgrName, mgrWord);
+const mgrText = el("div", "rail-manager-text");
+mgrText.append(mgrName, mgrWord);
+mgrHead.append(mgrFace, mgrText);
 mgrHead.hidden = true;
 
 railHead.append(back, selector, mgrHead);
@@ -1047,10 +1051,11 @@ function paint(): void {
  */
 function paintManagerMode(): void {
 	railBody.classList.toggle("is-manager", manager);
-	railBody.setAttribute("aria-label", manager ? MANAGER_LABEL : "Proyecto");
+	const name = managerLabel();
+	railBody.setAttribute("aria-label", manager ? name : "Proyecto");
 	selector.hidden = manager;
 	mgrHead.hidden = !manager;
-	pagesNav.setAttribute("aria-label", manager ? "Páginas del Manager" : "Páginas del proyecto");
+	pagesNav.setAttribute("aria-label", manager ? `Páginas de ${name}` : "Páginas del proyecto");
 	// The strip holds one set or the other, never both (a hidden link still counts as one).
 	const strip = manager ? MANAGER_PAGES : PROJECT_PAGES;
 	if (pagesNav.firstChild !== strip[0]) pagesNav.replaceChildren(...strip);
@@ -1067,6 +1072,17 @@ function paintManagerMode(): void {
 	} else if (archivedToggle.parentElement !== archBody)
 		archBody.prepend(archivedToggle, archivedList);
 	if (!manager) return;
+	// A name of 32 fits one line with an ellipsis; whole in its title (ux-8b1a-detalle §4.1).
+	if (mgrName.textContent !== name) {
+		mgrName.textContent = name;
+		mgrName.title = name;
+	}
+	const m = managerRef();
+	if (m) {
+		// Drawn by CSS (attr()): as text it would be a word of the head's label.
+		mgrFace.dataset.initial = agentInitial(m.name);
+		mgrFace.style.setProperty("--acp-hue", String(agentHue(m.name)));
+	}
 	const st = managerState();
 	mgrWord.textContent = st ? (st.short ?? st.label) : "";
 	mgrWord.className = `rail-manager-word${st ? ` tone-${st.tone}` : ""}`;
@@ -1286,7 +1302,7 @@ export function convStatus(c: AcpConversation): { label: string; tone: string } 
 			.flatMap((a) => a.runningIn ?? [])
 			.find((r) => r.conversationId === c.id && r.work)?.work;
 		return {
-			label: `${working.map((a) => (isManagerAgent(a.name) ? MANAGER_LABEL : `@${a.name}`)).join(", ")} trabajando…${inWork ? ` · trabajo ${inWork}` : ""}`,
+			label: `${working.map((a) => (isManagerAgent(a.name) ? managerLabel() : `@${a.name}`)).join(", ")} trabajando…${inWork ? ` · trabajo ${inWork}` : ""}`,
 			tone: "busy",
 		};
 	}
@@ -1307,7 +1323,7 @@ function agentRow(a: AcpAgentInfo, st: TeamState): HTMLElement {
 	// The initial is drawn by CSS (like a sidebar row's face): as text it
 	// would be a word of the row its accessible name does not start with.
 	const face = el("span", "acp-avatar rail-face");
-	face.dataset.initial = a.name.slice(0, 1).toUpperCase();
+	face.dataset.initial = agentInitial(a.name);
 	face.setAttribute("aria-hidden", "true");
 	face.append(el("span", `rail-dot tone-${st.tone}`));
 	const text = el("span", "rail-row-text");

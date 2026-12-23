@@ -329,7 +329,8 @@ export const MANAGER_IDS = {
 /**
  * The Manager's answer in «Qué cambió en Educación HZ»: one line per CLI
  * label (ux-manager §3), each drawn as its prefix says — and one `[hecho]`
- * without a reference, which reads «sin confirmar».
+ * without a reference, which reads «sin confirmar» — and its «Mi lectura»
+ * (8B.1-a): one `[opinión]`, marked, whose #43 is no source.
  */
 export const MANAGER_ANSWER = [
 	"Desde tu última consulta (viernes 18-12, 14:00), en Educación HZ:",
@@ -343,6 +344,10 @@ export const MANAGER_ANSWER = [
 	"- [inferencia] #43 no está trabada por un error: falta tu respuesta.",
 	"- [hecho] El equipo terminó la revisión de accesibilidad.",
 	"- [persona] Preferís los resúmenes en listas cortas.",
+	"",
+	"**Mi lectura**",
+	"",
+	"- [opinión] El exportador depende de #43: si la respondés hoy, puede estar el viernes.",
 	"",
 	"La pregunta está en Pendientes.",
 ].join("\n");
@@ -584,6 +589,18 @@ export interface TerminalSocket {
 }
 
 // ── The backend ─────────────────────────────────────────────────────────────
+
+/** `GET /api/acp/manager/profile` (8B.1-a): what the backend answers. */
+interface MockManagerProfile {
+	displayName: string;
+	hue: number;
+	style: string;
+	detail: string;
+	initiative: string;
+	instructions: string;
+	timezone: string;
+	updatedAt: string | null;
+}
 
 export class MockBackend {
 	current: MockUser | null = null;
@@ -3349,6 +3366,12 @@ export class MockBackend {
 	managerResets: Array<"context" | "memory"> = [];
 	/** The error code `POST /acp/manager/reset` answers instead (null: it resets). */
 	managerResetFailure: "busy" | "session-stopped" | null = null;
+	/**
+	 * Its profile (8B.1-a, `manager_profile`): null while never saved (the
+	 * backend's defaults then), with or without a Manager. The PUTs seen.
+	 */
+	managerProfile: MockManagerProfile | null = null;
+	managerProfileWrites: Array<Record<string, unknown>> = [];
 	/** «Pantalla inicial» by user id; absent reads `overview`. */
 	homeScreens = new Map<string, "overview" | "manager">();
 	homeScreenWrites: string[] = [];
@@ -3359,8 +3382,15 @@ export class MockBackend {
 	 * answer carrying every provenance label, one with news — Educación HZ
 	 * authorised, and an archived project of hers.
 	 */
-	enableManager(opts: { projects?: string[] } = {}): void {
+	enableManager(opts: { projects?: string[]; displayName?: string; hue?: number } = {}): void {
 		this.manager = true;
+		if (opts.displayName !== undefined || opts.hue !== undefined)
+			this.managerProfile = {
+				...this.profileOrDefaults(),
+				displayName: opts.displayName ?? "Manager",
+				hue: opts.hue ?? 341,
+				updatedAt: iso(-100),
+			};
 		this.managerProjects = opts.projects ?? [PROJECT_IDS.hz];
 		this.sessions.push({
 			sessionId: MANAGER_IDS.session,
@@ -4373,14 +4403,48 @@ export class MockBackend {
 			);
 			return true;
 		}
+		if (path === "/acp/manager/profile" && method === "GET") {
+			await json(200, this.profileOrDefaults());
+			return true;
+		}
+		if (path === "/acp/manager/profile" && method === "PUT") {
+			const b = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+			this.managerProfileWrites.push(b);
+			const name = b.displayName;
+			if (name !== undefined) {
+				if (typeof name !== "string" || !name.trim() || name.includes("@")) {
+					await json(400, { error: "bad-display-name" });
+					return true;
+				}
+				const taken = this.acpAgents.find(
+					(a) => a.profile !== "manager" && a.name === name.trim().toLowerCase(),
+				);
+				if (taken) {
+					await json(400, { error: "display-name-taken", agent: taken.name });
+					return true;
+				}
+			}
+			this.managerProfile = {
+				...this.profileOrDefaults(),
+				...(b as object),
+				updatedAt: iso(0),
+			} as MockManagerProfile;
+			// As the backend: every screen showing the Manager reads its name again.
+			this.pushAcp({ type: "agents" });
+			await json(200, this.managerProfile);
+			return true;
+		}
 		if (path === "/acp/manager" && method === "GET") {
 			const a = this.acpAgents.find((x) => x.profile === "manager");
 			if (!this.manager || !a) {
 				await json(404, { error: "no-manager" });
 				return true;
 			}
+			const profile = this.profileOrDefaults();
 			await json(200, {
 				name: a.name,
+				displayName: profile.displayName,
+				hue: profile.hue,
 				sessionId: a.sessionId,
 				spaceId: MANAGER_IDS.space,
 				projects: this.managerProjects.map((id) => ({
@@ -5785,6 +5849,22 @@ export class MockBackend {
 
 	private ownerName(s: MockSession): string {
 		return Object.values(USERS).find((u) => u.userId === s.ownerUserId)?.username ?? "?";
+	}
+
+	/** The saved profile, or the backend's defaults (managerProfile.ts). */
+	profileOrDefaults(): MockManagerProfile {
+		return (
+			this.managerProfile ?? {
+				displayName: "Manager",
+				hue: 341,
+				style: "directo",
+				detail: "normal",
+				initiative: "sugiere",
+				instructions: "",
+				timezone: "UTC",
+				updatedAt: null,
+			}
+		);
 	}
 
 	serialize(s: MockSession) {

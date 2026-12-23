@@ -5,7 +5,7 @@
 import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
 import { deliveredContinuation, readyText } from "./continuationModel.js";
 import { clockTime } from "./format.js";
-import { isManagerAgent } from "./personalSpace.js";
+import { isManagerAgent, managerHue, managerLabel, nameInitial } from "./personalSpace.js";
 import { agentWaitShort, agentWaitText } from "./waitModel.js";
 
 /** The models offered for an ACP agent; the first is the default. */
@@ -373,9 +373,16 @@ export function answerText(form: QuestionForm, answerJson: string | null): strin
  * shows (its topics, the rail, the sidebar): `--acp-hue`.
  */
 export function agentHue(name: string): number {
+	// The Manager's is the one the person chose (8B.1-a), wherever it shows.
+	if (isManagerAgent(name)) return managerHue();
 	let h = 0;
 	for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
 	return h;
+}
+
+/** An agent's avatar letter: its name's first; the Manager's, of the name the person gave it. */
+export function agentInitial(name: string): string {
+	return isManagerAgent(name) ? nameInitial(managerLabel()) : name.slice(0, 1).toUpperCase();
 }
 
 /**
@@ -759,13 +766,14 @@ export function waitParts(wait: AcpWait | undefined, ctx: WaitContext): WaitPart
 			];
 		}
 		case "runner-down":
-			// The Manager is named by what it is (ux-manager §7), as its head says.
+			// The Manager by the name the person gave it, never its id (ux-manager §7);
+			// «su sesión … detenida», not «detenido»: no gender tied to the name.
 			return [
 				text(
 					isManagerAgent(ctx.name)
 						? ctx.stopped
-							? "el Manager está detenido"
-							: "el Manager no da señal"
+							? `la sesión de ${managerLabel()} está detenida`
+							: `${managerLabel()} no da señal`
 						: ctx.stopped
 							? `la sesión de @${ctx.name} está detenida`
 							: `@${ctx.name} no da señal`,

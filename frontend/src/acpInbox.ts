@@ -34,6 +34,7 @@ import { inboxNow, onInbox, refreshInbox } from "./acpInboxStore.js";
 import { liveBanner } from "./acpLiveBanner.js";
 import {
 	agentHue,
+	agentInitial,
 	agentNow,
 	answerText,
 	interruptSummary,
@@ -1550,7 +1551,7 @@ function itemShell(
 	const face = el(
 		"span",
 		gone ? "acp-avatar is-gone" : "acp-avatar",
-		gone ? "?" : agent.slice(0, 1).toUpperCase(),
+		gone ? "?" : agentInitial(agent),
 	);
 	face.setAttribute("aria-hidden", "true");
 	item.style.setProperty("--acp-hue", String(agentHue(agent)));
@@ -1628,7 +1629,7 @@ function questionItem(q: InboxQuestion): HTMLElement {
 function foldedQuestion(q: InboxQuestion): HTMLElement {
 	const item = el("div", "acp-ib-item is-question is-folded");
 	item.style.setProperty("--acp-hue", String(agentHue(q.agent)));
-	const face = el("span", "acp-avatar", q.agent.slice(0, 1).toUpperCase());
+	const face = el("span", "acp-avatar", agentInitial(q.agent));
 	face.setAttribute("aria-hidden", "true");
 	const text = questionForm(q.request).message || "Tiene una pregunta para vos.";
 	const line = el("button", "acp-ib-qline");
