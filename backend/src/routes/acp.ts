@@ -1405,7 +1405,7 @@ export function buildAcpRouter(
 			if (!owner) return;
 			res.setHeader("Cache-Control", "no-store");
 			const r = profilePatchOf(req.body, await acp.otherAgentNames(owner));
-			if ("error" in r) return void res.status(400).json({ error: r.error });
+			if ("error" in r) return void res.status(400).json(r);
 			res.json(await acp.setManagerProfile(owner, r.patch));
 		}),
 	);

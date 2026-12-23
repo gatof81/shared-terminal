@@ -64,9 +64,9 @@ describe("display name (spec-8b1a §1)", () => {
 
 	it("refuses another agent's name the same way, and takes the Manager's own default", () => {
 		const others = ["dev-b", "architect"];
-		expect(ok("Dev B", others)).toEqual({ error: "display-name-taken" });
-		expect(ok("devb", others)).toEqual({ error: "display-name-taken" });
-		expect(ok("Architect", others)).toEqual({ error: "display-name-taken" });
+		expect(ok("Dev B", others)).toEqual({ error: "display-name-taken", agent: "dev-b" });
+		expect(ok("devb", others)).toEqual({ error: "display-name-taken", agent: "dev-b" });
+		expect(ok("Architect", others)).toEqual({ error: "display-name-taken", agent: "architect" });
 		expect(ok("Manager", others)).toEqual({ value: "Manager" });
 		expect(nameKey("Shared-Terminal")).toBe(nameKey("shared terminal"));
 	});
@@ -130,7 +130,10 @@ describe("PUT body", () => {
 			// One wrong field and nothing else is taken.
 			[{ hue: 10, style: "x" }, "bad-style"],
 		];
-		for (const [b, error] of cases) expect(patch(b), JSON.stringify(b)).toEqual({ error });
+		for (const [b, error] of cases)
+			expect(patch(b), JSON.stringify(b)).toEqual(
+				error === "display-name-taken" ? { error, agent: "dev-b" } : { error },
+			);
 		expect(patch({ instructions: "a".repeat(2000) })).toMatchObject({ patch: {} });
 	});
 

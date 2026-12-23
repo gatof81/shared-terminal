@@ -1998,6 +1998,11 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		];
 		for (const [body, error] of cases)
 			expect(await put(body), JSON.stringify(body)).toMatchObject({ status: 400, error });
+		// The one it collides with, for the interface's text (ux-8b1a-detalle §1.4).
+		expect((await put({ displayName: "Arq A" })).json).toEqual({
+			error: "display-name-taken",
+			agent: "arq-a",
+		});
 		expect((await get()).json).toMatchObject({ displayName: "Ada", hue: 200, detail: "normal" });
 		// The person's profile, not another's: a second user sees its defaults.
 		expect((await call("GET", "/api/acp/manager/profile", { user: "u-other" })).json).toMatchObject(

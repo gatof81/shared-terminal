@@ -35,6 +35,12 @@ Sin fila, valen los valores por defecto: un Manager existente sigue funcionando 
 - `GET /api/acp/manager/profile` y `PUT /api/acp/manager/profile`: **solo la persona con su sesión de
   navegador**. Un `ST_TOKEN` de cualquier agente, incluido el del Manager, recibe 403. El `PUT` valida
   todo §1 y responde el perfil guardado. Las dos rutas entran en el inventario del arnés de barrido.
+  Un `PUT` rechazado responde 400 con un código por caso, para que la interfaz diga cada uno con su texto
+  (`ux-8b1a-detalle.md` §1.4): `bad-display-name` (vacío, más de 32, `@`, control, carácter invisible o
+  salto de línea; el navegador los distingue antes de enviar), `display-name-reserved`,
+  `display-name-taken` con `agent` (el agente con el que choca), `bad-hue`, `bad-style`, `bad-detail`,
+  `bad-initiative`, `bad-instructions`, `bad-timezone` y `bad-profile` (cuerpo vacío o con un campo
+  desconocido). Con un campo mal no se escribe ninguno.
 - `GET /api/acp/manager` suma `displayName` y `hue`.
 - El pedido de trabajo (claim) de un mensaje al Manager lleva el perfil vigente, leído en cada claim, sin
   caché. Contrato del runner **4**; el procedimiento de deploy y rollback es el de 8B.

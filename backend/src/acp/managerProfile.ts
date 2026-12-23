@@ -99,6 +99,15 @@ export type ProfileError =
 	| "bad-instructions"
 	| "bad-timezone";
 
+/**
+ * What a refused PUT answers (400): one code per case the interface words
+ * differently (ux-8b1a-detalle §1.4) — `bad-display-name` (empty, over 32,
+ * `@`, a control, an invisible character or a line break: the browser tells
+ * those apart before sending), `display-name-reserved` and
+ * `display-name-taken` with the `agent` it collides with.
+ */
+export type ProfileRefusal = { error: ProfileError; agent?: string };
+
 const FIELDS = [
 	"displayName",
 	"hue",
@@ -120,7 +129,7 @@ const length = (s: string) => [...s].length;
 export function displayNameOf(
 	v: unknown,
 	otherAgents: readonly string[],
-): { value: string } | { error: ProfileError } {
+): { value: string } | ProfileRefusal {
 	// Checked before trimming, which would quietly drop a trailing line break.
 	if (typeof v !== "string" || !isWellFormed(v) || NAME_FORBIDDEN_RE.test(v))
 		return { error: "bad-display-name" };
@@ -130,7 +139,9 @@ export function displayNameOf(
 	// A name of separators only («---») has no letters to tell it by.
 	if (!key) return { error: "bad-display-name" };
 	if (RESERVED_KEYS.has(key)) return { error: "display-name-reserved" };
-	if (otherAgents.some((a) => nameKey(a) === key)) return { error: "display-name-taken" };
+	// The agent it collides with goes back, for «Ya tenés un agente que se llama así (@dev)».
+	const taken = otherAgents.find((a) => nameKey(a) === key);
+	if (taken) return { error: "display-name-taken", agent: taken };
 	return { value: name };
 }
 
@@ -152,7 +163,7 @@ export function timezoneOf(v: unknown): string | null {
 export function profilePatchOf(
 	body: unknown,
 	otherAgents: readonly string[],
-): { patch: ProfilePatch } | { error: ProfileError } {
+): { patch: ProfilePatch } | ProfileRefusal {
 	if (typeof body !== "object" || body === null || Array.isArray(body))
 		return { error: "bad-profile" };
 	const b = body as Record<string, unknown>;
