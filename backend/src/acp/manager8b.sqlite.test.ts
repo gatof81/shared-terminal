@@ -3252,6 +3252,9 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 	// harness's backend: the [#1117] block made the Manager and its space.
 	const SPACE = "p-space";
 	const T: Record<string, string> = {};
+	// Where st keeps the parts of a long read (#1350): this block's own.
+	const pagesTmp = mkdtempSync(path.join(os.tmpdir(), "st-e8b-pages-"));
+	afterAll(() => rmSync(pagesTmp, { recursive: true, force: true }));
 	const st = async (key: string, ...args: string[]) => {
 		const { execFile } = await import("node:child_process");
 		const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
@@ -3265,6 +3268,7 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 						ST_URL: base,
 						ST_TOKEN: acp.tokenFor(agentId[key.startsWith("arq") ? "arq-a" : "manager"], "c:"),
 						ST_AGENT: key.startsWith("arq") ? "arq-a" : "manager",
+						TMPDIR: pagesTmp,
 						...(key.startsWith("c:")
 							? { ST_TOKEN: acp.tokenFor(agentId.manager, key), ST_AGENT: "manager" }
 							: {}),
@@ -3494,6 +3498,54 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 			expect(r.err).toBe(
 				"st: no hay un proyecto con ese id o nombre que puedas leer (project-not-found)\n",
 			);
+		}
+	});
+
+	it("#1350 a read past the Bash tool's 30 000 bytes comes in parts under them; st page gives the rest of THAT read, whole", async () => {
+		await delivered(null, PA);
+		const t = await ownerCall("POST", "/api/acp/tasks", {
+			projectId: PA,
+			title: `Larga ${"t".repeat(120)}`,
+		});
+		const task = String(t.id ?? t.task?.id);
+		const tokens = Array.from({ length: 90 }, (_, i) => `p${String(i).padStart(2, "0")}`);
+		for (const k of tokens) note(task, `${k} ${"x".repeat(300)}`);
+		// The production case: a --since last of a busy day, its marker pending.
+		const r = await delivered(null, PA);
+		expect(r.code, r.err).toBe(0);
+		expect(Buffer.byteLength(r.out)).toBeLessThan(30_000);
+		const first = /^— parte 1 de (\d+): sigue con st page ([0-9a-f]{16}) 2 —\n$/m.exec(r.out);
+		expect(first, r.out.slice(-300)).not.toBeNull();
+		const [total, id] = [Number(first?.[1]), first?.[2] as string];
+		expect(total).toBeGreaterThan(1);
+		let whole = r.out.slice(0, first?.index);
+		for (let n = 2; n <= total; n++) {
+			const p = await st("manager", "page", id, String(n));
+			expect(p.code, p.err).toBe(0);
+			expect(Buffer.byteLength(p.out)).toBeLessThan(30_000);
+			const tail =
+				n < total
+					? `— parte ${n} de ${total}: sigue con st page ${id} ${n + 1} —\n`
+					: `— parte ${n} de ${total}: fin —\n`;
+			expect(p.out.endsWith(tail), p.out.slice(-200)).toBe(true);
+			whole += p.out.slice(0, -tail.length);
+		}
+		// Every line once, none lost at a cut, and the end of the read is there.
+		expect([...whole.matchAll(/nota: (p\d\d) /g)].map((m) => m[1])).toEqual(tokens.toReversed());
+		expect(whole).toMatch(/^ahora: /m);
+		expect(whole).toContain("cuando se entregue esta respuesta");
+		// A part is that read, not a new one: the delivered read moved the marker once.
+		expect((await delivered(null, PA)).out).not.toContain("nota: p");
+		// st page opens only what it kept, by its own id.
+		for (const args of [
+			["page", "../../etc/passwd", "1"],
+			["page", id, "0"],
+			["page", id, String(total + 1)],
+			["page", "0123456789abcdef", "1"],
+		]) {
+			const p = await st("manager", ...args);
+			expect(p.code, args.join(" ")).not.toBe(0);
+			expect(p.out, args.join(" ")).toBe("");
 		}
 	});
 

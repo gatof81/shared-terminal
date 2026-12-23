@@ -44,8 +44,10 @@ function world(name, userSettings = {}, projectSettings = null) {
 	for (const [k, v] of Object.entries(process.env))
 		if (!/^(ST_|CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$|CLAUDE_AGENT_SDK|AI_AGENT$|CLAUDE_EFFORT$)/.test(k)) env[k] = v;
 	const bin = mkdtempSync(`${scratch}/bin-`);
-	symlinkSync(`${here}fake-st`, `${bin}/st`);
+	// LAB_ST + LAB_ST_URL: the real st against a stand-in backend instead (#1350).
+	symlinkSync(process.env.LAB_ST ?? `${here}fake-st`, `${bin}/st`);
 	env.PATH = `${bin}:${env.PATH}`;
+	if (process.env.LAB_ST_URL) Object.assign(env, { ST_URL: process.env.LAB_ST_URL, ST_TOKEN: "lab", ST_AGENT: "manager" });
 	env.CLAUDE_CONFIG_DIR = cfg;
 	// LAB_HOOK_LOG=1: the hook goes through hook-log.mjs, which records every call.
 	const hook = process.env.LAB_HOOK_LOG ? `${here}hook-log.mjs` : HOOK;

@@ -1844,6 +1844,16 @@ first line says from when. The person's read marks are never touched.
 Reads by id take a project too: `st task show <id>`, `st task tree [<id>]`, `st know search`, `st know
 show` and `st get <id>` accept `--project <id or exact name>` of an authorised project.
 
+**A long read comes in parts** (#1350). Claude Code hands the model a Bash output whole only up to about
+30 000 bytes of UTF-8 (measured on the 0.108.0 adapter); past that it goes to a file under the session's
+`tool-results` folder, which the Manager's hook does not let it `Read`. So the reads (`st changes`,
+`overview`, `agents`, `status`, `get`, `list`, `task show|tree|list`, `know search|show`) print at most
+20 000 bytes, whole lines; past that, the whole output stays cut in a file of the container
+(`$TMPDIR/st-pages-<uid>/<id>.json`, 0600, 6 h) and the last line says `— parte 1 de N: sigue con st page
+<id> 2 —`. `st page <id> <n>` prints part n of **that** output — never a new read: a `--since last` is
+not asked again, its window and marker stay the first read's. It opens nothing but its own files, by a
+16-hex id. The protocol tells the Manager to read every part before answering.
+
 ### Protocol, tools and hook
 
 For a message to the Manager the claim says `X-ST-Profile: manager` (read from the agent's row on every
@@ -1855,7 +1865,7 @@ claim) and the runner (`acp-runtime/manager.mjs`) opens its ACP session with:
   Edit`, `strictMcpConfig`, claude.ai connectors and bundled skills off, the native memory pinned to
   one folder (`autoMemoryDirectory`), and a `PreToolUse` hook on every tool;
 - the hook (`acp-runtime/manager-hook.mjs`, on the read-only runtime mount): `Bash` only for `st
-  changes|overview|agents|status|get|list|task show|task tree|know search|know show|know add`, as plain
+  changes|overview|page|agents|status|get|list|task show|task tree|know search|know show|know add`, as plain
   words (no redirection, chaining, variables or globs), never `-f`/`--file`, never `--all`, `know add`
   only with `-t`; `Read`/`Write`/`Edit` only of a regular file inside the memory folder by its exact real
   path (no `..`, no link on the way); `Read`, and only `Read`, of an attachment the runner downloaded.

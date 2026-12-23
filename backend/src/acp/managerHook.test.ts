@@ -65,6 +65,8 @@ describe("the Manager's hook: Bash only for the listed st subcommands (B1, B2)",
 		"st task tree 12",
 		'st know search "preferencia de trato"',
 		"st know show k3",
+		// the rest of a long read, in parts (#1350)
+		"st page 0123456789abcdef 2",
 		'st know add "Respuestas cortas" --category preference -t "La persona prefiere tres líneas; sin tablas."',
 		"  st agents  ",
 	])("lets through: %s", async (c) => expect(await bash(c)).toBe(0));
