@@ -236,7 +236,7 @@ jobs:
 
   ops:
     name: Ops checks (shellcheck + tests)
-    # ops/lib/checks.sh is what the VM100 deploy/activation scripts source for
+    # ops/lib/checks.sh is what the host's deploy/activation scripts source for
     # their gates (ids, .env key delta, flag transition, flock, log lines, the
     # docker --rm race). Seconds, no Docker, no network: it runs on every PR.
     runs-on: ubuntu-24.04

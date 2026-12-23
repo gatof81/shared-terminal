@@ -764,7 +764,7 @@ root_only() { # $1 = path
 	[[ -e $1 && ! -L $1 && $(stat -c %u "$1") == "$EUID" && $((0$(stat -c %a "$1") & 022)) == 0 ]]
 }
 ST_OPS_SETPRIV=setpriv   # the tests point it elsewhere
-# Who runs git on ST_DIR. On VM100 the deployed checkout is the host user's (775/664) by design: git then runs AS
+# Who runs git on ST_DIR. On the host the deployed checkout is the host user's (775/664) by design: git then runs AS
 # THAT OWNER (uid/gid from stat, numeric; no supplementary groups), so whatever its .git/config can execute runs with
 # the owner's privileges, never root's. A root-owned checkout keeps root_only and runs as is. Never root on a
 # repository someone else can write. Sets GIT_RUNAS, or RUNAS_WHY and answers 1.
@@ -854,7 +854,7 @@ verb_release_data() {
 
 	# FROM: HEAD of the deployed checkout (host.conf ST_DIR), read as its owner (st_dir_runas), only if it is the
 	# target of the last request closed done and that request's dist is the one running — which proves what runs.
-	# No `git status`: on VM100 the kit's 04 runs git as root with umask 077, so .git/index is root's 0600 and the
+	# No `git status`: on the host the kit's 04 runs git as root with umask 077, so .git/index is root's 0600 and the
 	# owner cannot read it; rev-parse HEAD needs no index.
 	local head
 	if [[ -z $ST_DIR ]]; then rd_unknown FROM "$HOST_WHY"

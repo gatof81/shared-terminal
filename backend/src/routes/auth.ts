@@ -117,7 +117,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			isLead,
 			resourceCaps,
 			...(authenticated ? { homeScreen } : {}),
-			// No frontend reads it any more; it stays constant because the VM100
+			// No frontend reads it any more; it stays constant because the host's
 			// deploy kit compares it with host.conf FEATURE_ON (01-preflight
 			// against the old backend, 05-verify against the new one).
 			features: { projectChat: true, acpAgents: true },

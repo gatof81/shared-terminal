@@ -4,9 +4,9 @@
  * Incident 2026-11-03: on Docker's containerd image store (Docker 29,
  * `driver-type: io.containerd.snapshotter.v1`), re-building a tag removes the
  * image it pointed to IMMEDIATELY, even while containers are running on it —
- * no `rmi`, no `prune` (reproduced twice on VM100). A `docker build -t
+ * no `rmi`, no `prune` (reproduced twice on the host). A `docker build -t
  * shared-terminal-session` therefore deleted the image of every capturing
- * session, of session A and of Home Automation's retained O. What the same
+ * session, of session A and of session D's retained O. What the same
  * experiment showed keeps an image: another tag pointing at it.
  *
  * So every image a session container uses gets its own tag,
@@ -37,7 +37,7 @@
  * Not covered: `docker image rm -f` / `docker rmi` of a pin by hand, or
  * `docker image prune -a` of an image NO container uses (a retained
  * container, stopped, still uses its image). An image that is already gone
- * (B, HA, HZ after the incident) cannot be brought back by a pin — it is
+ * (B, C, D after the incident) cannot be brought back by a pin — it is
  * reported as `missing`.
  *
  * `SESSION_IMAGE_PINS=off` disables every write here (kill switch).

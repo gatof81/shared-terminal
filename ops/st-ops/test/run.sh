@@ -1368,7 +1368,7 @@ mv "$H/ws/.st-image-pins/exceptions.json" "$T/exc.json"
 rd_case "exceptions file missing" PINS_EXCEPTIONS_SHA256 "no .*exceptions.json"
 mv "$T/exc.json" "$H/ws/.st-image-pins/exceptions.json"
 # FROM: the last done request's target, and that request's dist running — else unknown. No git status: an index
-# the reader cannot open (VM100: the kit's 04 leaves .git/index root's 0600) still gives FROM.
+# the reader cannot open (on the host: the kit's 04 leaves .git/index root's 0600) still gives FROM.
 chmod 000 "$H/co/.git/index"
 expect_rc 0 "release-data with an unreadable index" st qa release-data
 expect_out "^FROM=$co_head$" "unreadable index: FROM still read"
@@ -1379,7 +1379,7 @@ git -C "$H/co" reset -q --hard "$co_head"
 chmod 0775 "$H/co"
 rd_case "group-writable root checkout" FROM "is root's but group/other-writable"
 chmod 0755 "$H/co"
-# The host's checkout belongs to the host user (VM100: 775/775/664): git runs as that owner through setpriv, never
+# The host's checkout belongs to the host user (on the host: 775/775/664): git runs as that owner through setpriv, never
 # as root. A fake stat reports uid/gid 1234 for the checkout (the tests cannot chown; 5678 for .git/config when
 # $T/co-config-other exists); a fake setpriv records its argv and runs the rest.
 cat >"$T/fakebin/stat" <<EOF

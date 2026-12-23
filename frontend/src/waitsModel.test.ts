@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AcpInbox, AcpMessage } from "./api.js";
-import { badgeName, decisionsText, inboxWaits, interruptionDecides } from "./waitsModel.js";
+import {
+	badgeName,
+	decisionsText,
+	inboxWaits,
+	interruptionDecides,
+	withoutBudgetWarnings,
+} from "./waitsModel.js";
 
 const P = "p-1";
 const Q = "p-2";
@@ -139,5 +145,18 @@ describe("waitsModel: one meaning of «te esperan» (I-15)", () => {
 		expect(badgeName({ decisions: 0, toSee: 5 })).toBe("Pendientes: 5 para ver");
 		expect(badgeName({ decisions: 0, toSee: 0 })).toBe("Pendientes: nada pendiente");
 		expect(decisionsText(2)).toBe("2 decisiones");
+	});
+
+	// #1283: a backend with the 80 % notice (#964 A) before this app has its row (#964 B).
+	it("a root at 80 % (state warn) is neither a spent row nor a decision", () => {
+		const warn = { ...budget(7), state: "warn" as const, used: 240, limit: 300 };
+		const read = withoutBudgetWarnings(box({ budgets: [budget(5), warn] }));
+		expect(read.budgets).toEqual([budget(5)]);
+		expect(inboxWaits(read)).toEqual({ decisions: 1, toSee: 0 });
+		expect(inboxWaits(read, P)).toEqual({ decisions: 1, toSee: 0 });
+		// An older backend's inbox, without the list, reads as none.
+		expect(
+			withoutBudgetWarnings({ ...box(), budgets: undefined } as unknown as AcpInbox).budgets,
+		).toEqual([]);
 	});
 });

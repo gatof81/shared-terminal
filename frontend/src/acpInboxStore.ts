@@ -7,6 +7,7 @@
 
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import { type AcpInbox, acpInbox } from "./api.js";
+import { withoutBudgetWarnings } from "./waitsModel.js";
 
 const DEBOUNCE_MS = 500;
 const POLL_MS = 15_000;
@@ -108,7 +109,7 @@ export function refreshInbox(delay = DEBOUNCE_MS): void {
 			.then(() => acpInbox())
 			.then((box) => {
 				if (g !== gen) return;
-				inbox = box;
+				inbox = withoutBudgetWarnings(box);
 				failed = false;
 				for (const l of listeners) l();
 			})

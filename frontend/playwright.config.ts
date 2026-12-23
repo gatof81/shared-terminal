@@ -18,6 +18,8 @@ const PORT = Number(
 export default defineConfig({
 	testDir: "./e2e",
 	testMatch: /.*\.spec\.ts/,
+	// The README's screenshots (playwright.readme.config.ts): not a test.
+	testIgnore: /e2e\/readme\//,
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
