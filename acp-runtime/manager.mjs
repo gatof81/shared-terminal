@@ -33,7 +33,9 @@ export function managerOptions({ node, hook, memoryDir, attachDir }) {
 	return {
 		tools: ["Bash", "Read", "Write", "Edit"],
 		strictMcpConfig: true,
-		env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1" },
+		// ST_PROFILE: st cuts its long reads in parts only for the Manager (bin/st,
+		// pageOutput, #1350) — output format, not a boundary.
+		env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1", ST_PROFILE: "manager" },
 		settings: {
 			autoMemoryDirectory: memoryDir,
 			disableAllHooks: false,

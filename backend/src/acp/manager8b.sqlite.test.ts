@@ -23,7 +23,7 @@
  * against the personal space; those cases are `it.todo` until their PR arrives.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -3269,6 +3269,8 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 						ST_TOKEN: acp.tokenFor(agentId[key.startsWith("arq") ? "arq-a" : "manager"], "c:"),
 						ST_AGENT: key.startsWith("arq") ? "arq-a" : "manager",
 						TMPDIR: pagesTmp,
+						// The runner's mark of the profile; "plain": a Manager's token without it.
+						ST_PROFILE: key === "plain" ? "" : "manager",
 						...(key.startsWith("c:")
 							? { ST_TOKEN: acp.tokenFor(agentId.manager, key), ST_AGENT: "manager" }
 							: {}),
@@ -3503,6 +3505,7 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 
 	it("#1350 a read past the Bash tool's 30 000 bytes comes in parts under them; st page gives the rest of THAT read, whole", async () => {
 		await delivered(null, PA);
+		const t0 = new Date().toISOString();
 		const t = await ownerCall("POST", "/api/acp/tasks", {
 			projectId: PA,
 			title: `Larga ${"t".repeat(120)}`,
@@ -3536,6 +3539,21 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 		expect(whole).toContain("cuando se entregue esta respuesta");
 		// A part is that read, not a new one: the delivered read moved the marker once.
 		expect((await delivered(null, PA)).out).not.toContain("nota: p");
+		// Without the runner's mark (anyone else, their pipes and redirections): whole, never a part.
+		const plain = await st("plain", "changes", PA, "--since", t0);
+		expect(plain.code, plain.err).toBe(0);
+		expect(Buffer.byteLength(plain.out)).toBeGreaterThan(30_000);
+		expect(plain.out).not.toContain("— parte ");
+		expect([...plain.out.matchAll(/nota: (p\d\d) /g)]).toHaveLength(tokens.length);
+		// Past its hour, a kept output is refused and deleted, even with no later read to sweep it.
+		const kept = path.join(pagesTmp, `st-pages-${process.getuid?.() ?? "u"}`, `${id}.json`);
+		expect(existsSync(kept)).toBe(true);
+		const old = new Date(Date.now() - 3_601_000);
+		utimesSync(kept, old, old);
+		const late = await st("manager", "page", id, "2");
+		expect(late.code).toBe(1);
+		expect(late.err).toContain("no hay una salida guardada");
+		expect(existsSync(kept)).toBe(false);
 		// st page opens only what it kept, by its own id.
 		for (const args of [
 			["page", "../../etc/passwd", "1"],

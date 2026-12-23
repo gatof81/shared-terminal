@@ -1846,10 +1846,11 @@ show` and `st get <id>` accept `--project <id or exact name>` of an authorised p
 
 **A long read comes in parts** (#1350). Claude Code hands the model a Bash output whole only up to about
 30 000 bytes of UTF-8 (measured on the 0.108.0 adapter); past that it goes to a file under the session's
-`tool-results` folder, which the Manager's hook does not let it `Read`. So the reads (`st changes`,
+`tool-results` folder, which the Manager's hook does not let it `Read`. So, for the Manager only (`ST_PROFILE=manager`, which the runner puts in its session's environment; anyone
+else, and any pipe or redirection of theirs, gets the whole output), the reads (`st changes`,
 `overview`, `agents`, `status`, `get`, `list`, `task show|tree|list`, `know search|show`) print at most
 20 000 bytes, whole lines; past that, the whole output stays cut in a file of the container
-(`$TMPDIR/st-pages-<uid>/<id>.json`, 0600, 6 h) and the last line says `— parte 1 de N: sigue con st page
+(`$TMPDIR/st-pages-<uid>/<id>.json`, 0600, 1 h: `st page` refuses and deletes an older one) and the last line says `— parte 1 de N: sigue con st page
 <id> 2 —`. `st page <id> <n>` prints part n of **that** output — never a new read: a `--since last` is
 not asked again, its window and marker stay the first read's. It opens nothing but its own files, by a
 16-hex id. The protocol tells the Manager to read every part before answering.

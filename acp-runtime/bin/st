@@ -62,7 +62,7 @@ const NO_PROJECT = { task: "no hay tareas", secret: "no hay secretos", wait: "no
 const PAGED = new Set(["changes", "overview", "agents", "status", "get", "list", "task show", "task tree", "task list", "know search", "know show"]);
 const PAGE_BYTES = 20_000;
 const PAGES_DIR = `${tmpdir()}/st-pages-${process.getuid?.() ?? "u"}`;
-const PAGE_TTL_MS = 6 * 3600_000;
+const PAGE_TTL_MS = 3600_000;
 // The backend's refusals, said in a line: the code's meaning and the details it sent.
 const REASONS = {
 	"unknown-recipient": "no hay un agente con ese nombre",
@@ -287,7 +287,10 @@ if ([cmd, ...beforeSep].some((a) => a === "--help" || a === "-h")) {
 	if (cmd === "browser") browserUsage(true);
 	usage(true);
 }
-if (PAGED.has(cmd === "task" || cmd === "know" ? `${cmd} ${args[0]}` : cmd)) pageOutput();
+// Only the Manager's (ST_PROFILE, set by the runner from its profile): anyone
+// else can open tool-results, and pipes or redirections (`st get 41 > f`,
+// `st task show 41 --all | grep`) must get the whole output, never a part.
+if (process.env.ST_PROFILE === "manager" && PAGED.has(cmd === "task" || cmd === "know" ? `${cmd} ${args[0]}` : cmd)) pageOutput();
 
 const workLine = (w) =>
 
@@ -922,11 +925,18 @@ function partTail(id, n, total) {
 function page(id, nArg) {
 	const n = /^[1-9]\d{0,4}$/.test(nArg) ? Number(nArg) : 0;
 	if (!/^[0-9a-f]{16}$/.test(id) || !n) usage();
+	const file = `${PAGES_DIR}/${id}.json`;
 	let parts;
 	try {
-		parts = JSON.parse(readFileSync(`${PAGES_DIR}/${id}.json`, "utf8"));
+		// Past its hour it is gone, also if no later read swept it: what was
+		// kept of a project does not outlive the turn that read it (nor its revocation).
+		if (Date.now() - statSync(file).mtimeMs > PAGE_TTL_MS) {
+			rmSync(file, { force: true });
+			throw new Error("expired");
+		}
+		parts = JSON.parse(readFileSync(file, "utf8"));
 	} catch {
-		console.error(`st: no hay una salida guardada con ese id (se guardan ${PAGE_TTL_MS / 3600_000} h): repetí la consulta`);
+		console.error(`st: no hay una salida guardada con ese id (se guarda 1 h): repetí la consulta`);
 		process.exit(1);
 	}
 	if (n > parts.length) {
