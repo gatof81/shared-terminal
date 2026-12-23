@@ -30,6 +30,11 @@ import { WARN_CROSSED_SQL } from "./budgets.js";
 import { claimPause } from "./claimPause.js";
 import { maxContinuationsFromEnv } from "./continuation.js";
 import { closingWaits } from "./externalWaits.js";
+import {
+	DEFAULT_MANAGER_PROFILE,
+	type ManagerProfile,
+	type ProfilePatch,
+} from "./managerProfile.js";
 import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { RUNNER_FILES } from "./runnerFiles.js";
 import { usageJson } from "./usage.js";
@@ -149,6 +154,32 @@ export function agentNameError(name: unknown): string | null {
 }
 
 // ── Rows ──────────────────────────────────────────────────────────────────
+
+/** A `manager_profile` row (v61). */
+interface ManagerProfileRow {
+	owner_user_id: string;
+	display_name: string;
+	hue: number;
+	style: ManagerProfile["style"];
+	detail: ManagerProfile["detail"];
+	initiative: ManagerProfile["initiative"];
+	instructions: string;
+	timezone: string;
+	updated_at: string;
+}
+
+function profileOf(r: ManagerProfileRow): ManagerProfile {
+	return {
+		displayName: r.display_name,
+		hue: Number(r.hue),
+		style: r.style,
+		detail: r.detail,
+		initiative: r.initiative,
+		instructions: r.instructions,
+		timezone: r.timezone,
+		updatedAt: r.updated_at,
+	};
+}
 
 /**
  * When this agent began, in `agent_messages.created_at`'s format (#209). A
@@ -787,6 +818,71 @@ export class AcpAgents {
 			[ownerUserId],
 		);
 		return r.results[0] ?? null;
+	}
+
+	/** The person's Manager profile (v61); its defaults while they never saved one. */
+	async managerProfile(ownerUserId: string): Promise<ManagerProfile> {
+		const r = await dbQuery<ManagerProfileRow>(
+			"SELECT * FROM manager_profile WHERE owner_user_id = ?",
+			[ownerUserId],
+		);
+		const row = r.results[0];
+		return row ? profileOf(row) : { ...DEFAULT_MANAGER_PROFILE };
+	}
+
+	/** The person's agents a display name must not pass for: all but the Manager. */
+	async otherAgentNames(ownerUserId: string): Promise<string[]> {
+		const r = await dbQuery<{ name: string }>(
+			"SELECT name FROM acp_agents WHERE owner_user_id = ? AND profile <> 'manager'",
+			[ownerUserId],
+		);
+		return r.results.map((x) => x.name);
+	}
+
+	/**
+	 * Saves the given fields of an already-validated patch (managerProfile.ts)
+	 * and gives the whole profile back. One statement, each column taken from
+	 * the patch or kept: two saves of different fields at once (the interface
+	 * saves per field; the time zone saves itself) never undo each other, as a
+	 * read-merge-write would. The first save inserts the row with the defaults
+	 * for what it does not name.
+	 */
+	async setManagerProfile(ownerUserId: string, patch: ProfilePatch): Promise<ManagerProfile> {
+		const d = DEFAULT_MANAGER_PROFILE;
+		const v = (k: keyof ProfilePatch) => (patch[k] === undefined ? null : patch[k]);
+		const r = await dbQuery<ManagerProfileRow>(
+			`INSERT INTO manager_profile (owner_user_id, display_name, hue, style, detail, initiative, instructions, timezone)
+			 VALUES (?1, COALESCE(?2, ?9), COALESCE(?3, ?10), COALESCE(?4, ?11), COALESCE(?5, ?12),
+				COALESCE(?6, ?13), COALESCE(?7, ?14), COALESCE(?8, ?15))
+			 ON CONFLICT (owner_user_id) DO UPDATE SET
+				display_name = COALESCE(?2, display_name), hue = COALESCE(?3, hue),
+				style = COALESCE(?4, style), detail = COALESCE(?5, detail),
+				initiative = COALESCE(?6, initiative), instructions = COALESCE(?7, instructions),
+				timezone = COALESCE(?8, timezone),
+				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			 RETURNING *`,
+			[
+				ownerUserId,
+				v("displayName"),
+				v("hue"),
+				v("style"),
+				v("detail"),
+				v("initiative"),
+				v("instructions"),
+				v("timezone"),
+				d.displayName,
+				d.hue,
+				d.style,
+				d.detail,
+				d.initiative,
+				d.instructions,
+				d.timezone,
+			],
+		);
+		// The name and the colour show wherever the Manager does: every open
+		// screen reloads them with the agents.
+		this.publish(ownerUserId, { type: "agents" });
+		return profileOf(r.results[0]);
 	}
 
 	/** Adapter bundles installed in the runtime dir (one dir each, with an `agent` entry). */

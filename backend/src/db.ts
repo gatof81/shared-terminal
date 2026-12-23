@@ -1639,6 +1639,40 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of MANAGER_8B_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Etapa 8B.1-a (#1352, spec-8b1a §1): the person's Manager profile — see
+		// MANAGER_PROFILE_DDL. A new table only: no existing row changes.
+		version: 61,
+		description: "ACP: the Manager's profile (name, colour, how it talks), one row per person",
+		apply: async () => {
+			for (const sql of MANAGER_PROFILE_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v61 (Etapa 8B.1-a, #1352). One row per person, keyed by the person and not
+ * by the agent: it survives deleting and recreating the Manager. Without a
+ * row every value is its default (acp/managerProfile.ts), so a Manager of
+ * before runs as it did without a data migration — and the defaults here are
+ * the same ones, for a row the first PUT inserts with only some fields.
+ *
+ * Like `profile` and `kind` in v60, the closed lists (style, detail,
+ * initiative) and the name rules live in code, not in CHECKs: the route
+ * validates every write and is the only writer (AcpAgents.setManagerProfile).
+ */
+const MANAGER_PROFILE_DDL: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS manager_profile (
+		owner_user_id TEXT PRIMARY KEY REFERENCES users(id),
+		display_name  TEXT NOT NULL DEFAULT 'Manager',
+		hue           INTEGER NOT NULL DEFAULT 341,
+		style         TEXT NOT NULL DEFAULT 'directo',
+		detail        TEXT NOT NULL DEFAULT 'normal',
+		initiative    TEXT NOT NULL DEFAULT 'sugiere',
+		instructions  TEXT NOT NULL DEFAULT '',
+		timezone      TEXT NOT NULL DEFAULT 'UTC',
+		updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+	)`,
 ];
 
 /**

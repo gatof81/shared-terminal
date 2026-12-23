@@ -1713,7 +1713,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			agent,
 			key,
 			user = OWNER,
-		}: { body?: unknown; agent?: string; key?: string; user?: string } = {},
+		}: { body?: unknown; agent?: string; key?: string | null; user?: string } = {},
 	) => {
 		const token = agent
 			? key === undefined
@@ -1896,12 +1896,114 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const m = await call("GET", "/api/acp/manager");
 		expect(m.json).toEqual({
 			name: "manager",
+			// No profile saved yet: its defaults (8B.1-a, spec-8b1a §1).
+			displayName: "Manager",
+			hue: 341,
 			sessionId: expect.any(String),
 			spaceId: SPACE,
 			projects: [{ projectId: PA, name: `Proyecto ${PA}` }],
 			contextEpoch: 0,
 			nativeMemory: true,
 		});
+	});
+
+	it("8B.1-a profile: an agent's ST_TOKEN — the Manager's too — gets 403 on both routes, and nothing is written", async () => {
+		const count = () =>
+			(db.prepare("SELECT COUNT(*) AS n FROM manager_profile").get() as { n: number }).n;
+		const before = count();
+		for (const agent of ["manager", "arq-a"])
+			for (const key of [undefined, "c:", "w:x"]) {
+				const label = `${agent} ${key ?? "session"}`;
+				expect(await call("GET", "/api/acp/manager/profile", { agent, key }), label).toMatchObject({
+					status: 403,
+					error: "owner-only",
+				});
+				expect(
+					await call("PUT", "/api/acp/manager/profile", {
+						agent,
+						key,
+						body: { displayName: "Intruso" },
+					}),
+					label,
+				).toMatchObject({ status: 403, error: "owner-only" });
+			}
+		// The runner's own token reaches only the runner routes.
+		expect(
+			await call("PUT", "/api/acp/manager/profile", {
+				agent: "manager",
+				key: null,
+				body: { displayName: "Intruso" },
+			}),
+		).toMatchObject({ status: 403, error: "session-credential-required" });
+		expect(count()).toBe(before);
+	});
+
+	it("8B.1-a profile: defaults without a row; PUT saves per field, validates whole, answers the profile; GET /manager carries name and hue", async () => {
+		const get = () => call("GET", "/api/acp/manager/profile");
+		const put = (body: unknown) => call("PUT", "/api/acp/manager/profile", { body });
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		const d = await get();
+		expect(d.status).toBe(200);
+		expect(d.headers.get("cache-control")).toBe("no-store");
+		expect(d.json).toEqual({
+			displayName: "Manager",
+			hue: 341,
+			style: "directo",
+			detail: "normal",
+			initiative: "sugiere",
+			instructions: "",
+			timezone: "UTC",
+			updatedAt: null,
+		});
+		const seen: string[] = [];
+		const off = acp.onEvent((owner, ev) => owner === OWNER && seen.push(ev.type));
+		let saved: Record<string, unknown>;
+		try {
+			const r = await put({ displayName: " Ada ", hue: 200 });
+			expect(r.status).toBe(200);
+			saved = r.json;
+		} finally {
+			off();
+		}
+		expect(seen).toContain("agents");
+		expect(saved).toEqual({
+			...d.json,
+			displayName: "Ada",
+			hue: 200,
+			updatedAt: expect.any(String),
+		});
+		// Another field later keeps the first ones.
+		expect((await put({ timezone: "America/Montevideo", style: "cercano" })).json).toMatchObject({
+			displayName: "Ada",
+			hue: 200,
+			style: "cercano",
+			timezone: "America/Montevideo",
+		});
+		expect((await call("GET", "/api/acp/manager")).json).toMatchObject({
+			name: "manager",
+			displayName: "Ada",
+			hue: 200,
+		});
+		// Refused: nothing of the body is written, even its valid fields.
+		const cases: Array<[unknown, string]> = [
+			[{ displayName: "Arq A" }, "display-name-taken"],
+			[{ displayName: "Shared-Terminal" }, "display-name-reserved"],
+			[{ displayName: "a\nb" }, "bad-display-name"],
+			[{ displayName: "x".repeat(33) }, "bad-display-name"],
+			[{ hue: 10, detail: "largo" }, "bad-detail"],
+			[{ instructions: "x".repeat(2001) }, "bad-instructions"],
+			[{ timezone: "+03:00" }, "bad-timezone"],
+			[{}, "bad-profile"],
+			[{ updatedAt: "x" }, "bad-profile"],
+		];
+		for (const [body, error] of cases)
+			expect(await put(body), JSON.stringify(body)).toMatchObject({ status: 400, error });
+		expect((await get()).json).toMatchObject({ displayName: "Ada", hue: 200, detail: "normal" });
+		// The person's profile, not another's: a second user sees its defaults.
+		expect((await call("GET", "/api/acp/manager/profile", { user: "u-other" })).json).toMatchObject(
+			{ displayName: "Manager", updatedAt: null },
+		);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 	});
 
 	it("L8 changing the list with an archived, personal, foreign, missing project or a name → 404, nothing written", async () => {

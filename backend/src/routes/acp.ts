@@ -57,6 +57,7 @@ import {
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { profilePatchOf } from "../acp/managerProfile.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
@@ -1367,14 +1368,45 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			const m = await acp.managerOf(owner);
 			if (!m) return void res.status(404).json({ error: "no-manager" });
+			const profile = await acp.managerProfile(owner);
 			res.json({
 				name: m.name,
+				displayName: profile.displayName,
+				hue: profile.hue,
 				sessionId: m.session_id,
 				spaceId: m.project_id,
 				projects: await acp.managerProjects(owner),
 				contextEpoch: m.context_epoch,
 				nativeMemory: MANAGER_NATIVE_MEMORY,
 			});
+		}),
+	);
+
+	// GET / PUT /manager/profile — how the Manager is called and talks
+	// (spec-8b1a §1–§2). The person's only, with their browser session: an
+	// agent's ST_TOKEN — the Manager's too, which must not rewrite the
+	// preferences that frame its own protocol — gets 403 owner-only. Without a
+	// Manager it still answers: the profile is the person's and outlives one.
+	// PUT takes any subset of the fields, validates each whole and writes none
+	// when one is wrong; it answers the saved profile.
+	router.get(
+		"/manager/profile",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			res.json(await acp.managerProfile(owner));
+		}),
+	);
+	router.put(
+		"/manager/profile",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const r = profilePatchOf(req.body, await acp.otherAgentNames(owner));
+			if ("error" in r) return void res.status(400).json({ error: r.error });
+			res.json(await acp.setManagerProfile(owner, r.patch));
 		}),
 	);
 
