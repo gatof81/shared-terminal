@@ -1991,7 +1991,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			[{ displayName: "a\nb" }, "bad-display-name"],
 			[{ displayName: "x".repeat(33) }, "bad-display-name"],
 			[{ hue: 10, detail: "largo" }, "bad-detail"],
-			[{ instructions: "x".repeat(2001) }, "bad-instructions"],
+			[{ instructions: "x".repeat(2049) }, "bad-instructions"],
 			[{ timezone: "+03:00" }, "bad-timezone"],
 			[{}, "bad-profile"],
 			[{ updatedAt: "x" }, "bad-profile"],

@@ -28,7 +28,11 @@ export interface ManagerProfile {
 }
 
 export const DISPLAY_NAME_MAX = 32;
-export const INSTRUCTIONS_MAX = 2000;
+/**
+ * In UTF-8 bytes, not characters (spec-8b1a, amendment R2): the bytes are
+ * what the protocol's token cap measures, and «ñ» or an emoji weigh more.
+ */
+export const INSTRUCTIONS_MAX_BYTES = 2048;
 
 /**
  * The hue the interface gives the Manager today: the frontend's
@@ -200,7 +204,7 @@ export function profilePatchOf(
 		if (typeof t !== "string" || !isWellFormed(t)) return { error: "bad-instructions" };
 		const text = t.replace(/\r\n?/g, "\n").normalize("NFC");
 		if (
-			length(text) > INSTRUCTIONS_MAX ||
+			Buffer.byteLength(text, "utf8") > INSTRUCTIONS_MAX_BYTES ||
 			[...text].some((c) => INSTRUCTIONS_FORBIDDEN_RE.test(c) && !INSTRUCTIONS_ALLOWED_CC.has(c))
 		)
 			return { error: "bad-instructions" };

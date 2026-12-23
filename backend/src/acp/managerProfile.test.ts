@@ -123,7 +123,9 @@ describe("PUT body", () => {
 			[{ style: "Directo" }, "bad-style"],
 			[{ detail: "largo" }, "bad-detail"],
 			[{ initiative: null }, "bad-initiative"],
-			[{ instructions: "a".repeat(2001) }, "bad-instructions"],
+			[{ instructions: "a".repeat(2049) }, "bad-instructions"],
+			// 1 025 characters, 2 050 bytes.
+			[{ instructions: "ñ".repeat(1025) }, "bad-instructions"],
 			[{ instructions: "a\u0007b" }, "bad-instructions"],
 			[{ instructions: 3 }, "bad-instructions"],
 			[{ timezone: "+01:00" }, "bad-timezone"],
@@ -134,7 +136,8 @@ describe("PUT body", () => {
 			expect(patch(b), JSON.stringify(b)).toEqual(
 				error === "display-name-taken" ? { error, agent: "dev-b" } : { error },
 			);
-		expect(patch({ instructions: "a".repeat(2000) })).toMatchObject({ patch: {} });
+		expect(patch({ instructions: "a".repeat(2048) })).toMatchObject({ patch: {} });
+		expect(patch({ instructions: "ñ".repeat(1024) })).toMatchObject({ patch: {} });
 	});
 
 	it("the default hue is the frontend's agentHue('manager')", () => {

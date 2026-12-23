@@ -39,7 +39,7 @@ Sin fila, valen los valores por defecto: un Manager existente sigue funcionando 
   (`ux-8b1a-detalle.md` §1.4): `bad-display-name` (vacío, más de 32, `@`, control, carácter invisible o
   salto de línea; el navegador los distingue antes de enviar), `display-name-reserved`,
   `display-name-taken` con `agent` (el agente con el que choca), `bad-hue`, `bad-style`, `bad-detail`,
-  `bad-initiative`, `bad-instructions`, `bad-timezone` y `bad-profile` (cuerpo vacío o con un campo
+  `bad-initiative`, `bad-instructions` (más de 2 048 bytes, enmienda 2), `bad-timezone` y `bad-profile` (cuerpo vacío o con un campo
   desconocido). Con un campo mal no se escribe ninguno.
 - `GET /api/acp/manager` suma `displayName` y `hue`.
 - El pedido de trabajo (claim) de un mensaje al Manager lleva el perfil vigente, leído en cada claim, sin
@@ -142,5 +142,22 @@ Dentro de las **dos páginas que ya existen** (Ajustes y Memoria); las cuatro p�
 
 Se pueden combinar o dividir con una razón técnica. Criterio de merge en la rama de integración: checks
 en verde, revisión resuelta, sin defectos relevantes pendientes.
+
+## Enmiendas a spec-8b1a.md (2026-12-23, tras el plan de pruebas de @qa, PR #1375)
+
+1. **Hora local (R1).** El runner agrega al encabezado de cada turno del Manager la hora actual en la zona
+   del perfil («· ahora 23:10 en ‹zona›»). `st changes --since ayer|hoy` se resuelve en la zona del perfil:
+   el runner la pasa en el entorno de la sesión, junto a `ST_PROFILE` (`ST_TZ`). El párrafo «Leer» del
+   protocolo deja de decir que «ayer» es el día UTC. Va en la tarea #1353.
+2. **Tope de instrucciones en bytes (R2).** `instructions` ≤ 2 048 bytes de UTF-8, no 2 000 caracteres.
+   El contador de la interfaz cuenta bytes y lo muestra como «espacio restante». El tope de tokens de §3
+   se fija con lo medido (aviso #11636). La validación del backend ya lo aplica desde el PR 1.
+3. **Zona horaria (R3).** No se guarda sola en cada apertura. Se guarda al crear el perfil; después, si el
+   dispositivo informa otra, Perfil muestra «Tu zona guardada es ‹A›; este dispositivo está en ‹B› · Usar
+   ‹B›». Solo cambia si la persona lo elige.
+4. **Borrar un recuerdo (condición de @qa).** La nota que queda después de «Borrar» ofrece ahí mismo
+   «Reiniciar contexto», con la frase de que una conversación abierta puede conservarlo hasta entonces.
+5. **Nombre en la primera línea (R4).** Queda como está; lo decide el caso CF3 de la batería. Si falla, el
+   nombre baja al bloque de preferencias.
 
 — `@architect` (Shared Terminal)
