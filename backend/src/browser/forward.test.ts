@@ -208,9 +208,11 @@ describe("muxScript (run for real)", () => {
 		const reader = new FrameReader();
 		const frames: ReturnType<FrameReader["push"]> = [];
 		child.stdout?.on("data", (d: Buffer) => frames.push(...reader.push(d)));
-		// Wait for the listener.
+		// Wait for the listener by time, not by attempts: the script sends no
+		// "listening" signal (stdout is the frame stream), and a loaded CI runner
+		// can take more than 3 s just to start a node child.
 		let sock: net.Socket | null = null;
-		for (let i = 0; i < 100 && !sock; i++) {
+		for (const deadline = Date.now() + 10_000; !sock && Date.now() < deadline; ) {
 			sock = await new Promise<net.Socket | null>((r) => {
 				const s = net.connect(allowed, "127.0.0.1");
 				s.once("connect", () => r(s));
@@ -237,7 +239,7 @@ describe("muxScript (run for real)", () => {
 			s.once("error", (e: NodeJS.ErrnoException) => r(e.code ?? "error"));
 		});
 		expect(refused).toBe("ECONNREFUSED");
-	});
+	}, 20_000);
 
 	it("refuses an invalid port", () => {
 		expect(() => muxScript([0])).toThrow();
