@@ -7,8 +7,8 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 import { expectMinPx, expectTarget } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const ROOT = "#project-view .ps-topic";
 const THREAD = `${ROOT} .acp-chat-thread`;
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Buscar" });
@@ -23,7 +23,7 @@ function longTopic(backend: MockBackend): number[] {
 			body: i % 10 === 0 ? `nota ${i}: revisá los shards del índice` : `nota ${i}`,
 			state: "done",
 			result_text: `listo ${i}`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: new Date(Date.parse("2026-11-01T10:00:00Z") + i * 60_000).toISOString(),
 			finished_at: new Date(Date.parse("2026-11-01T10:00:30Z") + i * 60_000).toISOString(),
@@ -105,7 +105,9 @@ test.describe("global search", () => {
 		await dialog(page)
 			.getByRole("button", { name: "Buscar también en el Archivo y los proyectos archivados" })
 			.click();
-		await expect(dialog(page).getByLabel("Incluir el Archivo y los proyectos archivados")).toBeChecked();
+		await expect(
+			dialog(page).getByLabel("Incluir el Archivo y los proyectos archivados"),
+		).toBeChecked();
 		expect(backend.searchQueries.at(-1)).toContain("archived=1");
 		await field(page).press("Escape");
 		await expect(field(page)).toHaveValue("");
@@ -276,7 +278,7 @@ test.describe("a link to a message", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		// The link's page is held until the person has gone elsewhere.
 		let release = () => {};
 		const held = new Promise<void>((r) => {
@@ -288,7 +290,7 @@ test.describe("a link to a message", () => {
 		});
 		await page.goto(`/${topic(CONV_IDS.ci)}/m/999999`);
 		await expect(page).toHaveURL(new RegExp(`${topic(CONV_IDS.ci)}$`));
-		await page.goto(`/#/projects/${HZ}`);
+		await page.goto(`/#/projects/${WEB}`);
 		release();
 		await page.goto(`/${topic(CONV_IDS.ci)}`);
 		await expect(page.locator(THREAD)).toContainText("bajalo sin perder cobertura");
@@ -308,7 +310,7 @@ test.describe("a link to a message", () => {
 		await page.getByRole("menuitem", { name: "Copiar enlace" }).click();
 		await expect(page.locator("#toast")).toContainText("Enlace copiado");
 		const text = await page.evaluate(() => navigator.clipboard.readText());
-		expect(text).toMatch(new RegExp(`/#/projects/${HZ}/c/${CONV_IDS.ci}/m/\\d+$`));
+		expect(text).toMatch(new RegExp(`/#/projects/${WEB}/c/${CONV_IDS.ci}/m/\\d+$`));
 	});
 });
 
@@ -331,7 +333,7 @@ test.describe("saved messages", () => {
 		backend.savedMessages.set(987654, "2026-11-01T00:00:00Z");
 
 		// The project's page, from the rail.
-		if (app.mobile) await page.goto(`/#/projects/${HZ}/saved`);
+		if (app.mobile) await page.goto(`/#/projects/${WEB}/saved`);
 		else await page.locator(".rail-body").getByRole("link", { name: "Guardados" }).click();
 		const list = page.locator(".saved-page");
 		await expect(list.locator(".saved-row")).toHaveCount(2);

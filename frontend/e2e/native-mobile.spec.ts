@@ -11,7 +11,7 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 import { expectMinPx } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const LONG = "seguridad-cumplimiento-normas-ok"; // 32 characters, the limit
 
@@ -23,7 +23,7 @@ function seedLong(backend: MockBackend): void {
 		to_id: LONG,
 		body: `@${LONG} revisá los permisos`,
 		state: "uncertain",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		finished_at: "2026-10-31T10:20:00Z",
 	});
@@ -66,7 +66,7 @@ test.describe("native floor on the phone (#120)", () => {
 		}) => {
 			seedLong(backend);
 			await page.setViewportSize({ width, height: 800 });
-			await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+			await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 			const row = page.locator(`${THREAD} .acp-rs`, { hasText: `@${LONG}` });
 			await expect(row).toBeVisible();
 			const vw = await page.evaluate(() => window.innerWidth);
@@ -98,11 +98,11 @@ test.describe("native floor on the phone (#120)", () => {
 				body: `@arq mensaje ${i}\nsegunda línea\ntercera línea`,
 				state: "done",
 				result_text: `respuesta ${i}`,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.ui,
 				finished_at: "2026-10-31T10:00:00Z",
 			});
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ui}`);
 		const css = await page.evaluate(() => ({
 			tap: getComputedStyle(document.documentElement).getPropertyValue(
 				"-webkit-tap-highlight-color",
@@ -131,7 +131,7 @@ test.describe("native floor on the phone (#120)", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		// «Conversaciones archivadas»: a row that toggles in place (its text changes).
 		await page.getByRole("button", { name: /^Desplegar Archivo/ }).tap();
 		const toggle = page.locator(".rail-body .rail-archived-toggle");
@@ -172,12 +172,12 @@ test.describe("native floor on the phone (#120)", () => {
 			to_id: "arq",
 			body: "@arq muchas preguntas",
 			state: "running",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 		});
 		backend.acpQuestions = Array.from({ length: 120 }, (_, i) => question(i + 1, asking.id));
 		await page.setViewportSize({ width: 360, height: 800 });
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const decide = page.locator(".acp-inbox-card #acp-inbox-tab-decide");
 		await expect(decide).toHaveText("Decidir · 120");

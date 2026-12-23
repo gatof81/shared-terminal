@@ -91,13 +91,13 @@ test.describe("a topic of a project archived elsewhere", () => {
 		// The project list is re-read on a 60 s clock: the page's clock runs.
 		await page.clock.install({ time: new Date(FIXED_NOW) });
 		const P = "#project-view .ps-topic";
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`);
 		const input = page.locator(`${P} .acp-chat-input`);
 		await expect(input).toBeEnabled();
 		await input.fill("borrador sin enviar");
 
 		// Archived from another tab: only the backend knows.
-		const p = backend.projects.find((x) => x.projectId === PROJECT_IDS.hz)!;
+		const p = backend.projects.find((x) => x.projectId === PROJECT_IDS.web)!;
 		p.archivedAt = new Date(FIXED_NOW).toISOString();
 		for (let left = 61_000; left > 0; left -= 1_000) {
 			await page.clock.runFor(1_000);

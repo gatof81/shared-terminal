@@ -12,10 +12,10 @@ import {
 	PROJECT_SESSION_IDS,
 } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const ROOT = "#project-view";
 const THREAD = `${ROOT} .ps-topic .acp-chat-thread`;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
 const SHOTS = process.env.ACP_SHOTS;
@@ -40,7 +40,7 @@ function addQa(backend: MockBackend): void {
 function add(backend: MockBackend, m: Partial<MockAcpMessage> & { body: string }): MockAcpMessage {
 	return backend.addAcpMessage({
 		to_id: "dev",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.ui,
 		created_at: at(1600),
 		...m,
@@ -398,7 +398,7 @@ test.describe("cancelling", () => {
 	}) => {
 		const m = backend.addAcpMessage({ to_id: "arq", body: "pendiente viejo" });
 		backend.queueWait("arq", m.id, { reason: "starting" });
-		await app.login("alice", `#/projects/${HZ}/archive/@arq`);
+		await app.login("alice", `#/projects/${WEB}/archive/@arq`);
 		const row = page.locator(`${ROOT} .acp-post`, { hasText: "pendiente viejo" });
 		await expect(row).toContainText("en cola — por empezar");
 		await row.getByRole("button", { name: ACTIONS }).click();
@@ -759,7 +759,7 @@ test("the board: the word on the card, the reason in the detail, which leads to 
 	const m = backend.acpMessages.find((x) => x.body.includes("revisá los tokens"))!;
 	Object.assign(a, { agent: "dev", messageId: m.id, conversationId: CONV_IDS.ui });
 	m.task_id = t.id;
-	await app.login("alice", `#/projects/${HZ}/tasks`);
+	await app.login("alice", `#/projects/${WEB}/tasks`);
 	const card = page.locator(`.tb-card[data-task="${t.id}"]`);
 	// The card says only its word; the reason is the detail's.
 	await expect(card.locator(".tb-word")).toHaveText("en cola");
@@ -772,7 +772,7 @@ test("the board: the word on the card, the reason in the detail, which leads to 
 	backend.updateAcpMessage(m.id, { state: "failed", cancelled_at: at(1796) });
 	await page.evaluate((h) => {
 		location.hash = h;
-	}, `#/projects/${HZ}/tasks`);
+	}, `#/projects/${WEB}/tasks`);
 	await expect(card).toBeVisible();
 	await expect(card.locator(".tb-word")).toHaveCount(0);
 });

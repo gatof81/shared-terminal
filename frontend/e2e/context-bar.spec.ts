@@ -43,11 +43,11 @@ test.describe("context bar", () => {
 		await expect(page.locator("#terminal-status-badge")).toHaveClass(/\bchip\b/);
 		await expect(page.locator("#terminal-status-badge")).toHaveAttribute("title", /^Agente: /);
 		await expect(page.locator("#terminal-session-sub")).toHaveText(
-			"sesión hz-architect · Educación HZ ↗",
+			"sesión web-architect · Plataforma web ↗",
 		);
 		// The subtitle's project opens the project.
 		await page.locator("#terminal-session-sub a").click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.hz}`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.web}`));
 	});
 
 	test("a long session name gives way in the subtitle; the project's link stays whole", async ({
@@ -57,11 +57,11 @@ test.describe("context bar", () => {
 	}, info) => {
 		test.skip(info.project.use.isMobile === true, "wide screens (the subtitle is ≥ 1100 px)");
 		backend.sessions.find((s) => s.sessionId === PROJECT_SESSION_IDS.architect)!.name =
-			"hz-architect-with-a-session-name-far-too-long-for-the-bar";
+			"web-architect-with-a-session-name-far-too-long-for-the-bar";
 		await page.setViewportSize({ width: 1180, height: 800 });
 		await app.login("alice", `#/sessions/${PROJECT_SESSION_IDS.architect}`);
 		const sub = page.locator("#terminal-session-sub");
-		await expect(sub).toContainText("Educación HZ ↗");
+		await expect(sub).toContainText("Plataforma web ↗");
 		const box = (await sub.boundingBox())!;
 		const link = (await sub.locator("a").boundingBox())!;
 		expect(link.x + link.width).toBeLessThanOrEqual(box.x + box.width + 0.5);

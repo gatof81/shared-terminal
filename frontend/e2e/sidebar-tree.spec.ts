@@ -58,11 +58,11 @@ test.describe("sidebar tree", () => {
 		// A project: one link row, no chevron, none of its agents under it.
 		const row = page.locator(`${group("~projects")} a.project-row`);
 		await expect(row).toHaveCount(1);
-		await expect(row).toHaveAttribute("href", `#/projects/${PROJECT_IDS.hz}`);
+		await expect(row).toHaveAttribute("href", `#/projects/${PROJECT_IDS.web}`);
 		await expect(row.locator(".sgroup-toggle")).toHaveCount(0);
 		const agentRow = (name: string) => `.session-select[data-session-name="${name}"]`;
-		await expect(page.locator(agentRow("hz-architect"))).toHaveCount(0);
-		await expect(page.locator(agentRow("hz-dev-2"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-architect"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-developer"))).toHaveCount(0);
 		await expect(page.locator(group("~agents")).locator(agentRow("scratch"))).toHaveCount(1);
 		const sessions = page.locator(group("~sessions"));
 		await expect(sessions.locator(".session-name", { hasText: /^my-project$/ })).toHaveCount(1);
@@ -103,7 +103,7 @@ test.describe("sidebar tree", () => {
 			to_id: "arq",
 			body: "@arq ¿seguimos?",
 			state: "running",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 		});
 		backend.acpQuestions.push({ id: 9, agent: "arq", message_id: asked.id, state: "open" });
 		await app.login("alice");
@@ -116,7 +116,7 @@ test.describe("sidebar tree", () => {
 		await expect(row).toHaveClass(/\bpsig-news\b/);
 		await expect(row.locator(".project-row-name")).toHaveCSS("font-weight", "700");
 		await expect(row).toHaveAccessibleName(
-			"Educación HZ — 1 te espera, novedades sin ver, 1 agente trabajando",
+			"Plataforma web — 1 te espera, novedades sin ver, 1 agente trabajando",
 		);
 		// Folded, Proyectos shows the same warn pill in place of its count.
 		await page.locator(`${group("~projects")} .sgroup-toggle`).click();
@@ -136,9 +136,9 @@ test.describe("sidebar tree", () => {
 		backend.pushAcp({ type: "question", question: { id: 9, agent: "arq", state: "answered" } });
 		await expect(row.locator(".psig-pill")).toBeHidden();
 		await expect(row.locator(".psig-dot")).not.toHaveClass(/\bon\b/);
-		await expect(row).toHaveAccessibleName("Educación HZ — novedades sin ver");
+		await expect(row).toHaveAccessibleName("Plataforma web — novedades sin ver");
 		await row.click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.hz}`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.web}`));
 		await expect(page.locator("#project-view")).toBeVisible();
 	});
 
@@ -198,7 +198,7 @@ test.describe("sidebar tree on a phone", () => {
 		// Over a session: with no address the list is the screen, not a drawer.
 		await app.login("alice", `#/sessions/${SESSION_IDS.running}`);
 		await app.openSidebar();
-		await expect(app.sessionRow("hz-design")).toBeVisible();
+		await expect(app.sessionRow("web-designer")).toBeVisible();
 		for (const name of ["scratch", "my-project"])
 			expect(Math.round((await app.sessionRow(name).boundingBox())!.height)).toBe(48);
 		expect(
@@ -258,14 +258,14 @@ test.describe("sidebar tree while the project list is not known", () => {
 		await expect(projects.locator(".sgroup-rows")).toHaveAttribute("aria-busy", "true");
 		// The agent without a project is where it is; the project's are not anywhere yet.
 		await expect(page.locator(group("~agents")).locator(agentRow("scratch"))).toHaveCount(1);
-		await expect(page.locator(agentRow("hz-architect"))).toHaveCount(0);
-		await expect(page.locator(agentRow("hz-dev-2"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-architect"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-developer"))).toHaveCount(0);
 		// The list lands: the project's row, and still none of its agents outside it.
 		await expect(projects.locator("a.project-row")).toHaveCount(1, { timeout: 6000 });
 		await expect(projects.locator(".sgroup-skeleton")).toHaveCount(0);
 		// No row count on a heading: numbers are only for what waits (STA-11).
 		await expect(projects.locator(".sgroup-head")).not.toContainText(/\d/);
-		await expect(page.locator(agentRow("hz-architect"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-architect"))).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -291,7 +291,7 @@ test.describe("sidebar tree while the project list is not known", () => {
 		);
 		await expect(projects.locator(".sgroup-skeleton")).toHaveCount(0);
 		await expect(page.locator(group("~agents")).locator(agentRow("scratch"))).toHaveCount(1);
-		await expect(page.locator(agentRow("hz-architect"))).toHaveCount(0);
-		await expect(page.locator(agentRow("hz-dev-2"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-architect"))).toHaveCount(0);
+		await expect(page.locator(agentRow("web-developer"))).toHaveCount(0);
 	});
 });

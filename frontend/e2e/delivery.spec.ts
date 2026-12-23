@@ -5,8 +5,8 @@
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, USERS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const SETTINGS = `#/projects/${HZ}/settings`;
+const WEB = PROJECT_IDS.web;
+const SETTINGS = `#/projects/${WEB}/settings`;
 
 const section = (page: import("@playwright/test").Page) =>
 	page.getByRole("region", { name: "Automatización" });
@@ -59,7 +59,7 @@ test.describe("5C: delivery", () => {
 			.getByRole("radio", { name: /Activa/ })
 			.click();
 		await expect(page.getByText("Automatización: activa")).toBeVisible();
-		expect(backend.automationWrites).toContainEqual({ projectId: HZ, automation: "active" });
+		expect(backend.automationWrites).toContainEqual({ projectId: WEB, automation: "active" });
 	});
 
 	test("the server-wide stop: an admin puts it and takes it off, every page follows the frame", async ({
@@ -99,7 +99,7 @@ test.describe("5C: delivery", () => {
 		page,
 	}) => {
 		withDeliveries(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const box = page.getByRole("dialog");
 		await expect(box.getByRole("heading", { name: /^Para ver · \d+/ })).toBeVisible();
@@ -131,14 +131,14 @@ test.describe("5C: delivery", () => {
 		page,
 	}) => {
 		withDeliveries(backend);
-		const a = backend.automation.get(HZ)!;
+		const a = backend.automation.get(WEB)!;
 		a.read = {
 			state: "unreadable",
 			reason: "no-token",
 			since: "2026-10-31T09:02:00Z",
 			lastReadAt: null,
 		};
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const go = page.getByRole("dialog").getByRole("button", { name: /^Ir a Ajustes de / });
 		await expect(go).toHaveClass(/acp-inbox-link/);
@@ -154,7 +154,7 @@ test.describe("5C: delivery", () => {
 		page,
 	}) => {
 		withDeliveries(backend);
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		const note = page.locator(".acp-wait-note");
 		await expect(note).toHaveCount(1);
 		await expect(note).toContainText("Resultado de GitHub para @dev");
@@ -184,7 +184,7 @@ test.describe("5C: delivery", () => {
 		page,
 	}) => {
 		withDeliveries(backend);
-		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		await app.login("alice", `#/projects/${WEB}/tasks/21`);
 		const fold = page.getByRole("button", { name: /esperas anteriores/ });
 		await expect(fold).toHaveAttribute("aria-expanded", "false");
 		await fold.click();

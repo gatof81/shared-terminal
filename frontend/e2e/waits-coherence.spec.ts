@@ -10,7 +10,7 @@ import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
  * with its report finished (to see) and one without (a decision), held
  * results, a spent epic and a task with its own cap spent.
  */
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const P2 = "6b1f2c3d-0000-4000-8000-000000000002";
 const at = (sec: number) => new Date(Date.parse("2026-10-31T10:00:00Z") + sec * 1000).toISOString();
 
@@ -19,7 +19,7 @@ function seed(backend: MockBackend): void {
 	backend.enableTasks();
 	backend.enableWorks();
 	backend.enableWaits();
-	// Held results of HZ: only to see.
+	// Held results of the project: only to see.
 	backend.enableDeliveries();
 	backend.projects.push({
 		projectId: P2,
@@ -40,13 +40,13 @@ function seed(backend: MockBackend): void {
 			delivered_at: null,
 			note: null,
 		});
-	// A question with a task (HZ) and one without (P2).
+	// A question with a task (WEB) and one without (P2).
 	backend.addAcpMessage({
 		id: 902,
 		to_id: "arq",
 		body: "@arq registrá la app",
 		state: "running",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		task_id: 24,
 	});
@@ -59,14 +59,14 @@ function seed(backend: MockBackend): void {
 		project_id: P2,
 	});
 	question(71, 903, "¿Qué proveedor?");
-	// An interruption with its report finished (HZ, to see) and one without (P2).
+	// An interruption with its report finished (WEB, to see) and one without (P2).
 	// 904: the interruption the mock's #32 already names in its activity.
 	const cut = backend.addAcpMessage({
 		id: 904,
 		to_id: "dev",
 		body: "@dev partí la suite",
 		state: "uncertain",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.ci,
 		task_id: 32,
 		finished_at: at(360),
@@ -75,7 +75,7 @@ function seed(backend: MockBackend): void {
 		from_id: "system",
 		to_id: "dev",
 		body: "Tu ejecución anterior se interrumpió: informá qué quedó hecho.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.ci,
 		recovery_of: cut.id,
 		state: "done",
@@ -101,11 +101,11 @@ test.describe("«te esperan»: one number everywhere (I-15)", () => {
 		page,
 	}) => {
 		seed(backend);
-		// HZ: the question with a task, the task to approve, the epic's and #32's
-		// budgets. P2: its question and its interruption. To see: HZ's three held
+		// The project: the question with a task, the task to approve, the epic's and #32's
+		// budgets. P2: its question and its interruption. To see: WEB's three held
 		// results and the interruption with its report.
-		const want = { [HZ]: 4, [P2]: 2 };
-		const total = want[HZ] + want[P2];
+		const want = { [WEB]: 4, [P2]: 2 };
+		const total = want[WEB] + want[P2];
 		const toSee = 4;
 		await app.login("alice", "#/overview");
 		const badge = page.locator("#inbox-btn");
@@ -122,11 +122,11 @@ test.describe("«te esperan»: one number everywhere (I-15)", () => {
 		// The projects' pills add up to the badge.
 		await app.login("alice");
 		await app.openSidebar();
-		await expect(pill(page, HZ)).toHaveText(String(want[HZ]));
+		await expect(pill(page, WEB)).toHaveText(String(want[WEB]));
 		await expect(pill(page, P2)).toHaveText(String(want[P2]));
 
 		// Per project: the rail's Tablero and «Te esperan» say the pill's number.
-		for (const pid of [HZ, P2]) {
+		for (const pid of [WEB, P2]) {
 			await app.login("alice", `#/projects/${pid}/tasks`);
 			const n = String(want[pid]);
 			await expect(page.locator(".rail-body .rail-board-row .rail-page-pill")).toHaveText(n);

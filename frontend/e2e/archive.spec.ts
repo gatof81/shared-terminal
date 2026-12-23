@@ -10,8 +10,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const LIST = `#/projects/${HZ}/archive`;
+const WEB = PROJECT_IDS.web;
+const LIST = `#/projects/${WEB}/archive`;
 const PAGE = "#project-view .ps-archive";
 const rows = (page: Page) => page.locator(`${PAGE} .ps-archive-row`);
 
@@ -25,7 +25,7 @@ test.describe("the Archive", () => {
 		app,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.getByRole("button", { name: /^Desplegar Archivo/ }).click();
 		await page.locator(".rail-body .rail-archive-row").click();
 		await expect(page).toHaveURL(new RegExp(`${LIST}$`));
@@ -95,8 +95,8 @@ test.describe("the Archive", () => {
 		await page.locator(".dialog-card .modal-primary-action").click();
 		await expect(page.locator("#ps-topic-title")).toHaveText("Login: segunda vuelta");
 		const created = backend.acpConversations.find((c) => c.title === "Login: segunda vuelta")!;
-		expect(created.projectId).toBe(HZ);
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/c/${created.id}$`));
+		expect(created.projectId).toBe(WEB);
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/c/${created.id}$`));
 		// Nothing copied: no message, no recipient, an empty box.
 		expect(backend.acpMessages.filter((m) => m.conversation_id === created.id)).toEqual([]);
 		await expect(page.locator("#project-view .ps-topic .acp-msg")).toHaveCount(0);
@@ -199,12 +199,12 @@ test.describe("the Archive", () => {
 			note: "El runner se reinició.",
 			created_at: "2026-10-31T10:06:00Z",
 		});
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await expect(page.locator("#inbox-btn .inbox-count")).toHaveText("1");
 		await page.locator("#inbox-btn").click();
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-interrupted");
 		// Grouped in the agent's project, as «Archivo · @arq».
-		await expect(page.locator(".acp-inbox-card .acp-inbox-proj")).toHaveText(["Educación HZ"]);
+		await expect(page.locator(".acp-inbox-card .acp-inbox-proj")).toHaveText(["Plataforma web"]);
 		await expect(page.locator(".acp-inbox-card .acp-inbox-topic-title")).toHaveText([
 			"Archivo · @arq",
 		]);
@@ -234,7 +234,7 @@ test.describe("the Archive", () => {
 		page,
 	}) => {
 		backend.addAcpMessage({ to_id: "solo", body: "Ordená el README", state: "uncertain" });
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const item = page.locator(".acp-inbox-card .acp-ib-item.is-interrupted");
 		await expect(item).toContainText("Ordená el README");
@@ -248,7 +248,7 @@ test.describe("the Archive", () => {
 		page,
 	}) => {
 		test.skip(!app.mobile, "a phone");
-		for (const hash of [`${LIST}/@arq`, `#/projects/${HZ}/c/${CONV_IDS.ci}`]) {
+		for (const hash of [`${LIST}/@arq`, `#/projects/${WEB}/c/${CONV_IDS.ci}`]) {
 			await app.login("alice", hash);
 			await expect(page.locator("#header-project")).toBeVisible();
 			await page.goto(`/#/sessions/${PROJECT_SESSION_IDS.architect}/terminal`);
@@ -265,7 +265,7 @@ test.describe("the Archive", () => {
 		page,
 	}) => {
 		test.skip(!app.mobile, "a phone");
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.getByRole("button", { name: /^Desplegar Archivo/ }).click();
 		await page.locator(".rail-body .rail-archive-row").click();
 		const back = page.locator("#header-project .ps-back");
@@ -281,6 +281,6 @@ test.describe("the Archive", () => {
 		await expect(page.locator("#ps-archive-title")).toHaveText("Archivo · solo lectura");
 		await back.click();
 		await expect(page.locator(".rail-body")).toBeVisible();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}$`));
 	});
 });

@@ -5,8 +5,8 @@
 import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const SETTINGS = `#/projects/${HZ}/settings`;
+const WEB = PROJECT_IDS.web;
+const SETTINGS = `#/projects/${WEB}/settings`;
 
 const section = (page: import("@playwright/test").Page) =>
 	page.getByRole("region", { name: "Automatización" });
@@ -63,7 +63,7 @@ test.describe("Ajustes › Automatización", () => {
 		if ((page.viewportSize()?.width ?? 0) <= 768)
 			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 		await go.click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/21$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks/21$`));
 	});
 
 	// #328: on a phone a wait is what + [Tarea ›][⋯] on one line, then its state and
@@ -129,7 +129,7 @@ test.describe("Ajustes › Automatización", () => {
 			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Apagada/ }),
 		).toBeChecked();
 		await expect(s).toContainText("sin leer: la automatización está apagada");
-		expect(backend.automationWrites).toContainEqual({ projectId: HZ, automation: "off" });
+		expect(backend.automationWrites).toContainEqual({ projectId: WEB, automation: "off" });
 		// The open waits say they are not read.
 		await expect(s.locator(".pset-wait").first()).toContainText("sin leer: automatización apagada");
 	});
@@ -179,7 +179,7 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(cont.getByRole("radio", { name: /Apagada/ })).toBeChecked();
 		// Off: no limit to say.
 		await expect(cont).not.toContainText("Ahora solo observa");
-		expect(backend.automationWrites).toContainEqual({ projectId: HZ, continuation: "off" });
+		expect(backend.automationWrites).toContainEqual({ projectId: WEB, continuation: "off" });
 	});
 
 	test("without a repo: say it, offer it, and «Observando» waits for it", async ({
@@ -212,7 +212,7 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(
 			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Observando/ }),
 		).toBeEnabled();
-		expect(backend.automationWrites).toEqual([{ projectId: HZ, repo: "gatof81/shared-terminal" }]);
+		expect(backend.automationWrites).toEqual([{ projectId: WEB, repo: "gatof81/shared-terminal" }]);
 	});
 
 	test("a new repo with open waits asks first: they are cancelled", async ({
@@ -258,7 +258,7 @@ test.describe("Ajustes › Automatización", () => {
 			.check();
 		await expect(page.getByText("Deploy: Este servidor.")).toBeVisible();
 		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeChecked();
-		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "server", env: null });
+		expect(backend.automation.get(WEB)?.deploy).toEqual({ source: "server", env: null });
 
 		// GitHub: the form opens with the focus; nothing is saved until Guardar; Cancelar goes back.
 		await deploy()
@@ -273,10 +273,10 @@ test.describe("Ajustes › Automatización", () => {
 		await deploy().getByRole("button", { name: "Cancelar" }).click();
 		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeChecked();
 		await expect(deploy().getByRole("radio", { name: /Este servidor/ })).toBeFocused();
-		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "server", env: null });
+		expect(backend.automation.get(WEB)?.deploy).toEqual({ source: "server", env: null });
 
 		// An open deploy wait: the change cancels it, so it asks first.
-		const open = backend.waits.find((w) => w.projectId === HZ && w.state === "open");
+		const open = backend.waits.find((w) => w.projectId === WEB && w.state === "open");
 		if (!open) throw new Error("no open wait in the mock");
 		Object.assign(open, { kind: "deploy", ref: "e".repeat(40) });
 		await page.reload();
@@ -306,7 +306,7 @@ test.describe("Ajustes › Automatización", () => {
 			1,
 		);
 		await expect(deploy().locator("code", { hasText: "st wait deploy" })).toBeVisible();
-		expect(backend.automation.get(HZ)?.deploy).toEqual({ source: "github", env: "production" });
+		expect(backend.automation.get(WEB)?.deploy).toEqual({ source: "github", env: "production" });
 		expect(open.state).toBe("cancelled");
 	});
 
@@ -374,8 +374,8 @@ test.describe("Ajustes › Automatización", () => {
 
 	test("Acceso a GitHub: never tested, and without a repo", async ({ app, backend, page }) => {
 		withWaits(backend);
-		backend.access.set(HZ, {
-			projectId: HZ,
+		backend.access.set(WEB, {
+			projectId: WEB,
 			testedAt: null,
 			items: ["repo", "pulls", "actions", "checks", "statuses", "protection", "deployments"].map(
 				(key) => ({
@@ -391,7 +391,7 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(box).toContainText("Sin probar");
 		await expect(box.getByText("sin probar").first()).toBeVisible();
 		await expect(box.locator("details")).toHaveCount(0);
-		backend.setAutomation(HZ, { repo: null });
+		backend.setAutomation(WEB, { repo: null });
 		await expect(box).toHaveText("Acceso a GitHubDefiní el repositorio para probar el acceso.");
 	});
 
@@ -401,7 +401,7 @@ test.describe("Ajustes › Automatización", () => {
 		page,
 	}) => {
 		withWaits(backend);
-		backend.automation.set(HZ, {
+		backend.automation.set(WEB, {
 			automation: "observe",
 			repo: "gatof81/shared-terminal",
 			deploy: { source: null, env: null },
@@ -448,7 +448,7 @@ test.describe("the task's «Esperas»", () => {
 		page,
 	}) => {
 		withWaits(backend);
-		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		await app.login("alice", `#/projects/${WEB}/tasks/21`);
 		const s = page
 			.locator(".tb-sec")
 			.filter({ has: page.getByRole("heading", { name: "Esperas" }) });
@@ -490,18 +490,18 @@ test.describe("a new repo cancels the open waits everywhere", () => {
 		// Only its wait, so the wait is the card's one word (running would come first).
 		const t21 = backend.acpTasks.find((t) => t.id === 21)!;
 		t21.activity = t21.activity.filter((a) => a.kind === "externalWait");
-		await app.login("alice", `#/projects/${HZ}/tasks`);
+		await app.login("alice", `#/projects/${WEB}/tasks`);
 		const word = page.locator('.tb-card[data-task="21"] .tb-word');
 		await expect(word).toHaveText("espera checks del PR #412");
 		const before = taskReads(backend);
-		backend.setAutomation(HZ, { repo: "gatof81/otro" });
+		backend.setAutomation(WEB, { repo: "gatof81/otro" });
 		await expect(word).not.toHaveText("espera checks del PR #412");
 		expect(taskReads(backend)).toBe(before);
 	});
 
 	test("the detail's open wait goes to the record", async ({ app, backend, page }) => {
 		withWaits(backend);
-		await app.login("alice", `#/projects/${HZ}/tasks/21`);
+		await app.login("alice", `#/projects/${WEB}/tasks/21`);
 		const s = page
 			.locator(".tb-sec")
 			.filter({ has: page.getByRole("heading", { name: "Esperas" }) });
@@ -511,7 +511,7 @@ test.describe("a new repo cancels the open waits everywhere", () => {
 		await expect(actions).toBeVisible();
 		await expect(s.getByRole("button", { name: "2 esperas anteriores" })).toBeVisible();
 		const before = taskReads(backend);
-		backend.setAutomation(HZ, { repo: "gatof81/otro" });
+		backend.setAutomation(WEB, { repo: "gatof81/otro" });
 		await expect(actions).toHaveCount(0);
 		await expect(s.getByRole("button", { name: "3 esperas anteriores" })).toBeVisible();
 		expect(taskReads(backend)).toBe(before);

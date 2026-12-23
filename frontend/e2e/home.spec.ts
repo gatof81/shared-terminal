@@ -71,8 +71,8 @@ test.describe("phone home", () => {
 	}) => {
 		backend.enableProjects();
 		await app.login("alice");
-		await page.locator(`#session-list a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.hz}`));
+		await page.locator(`#session-list a.project-row[data-project-id="${PROJECT_IDS.web}"]`).click();
+		await expect(page).toHaveURL(new RegExp(`#/projects/${PROJECT_IDS.web}`));
 		await expect(page.locator("body")).not.toHaveClass(/\bhome-on\b/);
 		await page.goBack();
 		await expect(page.locator("body")).toHaveClass(/\bhome-on\b/);
@@ -83,7 +83,7 @@ test.describe("phone home", () => {
 		await expect(page.locator("body")).toHaveClass(/\bhome-on\b/);
 		expect(await app.sidebarOpen()).toBe(false);
 		await expect(
-			page.locator(`#session-list a.project-row[data-project-id="${PROJECT_IDS.hz}"]`),
+			page.locator(`#session-list a.project-row[data-project-id="${PROJECT_IDS.web}"]`),
 		).toBeFocused();
 		await page.goForward();
 		await expect(page.locator(".rail-head .rail-back")).toBeVisible();

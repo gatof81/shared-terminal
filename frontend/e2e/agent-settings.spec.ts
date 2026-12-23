@@ -8,7 +8,7 @@ import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
 
 const SOLO = `#/sessions/${PROJECT_SESSION_IDS.scratch}`; // @solo: no project
-const ARQ = `#/sessions/${PROJECT_SESSION_IDS.architect}`; // @arq: in Educación HZ
+const ARQ = `#/sessions/${PROJECT_SESSION_IDS.architect}`; // @arq: in Plataforma web
 const DIALOG = ".acp-settings-dialog";
 
 test.describe("agent settings", () => {
@@ -23,7 +23,7 @@ test.describe("agent settings", () => {
 		const dialog = page.locator(DIALOG);
 		await expect(dialog.getByRole("dialog")).toBeVisible();
 		await expect(dialog.locator("h2")).toHaveText("Ajustes de @arq");
-		await expect(dialog.locator(".acp-project-select")).toHaveValue(PROJECT_IDS.hz);
+		await expect(dialog.locator(".acp-project-select")).toHaveValue(PROJECT_IDS.web);
 		await app.escape();
 		await expect(dialog.getByRole("dialog")).toBeHidden();
 		await expect(more).toBeFocused();
@@ -270,18 +270,18 @@ test.describe("agent settings", () => {
 		await expect(dialog).toContainText(
 			"Sin proyecto no tiene conversaciones ni Archivo. Asignale un proyecto para hablarle en sus temas; sus mensajes anteriores pasan al Archivo de ese proyecto.",
 		);
-		await dialog.locator(".acp-project-select").selectOption(PROJECT_IDS.hz);
+		await dialog.locator(".acp-project-select").selectOption(PROJECT_IDS.web);
 		await dialog.getByRole("button", { name: "Guardar" }).click();
 		await expect
 			.poll(() => backend.acpAgents.find((a) => a.name === "solo")?.projectId)
-			.toBe(PROJECT_IDS.hz);
+			.toBe(PROJECT_IDS.web);
 		await expect(dialog).not.toContainText("Sin proyecto no tiene conversaciones");
 		// And back to «Sin proyecto» with the same select.
 		await dialog.locator(".acp-project-select").selectOption("");
 		await dialog.getByRole("button", { name: "Guardar" }).click();
 		await expect.poll(() => backend.acpAgents.find((a) => a.name === "solo")?.projectId).toBeNull();
 		await expect(dialog).toContainText("Sin proyecto no tiene conversaciones ni Archivo");
-		await dialog.locator(".acp-project-select").selectOption(PROJECT_IDS.hz);
+		await dialog.locator(".acp-project-select").selectOption(PROJECT_IDS.web);
 		await dialog.getByRole("button", { name: "Guardar" }).click();
 		await expect(dialog).not.toContainText("Sin proyecto no tiene conversaciones");
 		await app.escape();
@@ -289,7 +289,7 @@ test.describe("agent settings", () => {
 	});
 
 	test("from the project: the agent's menu has «Ajustes del agente»", async ({ app, page }) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await page.getByRole("button", { name: "Más acciones de @arq" }).click();
 		await page.getByRole("menuitem", { name: /^Ajustes del agente/ }).click();
 		await expect(page.locator(`${DIALOG} h2`)).toHaveText("Ajustes de @arq");

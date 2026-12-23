@@ -1225,7 +1225,7 @@ h3.acp-inbox-proj {
 		min-height: 44px;
 	}
 	/* Project over topic (I-17): on one line at 360 px and 125 % both were
-	   cut («Educació… › Archivo · …»). The project, dimmed context, still
+	   cut («Platafor… › Archivo · …»). The project, dimmed context, still
 	   cuts on its line; the topic wraps, it is what says which thread. */
 	.acp-inbox-topic-line {
 		flex-direction: column;

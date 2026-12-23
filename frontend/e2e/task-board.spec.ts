@@ -7,8 +7,8 @@ import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
  * the grouped list (phone), what each card says of declared vs derived
  * state, the live frames, the empty and error states, paging.
  */
-const HZ = PROJECT_IDS.hz;
-const BOARD = `#/projects/${HZ}/tasks`;
+const WEB = PROJECT_IDS.web;
+const BOARD = `#/projects/${WEB}/tasks`;
 const at = (sec: number) => new Date(Date.parse("2026-10-31T10:00:00Z") + sec * 1000).toISOString();
 
 const card = (page: Page, id: number) => page.locator(`.tb-card[data-task="${id}"]`);
@@ -36,7 +36,7 @@ test.describe("task board", () => {
 	}) => {
 		backend.enableConversations();
 		backend.enableTasks();
-		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
+		await app.login("alice", `#/projects/${WEB}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const row = page.locator(".rail-body .rail-board-row");
 		await expect(row).toContainText("Tablero");
 		// The project's decisions (I-15): one task to approve and two spent
@@ -47,7 +47,7 @@ test.describe("task board", () => {
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`${BOARD}$`));
 		await expect(page.locator("#ps-board-title")).toHaveText("Tablero");
-		await expect(page.locator(".ps-topic-sub", { hasText: "Educación HZ" }).last()).toContainText(
+		await expect(page.locator(".ps-topic-sub", { hasText: "Plataforma web" }).last()).toContainText(
 			"2 épicas · 8 abiertas",
 		);
 		if (app.mobile) {
@@ -63,7 +63,7 @@ test.describe("task board", () => {
 	test("the Tablero's pill follows a task written, in one read", async ({ app, backend, page }) => {
 		backend.enableConversations();
 		backend.enableTasks();
-		await app.login("alice", `#/projects/${HZ}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
+		await app.login("alice", `#/projects/${WEB}${app.mobile ? "" : `/c/${CONV_IDS.ci}`}`);
 		const pill = page.locator(".rail-board-row .rail-page-pill");
 		await expect(pill).toHaveText("3");
 		const summaries = () =>
@@ -361,7 +361,7 @@ test.describe("task board", () => {
 			body: "@arq la nota",
 			state: "running",
 			started_at: at(1500),
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			task_id: 50,
 		});
@@ -402,7 +402,7 @@ test.describe("task board", () => {
 			to_id: "arq",
 			body: "@arq registrá la app",
 			state: "running",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			task_id: 24,
 		});
@@ -424,7 +424,7 @@ test.describe("task board", () => {
 			body: "@dev partí la suite",
 			state: "uncertain",
 			note: "se reinició el runner de @dev",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ci,
 			task_id: 32,
 			finished_at: at(360),

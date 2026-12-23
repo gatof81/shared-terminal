@@ -9,8 +9,8 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 import { expectTarget } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
-const LIB = `#/projects/${HZ}/shared`;
+const WEB = PROJECT_IDS.web;
+const LIB = `#/projects/${WEB}/shared`;
 const rows = (page: Page) => page.locator(".sl-list .sl-row");
 const names = (page: Page) => rows(page).locator(".sl-name");
 const MB = 1024 * 1024;

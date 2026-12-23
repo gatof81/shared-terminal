@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, PROJECT_IDS } from "./mockBackend.js";
 
 /** A topic: its message box is the one a soft keyboard comes up for. */
-const TOPIC = `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`;
+const TOPIC = `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`;
 const ROOT = "#project-view .ps-topic";
 
 /**

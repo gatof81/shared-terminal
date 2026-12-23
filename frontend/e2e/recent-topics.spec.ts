@@ -8,7 +8,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const OTRO = "6b1f2c3d-0000-4000-8000-0000000000a2";
 const PLAN = "c0000000-0000-4000-8000-0000000000a1";
 const topic = (p: string, id: string) => `#/projects/${p}/c/${id}`;
@@ -53,11 +53,11 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		app,
 		page,
 	}, info) => {
-		await app.login("alice", topic(HZ, CONV_IDS.ci));
+		await app.login("alice", topic(WEB, CONV_IDS.ci));
 		await expect(page.locator(THREAD)).toContainText("implementalo");
 		await goHome(page);
 		const row = resume(page, app.mobile);
-		await expect(row).toHaveText(/Seguir en «Optimización de CI» · Educación HZ\s*›/);
+		await expect(row).toHaveText(/Seguir en «Optimización de CI» · Plataforma web\s*›/);
 		const box = (await row.boundingBox())!;
 		expect(box.height).toBeGreaterThanOrEqual(56);
 		if (app.mobile) {
@@ -69,7 +69,7 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		expect(new URL(page.url()).hash).toBe("");
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-resume.png` });
 		await row.click();
-		await expect(page).toHaveURL(new RegExp(`${topic(HZ, CONV_IDS.ci)}$`));
+		await expect(page).toHaveURL(new RegExp(`${topic(WEB, CONV_IDS.ci)}$`));
 		await expect(page.locator(THREAD)).toContainText("implementalo");
 		await page.goBack();
 		await expect.poll(() => new URL(page.url()).hash).toBe("");
@@ -80,8 +80,8 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		page,
 		backend,
 	}, info) => {
-		backend.projects[0]!.name = "Educación HZ — plataforma de cursos y evaluaciones";
-		await app.login("alice", topic(HZ, CONV_IDS.ci));
+		backend.projects[0]!.name = "Plataforma web — plataforma de cursos y evaluaciones";
+		await app.login("alice", topic(WEB, CONV_IDS.ci));
 		await expect(page.locator(THREAD)).toContainText("implementalo");
 		await goHome(page);
 		const row = resume(page, app.mobile);
@@ -98,12 +98,12 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 	});
 
 	test("Herramientas is resumed where it was", async ({ app, page }) => {
-		const git = `${topic(HZ, CONV_IDS.ci)}/tools/dev/~/git`;
+		const git = `${topic(WEB, CONV_IDS.ci)}/tools/dev/~/git`;
 		await app.login("alice", git);
 		await expect(page.locator(".tools-bar")).toBeVisible();
 		await goHome(page);
 		const row = resume(page, app.mobile);
-		await expect(row).toHaveText(/Seguir en Git de @dev · Educación HZ/);
+		await expect(row).toHaveText(/Seguir en Git de @dev · Plataforma web/);
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`${git}$`));
 	});
@@ -116,11 +116,11 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		addOtro(backend);
 		await app.login("alice", topic(OTRO, PLAN));
 		await expect(page.locator(".ps-topic-title")).toHaveText("Plan de pruebas");
-		// Into Educación HZ's screen (the rail: where the selector is on a phone too).
+		// Into Plataforma web's screen (the rail: where the selector is on a phone too).
 		await page.evaluate((h) => {
 			window.location.hash = h;
-		}, `#/projects/${HZ}`);
-		await expect(page.locator(".rail-project-name")).toHaveText("Educación HZ");
+		}, `#/projects/${WEB}`);
+		await expect(page.locator(".rail-project-name")).toHaveText("Plataforma web");
 		await page.locator(".rail-project").click();
 		const menu = page.locator('[role="menu"].action-menu');
 		await expect(menu.locator(".action-menu-caption").first()).toHaveText("Recientes");
@@ -135,7 +135,7 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		await recent.click();
 		await expect(page).toHaveURL(new RegExp(`${topic(OTRO, PLAN)}$`));
 		await page.goBack();
-		await expect(page).toHaveURL(new RegExp(`/projects/${HZ}(/c/[^/]+)?$`));
+		await expect(page).toHaveURL(new RegExp(`/projects/${WEB}(/c/[^/]+)?$`));
 	});
 
 	test("an archived project and a topic no longer live are skipped and dropped", async ({
@@ -144,24 +144,24 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		backend,
 	}) => {
 		addOtro(backend);
-		await app.login("alice", topic(HZ, CONV_IDS.ui));
+		await app.login("alice", topic(WEB, CONV_IDS.ui));
 		await expect(page.locator(THREAD)).toContainText("¿qué falta del prototipo?");
-		// Older visits: Otro's topic, and an HZ topic that is gone now.
+		// Older visits: Otro's topic, and a Web topic that is gone now.
 		await page.evaluate(
 			([a, b]) => {
 				const list = JSON.parse(localStorage.getItem("st.recent") ?? "[]");
 				list.unshift({ hash: a, title: "Plan de pruebas" }, { hash: b, title: "Viejo" });
 				localStorage.setItem("st.recent", JSON.stringify(list));
 			},
-			[topic(OTRO, PLAN), topic(HZ, "c0000000-0000-4000-8000-0000000000ff")],
+			[topic(OTRO, PLAN), topic(WEB, "c0000000-0000-4000-8000-0000000000ff")],
 		);
 		backend.projects.find((p) => p.projectId === OTRO)!.archivedAt = "2026-11-01T00:00:00Z";
-		// The rail re-reads HZ's live topics (a new topic is one more): «Viejo» is not there.
+		// The rail re-reads the project's live topics (a new topic is one more): «Viejo» is not there.
 		await page.reload();
 		await expect(page.locator(THREAD)).toContainText("¿qué falta del prototipo?");
 		await expect
 			.poll(async () => (await stored(page)).map((e) => e.hash))
-			.toEqual([topic(HZ, CONV_IDS.ui)]);
+			.toEqual([topic(WEB, CONV_IDS.ui)]);
 		await page
 			.locator(app.mobile ? ".ps-back" : ".rail-project")
 			.first()
@@ -180,7 +180,7 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 			(h) => {
 				window.location.hash = h;
 			},
-			topic(HZ, CONV_IDS.ui),
+			topic(WEB, CONV_IDS.ui),
 		);
 		await expect(page.locator(THREAD)).toContainText("¿qué falta del prototipo?");
 		expect((await stored(page)).map((e) => e.hash)).toContain(topic(OTRO, PLAN));
@@ -191,6 +191,6 @@ test.describe("«Seguir donde estabas» and «Recientes»", () => {
 		});
 		await expect
 			.poll(async () => (await stored(page)).map((e) => e.hash))
-			.toEqual([topic(HZ, CONV_IDS.ui)]);
+			.toEqual([topic(WEB, CONV_IDS.ui)]);
 	});
 });

@@ -5,7 +5,7 @@ import { expectMinPx } from "./px.js";
 
 // QA pass of #150 (message templates): what message-templates.spec.ts does not cover.
 
-const topic = (c: string) => `#/projects/${PROJECT_IDS.hz}/c/${c}`;
+const topic = (c: string) => `#/projects/${PROJECT_IDS.web}/c/${c}`;
 const P = "#project-view .ps-topic";
 const INPUT = `${P} .acp-chat-input`;
 const MENU = '[role="menu"].action-menu';
