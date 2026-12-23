@@ -129,3 +129,86 @@ describe("the agent's native memory (#525)", () => {
 		).toEqual([0, 1, 2, 3, 5]);
 	});
 });
+
+describe("origin, date and index of each memory (8B.1-a BM1–BM3)", () => {
+	const SID2 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+	const ORIGIN = "11111111-2222-4333-8444-555555555555";
+	const CONV = "c0ffee00-0000-4000-8000-000000000001";
+	const ws = path.join(ROOT, SID2);
+	const mem2 = path.join(ws, ".st", "claude-state", "projects", "-ws", "memory");
+	const stamped = (origin: string, modified = "2026-12-20T10:00:00.000Z") =>
+		`---\nname: x\ndescription: d\nmetadata:\n  type: user\n  originSessionId: ${origin}\n  modified: ${modified}\n---\ncuerpo\n`;
+
+	beforeAll(() => {
+		mkdirSync(mem2, { recursive: true });
+		mkdirSync(path.join(ws, ".st", "acp", "conv"), { recursive: true });
+		// The runner's file of a conversation names the session it runs in.
+		writeFileSync(
+			path.join(ws, ".st", "acp", "conv", `${CONV}.json`),
+			JSON.stringify({ sessionId: ORIGIN, cwd: "/w", protocol: "h" }),
+		);
+		writeFileSync(path.join(ws, ".st", "acp", "conv", "roto.json"), "{no es json");
+		writeFileSync(path.join(mem2, "con-origen.md"), stamped(ORIGIN));
+		writeFileSync(
+			path.join(mem2, "otra-sesion.md"),
+			stamped("99999999-2222-4333-8444-555555555555"),
+		);
+		writeFileSync(path.join(mem2, "sin-encabezado.md"), "solo texto\n");
+		writeFileSync(path.join(mem2, "roto.md"), "---\nname: [x\n  originSessionId:\n");
+		writeFileSync(path.join(mem2, "ruta.md"), stamped("../../x"));
+		writeFileSync(path.join(mem2, "largo.md"), stamped("a".repeat(10_000), "b".repeat(10_000)));
+		writeFileSync(path.join(mem2, "html.md"), stamped("<img src=x onerror=alert(1)>"));
+		writeFileSync(
+			path.join(mem2, "MEMORY.md"),
+			"- [Con origen](con-origen.md) — x\n- [Otra](otra-sesion.md) — y\n",
+		);
+	});
+
+	it("BM1 the stamps, and the conversation when the runner's file names that session; «sin origen» otherwise, never an error", async () => {
+		const { readAgentMemory } = await import("./agentMemory.js");
+		const r = await readAgentMemory("u", SID2);
+		const by = (f: string) => r.files.find((x) => x.file === f);
+		expect(by("con-origen.md")).toMatchObject({
+			frontmatter: { type: "user", originSessionId: ORIGIN, modified: "2026-12-20T10:00:00.000Z" },
+			originConversationId: CONV,
+		});
+		expect(by("otra-sesion.md")?.originConversationId).toBeNull();
+		for (const f of ["sin-encabezado.md", "roto.md"])
+			expect(by(f), f).toMatchObject({
+				frontmatter: { originSessionId: null, modified: null },
+				originConversationId: null,
+				unreadable: null,
+			});
+	});
+
+	it("BM2 a hostile stamp is text: never a path, cut, returned as it is", async () => {
+		const { readAgentMemory } = await import("./agentMemory.js");
+		const r = await readAgentMemory("u", SID2);
+		const by = (f: string) => r.files.find((x) => x.file === f);
+		expect(by("ruta.md")).toMatchObject({
+			frontmatter: { originSessionId: "../../x" },
+			originConversationId: null,
+		});
+		expect(by("largo.md")?.frontmatter.originSessionId).toBe("a".repeat(64));
+		expect(by("largo.md")?.frontmatter.modified).toBe("b".repeat(64));
+		expect(by("html.md")?.frontmatter.originSessionId).toBe("<img src=x onerror=alert(1)>");
+	});
+
+	it("BM3 the index comes back as written; past its cap, cut and said so", async () => {
+		const { readAgentMemory, MEMORY_INDEX_MAX } = await import("./agentMemory.js");
+		const r = await readAgentMemory("u", SID2);
+		expect(r.index).toEqual({
+			path: "projects/-ws/memory/MEMORY.md",
+			text: "- [Con origen](con-origen.md) — x\n- [Otra](otra-sesion.md) — y\n",
+			truncated: false,
+		});
+		writeFileSync(path.join(mem2, "MEMORY.md"), `${"ñ".repeat(MEMORY_INDEX_MAX)}\n`);
+		const big = await readAgentMemory("u", SID2);
+		expect(big.index?.truncated).toBe(true);
+		expect(Buffer.byteLength(big.index?.text ?? "")).toBeLessThanOrEqual(MEMORY_INDEX_MAX);
+		// A whole character at the cut, never half of one.
+		expect(big.index?.text.endsWith("ñ")).toBe(true);
+		// An agent with no memory: no index.
+		expect((await readAgentMemory("u", "dddddddd-dddd-4ddd-8ddd-dddddddddddd")).index).toBeNull();
+	});
+});

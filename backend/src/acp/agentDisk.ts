@@ -223,6 +223,27 @@ export class AgentDisk {
 	}
 
 	/**
+	 * Replaces a file of `~/.claude` if it still is `baseHash`, inside the
+	 * container — 409 `stale` with the current sha256 otherwise. `rel` is the
+	 * backend's own (the Manager's memory index, acp/managerMemory.ts).
+	 */
+	async writeStateFile(
+		agent: AgentRow,
+		rel: string,
+		content: Buffer,
+		baseHash: string,
+	): Promise<void> {
+		const t = await this.target(agent);
+		try {
+			await writeWorkspaceFile(t, { rel, content, baseHash });
+		} catch (err) {
+			if (err instanceof WorkspaceWriteError) throw writeRefusal(err);
+			if (isDockerNotRunning(err)) throw new AgentDiskError(409, "session-not-running");
+			throw err;
+		}
+	}
+
+	/**
 	 * Deletes one entry of `~/.claude` — a file, a symlink itself (never what
 	 * it points at) or, with `recursive`, a directory tree walked without
 	 * following links — inside the container. `rel` is the backend's own

@@ -23,7 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
-import { memoryEntries, readAgentMemory } from "../acp/agentMemory.js";
+import { memoryEntries, readAgentMemory, readStateFile } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -57,6 +57,7 @@ import {
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profilePatchOf } from "../acp/managerProfile.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
@@ -171,6 +172,9 @@ const INSTRUCTIONS_PER_MINUTE = 30;
 // A JSON string may carry a lone surrogate, which no UTF-8 encodes: refused
 // rather than silently written as U+FFFD (as routes/files.ts).
 const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** The Manager's ~/.claude/CLAUDE.md, in UTF-8 bytes (spec-8b1a §2). */
+const MANAGER_INSTRUCTIONS_MAX = 4096;
 
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
@@ -1450,6 +1454,38 @@ export function buildAcpRouter(
 		}),
 	);
 
+	// DELETE /manager/memory/:file — «Borrar» one memory (acp/managerMemory.ts):
+	// the person only; the file and its line of the index, inside the container;
+	// busy with a turn in course, as the reset. The context epoch stays.
+	const memoryDisk: MemoryDisk | null = disk
+		? {
+				running: (a) => disk.isRunning(a),
+				entries: (a) => memoryEntries(a.session_id),
+				read: (a, rel) => readStateFile(a.session_id, rel),
+				remove: (a, rel) => disk.deleteStateEntry(a, rel),
+				write: (a, rel, content, base) => disk.writeStateFile(a, rel, content, base),
+			}
+		: null;
+	router.delete(
+		"/manager/memory/:file",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			if (!memoryDisk || !MANAGER_NATIVE_MEMORY)
+				return void res.status(503).json({ error: "unavailable" });
+			try {
+				res.json(await deleteManagerMemory({ acp, disk: memoryDisk }, owner, req.params.file));
+			} catch (err) {
+				if (err instanceof ManagerResetError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				if (err instanceof AgentDiskError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				throw err;
+			}
+		}),
+	);
+
 	// PUT /manager/projects {projectIds} — replaces the list, by difference
 	// (ajustes §5: a project that stays keeps its marker). Every id must be a
 	// live common project of the person, or nothing is written: the same 404 as
@@ -1803,8 +1839,9 @@ export function buildAcpRouter(
 			if (baseHash !== null && (typeof baseHash !== "string" || !/^[0-9a-f]{64}$/.test(baseHash)))
 				return void res.status(400).json({ error: "baseHash must be a sha256 or null" });
 			const content = Buffer.from(body.content, "utf8");
-			if (content.length > WRITE_MAX_BYTES)
-				return void res.status(413).json({ error: "too-large" });
+			// The Manager's file is a preference, not a manual (spec-8b1a §2): 4 KiB.
+			const max = agent.profile === "manager" ? MANAGER_INSTRUCTIONS_MAX : WRITE_MAX_BYTES;
+			if (content.length > max) return void res.status(413).json({ error: "too-large", max });
 			res.json(await d.writeInstructions(agent, content, baseHash));
 		}),
 	);
@@ -1840,6 +1877,10 @@ export function buildAcpRouter(
 			if (!skills) return void res.status(503).json({ error: "unavailable" });
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			// The Manager runs with no skills (the runner removes the packaged ones):
+			// none installed, listed or removed through here, by any method (spec-8b1a §2).
+			if (agent.profile === "manager")
+				return void res.status(403).json({ error: "manager-no-skills" });
 			try {
 				await fn(agent, skills, req, res);
 			} catch (err) {
