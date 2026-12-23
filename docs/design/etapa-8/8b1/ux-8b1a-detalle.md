@@ -115,6 +115,20 @@ Como hoy (`frontend/src/newSession.ts:290-335`), con dos cambios [R]:
   su ayuda dice: «Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.»
 - No hay «Nombre interno» ni otro campo: el nombre de la sesión lo resuelve el backend.
 
+### 1.6 Estados de la página
+
+| Estado | Qué se ve |
+|---|---|
+| Cargando el perfil | `stateBox("loading", "Cargando…")` en el lugar de la sección Perfil (como hoy el resto de Ajustes); el resto de la página no espera |
+| Error al leer el perfil | `errorState("No se pudo leer su perfil", "Probá de nuevo en un momento.", reintentar)` en la sección; el resto de Ajustes sigue usable |
+| Sin fila guardada | los valores por defecto de la spec §1, como si estuvieran guardados (sin aviso), más §1.3 si corresponde |
+| Guardando / guardado / error al guardar | §1.1 (CMP-16) |
+
+**Por qué guardado por campo y no un «Guardar» general:** es la receta que ya tienen los Ajustes de un
+agente (CMP-16, `acpSettings.ts`) y el resto de los Ajustes del Manager (proyectos y modelo se guardan
+solos); un botón general en una sola sección de la página mezclaría dos modelos en la misma pantalla y
+dejaría cambios sin guardar al irse.
+
 ---
 
 ## 2. La paleta: seis tonos
@@ -122,14 +136,18 @@ Como hoy (`frontend/src/newSession.ts:290-335`), con dos cambios [R]:
 Los tonos van en `hsl(h 45% 32%)` para el fondo del avatar (inicial blanca) y en
 `hsl(h var(--agent-name-s) var(--agent-name-l))` para el nombre, como hoy. Ordenados como se muestran:
 
-| Tono | `hue` | Inicial blanca sobre el avatar | Nombre sobre `--c-surface` | Nombre sobre `--c-bg` |
-|---|---|---|---|---|
-| **Rosa** (por defecto: el `agentHue("manager")` de hoy) | 341 | 9.41 | 6.70 | 7.33 |
-| **Ocre** | 35 | 6.56 | 9.39 | 10.27 |
-| **Oliva** | 95 | 5.32 | 11.04 | 12.07 |
-| **Verde** | 160 | 5.41 | 10.81 | 11.82 |
-| **Azul** | 210 | 8.17 | 7.83 | 8.56 |
-| **Violeta** | 265 | 10.83 | 6.04 | 6.60 |
+| Tono | `hue` | Fondo del avatar | Nombre | Inicial blanca sobre el avatar | Nombre sobre `--c-surface` | Nombre sobre `--c-bg` |
+|---|---|---|---|---|---|---|
+| **Rosa** (por defecto: el `agentHue("manager")` de hoy) | 341 | `#762d44` | `#dd88a3` | 9.41 | 6.70 | 7.33 |
+| **Ocre** | 35 | `#76582d` | `#ddba88` | 6.56 | 9.39 | 10.27 |
+| **Oliva** | 95 | `#4b762d` | `#abdd88` | 5.32 | 11.04 | 12.07 |
+| **Verde** | 160 | `#2d765e` | `#88ddc1` | 5.41 | 10.81 | 11.82 |
+| **Azul** | 210 | `#2d5276` | `#88b3dd` | 8.17 | 7.83 | 8.56 |
+| **Violeta** | 265 | `#4b2d76` | `#ab88dd` | 10.83 | 6.04 | 6.60 |
+
+Los hex son el resultado de las fórmulas, solo como referencia: en el código se guarda y se usa el `hue`
+con `--acp-hue`, sin tokens nuevos. **Un solo tema:** la app no tiene tema claro (`tokens.css` no define
+otro), así que no hay una segunda columna que medir.
 
 - **Pasan el test de contraste:** `agentNameContrast.test.ts` ya exige ≥ 4.5:1 para el nombre en los 360
   tonos (el peor es 240), así que cualquier tono de la paleta lo cumple sin tocar el test. Calculé además la
@@ -222,6 +240,19 @@ Como hoy, con el nombre en lugar de «el Manager». **Confirmación de «Reinici
 Sin memoria nativa, la primera oración queda fuera (como hoy `nativeMemory`). «los 4 recuerdos»: el número
 que se está viendo («1 recuerdo»). El resto del diálogo (escribir «reiniciar») como hoy.
 
+### 3.5 Estados de Memoria
+
+| Estado | Texto |
+|---|---|
+| Leyendo | `stateBox("loading", "Leyendo…")` (como hoy) |
+| Error | «No se pudo leer su memoria» · «Probá de nuevo en un momento.» (como hoy) |
+| Vacío | «Todavía no guardó nada en su memoria.» (como hoy); sin índice ni subtítulos |
+| Borrado pendiente | la fila de §3.3 |
+| Borrado fallido | la fila vuelve con su texto y, debajo, el error en `--c-err-text` (§3.3) |
+
+**Fuera de 8B.1-a:** «¿sigue valiendo?» a los 90 días (estaba en `propuesta-8b1.md`, no en la spec
+aprobada §4). Queda para 8B.1-b.
+
 ---
 
 ## 4. Identidad en las superficies y la marca «opinión»
@@ -252,6 +283,37 @@ prefijo literal de un ítem de lista):
   lista** («- [opinión] …»); si no, `[opinión]` se ve como texto, que igual es honesto.
 
 ---
+
+## 4bis. Textos, con su id para `managerWords.ts`
+
+Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
+
+| id | Texto |
+|---|---|
+| `PROFILE_TITLE` | «Perfil» |
+| `NAME_HELP` | «Cómo lo ves en Shared Terminal y cómo se presenta. Cambiarlo no borra su memoria ni sus conversaciones.» |
+| `nameError(code, extra)` | los seis de §1.4 |
+| `COLOR_NAMES` | Rosa · Ocre · Oliva · Verde · Azul · Violeta |
+| `STYLE_EXAMPLES` | las tres frases de §1.2 |
+| `CRITICAL_PROMISE` | «Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.» |
+| `DETAIL_HELP` | Breve «Lo esencial, en pocas líneas.» · Normal «Lo importante y por qué.» · Completo «Todo lo que encontró, con sus fuentes.» |
+| `INITIATIVE_LABELS` | «Solo lo que pregunto» · «Sugiere qué mirar» |
+| `INITIATIVE_HELP` | «No suma opiniones salvo que se las pidas.» · «Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.» |
+| `instructionsCount(n)` | «‹n› de 2000» · pasado el tope «‹n› de 2000 · sobran ‹n−2000›» |
+| `INSTRUCTIONS_HELP` | «Orientan cómo te habla; no le dan permisos.» |
+| `INSTRUCTIONS_PLACEHOLDER` | «Por ejemplo: primero lo trabado; sin emojis.» |
+| `timezoneLine(zone)` | «Zona horaria: ‹zona› (la de este navegador). Te dice las horas en esa zona.» |
+| `PROFILE_SAVED` | «Guardado · rige desde su próximo mensaje» |
+| `offerName(name)` | «¿Lo llamamos «‹name›»?» + «Es el nombre que le pusiste a su sesión al crearlo.» · «Usar este nombre» · «Dejar «Manager»» |
+| `NEW_MANAGER_NAME_HELP` | «Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.» |
+| `MEMORY_LEAD` | «Lo que recuerda entre conversaciones. Para corregirlo, pedíselo; para que lo olvide, borralo.» |
+| `MEMORY_GROUPS` | «Lo que recuerda de vos» · «Quién sos» · «Cómo trabajás» · «Otros recuerdos» |
+| `memorySub(date, origin, inIndex)` | «guardado el ‹dd-mm›» · «en «‹título›» ›» o «sin origen» · «no está en el índice» |
+| `memoryIndexToggle(n)` | «Índice que lee al empezar · ‹n› línea(s)» · vacío: «Todavía no tiene índice.» |
+| `memoryDeleted(text)` | «Borraste «‹text›».» · «Deshacer» · «Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.» |
+| `memoryDeleteFailed(name)` | «No se borró: ‹name› está respondiendo. Probá cuando termine.» |
+| `resetMemoryText(native, n)` | §3.4 |
+| marca y procedencia de `[opinión]` | «opinión» · «opinión de ‹name›, no un dato registrado» |
 
 ## 5. Teléfono y teclado
 
