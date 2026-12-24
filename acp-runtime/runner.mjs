@@ -48,7 +48,7 @@ import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSyn
 import { createInterface } from "node:readline";
 import { AUTH_NOTE, authReleases, authRetryMs } from "./authWait.mjs";
 import { marker as headerOf } from "./header.mjs";
-import { MANAGER_ADAPTERS, managerOptions, managerProtocol, memoryDirOf, PROFILES } from "./manager.mjs";
+import { MANAGER_ADAPTERS, managerOptions, managerPrompt, memoryDirOf, PROFILES, profileFrom } from "./manager.mjs";
 import { pruneOld } from "./prune.mjs";
 
 const env = process.env;
@@ -87,7 +87,7 @@ const AUTH_REQUIRED = -32000; // ACP RequestError.authRequired()
 // died", which evicts the session). The turn never ran.
 const SESSION_NOT_FOUND = -32002;
 const API_TIMEOUT_MS = 30_000;
-const CONTRACT = 3; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts); 3 = with the profile (8B)
+const CONTRACT = 4; // of the claim: the backend gives messages to a runner that names its own (routes/acp.ts); 3 = with the profile (8B), 4 = a Manager's message with the person's profile (8B.1-a)
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
@@ -162,8 +162,10 @@ const PROTOCOL = [
 // 2026-11-26). So each session file records the protocol it was given, and a
 // resumed session whose protocol differs gets the current text once, as a
 // block of its next prompt (`protocolBlock`).
-// One per profile (8B): a Manager's sessions get its own protocol (manager.mjs).
-const PROTOCOLS = { developer: PROTOCOL, manager: managerProtocol(AGENT) };
+// A Manager's sessions get their own protocol instead (manager.mjs), built per
+// message from the person's profile the claim carries (8B.1-a): its hash covers
+// the profile, so a change in Ajustes reaches each conversation once, like a
+// change of this text.
 const protocolHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 // ── The agent's instructions (~/.claude/CLAUDE.md) ─────────────────────────
@@ -633,18 +635,18 @@ function saveSession(file, data) {
 }
 
 // The current protocol for a resumed session that was given another one (see
-// PROTOCOLS), as a second block of the prompt — the first stays the
+// PROTOCOL), as a second block of the prompt — the first stays the
 // message with its header. Recorded once the prompt is answered: one that never
 // reached the session is offered again.
 function protocolBlock(sessionId) {
 	if (open?.sessionId !== sessionId || !open.protocolStale) return [];
-	return [{ type: "text", text: `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las del inicio de la sesión: ${PROTOCOLS[open.profile]}` }];
+	return [{ type: "text", text: `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las del inicio de la sesión: ${open.protocol}` }];
 }
 function protocolGiven(sessionId) {
 	if (open?.sessionId !== sessionId || !open.protocolStale) return;
 	open.protocolStale = false;
 	try {
-		saveSession(open.file, { ...readSession(open.file), protocol: protocolHash(PROTOCOLS[open.profile]) });
+		saveSession(open.file, { ...readSession(open.file), protocol: protocolHash(open.protocol) });
 	} catch (err) {
 		log(`protocol mark ${open.file}: ${err.message}`);
 	}
@@ -821,11 +823,11 @@ async function closedElsewhere(file) {
 // mount and the adapter is one the battery ran on (MANAGER_ADAPTERS). What is
 // NOT checked per session is that the adapter obeyed the options: a probe would
 // cost a model call per turn; the list is what stands for it (GO §4.4).
-function profileOf(profile, epoch) {
+function profileOf(profile, epoch, managerProfile) {
 	if (!PROFILES.has(profile)) throw new Error(`perfil no aplicable: desconocido («${profile ?? ""}»)`);
 	// Contract 3 sends it with every message: one without it is a backend this runner does not know.
 	if (!Number.isSafeInteger(epoch) || epoch < 0) throw new Error("perfil no aplicable: el mensaje no trae contextEpoch");
-	if (profile === "developer") return { protocol: PROTOCOLS.developer, options: {} };
+	if (profile === "developer") return { protocol: PROTOCOL, options: {} };
 	if (!existsSync(MANAGER_HOOK)) throw new Error(`perfil del Manager no aplicable: falta el hook ${MANAGER_HOOK}`);
 	if (!MANAGER_ADAPTERS.has(adapterId)) throw new Error(`perfil del Manager no aplicable: adaptador ${adapterId ?? "sin versión"} fuera de la lista probada`);
 	// The memory dir exists before the session (the hook compares real paths, and
@@ -835,9 +837,12 @@ function profileOf(profile, epoch) {
 	mkdirSync(dir, { recursive: true });
 	// Where fetchAttachments puts the person's attachments: the hook lets Read (only) there.
 	mkdirSync(ATTACH_DIR, { recursive: true });
+	// The person's profile (contract 4): preferences only — a value this runner
+	// does not know falls back to its default instead of failing the message.
+	const p = profileFrom(managerProfile);
 	return {
-		protocol: PROTOCOLS.manager,
-		options: managerOptions({ node: process.execPath, hook: MANAGER_HOOK, memoryDir: realpathSync(dir), attachDir: realpathSync(ATTACH_DIR) }),
+		protocol: managerPrompt(AGENT, p),
+		options: managerOptions({ node: process.execPath, hook: MANAGER_HOOK, memoryDir: realpathSync(dir), attachDir: realpathSync(ATTACH_DIR), timezone: p.timezone }),
 	};
 }
 
@@ -858,7 +863,7 @@ async function dropSkillsFor(profile) {
 async function openSession(msg, profile) {
 	if (!initialized) await initialize();
 	const epoch = msg.contextEpoch;
-	const { protocol, options } = profileOf(profile, epoch);
+	const { protocol, options } = profileOf(profile, epoch, msg.managerProfile);
 	await dropSkillsFor(profile);
 	const { ctx, conv } = sessionOf(msg);
 	const key = keyOf(ctx, conv);
@@ -870,8 +875,11 @@ async function openSession(msg, profile) {
 	if (open?.key === key && (holding() || !openedElsewhere())) {
 		// A task the agent left running keeps the session as it is: closing it
 		// would end the process. The change waits for a later message.
-		if (holding() || open.instructions === instructions) return;
-		await closeSession("instructions changed: reopened");
+		// A Manager's protocol changes with the person's profile (8B.1-a): the
+		// session is resumed like for its instructions, so the resume gives the new
+		// text once (protocolStale) and its env the new ST_TZ.
+		if (holding() || (open.instructions === instructions && open.protocol === protocol)) return;
+		await closeSession(open.instructions === instructions ? "protocol changed: reopened" : "instructions changed: reopened");
 	} else if (open) await closeSession("closed");
 	else forgetSession();
 	if (conv !== null && !CONV_RE.test(conv)) throw new Error(`conversación inválida: ${conv}`);
@@ -908,7 +916,7 @@ async function openSession(msg, profile) {
 		saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocolStale: saved.protocol !== hash, instructions, contextDue: "resume", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, instructions, contextDue: "resume", contextSeq: 0 };
 		saveSession(file, { ...saved, slot: SLOT, instructions });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})`);
@@ -916,7 +924,7 @@ async function openSession(msg, profile) {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocolStale: false, instructions, contextDue: "new", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, instructions, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
 		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, instructions, profile, epoch, slot: SLOT });
 		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}`);

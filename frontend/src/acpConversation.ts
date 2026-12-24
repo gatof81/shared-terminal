@@ -32,7 +32,7 @@ import {
 	onManagerInfo,
 	readManagerInfo,
 } from "./managerTopic.js";
-import { isManagerAgent, isPersonalSpace, MANAGER_LABEL, managerRef } from "./personalSpace.js";
+import { isManagerAgent, isPersonalSpace, managerLabel, managerRef } from "./personalSpace.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
 	agentState,
@@ -233,7 +233,7 @@ export function topicPage(
 	// The Manager's topics (Etapa 8B): one recipient and no «Para:», its
 	// answers with their provenance, a first use when empty.
 	const mgr = isPersonalSpace(projectId) ? managerRef() : null;
-	thread.fixedRecipient = mgr ? { name: mgr.name, label: MANAGER_LABEL } : null;
+	thread.fixedRecipient = mgr ? { name: mgr.name } : null;
 	thread.resultBody = mgr ? (m) => provenanceBlock(m.result_text ?? "") : null;
 	thread.emptyContent = mgr ? firstUseEl : null;
 	const backLabel = mgr ? "Volver a las conversaciones" : "Volver al proyecto";
@@ -397,7 +397,7 @@ function paint(): void {
 		.filter((a) => agentState(a).label.startsWith("trabajando aquí"))
 		.map((a) => `@${a.name} trabajando`);
 	const sub = mgr
-		? [MANAGER_LABEL, word?.label ?? ""].filter(Boolean).join(" · ")
+		? [managerLabel(), word?.label ?? ""].filter(Boolean).join(" · ")
 		: [projectName(pid) ?? "", ...here].filter(Boolean).join(" · ");
 	if (subEl.textContent !== sub) subEl.textContent = sub;
 	paintGoal(pid, cid);
@@ -696,7 +696,7 @@ async function archiveTopic(c: AcpConversation): Promise<void> {
 		title: `Archivar «${c.title}»`,
 		message: `Sale de la lista de conversaciones y no admite mensajes nuevos. Su historial sigue legible en ${
 			isPersonalSpace(c.projectId)
-				? "«Ver archivadas», en la lista del Manager"
+				? `«Ver archivadas», en la lista de ${managerLabel()}`
 				: "Archivo, en el panel del proyecto"
 		}.`,
 		confirmLabel: "Archivar",

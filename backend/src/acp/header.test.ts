@@ -108,3 +108,46 @@ describe("the prompt's header", () => {
 		expect(h.length - plain.length).toBeLessThanOrEqual(500);
 	});
 });
+
+describe("the Manager's header (8B.1-a, amendment R1)", () => {
+	it("says the local time in the person's zone; UTC for a zone Intl does not take; nothing for a developer", async () => {
+		const { marker } = await load();
+		const msg = {
+			id: 9,
+			from_id: "owner",
+			kind: "request",
+			conversation: { id: "c", title: "Hoy" },
+		};
+		const at = new Date("2026-12-24T02:10:00.000Z");
+		expect(marker({ ...msg, managerProfile: { timezone: "America/Montevideo" } }, cwdOf, at)).toBe(
+			"[st-msg #9 de @owner · conversación «Hoy» · ahora mié 23/12/2026 23:10 en America/Montevideo]",
+		);
+		expect(marker({ ...msg, managerProfile: { timezone: "Mars/Olympus" } }, cwdOf, at)).toContain(
+			" · ahora jue 24/12/2026 02:10 en UTC]",
+		);
+		expect(marker({ ...msg, managerProfile: {} }, cwdOf, at)).toContain(
+			" · ahora jue 24/12/2026 02:10 en UTC]",
+		);
+		expect(marker(msg, cwdOf, at)).not.toContain("ahora");
+	});
+});
+
+describe("the Manager's header carries the local DATE (#1374)", () => {
+	it("east and west of UTC, at an hour when the local date is not the UTC one", async () => {
+		const { localNow } = (await import(HEADER)) as {
+			localNow: (tz: unknown, now?: Date) => string;
+		};
+		// 23:49 UTC on Wednesday 23: already Thursday 24 in Tokyo (+9).
+		expect(localNow("Asia/Tokyo", new Date("2026-12-23T23:49:00.000Z"))).toBe(
+			" · ahora jue 24/12/2026 08:49 en Asia/Tokyo",
+		);
+		// 01:30 UTC on Thursday 24: still Wednesday 23 in Buenos Aires (−3).
+		expect(localNow("America/Argentina/Buenos_Aires", new Date("2026-12-24T01:30:00.000Z"))).toBe(
+			" · ahora mié 23/12/2026 22:30 en America/Argentina/Buenos_Aires",
+		);
+		// New Year's Eve west of UTC: the year is the local one too.
+		expect(localNow("America/Los_Angeles", new Date("2027-01-01T03:00:00.000Z"))).toBe(
+			" · ahora jue 31/12/2026 19:00 en America/Los_Angeles",
+		);
+	});
+});

@@ -329,7 +329,8 @@ export const MANAGER_IDS = {
 /**
  * The Manager's answer in «Qué cambió en Plataforma web»: one line per CLI
  * label (ux-manager §3), each drawn as its prefix says — and one `[hecho]`
- * without a reference, which reads «sin confirmar».
+ * without a reference, which reads «sin confirmar» — and its «Mi lectura»
+ * (8B.1-a): one `[opinión]`, marked, whose #43 is no source.
  */
 export const MANAGER_ANSWER = [
 	"Desde tu última consulta (viernes 18-12, 14:00), en Plataforma web:",
@@ -343,6 +344,10 @@ export const MANAGER_ANSWER = [
 	"- [inferencia] #43 no está trabada por un error: falta tu respuesta.",
 	"- [hecho] El equipo terminó la revisión de accesibilidad.",
 	"- [persona] Preferís los resúmenes en listas cortas.",
+	"",
+	"**Mi lectura**",
+	"",
+	"- [opinión] El exportador depende de #43: si la respondés hoy, puede estar el viernes.",
 	"",
 	"La pregunta está en Pendientes.",
 ].join("\n");
@@ -584,6 +589,18 @@ export interface TerminalSocket {
 }
 
 // ── The backend ─────────────────────────────────────────────────────────────
+
+/** `GET /api/acp/manager/profile` (8B.1-a): what the backend answers. */
+interface MockManagerProfile {
+	displayName: string;
+	hue: number;
+	style: string;
+	detail: string;
+	initiative: string;
+	instructions: string;
+	timezone: string;
+	updatedAt: string | null;
+}
 
 export class MockBackend {
 	current: MockUser | null = null;
@@ -3349,6 +3366,23 @@ export class MockBackend {
 	managerResets: Array<"context" | "memory"> = [];
 	/** The error code `POST /acp/manager/reset` answers instead (null: it resets). */
 	managerResetFailure: "busy" | "session-stopped" | null = null;
+	/**
+	 * Its profile (8B.1-a, `manager_profile`): null while never saved (the
+	 * backend's defaults then), with or without a Manager. The PUTs seen.
+	 */
+	managerProfile: MockManagerProfile | null = null;
+	managerProfileWrites: Array<Record<string, unknown>> = [];
+	/**
+	 * A backend of 8B (8B.1-a not deployed yet; Pages publishes the frontend
+	 * first): no `/manager/profile` nor `DELETE /manager/memory` (404), no
+	 * `displayName`/`hue` in `GET /manager`, no `index` nor origin in its memory.
+	 */
+	backend8b = false;
+	/** Every request the frontend made to `/acp/manager/profile` (8B.1-a). */
+	managerProfileReads = 0;
+	/** `DELETE /acp/manager/memory/:file` (8B.1-a): the files asked, and what it answers instead. */
+	managerMemoryDeletes: string[] = [];
+	managerMemoryDeleteFailure: "busy" | 500 | null = null;
 	/** «Pantalla inicial» by user id; absent reads `overview`. */
 	homeScreens = new Map<string, "overview" | "manager">();
 	homeScreenWrites: string[] = [];
@@ -3359,8 +3393,15 @@ export class MockBackend {
 	 * answer carrying every provenance label, one with news — Plataforma web
 	 * authorised, and an archived project of hers.
 	 */
-	enableManager(opts: { projects?: string[] } = {}): void {
+	enableManager(opts: { projects?: string[]; displayName?: string; hue?: number } = {}): void {
 		this.manager = true;
+		if (opts.displayName !== undefined || opts.hue !== undefined)
+			this.managerProfile = {
+				...this.profileOrDefaults(),
+				displayName: opts.displayName ?? "Manager",
+				hue: opts.hue ?? 341,
+				updatedAt: iso(-100),
+			};
 		this.managerProjects = opts.projects ?? [PROJECT_IDS.web];
 		this.sessions.push({
 			sessionId: MANAGER_IDS.session,
@@ -3435,27 +3476,56 @@ export class MockBackend {
 		});
 		// Its Memoria (8B·9): native memory files, and what it noted in its space
 		// — an archived note too, which Memoria never lists (spec-8b-ajustes §6.3).
-		const memFile = (file: string, description: string, text: string) => ({
+		// 8B.1-a: each with its kind, when it was written and the conversation
+		// it came from (one has none, and the index does not name it).
+		const memFile = (
+			file: string,
+			description: string,
+			text: string,
+			type: string | null,
+			modified: string | null,
+			origin: string | null,
+		) => ({
 			path: `projects/-home-developer-workspace/memory/${file}`,
 			file,
 			size: text.length,
 			mtime: iso(1300),
-			frontmatter: { name: file.replace(/\.md$/, ""), description, type: "user" },
+			frontmatter: {
+				name: file.replace(/\.md$/, ""),
+				description,
+				type,
+				originSessionId: origin ? "0b0b0b0b-0000-4000-8000-000000000001" : null,
+				modified,
+			},
+			originConversationId: origin,
 			text,
 			flaggedLines: [],
 			unreadable: null,
 		});
 		this.agentMemory.set("manager", [
-			memFile("MEMORY.md", "", "- [Listas cortas](listas-cortas.md)\n- [Semana](semana.md)\n"),
+			memFile(
+				"MEMORY.md",
+				"",
+				"- [Listas cortas](listas-cortas.md) — lo trabado arriba\n",
+				null,
+				null,
+				null,
+			),
 			memFile(
 				"listas-cortas.md",
 				"Prefiere listas cortas, primero lo trabado.",
 				"Prefiere listas cortas, primero lo trabado.\n",
+				"feedback",
+				"2026-10-30T12:00:00.000Z",
+				MANAGER_IDS.prefs,
 			),
 			memFile(
 				"semana.md",
 				"Trabaja de lunes a viernes; los fines de semana no espera respuestas.",
 				"Trabaja de lunes a viernes.\n",
+				"user",
+				"2026-10-28T12:00:00.000Z",
+				null,
 			),
 		]);
 		const note = (
@@ -4373,14 +4443,56 @@ export class MockBackend {
 			);
 			return true;
 		}
+		if (
+			this.backend8b &&
+			(path === "/acp/manager/profile" || path.startsWith("/acp/manager/memory/"))
+		) {
+			if (path === "/acp/manager/profile") this.managerProfileReads++;
+			await json(404, { error: "not-found" });
+			return true;
+		}
+		if (path === "/acp/manager/profile" && method === "GET") {
+			this.managerProfileReads++;
+			await json(200, this.profileOrDefaults());
+			return true;
+		}
+		if (path === "/acp/manager/profile" && method === "PUT") {
+			const b = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+			this.managerProfileWrites.push(b);
+			const name = b.displayName;
+			if (name !== undefined) {
+				if (typeof name !== "string" || !name.trim() || name.includes("@")) {
+					await json(400, { error: "bad-display-name" });
+					return true;
+				}
+				const taken = this.acpAgents.find(
+					(a) => a.profile !== "manager" && a.name === name.trim().toLowerCase(),
+				);
+				if (taken) {
+					await json(400, { error: "display-name-taken", agent: taken.name });
+					return true;
+				}
+			}
+			this.managerProfile = {
+				...this.profileOrDefaults(),
+				...(b as object),
+				updatedAt: iso(0),
+			} as MockManagerProfile;
+			// As the backend: every screen showing the Manager reads its name again.
+			this.pushAcp({ type: "agents" });
+			await json(200, this.managerProfile);
+			return true;
+		}
 		if (path === "/acp/manager" && method === "GET") {
 			const a = this.acpAgents.find((x) => x.profile === "manager");
 			if (!this.manager || !a) {
 				await json(404, { error: "no-manager" });
 				return true;
 			}
+			const profile = this.profileOrDefaults();
 			await json(200, {
 				name: a.name,
+				...(this.backend8b ? {} : { displayName: profile.displayName, hue: profile.hue }),
 				sessionId: a.sessionId,
 				spaceId: MANAGER_IDS.space,
 				projects: this.managerProjects.map((id) => ({
@@ -4390,6 +4502,43 @@ export class MockBackend {
 				contextEpoch: this.managerContextEpoch,
 				nativeMemory: this.managerNativeMemory,
 			});
+			return true;
+		}
+		// «Borrar» one memory (8B.1-a): the file and its line of the index.
+		const delMem = /^\/acp\/manager\/memory\/([^/]+)$/.exec(path);
+		if (delMem && method === "DELETE") {
+			const file = decodeURIComponent(delMem[1]!);
+			this.managerMemoryDeletes.push(file);
+			if (this.managerMemoryDeleteFailure === "busy") {
+				await json(409, { error: "busy" });
+				return true;
+			}
+			if (this.managerMemoryDeleteFailure === 500) {
+				await json(500, { error: "internal" });
+				return true;
+			}
+			const files = this.agentMemory.get("manager") ?? [];
+			if (!files.some((f) => f.file === file)) {
+				await json(404, { error: "memory-not-found" });
+				return true;
+			}
+			this.agentMemory.set(
+				"manager",
+				files
+					.filter((f) => f.file !== file)
+					.map((f) =>
+						f.file === "MEMORY.md"
+							? {
+									...f,
+									text: String(f.text)
+										.split("\n")
+										.filter((l) => !l.includes(`(${file})`))
+										.join("\n"),
+								}
+							: f,
+					),
+			);
+			await json(200, { file, deleted: true, index: "updated" });
 			return true;
 		}
 		if (path === "/acp/manager/projects" && method === "PUT") {
@@ -4797,11 +4946,28 @@ export class MockBackend {
 				await json(this.agentMemoryFailure, { error: "internal" });
 				return true;
 			}
+			const files = this.agentMemory.get(name) ?? [];
+			const index = files.find((f) => f.file === "MEMORY.md");
 			await json(200, {
 				dir: "~/.claude/projects/-home-developer-workspace/memory/",
 				readAt: new Date().toISOString(),
 				truncated: false,
-				files: this.agentMemory.get(name) ?? [],
+				// 8B's read: its files only, without the stamps nor their origin.
+				...(this.backend8b
+					? {
+							files: files.map(({ originConversationId: _o, ...f }) => ({
+								...f,
+								frontmatter: {
+									name: (f.frontmatter as { name: unknown }).name,
+									description: (f.frontmatter as { description: unknown }).description,
+									type: (f.frontmatter as { type: unknown }).type,
+								},
+							})),
+						}
+					: {
+							files,
+							index: index ? { path: index.path, text: index.text, truncated: false } : null,
+						}),
 			});
 			return true;
 		}
@@ -5785,6 +5951,22 @@ export class MockBackend {
 
 	private ownerName(s: MockSession): string {
 		return Object.values(USERS).find((u) => u.userId === s.ownerUserId)?.username ?? "?";
+	}
+
+	/** The saved profile, or the backend's defaults (managerProfile.ts). */
+	profileOrDefaults(): MockManagerProfile {
+		return (
+			this.managerProfile ?? {
+				displayName: "Manager",
+				hue: 341,
+				style: "directo",
+				detail: "normal",
+				initiative: "sugiere",
+				instructions: "",
+				timezone: "UTC",
+				updatedAt: null,
+			}
+		);
 	}
 
 	serialize(s: MockSession) {

@@ -10,7 +10,7 @@
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st browser open [--ports P,Q] [--ttl 30m]   st browser list   st browser close <id>   st browser pull <id> [dir]
 //   st wait pr <n> checks|merged   st wait run <id>   st wait deploy <sha>   st wait comment <issue> <marca>   st wait list   st wait cancel <id>
-//   st changes <proyecto> [--since last|ayer|<N>d|<N>h|<desde>..<hasta>]   st overview   (el Manager)
+//   st changes <proyecto> [--since last|ayer|hoy|<N>d|<N>h|<desde>..<hasta>]   st overview   (el Manager)
 //   st page <id> <n>   (una parte de una lectura larga)
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -176,7 +176,7 @@ const REASONS = {
 	"deploy-not-backend": "ese commit no se despliega en el backend",
 	"project-not-found": "no hay un proyecto con ese id o nombre que puedas leer",
 	"manager-only": "solo el Manager lo usa",
-	"bad-since": "período inválido: last, ayer, <N>d, <N>h o <desde>..<hasta> (fechas AAAA-MM-DD o ISO en UTC), con desde antes que hasta",
+	"bad-since": "período inválido: last, ayer, hoy, <N>d, <N>h o <desde>..<hasta> (fechas AAAA-MM-DD o ISO en UTC), con desde antes que hasta",
 	"deploy-permission": "el token del proyecto no puede leer los deployments del repositorio: falta el permiso Deployments (lectura); pedile al owner que lo agregue, o usá st wait run <id>",
 };
 
@@ -255,7 +255,7 @@ function usage(asked = false) {
   st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
   st list | st get <id> [--project <p>] | st agents
                                                   tus mensajes, uno, y los agentes del proyecto
-  st changes <proyecto> [--since last|ayer|<N>d|<N>h|<desde>..<hasta>]
+  st changes <proyecto> [--since last|ayer|hoy|<N>d|<N>h|<desde>..<hasta>]
                                                   (el Manager) qué cambió en un proyecto autorizado; por defecto desde tu última consulta
   st overview                                     (el Manager) en qué está cada proyecto autorizado: solo cuentas
   st page <id> <n>                                la parte n de una lectura larga (la que termina en «parte 1 de N»)
@@ -754,14 +754,45 @@ function sinceDate(v, end) {
 	}
 	return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null;
 }
+// The instant local midnight of `t`'s day is in `tz` (ST_TZ, the person's
+// zone, 8B.1-a R1; UTC without one). Intl gives the zone's offset at an
+// instant; it is taken twice because the day may begin on the other side of
+// a DST change from `t`.
+function zoneOffset(tz, t) {
+	const p = Object.fromEntries(
+		new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+			.formatToParts(new Date(t))
+			.map((x) => [x.type, x.value]),
+	);
+	return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second)) - Math.floor(t / 1000) * 1000;
+}
+function localMidnight(tz, t) {
+	const day = new Date(t + zoneOffset(tz, t)).toISOString().slice(0, 10);
+	const guess = Date.parse(`${day}T00:00:00Z`);
+	return guess - zoneOffset(tz, guess - zoneOffset(tz, guess));
+}
+function personZone() {
+	const tz = process.env.ST_TZ;
+	if (!tz) return "UTC";
+	try {
+		new Intl.DateTimeFormat("en-US", { timeZone: tz });
+		return tz;
+	} catch {
+		return "UTC";
+	}
+}
 // --since, resolved here (the backend takes `last` or ISO): `ayer` is the
-// previous UTC day, whole.
+// previous day, whole, and `hoy` today until now — the days of the person's
+// zone (ST_TZ), UTC's without one.
 function sinceQuery(v) {
 	if (v === "last") return { since: "last" };
 	const now = Date.now();
-	if (v === "ayer") {
-		const today = Date.parse(`${new Date(now).toISOString().slice(0, 10)}T00:00:00Z`);
-		return { since: new Date(today - DAY_MS).toISOString(), until: new Date(today).toISOString() };
+	if (v === "ayer" || v === "hoy") {
+		const tz = personZone();
+		const today = localMidnight(tz, now);
+		if (v === "hoy") return { since: new Date(today).toISOString() };
+		// The day before: midnight of a moment 12 h before today's, so a 23 or 25 h day lands right.
+		return { since: new Date(localMidnight(tz, today - 12 * 3600_000)).toISOString(), until: new Date(today).toISOString() };
 	}
 	const rel = /^([1-9]\d{0,3})([dh])$/.exec(v);
 	if (rel) return { since: new Date(now - Number(rel[1]) * (rel[2] === "d" ? DAY_MS : 3600_000)).toISOString() };

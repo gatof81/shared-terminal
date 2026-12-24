@@ -20,6 +20,7 @@ import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import {
 	activityRows,
 	agentHue,
+	agentInitial,
 	authFromActivity,
 	type Chips,
 	canCancel,
@@ -124,7 +125,7 @@ import {
 	templatesLoaded,
 	templatesNow,
 } from "./messageTemplates.js";
-import { isManagerAgent, MANAGER_LABEL } from "./personalSpace.js";
+import { isManagerAgent, managerLabel } from "./personalSpace.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
@@ -496,10 +497,10 @@ export class AcpThread {
 	// ── The Manager's topics (Etapa 8B, ux-manager §2, §11.3) ────────────
 	/**
 	 * The one agent every message of this topic goes to: no «Para:», no `@`
-	 * menu, «Escribile al …» in the field. Null: a topic's recipients as
+	 * menu, «Escribile a …» in the field. Null: a topic's recipients as
 	 * always. Set by the topic's page before `open`.
 	 */
-	fixedRecipient: { name: string; label: string } | null = null;
+	fixedRecipient: { name: string } | null = null;
 	/** What an answer's body is drawn as (null: its Markdown). The Manager's marks its provenance. */
 	resultBody: ((m: AcpMessage) => HTMLElement) | null = null;
 	/** What an empty topic shows instead of the line about mentioning an agent. */
@@ -3760,7 +3761,7 @@ export class AcpThread {
 			this.composerMode === "disabled"
 				? "Cargando la conversación…"
 				: this.fixedRecipient
-					? `Escribile al ${this.fixedRecipient.label}…`
+					? `Escribile a ${who_(this.fixedRecipient.name)}…`
 					: "Escribí un mensaje · @ para mencionar";
 		if (this.input.placeholder !== text) this.input.placeholder = text;
 	}
@@ -4645,7 +4646,7 @@ export class AcpThread {
 				// keeps its client id, so whoever already got it does not get it twice.
 				giveBack(
 					this.fixedRecipient
-						? `No se envió al ${this.fixedRecipient.label}.`
+						? `No se envió a ${who_(this.fixedRecipient.name)}.`
 						: `No se envió a ${failed.join(", ")}.`,
 					gone,
 				);
@@ -4656,7 +4657,7 @@ export class AcpThread {
 				if (u && (u.clientId === clientId || u.restored)) this.unsent.delete(key);
 				this.tray.release(files);
 				this.sendStatus.textContent = this.fixedRecipient
-					? `Enviado al ${this.fixedRecipient.label}`
+					? `Enviado a ${who_(this.fixedRecipient.name)}`
 					: `Enviado a ${to.to.map((n) => `@${n}`).join(", ")}`;
 			}
 		} finally {
@@ -4816,9 +4817,9 @@ function forYouWho(plain: boolean, ...parts: HTMLElement[]): HTMLElement {
 	return who;
 }
 
-/** How an agent is named in a thread: «@name», and the Manager by what it is (ux-manager §7). */
+/** How an agent is named in a thread: «@name», and the Manager by the name the person gave it (ux-manager §7). */
 function who_(name: string): string {
-	return isManagerAgent(name) ? MANAGER_LABEL : `@${name}`;
+	return isManagerAgent(name) ? managerLabel() : `@${name}`;
 }
 
 function agentId(name: string): HTMLElement {
@@ -4826,12 +4827,29 @@ function agentId(name: string): HTMLElement {
 	// The hook of an agent's menu in a topic (acpConversation.ts).
 	id.dataset.agent = name;
 	// The initial is decorative: the @name beside it is what a reader says (#907 C2).
-	const face = el("span", "acp-avatar", name.slice(0, 1).toUpperCase());
+	const face = el("span", "acp-avatar", agentInitial(name));
 	face.setAttribute("aria-hidden", "true");
-	id.append(face, who_(name));
+	const label = el("span", "acp-agent-label", who_(name));
+	id.append(face, label);
 	id.style.setProperty("--acp-hue", String(agentHue(name)));
 	return id;
 }
+
+// A name or colour the person saves for the Manager (8B.1-a) reaches the
+// messages already drawn: their head says its name in its colour in place,
+// without redrawing a thread (its scroll, its folds and a draft stay).
+if (typeof window !== "undefined")
+	window.addEventListener("st:acp-agents", () => {
+		for (const id of document.querySelectorAll<HTMLElement>(".acp-agent-id[data-agent]")) {
+			const name = id.dataset.agent!;
+			if (!isManagerAgent(name)) continue;
+			const label = id.querySelector(".acp-agent-label");
+			if (label && label.textContent !== who_(name)) label.textContent = who_(name);
+			const face = id.querySelector(".acp-avatar");
+			if (face) face.textContent = agentInitial(name);
+			id.style.setProperty("--acp-hue", String(agentHue(name)));
+		}
+	});
 
 /** A chip's name: cut at 14ch with «…», whole in its title (#907 A7). */
 function chipName(text: string): HTMLElement {
@@ -4842,7 +4860,7 @@ function chipName(text: string): HTMLElement {
 
 /** An agent's round initial in its colour (decorative: its @name is next to it). */
 function avatarOf(name: string): HTMLElement {
-	const a = el("span", "acp-avatar", name.slice(0, 1).toUpperCase());
+	const a = el("span", "acp-avatar", agentInitial(name));
 	a.style.setProperty("--acp-hue", String(agentHue(name)));
 	a.setAttribute("aria-hidden", "true");
 	return a;

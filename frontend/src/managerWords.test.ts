@@ -4,19 +4,32 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	indexLines,
+	instructionsRoom,
+	memoryDeleteFailed,
+	memoryGroup,
 	memoryLineText,
 	REMOVED_TEXT,
 	resetDoneText,
 	resetMemoryText,
 	resetRefusal,
+	savedOn,
+	timezoneLine,
+	utf8Bytes,
 } from "./managerWords.js";
 
 describe("managerPages words", () => {
 	it("the memory reset says the files go only when there is native memory (§7)", () => {
-		expect(resetMemoryText(true)).toContain("su memoria (se borra)");
-		expect(resetMemoryText(false)).not.toContain("se borra");
-		for (const t of [resetMemoryText(true), resetMemoryText(false)])
-			expect(t).toContain("las copias de seguridad");
+		expect(resetMemoryText(true, 4)).toMatch(
+			/^Se borra su memoria: los 4 recuerdos y su índice\. Lo que anotó se archiva/,
+		);
+		expect(resetMemoryText(true, 1)).toMatch(/^Se borra su memoria: 1 recuerdo y su índice\./);
+		expect(resetMemoryText(false, 4)).toMatch(/^Lo que anotó se archiva/);
+		// What stays, and where what goes may still be (§3.4).
+		for (const t of [resetMemoryText(true, 2), resetMemoryText(false)])
+			expect(t).toContain(
+				"Quedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad.",
+			);
 	});
 
 	it("taking a project away never says it forgets (RV10)", () => {
@@ -45,5 +58,49 @@ describe("managerPages words", () => {
 		expect(memoryLineText(f("Listas cortas", "otra cosa"))).toBe("Listas cortas");
 		expect(memoryLineText(f(null, "# Título\n\nPrimera línea\n"))).toBe("Primera línea");
 		expect(memoryLineText(f("", null))).toBe("x.md");
+	});
+});
+
+describe("Perfil and Memoria words (8B.1-a)", () => {
+	it("the room of the instructions: by UTF-8 bytes, never said as bytes", () => {
+		expect(utf8Bytes("ñ")).toBe(2);
+		expect(instructionsRoom(0)).toEqual({ text: "Queda el 100 % del espacio", over: false });
+		expect(instructionsRoom(120).text).toBe("Queda el 92 % del espacio");
+		expect(instructionsRoom(1400).text).toBe("Queda poco espacio (6 %)");
+		expect(instructionsRoom(1495).text).toBe("Queda menos del 1 % del espacio");
+		expect(instructionsRoom(1501)).toEqual({
+			text: "No entra: sobra un 1 %. Acortalo para guardar.",
+			over: true,
+		});
+	});
+
+	it("the time zone: one line when they agree, both and a button when not", () => {
+		expect(timezoneLine("UTC", "UTC").use).toBeNull();
+		const other = timezoneLine("America/Argentina/Buenos_Aires", "Europe/Madrid");
+		expect(other.text).toMatch(/^Tu zona guardada es .+; este dispositivo está en .+\.$/);
+		expect(other.use).toMatch(/^Usar /);
+	});
+
+	it("a memory's kind, date and index", () => {
+		expect(memoryGroup("user")).toBe("Quién sos");
+		expect(memoryGroup("feedback")).toBe("Cómo trabajás");
+		expect(memoryGroup(null)).toBe("Otros recuerdos");
+		const now = new Date(2026, 11, 23);
+		expect(savedOn("2026-12-18T10:00:00", now)).toBe("guardado el 18-12");
+		expect(savedOn("2025-12-18T10:00:00", now)).toBe("guardado el 18-12-2025");
+		expect(savedOn("ayer", now)).toBeNull();
+		expect(
+			indexLines(
+				"- [Listas cortas](listas-cortas.md) — lo trabado arriba\n\n- [Semana](semana.md)\notra cosa",
+			),
+		).toEqual(["Listas cortas — lo trabado arriba", "Semana", "otra cosa"]);
+	});
+
+	it("a failed delete says why", () => {
+		expect(memoryDeleteFailed({ status: 409, code: "busy" }, "Ada")).toBe(
+			"No se borró: Ada está respondiendo. Probá cuando termine.",
+		);
+		expect(memoryDeleteFailed(new Error("x"), "Ada")).toMatch(/no hay conexión/);
+		expect(memoryDeleteFailed({ status: 500 }, "Ada")).toMatch(/el servidor respondió/);
 	});
 });

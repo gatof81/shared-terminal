@@ -35,7 +35,12 @@ import {
 	patchAcpAgent,
 	setAcpAgents,
 } from "./acpRegistry.js";
-import { type AcpAgentInfo, acpListAgents, isLoggedIn } from "./api.js";
+import { type AcpAgentInfo, acpListAgents, acpManagerProfile, isLoggedIn } from "./api.js";
+import {
+	managerProfileSupported,
+	setManagerIdentity,
+	setManagerProfileSupported,
+} from "./personalSpace.js";
 
 const PERIOD_MS = 30_000;
 const WATCHED_PERIOD_MS = 15_000;
@@ -60,6 +65,13 @@ let lastList: AcpAgentInfo[] | null = null;
 const readListeners = new Set<(list: AcpAgentInfo[]) => void>();
 /** Rails and threads on screen (`watchAcpAgents`). */
 let watchers = 0;
+/**
+ * The Manager's name and colour (its profile, 8B.1-a) are read with the
+ * next list: at the first read, after an `agents` frame (a profile save
+ * sends one) and after an outage. Not on every period: they change only
+ * through a save, which says so.
+ */
+let identityDue = true;
 
 function period(): number {
 	return watchers > 0 ? WATCHED_PERIOD_MS : PERIOD_MS;
@@ -105,11 +117,33 @@ export function readAcpAgents(): Promise<void> {
 	lastAttempt = Date.now();
 	const ticket = acpReadTicket();
 	inFlightTicket = ticket;
+	// A backend without the profile (8B, before its deploy) is not asked again.
+	const withIdentity = identityDue && managerProfileSupported() !== false;
+	identityDue = false;
 	// One read at a time: answers land in the order they were sent, so an
-	// older list never lands over a newer one.
-	inFlight = acpListAgents()
+	// older list never lands over a newer one. The profile travels with the
+	// list, so the screens repaint once with both (never «Manager» first and
+	// its name a moment later); a failed profile read leaves the last one
+	// and is tried with the next list — but a backend without the route
+	// (404: 8B, before its deploy) is not asked again on this page, and its
+	// absence is no error: «Manager» in its colour of today.
+	const profile = withIdentity
+		? acpManagerProfile().then(
+				(p) => {
+					setManagerProfileSupported(true);
+					return p;
+				},
+				(err: { status?: number }) => {
+					if (err.status === 404) setManagerProfileSupported(false);
+					else identityDue = true;
+					return null;
+				},
+			)
+		: Promise.resolve(null);
+	inFlight = Promise.all([acpListAgents(), profile])
 		.then(
-			(list) => {
+			([list, p]) => {
+				if (p) setManagerIdentity(p);
 				setAcpAgents(list, ticket);
 				lastList = list;
 				for (const fn of [...readListeners]) {
@@ -120,7 +154,10 @@ export function readAcpAgents(): Promise<void> {
 					}
 				}
 			},
-			() => retryLater(),
+			() => {
+				if (withIdentity) identityDue = true;
+				retryLater();
+			},
 		)
 		.finally(() => {
 			inFlight = null;
@@ -266,6 +303,7 @@ export function startAcpStatusFeed(): void {
 				// A reconnect: what happened while it was down is read once. A
 				// first hello (or subscribed with the socket up) covers no outage:
 				// the start's own read (and the period) say the rest.
+				if (sawDown) identityDue = true;
 				if (sawDown || !(acpAgentsLoaded() || inFlight)) readSoon();
 				sawDown = false;
 				return;
@@ -289,6 +327,9 @@ export function startAcpStatusFeed(): void {
 				else readSoon();
 				return;
 			case "agents":
+				identityDue = true;
+				readSoon();
+				return;
 			// An agent's open waits (5B) are its state's words.
 			case "wait":
 				readSoon();
@@ -322,6 +363,7 @@ export function stopAcpStatusFeed(): void {
 	dirty = false;
 	sawDown = false;
 	lastList = null;
+	identityDue = true;
 }
 
 if (typeof document !== "undefined")

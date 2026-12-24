@@ -74,6 +74,7 @@ import {
 	placeManagerHeader,
 	suspendManagerPage,
 } from "./managerPages.js";
+import { resetProfileSection } from "./managerProfileSection.js";
 import {
 	managerProjects,
 	noProjectsNotice,
@@ -83,7 +84,7 @@ import {
 import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
-import { isPersonalSpace, MANAGER_LABEL, managerKnown } from "./personalSpace.js";
+import { isPersonalSpace, managerKnown, managerLabel } from "./personalSpace.js";
 import { resetPorts } from "./previewPorts.js";
 import {
 	clearProjects,
@@ -581,7 +582,7 @@ function paintSpace(): void {
  * is the screen.
  */
 function paintManagerHome(empty: boolean): void {
-	homeTitle.textContent = empty ? "Hablá con el Manager" : "";
+	homeTitle.textContent = empty ? `Hablá con ${managerLabel()}` : "";
 	homeNote.textContent = empty
 		? "Te cuenta qué pasa en los proyectos que le autorices y recuerda cómo preferís las cosas. Solo lee: no escribe en los proyectos ni decide por vos."
 		: "";
@@ -595,7 +596,7 @@ function paintManagerHome(empty: boolean): void {
 	homeAddAgent.hidden = true;
 	document.body.classList.remove("ps-gone");
 	if (shownPage === "memory" || shownPage === "settings") setTitlePage(managerPageTitle(shownPage));
-	else if (!shownTopic) setTitlePage(MANAGER_LABEL);
+	else if (!shownTopic) setTitlePage(managerLabel());
 }
 
 function placeSpace(): void {
@@ -1068,6 +1069,7 @@ export function resetProjects(): void {
 	resetRail();
 	resetTopic();
 	resetManagerInfo();
+	resetProfileSection();
 	resetArchive();
 	resetBoard();
 	resetSettings();

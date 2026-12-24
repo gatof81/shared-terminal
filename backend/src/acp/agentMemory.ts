@@ -43,7 +43,15 @@ export interface MemoryFile {
 	file: string;
 	size: number;
 	mtime: string;
-	frontmatter: { name: string | null; description: string | null; type: string | null };
+	frontmatter: Frontmatter;
+	/**
+	 * The conversation the memory was written in (8B.1-a): the session that
+	 * Claude Code stamped (`originSessionId`) is the one the runner's file of
+	 * that conversation names now. Null when there is no stamp, it is not a
+	 * session id, or no conversation's file names it (another context epoch,
+	 * a deleted conversation): «sin origen».
+	 */
+	originConversationId: string | null;
 	/** The body without its frontmatter; null when not shown (too large, not UTF-8). */
 	text: string | null;
 	/** 0-based indexes of `text`'s lines that speak of authorisations or permissions. */
@@ -55,33 +63,73 @@ export function flaggedLines(text: string): number[] {
 	return text.split("\n").flatMap((l, i) => (FLAG_RE.test(l) ? [i] : []));
 }
 
-/** `---\n…\n---` at the top: name, description and type (top-level or under `metadata:`). */
-export function splitFrontmatter(raw: string): { front: MemoryFile["frontmatter"]; body: string } {
-	const front: MemoryFile["frontmatter"] = { name: null, description: null, type: null };
+export interface Frontmatter {
+	name: string | null;
+	description: string | null;
+	type: string | null;
+	/** What Claude Code stamps under `metadata:` (8B.1-a): the session that wrote it, and when. Text, cut; never a path. */
+	originSessionId: string | null;
+	modified: string | null;
+}
+const emptyFront = (): Frontmatter => ({
+	name: null,
+	description: null,
+	type: null,
+	originSessionId: null,
+	modified: null,
+});
+// A stamp is shown, never used as a path: cut so a 10 kB one cannot stretch the page.
+const STAMP_MAX = 64;
+const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** `---\n…\n---` at the top: name, description and type (top-level or under `metadata:`), and the two stamps. */
+export function splitFrontmatter(raw: string): { front: Frontmatter; body: string } {
+	const front = emptyFront();
 	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
 	if (!m) return { front, body: raw };
 	for (const line of (m[1] as string).split(/\r?\n/)) {
-		const kv = /^\s*(name|description|type)\s*:\s*(.*)$/.exec(line);
+		const kv = /^\s*(name|description|type|originSessionId|modified)\s*:\s*(.*)$/.exec(line);
 		if (!kv) continue;
-		const key = kv[1] as keyof MemoryFile["frontmatter"];
-		const value = (kv[2] as string).trim().replace(/^(["'])(.*)\1$/, "$2");
+		const key = kv[1] as keyof Frontmatter;
+		let value = (kv[2] as string).trim().replace(/^(["'])(.*)\1$/, "$2");
+		if (key === "originSessionId" || key === "modified") value = value.slice(0, STAMP_MAX);
 		if (front[key] === null && value) front[key] = value;
 	}
 	return { front, body: raw.slice(m[0].length) };
 }
 
+/** The index Claude Code keeps (`MEMORY.md`), as read — cut past this, and said so. */
+export const MEMORY_INDEX_MAX = 64 * 1024;
+
+export interface MemoryIndex {
+	/** Relative to `~/.claude`. */
+	path: string;
+	/** As written, through the secret redaction; the first MEMORY_INDEX_MAX bytes when `truncated`. */
+	text: string;
+	truncated: boolean;
+}
+
 export async function readAgentMemory(
 	ownerUserId: string,
 	sessionId: string,
-): Promise<{ dir: string; files: MemoryFile[]; readAt: string; truncated: boolean }> {
+): Promise<{
+	dir: string;
+	files: MemoryFile[];
+	index: MemoryIndex | null;
+	readAt: string;
+	truncated: boolean;
+}> {
 	const readAt = new Date().toISOString();
 	const projects = await listWorkspaceDir(sessionId, BASE, {
 		maxEntries: MAX_PROJECT_DIRS,
 		allowRestricted: true,
 	});
 	// No `projects/` yet: an agent that never saved anything.
-	if (!projects.ok) return { dir: "~/.claude/projects", files: [], readAt, truncated: false };
+	if (!projects.ok)
+		return { dir: "~/.claude/projects", files: [], index: null, readAt, truncated: false };
 	const redact = await redactorFor(ownerUserId);
+	const origins = await sessionConversations(sessionId);
+	let index: MemoryIndex | null = null;
 	const files: MemoryFile[] = [];
 	let truncated = projects.truncated;
 	for (const p of projects.entries) {
@@ -111,7 +159,8 @@ export async function readAgentMemory(
 						...base,
 						size: e.size ?? 0,
 						mtime: e.mtime ?? readAt,
-						frontmatter: { name: null, description: null, type: null },
+						frontmatter: emptyFront(),
+						originConversationId: null,
 						text: null,
 						flaggedLines: [],
 						unreadable: "too-large",
@@ -127,8 +176,16 @@ export async function readAgentMemory(
 			} finally {
 				await opened.handle.close().catch(() => {});
 			}
+			// The index, whole (a cut index is read up to its cap): the view shows it as it is.
+			if (e.name === "MEMORY.md" && index === null && raw !== null)
+				index = {
+					path: base.path,
+					text: redact(cutUtf8(raw, MEMORY_INDEX_MAX)),
+					truncated: Buffer.byteLength(raw) > MEMORY_INDEX_MAX,
+				};
 			const { front, body } = raw === null ? { front: null, body: null } : splitFrontmatter(raw);
 			const text = body === null ? null : redact(body);
+			const origin = front?.originSessionId ?? null;
 			files.push({
 				...base,
 				size: opened.size,
@@ -138,8 +195,12 @@ export async function readAgentMemory(
 							name: front.name && redact(front.name),
 							description: front.description && redact(front.description),
 							type: front.type,
+							originSessionId: origin && redact(origin),
+							modified: front.modified && redact(front.modified),
 						}
-					: { name: null, description: null, type: null },
+					: emptyFront(),
+				originConversationId:
+					origin && SESSION_ID_RE.test(origin) ? (origins.get(origin) ?? null) : null,
 				text,
 				flaggedLines: text === null ? [] : flaggedLines(text),
 				unreadable: raw === null ? "not-text" : null,
@@ -149,7 +210,49 @@ export async function readAgentMemory(
 	// ux-detalle §7.2's order: files with flagged lines, then MEMORY.md, then by name.
 	const rank = (f: MemoryFile) => (f.flaggedLines.length ? 0 : f.file === "MEMORY.md" ? 1 : 2);
 	files.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
-	return { dir: "~/.claude/projects/*/memory", files, readAt, truncated };
+	return { dir: "~/.claude/projects/*/memory", files, index, readAt, truncated };
+}
+
+/** The first `max` bytes of `s`, never cutting a character. */
+function cutUtf8(s: string, max: number): string {
+	const b = Buffer.from(s, "utf8");
+	if (b.length <= max) return s;
+	return new TextDecoder("utf-8").decode(b.subarray(0, max)).replace(/\uFFFD$/, "");
+}
+
+// The runner's file of each conversation (`.st/acp/conv/<id>.json`, acp-runtime/runner.mjs
+// `sessionFile`) names the ACP session it runs in: read here the same way as the
+// memory, names and the one field only, to tell which conversation wrote a memory.
+const RUNNER_CONV_DIR = ".st/acp/conv";
+const CONV_FILE_RE = /^([0-9a-zA-Z-]{1,64})\.json$/;
+const CONV_FILE_MAX = 16 * 1024;
+async function sessionConversations(sessionId: string): Promise<Map<string, string>> {
+	const out = new Map<string, string>();
+	const listed = await listWorkspaceDir(sessionId, RUNNER_CONV_DIR, {
+		maxEntries: MAX_FILES,
+		allowRestricted: true,
+	});
+	if (!listed.ok) return out;
+	for (const e of listed.entries) {
+		const m = CONV_FILE_RE.exec(e.name);
+		if (e.type !== "file" || !m) continue;
+		const opened = await openWorkspaceFile(sessionId, `${RUNNER_CONV_DIR}/${e.name}`, {
+			maxBytes: CONV_FILE_MAX,
+			allowRestricted: true,
+		});
+		if (!opened.ok) continue;
+		try {
+			const { bytes } = await readHead(opened.handle, CONV_FILE_MAX, opened.size);
+			const id = (JSON.parse(Buffer.from(bytes).toString("utf8")) as { sessionId?: unknown })
+				.sessionId;
+			if (typeof id === "string" && SESSION_ID_RE.test(id)) out.set(id, m[1] as string);
+		} catch {
+			// Not the runner's JSON: no origin from it.
+		} finally {
+			await opened.handle.close().catch(() => {});
+		}
+	}
+	return out;
 }
 
 /**
@@ -181,4 +284,23 @@ export async function memoryEntries(sessionId: string): Promise<{ rel: string; d
 			});
 	}
 	return out;
+}
+
+/**
+ * The bytes of one file of `~/.claude` (`rel` as `memoryEntries` gives it),
+ * read like the memory: on the host bind mount, never following a link.
+ * Null when there is none or it is not a regular file under the cap.
+ */
+export async function readStateFile(sessionId: string, rel: string): Promise<Buffer | null> {
+	const opened = await openWorkspaceFile(sessionId, `.st/claude-state/${rel}`, {
+		maxBytes: MEMORY_FILE_MAX,
+		allowRestricted: true,
+	});
+	if (!opened.ok) return null;
+	try {
+		const { bytes } = await readHead(opened.handle, MEMORY_FILE_MAX, opened.size);
+		return Buffer.from(bytes);
+	} finally {
+		await opened.handle.close().catch(() => {});
+	}
 }

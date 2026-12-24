@@ -12,6 +12,10 @@ function setup() {
 			};
 		},
 		message: vi.fn(async () => ({ project_id: "p1", conversation_id: "c1" })),
+		byName: vi.fn(async (_o: string, name: string) =>
+			name === "ada" ? { profile: "manager" } : { profile: "developer" },
+		),
+		managerProfile: vi.fn(async () => ({ displayName: "Ada" })),
 	} as unknown as AcpAgents;
 	const send = vi.fn(async () => {});
 	const stop = startAcpPush(acp, send);
@@ -73,7 +77,21 @@ describe("ACP push notices (#893)", () => {
 		emit(message(6, "uncertain", "2026-01-01T00:00:00.000Z"));
 		await flush();
 		expect(send).toHaveBeenCalledTimes(1);
-		expect(send.mock.calls[0][1]).toMatchObject({ url: "#/projects/p1", tag: "acp-uncertain-5" });
+		expect(send.mock.calls[0][1]).toMatchObject({
+			url: "#/projects/p1",
+			tag: "acp-uncertain-5",
+			body: "@dev no terminó un mensaje: revisalo.",
+		});
+	});
+
+	it("an uncertain turn of the Manager names it by the person's chosen name (8B.1-a)", async () => {
+		const { send, emit, flush } = setup();
+		emit({ type: "message", message: { ...message(8, "uncertain").message, to_id: "ada" } });
+		await flush();
+		await flush();
+		expect(send.mock.calls[0][1]).toMatchObject({
+			body: "Ada no terminó un mensaje: revisalo.",
+		});
 	});
 
 	it("an epic done, once; a loose root task, a child, another status or one the person closed never", async () => {

@@ -23,7 +23,7 @@ import express, { type NextFunction, type Request, type Response, Router } from 
 import rateLimit from "express-rate-limit";
 import multer from "multer";
 import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
-import { memoryEntries, readAgentMemory } from "../acp/agentMemory.js";
+import { memoryEntries, readAgentMemory, readStateFile } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
 	type AcpAgents,
@@ -57,6 +57,8 @@ import {
 } from "../acp/conversations.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
+import { profilePatchOf } from "../acp/managerProfile.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
@@ -111,8 +113,13 @@ const CLAIM_WAIT_MS = 20_000;
  * 3 (8B): the answer carries the profile to apply (X-ST-Profile) and the
  * context epoch; a runner of before would run a Manager's message with the
  * developer's tools, so it gets nothing (ajustes §2).
+ * 4 (8B.1-a): a Manager's message carries the person's profile
+ * (`managerProfile`), read on every claim. A runner of 3 would run the
+ * Manager without the person's name, time zone and preferences, so it gets
+ * nothing either; and a backend rolled back to 3 leaves a runner of 4 idle the
+ * same way — the 8B deploy and rollback procedure, unchanged.
  */
-const RUNNER_CONTRACT = 3;
+const RUNNER_CONTRACT = 4;
 /** `st share` per agent (or person) and minute (ACP_SHARE_PER_MINUTE). */
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
@@ -170,6 +177,9 @@ const INSTRUCTIONS_PER_MINUTE = 30;
 // A JSON string may carry a lone surrogate, which no UTF-8 encodes: refused
 // rather than silently written as U+FFFD (as routes/files.ts).
 const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** The Manager's ~/.claude/CLAUDE.md, in UTF-8 bytes (spec-8b1a §2). */
+const MANAGER_INSTRUCTIONS_MAX = 4096;
 
 /** Recipients of one post (`to` as a list). */
 const MAX_RECIPIENTS = 16;
@@ -311,6 +321,17 @@ export function buildAcpRouter(
 				: null,
 		};
 	};
+	// A message as the runner gets it (claim and interruption report): its
+	// context, the epoch and — contract 4, the Manager's only — the person's
+	// profile in force, read now and never cached, so a change in Ajustes
+	// reaches the very next message.
+	const runnerMessage = async (agent: AgentRow, now: AgentRow, msg: MessageRow) => ({
+		...(await withContext(agent, msg)),
+		contextEpoch: now.context_epoch,
+		...(now.profile === "manager"
+			? { managerProfile: await acp.managerProfile(agent.owner_user_id) }
+			: {}),
+	});
 	const refuse = (res: Response, err: unknown) => {
 		if (err instanceof ConversationError)
 			return void res.status(err.status).json({ error: err.code, ...err.detail });
@@ -1367,14 +1388,45 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			const m = await acp.managerOf(owner);
 			if (!m) return void res.status(404).json({ error: "no-manager" });
+			const profile = await acp.managerProfile(owner);
 			res.json({
 				name: m.name,
+				displayName: profile.displayName,
+				hue: profile.hue,
 				sessionId: m.session_id,
 				spaceId: m.project_id,
 				projects: await acp.managerProjects(owner),
 				contextEpoch: m.context_epoch,
 				nativeMemory: MANAGER_NATIVE_MEMORY,
 			});
+		}),
+	);
+
+	// GET / PUT /manager/profile — how the Manager is called and talks
+	// (spec-8b1a §1–§2). The person's only, with their browser session: an
+	// agent's ST_TOKEN — the Manager's too, which must not rewrite the
+	// preferences that frame its own protocol — gets 403 owner-only. Without a
+	// Manager it still answers: the profile is the person's and outlives one.
+	// PUT takes any subset of the fields, validates each whole and writes none
+	// when one is wrong; it answers the saved profile.
+	router.get(
+		"/manager/profile",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			res.json(await acp.managerProfile(owner));
+		}),
+	);
+	router.put(
+		"/manager/profile",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const r = profilePatchOf(req.body, await acp.otherAgentNames(owner));
+			if ("error" in r) return void res.status(400).json(r);
+			res.json(await acp.setManagerProfile(owner, r.patch));
 		}),
 	);
 
@@ -1414,6 +1466,38 @@ export function buildAcpRouter(
 			} catch (err) {
 				if (!(err instanceof ManagerResetError)) throw err;
 				res.status(err.status).json({ error: err.code, ...err.detail });
+			}
+		}),
+	);
+
+	// DELETE /manager/memory/:file — «Borrar» one memory (acp/managerMemory.ts):
+	// the person only; the file and its line of the index, inside the container;
+	// busy with a turn in course, as the reset. The context epoch stays.
+	const memoryDisk: MemoryDisk | null = disk
+		? {
+				running: (a) => disk.isRunning(a),
+				entries: (a) => memoryEntries(a.session_id),
+				read: (a, rel) => readStateFile(a.session_id, rel),
+				remove: (a, rel) => disk.deleteStateEntry(a, rel),
+				write: (a, rel, content, base) => disk.writeStateFile(a, rel, content, base),
+			}
+		: null;
+	router.delete(
+		"/manager/memory/:file",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			if (!memoryDisk || !MANAGER_NATIVE_MEMORY)
+				return void res.status(503).json({ error: "unavailable" });
+			try {
+				res.json(await deleteManagerMemory({ acp, disk: memoryDisk }, owner, req.params.file));
+			} catch (err) {
+				if (err instanceof ManagerResetError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				if (err instanceof AgentDiskError)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
+				throw err;
 			}
 		}),
 	);
@@ -1771,8 +1855,9 @@ export function buildAcpRouter(
 			if (baseHash !== null && (typeof baseHash !== "string" || !/^[0-9a-f]{64}$/.test(baseHash)))
 				return void res.status(400).json({ error: "baseHash must be a sha256 or null" });
 			const content = Buffer.from(body.content, "utf8");
-			if (content.length > WRITE_MAX_BYTES)
-				return void res.status(413).json({ error: "too-large" });
+			// The Manager's file is a preference, not a manual (spec-8b1a §2): 4 KiB.
+			const max = agent.profile === "manager" ? MANAGER_INSTRUCTIONS_MAX : WRITE_MAX_BYTES;
+			if (content.length > max) return void res.status(413).json({ error: "too-large", max });
 			res.json(await d.writeInstructions(agent, content, baseHash));
 		}),
 	);
@@ -1808,6 +1893,10 @@ export function buildAcpRouter(
 			if (!skills) return void res.status(503).json({ error: "unavailable" });
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
+			// The Manager runs with no skills (the runner removes the packaged ones):
+			// none installed, listed or removed through here, by any method (spec-8b1a §2).
+			if (agent.profile === "manager")
+				return void res.status(403).json({ error: "manager-no-skills" });
 			try {
 				await fn(agent, skills, req, res);
 			} catch (err) {
@@ -2998,11 +3087,7 @@ export function buildAcpRouter(
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
 			else if (typeof open === "string" && (await closedOpen()))
 				res.setHeader("X-ST-Release", open);
-			if (msg)
-				return void res.json({
-					...(await withContext(agent, msg)),
-					contextEpoch: now.context_epoch,
-				});
+			if (msg) return void res.json(await runnerMessage(agent, now, msg));
 			if (running) return void res.status(409).json({ error: "running", id: running.id });
 			res.status(204).end();
 		}),
@@ -3025,7 +3110,7 @@ export function buildAcpRouter(
 			// same profile and epoch a claim gives (ajustes §2, §9.6).
 			const now = acp.current(agent);
 			res.setHeader("X-ST-Profile", now.profile);
-			res.json({ ...(await withContext(agent, msg)), contextEpoch: now.context_epoch });
+			res.json(await runnerMessage(agent, now, msg));
 		}),
 	);
 

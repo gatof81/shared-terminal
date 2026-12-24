@@ -246,6 +246,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 	if (param === "name" && seg === "agents") return t.agent;
 	if (param === "name" && seg === "secrets") return t.secret;
 	if (param === "skill") return "coordinar";
+	// 8B.1-a: a memory file of the Manager (DELETE /manager/memory/:file).
+	if (param === "file" && seg === "memory") return "recuerdo.md";
 	if (param === "projectId" || param === "id") {
 		const byResource: Record<string, string | undefined> = {
 			projects: t.pid,
@@ -1713,7 +1715,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			agent,
 			key,
 			user = OWNER,
-		}: { body?: unknown; agent?: string; key?: string; user?: string } = {},
+		}: { body?: unknown; agent?: string; key?: string | null; user?: string } = {},
 	) => {
 		const token = agent
 			? key === undefined
@@ -1896,12 +1898,119 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const m = await call("GET", "/api/acp/manager");
 		expect(m.json).toEqual({
 			name: "manager",
+			// No profile saved yet: its defaults (8B.1-a, spec-8b1a §1).
+			displayName: "Manager",
+			hue: 341,
 			sessionId: expect.any(String),
 			spaceId: SPACE,
 			projects: [{ projectId: PA, name: `Proyecto ${PA}` }],
 			contextEpoch: 0,
 			nativeMemory: true,
 		});
+	});
+
+	it("8B.1-a profile: an agent's ST_TOKEN — the Manager's too — gets 403 on both routes, and nothing is written", async () => {
+		const count = () =>
+			(db.prepare("SELECT COUNT(*) AS n FROM manager_profile").get() as { n: number }).n;
+		const before = count();
+		for (const agent of ["manager", "arq-a"])
+			for (const key of [undefined, "c:", "w:x"]) {
+				const label = `${agent} ${key ?? "session"}`;
+				expect(await call("GET", "/api/acp/manager/profile", { agent, key }), label).toMatchObject({
+					status: 403,
+					error: "owner-only",
+				});
+				expect(
+					await call("PUT", "/api/acp/manager/profile", {
+						agent,
+						key,
+						body: { displayName: "Intruso" },
+					}),
+					label,
+				).toMatchObject({ status: 403, error: "owner-only" });
+			}
+		// The runner's own token reaches only the runner routes.
+		expect(
+			await call("PUT", "/api/acp/manager/profile", {
+				agent: "manager",
+				key: null,
+				body: { displayName: "Intruso" },
+			}),
+		).toMatchObject({ status: 403, error: "session-credential-required" });
+		expect(count()).toBe(before);
+	});
+
+	it("8B.1-a profile: defaults without a row; PUT saves per field, validates whole, answers the profile; GET /manager carries name and hue", async () => {
+		const get = () => call("GET", "/api/acp/manager/profile");
+		const put = (body: unknown) => call("PUT", "/api/acp/manager/profile", { body });
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		const d = await get();
+		expect(d.status).toBe(200);
+		expect(d.headers.get("cache-control")).toBe("no-store");
+		expect(d.json).toEqual({
+			displayName: "Manager",
+			hue: 341,
+			style: "directo",
+			detail: "normal",
+			initiative: "sugiere",
+			instructions: "",
+			timezone: "UTC",
+			updatedAt: null,
+		});
+		const seen: string[] = [];
+		const off = acp.onEvent((owner, ev) => owner === OWNER && seen.push(ev.type));
+		let saved: Record<string, unknown>;
+		try {
+			const r = await put({ displayName: " Ada ", hue: 200 });
+			expect(r.status).toBe(200);
+			saved = r.json;
+		} finally {
+			off();
+		}
+		expect(seen).toContain("agents");
+		expect(saved).toEqual({
+			...d.json,
+			displayName: "Ada",
+			hue: 200,
+			updatedAt: expect.any(String),
+		});
+		// Another field later keeps the first ones.
+		expect((await put({ timezone: "America/Montevideo", style: "cercano" })).json).toMatchObject({
+			displayName: "Ada",
+			hue: 200,
+			style: "cercano",
+			timezone: "America/Montevideo",
+		});
+		expect((await call("GET", "/api/acp/manager")).json).toMatchObject({
+			name: "manager",
+			displayName: "Ada",
+			hue: 200,
+		});
+		// Refused: nothing of the body is written, even its valid fields.
+		const cases: Array<[unknown, string]> = [
+			[{ displayName: "Arq A" }, "display-name-taken"],
+			[{ displayName: "Shared-Terminal" }, "display-name-reserved"],
+			[{ displayName: "a\nb" }, "bad-display-name"],
+			[{ displayName: "x".repeat(33) }, "bad-display-name"],
+			[{ hue: 10, detail: "largo" }, "bad-detail"],
+			[{ instructions: "x".repeat(1501) }, "bad-instructions"],
+			[{ timezone: "+03:00" }, "bad-timezone"],
+			[{}, "bad-profile"],
+			[{ updatedAt: "x" }, "bad-profile"],
+		];
+		for (const [body, error] of cases)
+			expect(await put(body), JSON.stringify(body)).toMatchObject({ status: 400, error });
+		// The one it collides with, for the interface's text (ux-8b1a-detalle §1.4).
+		expect((await put({ displayName: "Arq A" })).json).toEqual({
+			error: "display-name-taken",
+			agent: "arq-a",
+		});
+		expect((await get()).json).toMatchObject({ displayName: "Ada", hue: 200, detail: "normal" });
+		// The person's profile, not another's: a second user sees its defaults.
+		expect((await call("GET", "/api/acp/manager/profile", { user: "u-other" })).json).toMatchObject(
+			{ displayName: "Manager", updatedAt: null },
+		);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 	});
 
 	it("L8 changing the list with an archived, personal, foreign, missing project or a name → 404, nothing written", async () => {
@@ -2334,6 +2443,30 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect(linesOf(next).filter((l) => l.section === "tasks")).toEqual([]);
 	});
 
+	it("#1380 a block, an unblock and a field that gains or loses its value say the resulting state in words, never «— →»", async () => {
+		await confirmed(PA);
+		event(A.task, "arq-a", "blocked", { blockedReason: [null, "espera el deploy"] });
+		event(A.task, "arq-a", "unblocked", { blockedReason: ["espera el deploy", null] });
+		event(A.task, "owner", "assigned", { assignee: [null, "arq-a"] });
+		event(A.task, "owner", "updated", { reviewer: ["qa", null], priority: ["normal", "high"] });
+		event(A.task, "owner", "updated", { parentId: [null, 12] });
+		event(A.task, "owner", "status", { status: ["todo", "doing"] });
+		const texts = linesOf(await confirmed(PA))
+			.filter((l) => l.section === "tasks")
+			.map((l) => String(l.text).replace(/^#\d+ «[^»]*»: /, ""));
+		expect(texts).toEqual(
+			expect.arrayContaining([
+				"blocked · bloqueada: espera el deploy",
+				"unblocked · desbloqueada",
+				"assigned · responsable pasa a @arq-a",
+				"updated · sin revisor · prioridad normal → high",
+				"updated · padre pasa a #12",
+				"status · status todo → doing",
+			]),
+		);
+		for (const t of texts) expect(t, t).not.toMatch(/— →|→ —/);
+	});
+
 	it("MK9 a row stamped in the bound's own millisecond, written after the read, comes in the next one (#1268)", async () => {
 		const run = managerRun();
 		const first = await changes(PA);
@@ -2533,7 +2666,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 					"content-type": "application/json",
 					authorization: `Bearer ${acp.tokenFor(agentId[agent])}`,
 				},
-				body: JSON.stringify({ contract: 3, slot: 1 }),
+				body: JSON.stringify({ contract: 4, slot: 1 }),
 			});
 		const idle = await claim("manager");
 		expect(idle.headers.get("x-st-profile")).toBe("manager");
@@ -2545,10 +2678,68 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect(r.headers.get("x-st-profile")).toBe("developer");
 		const msg = (await r.json()) as { id: number; contextEpoch: number };
 		expect(msg.contextEpoch).toBe(0);
+		// A developer's message carries no profile (8B.1-a).
+		expect(msg).not.toHaveProperty("managerProfile");
 		endRun(msg.id);
 	});
 
-	it("contract 3 (ajustes §2): a runner of before gets 204 for any agent and claims nothing (B10e); a developer claims as today (B10g); the interruption report carries the profile and the epoch", async () => {
+	it("8B.1-a claim: a Manager's message carries the profile in force, read on every claim (no cache); the report too", async () => {
+		const claim = () =>
+			fetch(`${base}/api/acp/runner/claim`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${acp.tokenFor(agentId.manager)}`,
+				},
+				body: JSON.stringify({ contract: 4, slot: 1 }),
+			});
+		const pending = () =>
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id) VALUES (?, 'owner', 'manager', 'request', '(e8b1 claim)', 'pending', ?)",
+				)
+				.run(OWNER, SPACE);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		pending();
+		const first = (await (await claim()).json()) as {
+			id: number;
+			managerProfile: Record<string, unknown>;
+		};
+		expect(first.managerProfile).toEqual({
+			displayName: "Manager",
+			hue: 341,
+			style: "directo",
+			detail: "normal",
+			initiative: "sugiere",
+			instructions: "",
+			timezone: "UTC",
+			updatedAt: null,
+		});
+		endRun(first.id);
+		// Changed straight in the database: the next claim reads it.
+		await acp.setManagerProfile(OWNER, { displayName: "Ada", timezone: "Europe/Madrid" });
+		pending();
+		const second = (await (await claim()).json()) as {
+			id: number;
+			managerProfile: Record<string, unknown>;
+		};
+		expect(second.managerProfile).toMatchObject({ displayName: "Ada", timezone: "Europe/Madrid" });
+		const report = await fetch(`${base}/api/acp/runner/messages/${second.id}/interrupted`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${acp.tokenFor(agentId.manager)}`,
+			},
+			body: JSON.stringify({ slot: 1, note: "runner restarted", body: "(e8b1 report)" }),
+		});
+		expect(report.status).toBe(200);
+		const sys = (await report.json()) as { id: number; managerProfile: Record<string, unknown> };
+		expect(sys.managerProfile).toMatchObject({ displayName: "Ada" });
+		for (const id of [sys.id, second.id]) endRun(id);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+	});
+
+	it("contract 4 (8B.1-a; ajustes §2): a runner of before — 3 included — gets 204 for any agent and claims nothing (B10e); a developer claims as today (B10g); the interruption report carries the profile and the epoch", async () => {
 		const runner = (agent: string, p: string, body: unknown) =>
 			fetch(`${base}/api/acp/runner${p}`, {
 				method: "POST",
@@ -2573,16 +2764,16 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			["manager", toManager],
 			["dev-b", toDev],
 		] as const)
-			for (const contract of [2, undefined]) {
+			for (const contract of [2, 3, undefined]) {
 				const r = await runner(agent, "/claim", { contract, slot: 1 });
 				expect(r.status, `${agent} contract ${contract}`).toBe(204);
 				expect(row(id)).toEqual({ state: "pending", attempts: 0 });
 			}
 		endRun(toManager);
-		const claimed = await runner("dev-b", "/claim", { contract: 3, slot: 1 });
+		const claimed = await runner("dev-b", "/claim", { contract: 4, slot: 1 });
 		expect(claimed.status).toBe(200);
 		expect(claimed.headers.get("x-st-profile")).toBe("developer");
-		// The oldest pending of dev-b (an earlier test may have left one): claimed on contract 3.
+		// The oldest pending of dev-b (an earlier test may have left one): claimed on contract 4.
 		const { id: run } = (await claimed.json()) as { id: number };
 		expect(row(run)).toEqual({ state: "running", attempts: 1 });
 		const report = await runner("dev-b", `/messages/${run}/interrupted`, {
@@ -3255,6 +3446,8 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 	// Where st keeps the parts of a long read (#1350): this block's own.
 	const pagesTmp = mkdtempSync(path.join(os.tmpdir(), "st-e8b-pages-"));
 	afterAll(() => rmSync(pagesTmp, { recursive: true, force: true }));
+	/** Extra environment for the next st calls (ST_TZ, as the runner sets it for a Manager). */
+	let stEnv: Record<string, string> = {};
 	const st = async (key: string, ...args: string[]) => {
 		const { execFile } = await import("node:child_process");
 		const bin = new URL("../../../acp-runtime/bin/st", import.meta.url).pathname;
@@ -3274,6 +3467,7 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 						...(key.startsWith("c:")
 							? { ST_TOKEN: acp.tokenFor(agentId.manager, key), ST_AGENT: "manager" }
 							: {}),
+						...stEnv,
 					},
 				},
 				(e, out, err) => resolve({ code: e ? Number(e.code ?? 1) : 0, out, err }),
@@ -3382,6 +3576,35 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 		);
 	});
 
+	it("8B.1-a R1 --since ayer|hoy are the days of ST_TZ (the person's zone), UTC's without one", async () => {
+		const first = async (since: string) => {
+			const r = await st("manager", "changes", PA, "--since", since);
+			expect(r.code, r.err).toBe(0);
+			return r.out.split("\n")[0];
+		};
+		const utc = (t: number) => `${new Date(t).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+		// Kolkata: +05:30 all year, no DST to straddle.
+		const off = 5.5 * 3600_000;
+		const day = (t: number) => Date.parse(`${new Date(t).toISOString().slice(0, 10)}T00:00:00Z`);
+		const kolkataToday = day(Date.now() + off) - off;
+		const utcToday = day(Date.now());
+		try {
+			stEnv = { ST_TZ: "Asia/Kolkata" };
+			expect(await first("hoy")).toContain(`período ${utc(kolkataToday)} hasta `);
+			expect(await first("ayer")).toContain(
+				`período ${utc(kolkataToday - 24 * 3600_000)} hasta ${utc(kolkataToday)}`,
+			);
+			// A zone Intl does not take: UTC, as with none.
+			stEnv = { ST_TZ: "Mars/Olympus" };
+			expect(await first("hoy")).toContain(`período ${utc(utcToday)} hasta `);
+		} finally {
+			stEnv = {};
+		}
+		expect(await first("ayer")).toContain(
+			`período ${utc(utcToday - 24 * 3600_000)} hasta ${utc(utcToday)}`,
+		);
+	});
+
 	it("C2 a task created in A without the Manager comes out in its next st changes --since last, labelled by origin", async () => {
 		await delivered(null, PA);
 		const t = await ownerCall("POST", "/api/acp/tasks", {
@@ -3436,7 +3659,7 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 			"Proyecto p-a · período 2026-11-20 00:00 UTC hasta 2026-11-21 00:00 UTC (no usa ni mueve el marcador)",
 		);
 		expect(range.out).not.toContain("cuando se entregue");
-		for (const since of ["ayer", "7d", "12h", "2026-11-20T06:00:00Z.."])
+		for (const since of ["ayer", "hoy", "7d", "12h", "2026-11-20T06:00:00Z.."])
 			expect((await st("manager", "changes", PA, "--since", since)).code, since).toBe(0);
 		const o = await st("manager", "overview");
 		expect(o.code, o.err).toBe(0);

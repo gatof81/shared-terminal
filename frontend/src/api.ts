@@ -3406,7 +3406,16 @@ export interface AgentMemoryFile {
 	file: string;
 	size: number;
 	mtime: string;
-	frontmatter: { name: string | null; description: string | null; type: string | null };
+	frontmatter: {
+		name: string | null;
+		description: string | null;
+		type: string | null;
+		/** What Claude Code stamps (8B.1-a): the session that wrote it, and when (text, cut). */
+		originSessionId?: string | null;
+		modified?: string | null;
+	};
+	/** The conversation it was written in (8B.1-a); null: «sin origen». */
+	originConversationId?: string | null;
 	/** The body without its frontmatter (redacted); null when not shown. */
 	text: string | null;
 	/** 0-based indexes of `text`'s lines that speak of authorisations or permissions. */
@@ -3419,6 +3428,8 @@ export interface AgentMemory {
 	truncated: boolean;
 	/** Flagged first, then MEMORY.md, then the rest by path (the backend's order). */
 	files: AgentMemoryFile[];
+	/** Its index (`MEMORY.md`, 8B.1-a), as written; null without one. */
+	index?: { path: string; text: string; truncated: boolean } | null;
 }
 export const acpAgentMemory = (name: string) =>
 	acpJson<AgentMemory>(`/agents/${encodeURIComponent(name)}/memory`);
@@ -3945,6 +3956,9 @@ export const acpAnswer = (
 /** `GET /api/acp/manager` (Etapa 8B, spec-8b-ajustes §9.3): the person's Manager. 404 `no-manager`. */
 export interface AcpManager {
 	name: string;
+	/** How the person named it, and its colour (8B.1-a, its profile). */
+	displayName: string;
+	hue: number;
 	sessionId: string;
 	spaceId: string;
 	/** The projects it may read. */
@@ -3953,6 +3967,26 @@ export interface AcpManager {
 	nativeMemory: boolean;
 }
 export const acpManager = () => acpJson<AcpManager>("/manager");
+/**
+ * `GET/PUT /api/acp/manager/profile` (8B.1-a, spec-8b1a §1–§2): the person's
+ * only, with or without a Manager. A PUT takes any subset of the fields and
+ * answers the whole profile; a refused one is a 400 whose `code` says which
+ * case (`display-name-taken` adds `agent`, the one it collides with).
+ */
+export interface AcpManagerProfile {
+	displayName: string;
+	hue: number;
+	style: "directo" | "cercano" | "formal";
+	detail: "breve" | "normal" | "completo";
+	initiative: "pregunta" | "sugiere";
+	instructions: string;
+	timezone: string;
+	/** Null while the person never saved one. */
+	updatedAt: string | null;
+}
+export const acpManagerProfile = () => acpJson<AcpManagerProfile>("/manager/profile");
+export const acpSetManagerProfile = (patch: Partial<Omit<AcpManagerProfile, "updatedAt">>) =>
+	acpJson<AcpManagerProfile>("/manager/profile", { method: "PUT", body: JSON.stringify(patch) });
 /** Replaces the projects it may read (§9.3): 404 `project-not-found` writes nothing. */
 export const acpSetManagerProjects = (projectIds: string[]) =>
 	acpJson<{ projects: AcpManager["projects"] }>("/manager/projects", {
@@ -3970,6 +4004,16 @@ export const acpResetManager = (scope: "context" | "memory") =>
 	acpJson<AcpManagerReset>("/manager/reset", {
 		method: "POST",
 		body: JSON.stringify(scope === "memory" ? { scope, confirm: "reiniciar" } : { scope }),
+	});
+/**
+ * «Borrar» one of its memories (8B.1-a, spec-8b1a §2): the file and its line
+ * of the index. `keepalive` when the page is going away (§3.3): the request
+ * outlives the page. 409 `busy` while it answers, as the reset.
+ */
+export const acpDeleteManagerMemory = (file: string, keepalive = false) =>
+	acpJson<{ file: string }>(`/manager/memory/${encodeURIComponent(file)}`, {
+		method: "DELETE",
+		...(keepalive ? { keepalive: true } : {}),
 	});
 export const acpLogin = (name: string, methodId: string) =>
 	acpJson<{ sessionId: string; tabId: string }>(`/agents/${encodeURIComponent(name)}/login`, {

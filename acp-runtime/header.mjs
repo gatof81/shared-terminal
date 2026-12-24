@@ -31,6 +31,33 @@ function otherRun(o, now) {
 	return `#${o.id}${task}${where}${since ? ` (desde ${since})` : ""}`;
 }
 
+// «· ahora mar 24/12/2026 08:49 en Asia/Tokyo»: a Manager's turn (contract 4
+// brings the person's profile) says the local date and time, so «hoy» and «ayer»
+// are the person's and need no arithmetic from UTC (spec-8b1a, amendment R1).
+// The date is what matters: with the time alone the model took the UTC date of
+// its environment, a day off whenever the two differ (#1374). The weekday is
+// ours, not Intl's (whose short names vary by ICU: «mar» or «mar.»). A zone
+// Intl does not take says UTC.
+const WEEKDAYS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+export function localNow(tz, now = new Date()) {
+	const at = (zone) => {
+		const p = Object.fromEntries(
+			new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+				.formatToParts(now)
+				.map((x) => [x.type, x.value]),
+		);
+		const weekday = WEEKDAYS[new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day))).getUTCDay()];
+		return `${weekday} ${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+	};
+	try {
+		// Not a string: Intl would take the container's zone instead of failing.
+		if (typeof tz !== "string") throw new Error("no zone");
+		return ` · ahora ${at(tz)} en ${tz}`;
+	} catch {
+		return ` · ahora ${at("UTC")} en UTC`;
+	}
+}
+
 export function marker(msg, cwdOf, now = new Date()) {
 	const who = msg.project ? ` (participantes: ${msg.project.agents.map((a) => `@${a}`).join(", ")})` : "";
 	const where = msg.conversation
@@ -74,5 +101,6 @@ export function marker(msg, cwdOf, now = new Date()) {
 	const files = msg.files?.length
 		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
 		: "";
-	return `[st-msg #${msg.id} de @${msg.from_id}${where}${task}${ctx}${shared}${also}${from}${kind}${files}]`;
+	const clock = msg.managerProfile ? localNow(msg.managerProfile.timezone, now) : "";
+	return `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${also}${from}${kind}${files}]`;
 }
