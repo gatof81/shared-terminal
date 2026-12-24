@@ -88,14 +88,20 @@ igual.». Aparece «Hoy».
 jueves 26-12, 21:05. Los recordatorios que venzan te llegan juntos al volver a encenderlo. Los resúmenes
 que no corran no se recuperan: el siguiente cubre todo el período.»
 
-**Un recordatorio pedido con la casilla apagada** (`p-pedir2`): la línea «Programado» se dibuja igual y
-agrega, en `--c-warn` en su propia línea: «En pausa: llega si encendés «Puede escribirte por su cuenta» ·
-Avisos ›». Sale del estado del perfil, no del texto de Ada.
+**Un recordatorio pedido con la casilla apagada:** el backend lo rechaza (decisión de `@architect`). Ada
+no declara nada, **no aparece ninguna línea** y responde: «Para recordártelo tengo que poder escribirte por
+mi cuenta, y eso está apagado. Encendé «Puede escribirte por su cuenta» en [Avisos ›](#/manager/notices) y
+pedímelo de nuevo.» El estado «en pausa» existe solo para lo que ya estaba programado al apagarla: esas
+filas quedan en gris bajo «Programado · en pausa» y llegan juntas al volver a encender. *(La captura
+`p-pedir2` de `shared:1861` todavía muestra una línea «En pausa: llega si encendés…»: quedó descartada.)*
 
-**Supuesto para `@developer`:** distinguir «nunca encendida» de «en pausa desde…» necesita la fecha del
-último cambio de la casilla (nula = nunca). La spec §3 solo lista `proactive`; sin esa fecha no se puede
-escribir «En pausa desde». Y que el backend acepte declarar un recordatorio con la casilla apagada (queda
-esperando, regla 1). Si no lo acepta, Ada lo dice y no hay línea.
+**Un recordatorio dentro del horario de silencio:** se entrega al terminar la franja, y Ada lo dice al
+declararlo: «Las 23:00 caen en tu horario de silencio: te lo recuerdo a las 08:00.» La línea «Programado»
+muestra la hora de entrega real (08:00), no la pedida. Una hora que no existe por el cambio de horario se
+corre por el largo del salto; la línea muestra la hora resultante.
+
+**Fecha del último cambio de la casilla:** la migración 62 la suma (nula = nunca encendida); de ahí salen
+el estado inicial y «En pausa desde».
 
 ## 3. El aviso push: cuentas, o el texto de la persona
 
