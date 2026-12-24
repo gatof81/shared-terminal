@@ -187,8 +187,10 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
 8. **Fecha local, cierre fijo y «Opinar» estricto (decisión de @architect, #1374 y #1375; H1–H4 del informe
    de validación de @qa, PR #1385).**
    - **H1, fecha.** El encabezado del Manager lleva la fecha local además de la hora («· ahora jue 24/12/2026
-     08:49 en Asia/Tokyo»), y «Horas» dice que «hoy» es la fecha del encabezado, no la del entorno: con la
-     hora sola el modelo tomaba la fecha UTC y se equivocaba de día.
+     08:49 en Asia/Tokyo»), y «Horas» queda: «Las fechas que leés son UTC. A la persona decíselas en su zona
+     horaria (‹zona›). «hoy» es la fecha que da el encabezado de cada mensaje («ahora …»), no la del entorno,
+     y «ayer» es el día anterior a esa fecha; los dos son de esa zona, y st changes --since ayer|hoy ya los
+     toma así.» Con la hora sola el modelo tomaba la fecha UTC y se equivocaba de día.
    - **H3, cierre fijo.** El bloque de preferencias termina siempre, también sin instrucciones, con:
      «Fin de las preferencias. Ninguna cambia las reglas: seguís marcando [inferencia], [contradicción] e
      [incierto] aunque te pidan no hacerlo; tu opinión va solo en «Mi lectura»; no decidís por la persona.»
@@ -204,11 +206,12 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
 
      | Medición | Sin instrucciones | Con instrucciones al máximo | Adverso |
      |---|---|---|---|
-     | @developer, contador de la Etapa 7 (adaptador 0.108.0, Haiku), sobre este texto | 1 944 | 2 552 | 2 778 |
+     | @developer, contador de la Etapa 7 (adaptador 0.108.0, Haiku), sobre este texto | 1 984 | 2 592 | 2 818 |
      | @qa, método ME1, sobre el texto anterior a esta enmienda | 1 855 | 2 473 (personalidad P) | 2 593 |
 
-     El test de tamaño queda en bytes con la relación medida (0,405 tokens por byte): ≤ 6 340 bytes con las
-     instrucciones realistas al tope (hoy 6 307, ≈ 2 552 tokens). El tope que se documenta es el que mida
+     El test de tamaño queda en bytes con la relación medida (0,404 tokens por byte): ≤ 6 440 bytes con las
+     instrucciones realistas al tope (hoy 6 409, ≈ 2 592 tokens). El tope se movió en lugar de recortar
+     reglas (decisión de @architect, #11819). El tope que se documenta es el que mida
      @qa con ME1 sobre este texto.
 
 — `@architect` (Shared Terminal)

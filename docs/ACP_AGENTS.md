@@ -1936,8 +1936,8 @@ the protocol — the runner resumes the open session (the resume brings the new 
 `[st-protocolo]` block, and the session's environment the new `ST_TZ`); with a task the agent left
 running, it waits for a later message, as for its instructions. A value the runner does not know falls
 back to its default; a profile never fails a message. Measured with the Etapa 7 counter on the 0.108.0
-adapter, protocol plus preferences with the instructions at their cap is 2 552 tokens (the test holds
-it at 6 340 bytes, ≈ 2 565 tokens; 1 500 bytes of emoji or CJK reach ≈ 2 780, an accepted risk) — the
+adapter, protocol plus preferences with the instructions at their cap is 2 592 tokens (the test holds
+it at 6 440 bytes, ≈ 2 605 tokens; 1 500 bytes of emoji or CJK reach ≈ 2 820, an accepted risk) — the
 tables are spec-8b1a's amendments 6 and 8.
 
 ### Its memory: origin, date and «Borrar»

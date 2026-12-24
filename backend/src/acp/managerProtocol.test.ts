@@ -83,7 +83,9 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		expect(t).not.toContain("día UTC");
 		expect(t).toContain("st changes --since ayer|hoy");
 		// «hoy» is the header's date, never the environment's (#1374).
-		expect(t).toContain("«hoy» es la fecha del encabezado, no la del entorno");
+		expect(t).toContain(
+			"«hoy» es la fecha que da el encabezado de cada mensaje («ahora …»), no la del entorno",
+		);
 	});
 
 	it("the fixed close is the last thing, with instructions and without (#1375)", async () => {
@@ -139,7 +141,7 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 			}),
 		);
 		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, Haiku, 2026-12-23;
-		// spec-8b1a amendment 6): this text, 6 307 bytes, is 2 552 tokens — 0,405 token
+		// spec-8b1a amendment 6): this text, 6 409 bytes, is 2 592 tokens — 0,404 token
 		// per byte (amendment 8, after #1374 and #1375). The bound keeps a small margin
 		// over it: a change that grows the protocol past it fails here before it costs
 		// every turn of every conversation.
@@ -147,5 +149,5 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 	});
 });
 
-/** ≈ 2 565 tokens at the measured 0,405 token per byte (spec-8b1a amendment 8). */
-const MAX_PROMPT_BYTES = 6_340;
+/** ≈ 2 605 tokens at the measured 0,404 token per byte (spec-8b1a amendment 8). */
+const MAX_PROMPT_BYTES = 6_440;
