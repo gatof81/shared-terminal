@@ -8,7 +8,7 @@ import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
 import { expectMinPx } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const DEV = PROJECT_SESSION_IDS.developer2;
 const strip = (page: Page) => page.locator("#tools-strip");
 const url = (port: number) => `https://p${port}-${DEV}.preview.test`;
@@ -30,7 +30,7 @@ test.describe("preview", () => {
 			{ container: 20074, public: false },
 			{ container: 3000, public: false },
 		]);
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/git`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/git`);
 		await expect(strip(page)).toContainText("puertos 20000–20099");
 		const open = strip(page).locator(".preview-open");
 		await expect(strip(page)).toContainText("preview :20074");
@@ -47,7 +47,7 @@ test.describe("preview", () => {
 		await expect(strip(page)).toContainText("preview :3000");
 		await expect(strip(page).locator(".preview-open")).toHaveAttribute("href", url(3000));
 		// The rail's work row: a second line, only with a port.
-		await page.goto(`/#/projects/${HZ}`);
+		await page.goto(`/#/projects/${WEB}`);
 		const row = page.locator(".rail-body .rail-work-item", { hasText: "ci-cache" });
 		await expect(row.locator(".rail-work-preview")).toContainText("preview :20074 · Abrir ↗");
 		// Resumen: «↗» beside the agent's work.
@@ -63,7 +63,7 @@ test.describe("preview", () => {
 		page,
 	}) => {
 		setup(backend, []);
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/files`);
 		await expect(strip(page)).toContainText("ninguno expuesto");
 		await strip(page).getByRole("button", { name: "Exponer un puerto…" }).click();
 		const dialog = page.locator("#ports-modal");
@@ -91,7 +91,7 @@ test.describe("preview", () => {
 			{ container: 20074, public: true },
 			{ container: 3000, public: false },
 		]);
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/files`);
 		await expect(strip(page)).toContainText("preview :20074");
 		await page.locator("#session-menu-btn").click();
 		await page.getByRole("menuitem", { name: /Puertos expuestos/ }).click();
@@ -116,7 +116,7 @@ test.describe("preview", () => {
 		isMobile,
 	}) => {
 		setup(backend, [{ container: 3000, public: false }]);
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/files`);
 		await page.locator("#session-menu-btn").click();
 		await page.getByRole("menuitem", { name: /Puertos expuestos/ }).click();
 		const dialog = page.locator("#ports-modal");
@@ -185,10 +185,10 @@ test.describe("preview", () => {
 	}) => {
 		setup(backend, [{ container: 20074, public: false }]);
 		backend.sessions.find((s) => s.sessionId === DEV)!.status = "stopped";
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/files`);
 		await expect(strip(page)).toContainText("sesión detenida");
 		await expect(strip(page).locator(".preview-open")).toHaveCount(0);
-		await page.goto(`/#/projects/${HZ}`);
+		await page.goto(`/#/projects/${WEB}`);
 		await page.getByRole("button", { name: /^Desplegar Trabajos/ }).click();
 		const row = page.locator(".rail-body .rail-work-item", { hasText: "ci-cache" });
 		await expect(row).toBeVisible();
@@ -198,7 +198,7 @@ test.describe("preview", () => {
 	test("no base domain: no «Abrir», and the dialog says why", async ({ app, backend, page }) => {
 		setup(backend, [{ container: 20074, public: false }]);
 		backend.portBaseDomain = null;
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/files`);
 		await expect(strip(page)).toContainText("sin preview en este servidor");
 		await expect(strip(page).locator(".preview-open")).toHaveCount(0);
 		await page.locator("#session-menu-btn").click();
@@ -216,7 +216,7 @@ test.describe("preview", () => {
 			{ container: 20074, public: false },
 			{ container: 20080, public: false },
 		]);
-		await app.login("alice", `#/projects/${HZ}/tools/dev/ci-cache/files`);
+		await app.login("alice", `#/projects/${WEB}/tools/dev/ci-cache/files`);
 		await strip(page).getByRole("button", { name: "preview :20074 y 1 más ▾" }).click();
 		await expect(page.getByRole("menuitem")).toHaveText([
 			/Abrir :20074 ↗/,

@@ -2995,7 +2995,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const w = Number(
 			db
 				.prepare(
-					"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, state, expires_at) VALUES (?, ?, ?, 'dev-b', 'pr-checks', '777', 'open', '2099-01-01T00:00:00.000Z')",
+					"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, state, expires_at) VALUES (?, ?, ?, 'dev-b', 'pr-checks', 'sf18-ref-b', 'open', '2099-01-01T00:00:00.000Z')",
 				)
 				.run(OWNER, PB, agentId["dev-b"]).lastInsertRowid,
 		);
@@ -3004,15 +3004,11 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			expect(await asManager("/api/acp/waits")).toMatchObject({ status: 200, json: [] });
 			const one = await asManager(`/api/acp/waits/${w}`);
 			expect(one.status).toBeGreaterThanOrEqual(400);
-			expect(one.text).not.toContain("777");
-			// The wait as it would leak — «PR #777» or its raw ref — never a bare 777:
-			// a read since January holds millisecond timestamps («…44.777Z») and ids
-			// that contain it by chance (a flaky failure, #1387).
-			const leak = /#777\b|"777"|dev-b/;
+			expect(one.text).not.toContain("sf18-ref-b");
 			const a = await changes(PA, "since=2026-01-01T00:00:00Z");
-			expect(a.text).not.toMatch(leak);
+			expect(a.text).not.toMatch(/sf18-ref-b|dev-b/);
 			const o = await asManager("/api/acp/changes");
-			expect(o.text).not.toMatch(leak);
+			expect(o.text).not.toMatch(/sf18-ref-b|dev-b/);
 		} finally {
 			db.prepare("DELETE FROM external_waits WHERE id = ?").run(w);
 		}

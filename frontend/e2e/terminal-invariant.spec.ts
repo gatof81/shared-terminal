@@ -82,7 +82,7 @@ test.describe("terminal invariant", () => {
 
 		// The project from its row in the sidebar: its rail.
 		await app.openSidebar();
-		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.web}"]`).click();
 		await expect(page.locator(".rail-body")).toBeVisible();
 		// Topic, another topic, back to the rail.
 		await topicRow("Optimización de CI").click();
@@ -150,7 +150,7 @@ test.describe("terminal invariant", () => {
 		backend,
 		page,
 	}) => {
-		backend.projectSecrets.set(PROJECT_IDS.hz, [
+		backend.projectSecrets.set(PROJECT_IDS.web, [
 			{ name: "API_TOKEN", createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-02T10:00:00Z" },
 		]);
 		await app.login("alice");
@@ -163,7 +163,7 @@ test.describe("terminal invariant", () => {
 		const rowsBefore = await page.locator(".tab-pane.active .xterm-rows > div").count();
 
 		await app.openSidebar();
-		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.web}"]`).click();
 		await page.locator(".rail-project").click();
 		await page.getByRole("menuitem", { name: "Ajustes del proyecto" }).click();
 		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
@@ -238,7 +238,7 @@ test.describe("terminal invariant", () => {
 			body: "@dev medí el endpoint",
 			state: "done",
 			result_text: "40 ms en p95.",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 			finished_at: "2026-10-31T10:16:40.000Z",
 		});
@@ -251,7 +251,7 @@ test.describe("terminal invariant", () => {
 		const framesBefore = sock.sent.length;
 
 		await app.openSidebar();
-		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.web}"]`).click();
 		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
 		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
 		const box = page.locator(".topic-sort-card");
@@ -321,7 +321,7 @@ test.describe("terminal invariant", () => {
 		const rowsBefore = await page.locator(".tab-pane.active .xterm-rows > div").count();
 
 		await app.openSidebar();
-		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.web}"]`).click();
 		await page.locator(".rail-board-row").click();
 		await expect(page.locator(".tb-card")).toHaveCount(app.mobile ? 10 : 8);
 		const place = await page.locator(".tb-scroll").evaluate((e) => {
@@ -365,7 +365,7 @@ test.describe("terminal invariant", () => {
 
 		// The project, its Archive, the previous Project Chat.
 		await app.openSidebar();
-		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.hz}"]`).click();
+		await page.locator(`a.project-row[data-project-id="${PROJECT_IDS.web}"]`).click();
 		await page.getByRole("button", { name: /^Desplegar Archivo/ }).click();
 		await page.locator(".rail-body .rail-archive-row").click();
 		await page.locator(".ps-archive-row", { hasText: "Project Chat anterior" }).click();
@@ -419,7 +419,7 @@ test.describe("terminal invariant", () => {
 			await forceSidebar(app, page);
 			backend.enableConversations();
 			backend.enableWorks();
-			const topicHash = `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`;
+			const topicHash = `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}`;
 			await app.login("alice", topicHash);
 			await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
 			const menu = page.locator('[role="menu"].action-menu');
@@ -500,12 +500,12 @@ test.describe("terminal invariant", () => {
 			backend.addAcpMessage({
 				to_id: "arq",
 				body: "@arq medí también la variante sin shards.",
-				project_id: PROJECT_IDS.hz,
+				project_id: PROJECT_IDS.web,
 				conversation_id: CONV_IDS.ci,
 				state: "uncertain",
 				note: "se reinició el runner de @arq",
 			});
-			await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`);
+			await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}`);
 			await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
 			const menu = page.locator('[role="menu"].action-menu');
 			await page.locator('#project-view .acp-agent-id[data-agent="dev"]').first().click();
@@ -583,7 +583,7 @@ test.describe("terminal invariant", () => {
 		test.setTimeout(240_000);
 		backend.enableConversations();
 		backend.enableWorks();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}`);
 		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
 		const menu = page.locator('[role="menu"].action-menu');
 		await page.locator('#project-view .acp-agent-id[data-agent="dev"]').first().click();
@@ -724,7 +724,7 @@ test.describe("terminal invariant", () => {
 		});
 		backend.enableConversations();
 		backend.enableWorks();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ci}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ci}`);
 		await page.locator('#project-view .acp-agent-id[data-agent="dev"]').first().click();
 		await page
 			.locator('[role="menu"].action-menu')

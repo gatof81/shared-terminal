@@ -7,7 +7,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const rail = (page: Page) => page.locator(".rail-body");
 const archivedRow = (page: Page, title: string) =>
 	rail(page)
@@ -28,7 +28,7 @@ test.describe("definitive deletion", () => {
 	}) => {
 		const c = backend.acpConversations.find((x) => x.id === CONV_IDS.backend)!;
 		c.archivedAt = "2026-10-31T11:00:00Z";
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await rail(page)
 			.getByRole("button", { name: /^Desplegar Archivo/ })
 			.click();
@@ -67,7 +67,7 @@ test.describe("definitive deletion", () => {
 		const c = backend.acpConversations.find((x) => x.id === CONV_IDS.ci)!;
 		c.archivedAt = "2026-10-31T11:00:00Z";
 		backend.convInUse = ["question-open", "work-open", "task-open"];
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await rail(page)
 			.getByRole("button", { name: /^Desplegar Archivo/ })
 			.click();
@@ -117,7 +117,7 @@ test.describe("definitive deletion", () => {
 		});
 		// Interrupted and not reviewed: in Pendientes until it is deleted.
 		backend.addAcpMessage({ to_id: "arq", body: "Se cortó", state: "uncertain" });
-		await app.login("alice", `#/projects/${HZ}/archive/@arq`);
+		await app.login("alice", `#/projects/${WEB}/archive/@arq`);
 		const inbox = page.locator("#inbox-btn .inbox-count");
 		await expect(inbox).toHaveText("1");
 		await page.getByRole("button", { name: "Vaciar…" }).click();
@@ -146,7 +146,7 @@ test.describe("definitive deletion", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${HZ}/archive/project`);
+		await app.login("alice", `#/projects/${WEB}/archive/project`);
 		await page.getByRole("button", { name: "Vaciar…" }).click();
 		await expect(dialog(page)).toContainText("Vaciar el Project Chat anterior");
 		// A phone's keyboard must not change what is typed.
@@ -156,10 +156,10 @@ test.describe("definitive deletion", () => {
 			["spellcheck", "false"],
 		] as const)
 			await expect(dialog(page).locator(".dialog-require input")).toHaveAttribute(name, value);
-		await dialog(page).locator(".dialog-require input").fill("Educación HZ");
+		await dialog(page).locator(".dialog-require input").fill("Plataforma web");
 		await dialog(page).locator(".modal-danger-action").click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/archive$`));
-		expect(backend.acpMessages.filter((m) => !m.conversation_id && m.project_id === HZ)).toEqual(
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/archive$`));
+		expect(backend.acpMessages.filter((m) => !m.conversation_id && m.project_id === WEB)).toEqual(
 			[],
 		);
 		await expect(page.locator("#project-view .ps-archive-row")).toHaveText([

@@ -11,9 +11,9 @@ import { CONV_IDS, PROJECT_IDS, SESSION_IDS } from "./mockBackend.js";
  * that builds its own copy of a pattern is the gap this spec does not see.
  */
 
-const HZ = PROJECT_IDS.hz;
-const RAIL = `#/projects/${HZ}`;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const RAIL = `#/projects/${WEB}`;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const TOPIC = "#project-view .ps-topic";
 
 /** «Rediseño de UI/UX»: @dev has a message queued there, so Archivar/Eliminar are off. */
@@ -150,7 +150,7 @@ test.describe("accessibility contract per pattern: segmented (A11Y-12)", () => {
 			body: "@dev medí el endpoint de sesiones",
 			state: "done",
 			result_text: "El endpoint tarda 40 ms en p95.",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			finished_at: "2026-10-31T10:20:00Z",
 		});

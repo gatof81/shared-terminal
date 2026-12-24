@@ -8,8 +8,8 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 import { expectMinPx } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const NOTICE = ".acp-reply-notice";
 const SHOTS = process.env.ACP_SHOTS;
@@ -83,7 +83,7 @@ test.describe("an answer in another topic", () => {
 			to_id: "arq",
 			body: "@arq mirá el endpoint",
 			state: "running",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 		});
 		backend.pushAcp({ type: "message", message: other });
@@ -117,7 +117,7 @@ test.describe("an answer in another topic", () => {
 			to_id: "arq",
 			body: "@arq una más",
 			state: "running",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 		});
 		await page.evaluate(

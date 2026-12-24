@@ -8,7 +8,7 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 import { expectPx } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const P = "#project-view .ps-topic";
 const LONGS = [
 	"seguridad-cumplimiento-normas-ok",
@@ -28,7 +28,7 @@ function seedLong(backend: MockBackend): void {
 		to_id: LONGS[0]!,
 		body: `@${LONGS[0]} trabajá`,
 		state: "running",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.ci,
 	});
 	backend.acpAgents.find((a) => a.name === LONGS[0])!.running = [run.id];
@@ -53,7 +53,7 @@ test.describe("composer with long names (#122, mejora 5)", () => {
 		page,
 	}) => {
 		seedLong(backend);
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		const input = page.locator(`${P} .acp-chat-input`);
 		await expect(input).toBeEnabled();
 
@@ -120,7 +120,7 @@ test.describe("the topic for a keyboard and a reader (#122, mejora 8)", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ui}`);
 		await expect(page.locator(`${P} .acp-chat-input`)).toBeEnabled();
 		// The topic opens with its heading focused (for a reader): one Tab from there.
 		await expect(page.locator("#ps-topic-title")).toBeFocused();
@@ -134,7 +134,7 @@ test.describe("the topic for a keyboard and a reader (#122, mejora 8)", () => {
 		backend.enableTasks();
 		await page.evaluate((h) => {
 			location.hash = h;
-		}, `#/projects/${HZ}/tasks`);
+		}, `#/projects/${WEB}/tasks`);
 		// From the board's heading (where a reader starts): one Tab.
 		await expect(page.locator("#ps-board-title")).toBeVisible();
 		await page.locator("#ps-board-title").focus();
@@ -150,7 +150,7 @@ test.describe("the topic for a keyboard and a reader (#122, mejora 8)", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ui}`);
 		const arts = page.locator(`${P} .acp-chat-thread article`);
 		await expect(arts.first()).toBeVisible();
 		for (const name of await arts.evaluateAll((els) =>
@@ -171,7 +171,7 @@ test.describe("the topic for a keyboard and a reader (#122, mejora 8)", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ui}`);
 		await expect(page.locator(`${P} .acp-rs-check`).first()).toBeVisible();
 		const ring = "solid 2px rgb(88, 166, 255)";
 		// A keyboard focus (focus-visible): a key first, then the focus.

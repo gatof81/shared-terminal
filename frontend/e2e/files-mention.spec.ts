@@ -13,7 +13,7 @@ test("a file mentioned from Herramientas lands in the topic's draft and opens ba
 	page,
 }) => {
 	backend.enableConversations();
-	await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}/tools/dev/~/files`);
+	await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}/tools/dev/~/files`);
 	await expect(page.locator("#files-tree")).toContainText("README.md");
 	await page.locator('#files-tree .files-row[data-path="README.md"] + .files-row-more').click();
 	await page
@@ -23,7 +23,7 @@ test("a file mentioned from Herramientas lands in the topic's draft and opens ba
 	await expect(page.locator("#ps-topic-title")).toBeVisible();
 	const input = page.locator("#project-view .ps-topic .acp-chat-input");
 	await expect(input).toHaveValue(
-		`[README.md](#/projects/${PROJECT_IDS.hz}/tools/dev/~/files/README.md)`,
+		`[README.md](#/projects/${PROJECT_IDS.web}/tools/dev/~/files/README.md)`,
 	);
 	await expect(input).toBeFocused();
 	// Nothing was sent.
@@ -50,7 +50,7 @@ test("entered from the topic (Back goes there): the box still gets the focus", a
 		"the rail's team rows are the wide layout's; the phone path is the deep link above",
 	);
 	backend.enableConversations();
-	await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+	await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}`);
 	await expect(page.locator("#ps-topic-title")).toBeVisible();
 	// Into Herramientas from the topic: «‹ Tema» goes back by history.
 	await page.locator(".rail-body .rail-agent", { hasText: "@dev" }).click();

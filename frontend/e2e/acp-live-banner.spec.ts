@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, PROJECT_IDS } from "./mockBackend.js";
 
-const topic = `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`;
+const topic = `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}`;
 const DOWN = "Sin conexión en vivo · reintentando…";
 const SHOTS = process.env.ACP_SHOTS;
 

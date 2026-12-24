@@ -10,7 +10,7 @@ import type { Route } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
 const PANEL = ".acp-inbox-card";
@@ -36,7 +36,7 @@ function seed(backend: MockBackend): { dev: number; gone: number[] } {
 	const dev = backend.addAcpMessage({
 		to_id: "dev",
 		body: "@dev medí también la variante sin shards.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		state: "uncertain",
 		note: "adapter exited (SIGTERM)",
@@ -47,7 +47,7 @@ function seed(backend: MockBackend): { dev: number; gone: number[] } {
 		from_id: "system",
 		to_id: "dev",
 		body: "Tu ejecución anterior se interrumpió: informá de solo lectura qué quedó hecho.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		recovery_of: dev.id,
 		state: "done",
@@ -65,7 +65,7 @@ test.describe("readable interruptions in Pendientes", () => {
 		page,
 	}) => {
 		const { gone } = seed(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		const inbox = page.locator("#inbox-btn");
 		// @dev's has its report finished: only to see, not in the badge (I-15).
 		await expect(inbox.locator(".inbox-count")).toHaveText("3");
@@ -128,7 +128,7 @@ test.describe("readable interruptions in Pendientes", () => {
 			if (r.method() === "POST" && /\/requeue$|\/api\/acp\/messages$/.test(r.url()))
 				sent.push(r.url());
 		});
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(PANEL);
 		await expect(panel.locator(".acp-ib-item.is-gone-group")).toBeVisible();
@@ -183,7 +183,7 @@ test.describe("readable interruptions in Pendientes", () => {
 			await route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
 			return true;
 		};
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(PANEL);
 		const group = panel.locator(".acp-ib-item.is-gone-group");
@@ -211,7 +211,7 @@ test.describe("readable interruptions in Pendientes", () => {
 		page,
 	}) => {
 		const { dev } = seed(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const row = page.locator(`${PANEL} .acp-inbox-body > .acp-ib-item.is-interrupted`);
 		await expect(row.getByRole("button")).toHaveText([
@@ -236,7 +236,7 @@ test.describe("readable interruptions in Pendientes", () => {
 			status: 409,
 			body: { error: "work-not-active", work: "oauth-callback", workState: "cleaned" },
 		});
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		await page
 			.locator(`${PANEL} .acp-inbox-body > .acp-ib-item.is-interrupted`)
@@ -260,7 +260,7 @@ test.describe("readable interruptions in Pendientes", () => {
 		page,
 	}) => {
 		const { gone } = seed(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator("#inbox-btn").click();
 		const panel = page.locator(PANEL);
 		const review = page.locator(".acp-review-card");

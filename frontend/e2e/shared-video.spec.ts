@@ -8,7 +8,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const TOPIC = `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.backend}`;
+const TOPIC = `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.backend}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 
 function seed(backend: MockBackend) {

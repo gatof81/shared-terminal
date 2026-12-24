@@ -29,12 +29,12 @@ export function topicStates(backend: MockBackend, { interrupted = true } = {}): 
 		queue: [],
 	});
 	const c = CONV_IDS.backend;
-	const hz = PROJECT_IDS.hz;
+	const web = PROJECT_IDS.web;
 	const consult = backend.addAcpMessage({
 		from_id: "arq",
 		to_id: "dev",
 		body: "¿El esquema de sesiones admite una por tema?",
-		project_id: hz,
+		project_id: web,
 		conversation_id: c,
 		depth: 1,
 		state: "done",
@@ -52,7 +52,7 @@ export function topicStates(backend: MockBackend, { interrupted = true } = {}): 
 			body: "Mañana reviso el prototipo con ustedes: anoten acá lo que los bloquea.",
 			client_id: "team-post",
 			team: 1,
-			project_id: hz,
+			project_id: web,
 			conversation_id: c,
 			state,
 			result_text: result,
@@ -65,7 +65,7 @@ export function topicStates(backend: MockBackend, { interrupted = true } = {}): 
 		kind: "reply",
 		reply_to: consult.id,
 		body: "Sí: la clave pasa a ser (agente, tema); los trabajos no cambian.",
-		project_id: hz,
+		project_id: web,
 		conversation_id: c,
 		depth: 1,
 		created_at: at(1400),
@@ -74,7 +74,7 @@ export function topicStates(backend: MockBackend, { interrupted = true } = {}): 
 		const cut = backend.addAcpMessage({
 			to_id: "qa",
 			body: "@qa medí también la variante sin shards.",
-			project_id: hz,
+			project_id: web,
 			conversation_id: c,
 			state: "uncertain",
 			note: "se reinició el runner de @qa",
@@ -100,7 +100,7 @@ export function topicStates(backend: MockBackend, { interrupted = true } = {}): 
 			from_id: "system",
 			to_id: "qa",
 			body: "Tu ejecución anterior se interrumpió: informá de solo lectura qué quedó hecho.",
-			project_id: hz,
+			project_id: web,
 			conversation_id: c,
 			recovery_of: cut.id,
 			state: "done",

@@ -82,7 +82,7 @@ test.describe("motion (#123)", () => {
 		page,
 	}) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${CONV_IDS.ui}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${CONV_IDS.ui}`);
 		const btn = page.locator("#project-view .ps-topic .acp-msg-menu").first();
 		await btn.click();
 		const menu = page.locator(".action-menu-anchored");

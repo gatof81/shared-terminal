@@ -6,7 +6,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const SHOTS = process.env.ACP_SHOTS;
 
 const reads = (backend: MockBackend) =>
@@ -26,14 +26,14 @@ test.describe("Métricas", () => {
 	}, info) => {
 		await app.login("alice");
 		if (app.mobile) await page.locator("#session-list a.overview-row").click();
-		await page.locator(`.ov-group[data-project-id="${HZ}"] a`, { hasText: "Métricas ›" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/metrics\\?period=7d&project=${HZ}$`));
+		await page.locator(`.ov-group[data-project-id="${WEB}"] a`, { hasText: "Métricas ›" }).click();
+		await expect(page).toHaveURL(new RegExp(`#/metrics\\?period=7d&project=${WEB}$`));
 		await expect(page.locator("#metrics-view .mx-page")).toBeVisible();
-		await expect(page.locator(".mx-project")).toHaveValue(HZ);
+		await expect(page.locator(".mx-project")).toHaveValue(WEB);
 		await expect(page.locator(".mx-seg [aria-pressed=true]")).toHaveText("7 días");
 		const q = new URL(`http://x${reads(backend).at(-1)!.path}`).searchParams;
 		expect(q.get("window")).toBe("7d");
-		expect(q.get("project")).toBe(HZ);
+		expect(q.get("project")).toBe(WEB);
 		expect(q.get("tz")).toBe("0");
 		const arq = agentRow(page, app.mobile, "arq");
 		await expect(arq).toContainText("186");
@@ -172,10 +172,10 @@ test.describe("Métricas", () => {
 	});
 
 	test("the rail's project menu leads here too", async ({ app, page }) => {
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.locator(app.mobile ? "#header-project .rail-project" : ".rail-project").click();
 		await page.getByRole("menuitem", { name: "Métricas de los agentes" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/metrics\\?period=7d&project=${HZ}$`));
+		await expect(page).toHaveURL(new RegExp(`#/metrics\\?period=7d&project=${WEB}$`));
 		await expect(page.locator(".mx-page")).toBeVisible();
 	});
 });

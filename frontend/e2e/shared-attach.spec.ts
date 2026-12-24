@@ -9,8 +9,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const TOPIC = `#/projects/${HZ}/c/${CONV_IDS.backend}`;
+const WEB = PROJECT_IDS.web;
+const TOPIC = `#/projects/${WEB}/c/${CONV_IDS.backend}`;
 const ROOT = "#project-view .ps-topic";
 const chips = (page: Page) => page.locator(`${ROOT} .acp-attach-strip .acp-att`);
 const field = (page: Page) => page.locator(`${ROOT} .acp-chat-input`);
@@ -180,7 +180,7 @@ test.describe("attachments in the composer", () => {
 		await chips(page).nth(2).getByRole("button", { name: "Reintentar" }).click();
 		await expect(chips(page).nth(2).locator(".acp-att-ok")).toBeVisible();
 		await chips(page).nth(1).getByRole("button", { name: "Biblioteca ›" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/shared$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/shared$`));
 	});
 
 	test("the send waits for an upload; a file gone at send time is marked and nothing leaves", async ({

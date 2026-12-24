@@ -23,7 +23,7 @@ test.describe("Manager · identity", () => {
 		await expect(face).toHaveAttribute("data-initial", "A");
 		await expect(face).toHaveCSS("background-color", "rgb(75, 45, 118)");
 		await page.goto(`/#/manager/c/${MANAGER_IDS.changes}`);
-		await expect(page.locator(".ps-topic-title")).toHaveText("Qué cambió en Educación HZ");
+		await expect(page.locator(".ps-topic-title")).toHaveText("Qué cambió en Plataforma web");
 		// Wide, the rail's head is beside the thread (on a phone, its list is a screen of its own).
 		if (!app.mobile) await expect(page.locator(".rail-manager-name")).toHaveText("Ada");
 		await expect(page.locator(".ps-topic-sub")).toContainText("Ada");

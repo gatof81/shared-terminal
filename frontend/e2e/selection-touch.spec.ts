@@ -7,7 +7,7 @@ import type { Locator, Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const LIB = `#/projects/${PROJECT_IDS.hz}/shared`;
+const LIB = `#/projects/${PROJECT_IDS.web}/shared`;
 
 function seed(backend: MockBackend): void {
 	backend.enableConversations();

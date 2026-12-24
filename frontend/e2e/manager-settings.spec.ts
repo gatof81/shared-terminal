@@ -30,7 +30,7 @@ test.describe("Manager · Ajustes", () => {
 			name: "Proyecto B",
 			createdAt: "2026-10-31T09:00:00.000Z",
 		});
-		backend.managerProjects = [PROJECT_IDS.hz, MANAGER_IDS.archived];
+		backend.managerProjects = [PROJECT_IDS.web, MANAGER_IDS.archived];
 	});
 
 	test("I-17 · its strip has Memoria and Ajustes only; a box per live project, no archived row", async ({
@@ -44,9 +44,9 @@ test.describe("Manager · Ajustes", () => {
 		]);
 		await openPage(page, "Ajustes");
 		const boxes = page.locator(`${PAGE} .mp-project`);
-		await expect(boxes).toHaveText(["Educación HZ", "Proyecto B"]);
+		await expect(boxes).toHaveText(["Plataforma web", "Proyecto B"]);
 		await expect(boxes.locator("input")).toHaveCount(2);
-		await expect(page.getByRole("checkbox", { name: "Educación HZ" })).toBeChecked();
+		await expect(page.getByRole("checkbox", { name: "Plataforma web" })).toBeChecked();
 		await expect(page.getByRole("checkbox", { name: "Proyecto B" })).not.toBeChecked();
 		// Never the space, nor its own name as a project.
 		await expect(page.locator(PAGE)).not.toContainText("Espacio personal");
@@ -80,25 +80,25 @@ test.describe("Manager · Ajustes", () => {
 		page,
 	}) => {
 		await app.login("alice", "#/manager/settings");
-		const hz = page.getByRole("checkbox", { name: "Educación HZ" });
-		await hz.uncheck();
+		const web = page.getByRole("checkbox", { name: "Plataforma web" });
+		await web.uncheck();
 		// No dialog: saved in the act, only live projects sent (never the archived).
 		await expect(page.getByRole("dialog").or(page.getByRole("alertdialog"))).toHaveCount(0);
 		await expect.poll(() => backend.managerProjectWrites).toEqual([[]]);
 		const said = page.locator(".mp-removed[role=status]");
 		await expect(said).toContainText(
-			"Quitaste Educación HZ. Desde ahora Manager no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.",
+			"Quitaste Plataforma web. Desde ahora Manager no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.",
 		);
-		await expect(hz).not.toBeChecked();
+		await expect(web).not.toBeChecked();
 		await said.getByRole("button", { name: "Deshacer" }).click();
-		await expect.poll(() => backend.managerProjectWrites).toEqual([[], [PROJECT_IDS.hz]]);
-		await expect(hz).toBeChecked();
+		await expect.poll(() => backend.managerProjectWrites).toEqual([[], [PROJECT_IDS.web]]);
+		await expect(web).toBeChecked();
 		await expect(said).toHaveCount(0);
 		// Authorising another one is one tap as well.
 		await page.getByRole("checkbox", { name: "Proyecto B" }).check();
-		await expect.poll(() => backend.managerProjectWrites.at(-1)).toEqual([PROJECT_IDS.hz, B]);
+		await expect.poll(() => backend.managerProjectWrites.at(-1)).toEqual([PROJECT_IDS.web, B]);
 		// «Ir a Memoria ›» from the note.
-		await hz.uncheck();
+		await web.uncheck();
 		await page.getByRole("link", { name: "Ir a Memoria ›" }).click();
 		await expect(page).toHaveURL(/#\/manager\/memory$/);
 		expect(app.errors).toEqual([]);
@@ -113,7 +113,7 @@ test.describe("Manager · Ajustes", () => {
 		await expect(page.locator(`${PAGE} .acp-set-error[role=alert]`)).toHaveText(
 			"Un proyecto de la lista ya no está: se volvió a leer. No se guardó nada.",
 		);
-		await expect(page.getByRole("checkbox", { name: "Educación HZ" })).toBeChecked();
+		await expect(page.getByRole("checkbox", { name: "Plataforma web" })).toBeChecked();
 		expect(backend.managerProjectWrites).toEqual([]);
 	});
 
@@ -148,7 +148,7 @@ test.describe("Manager · Memoria", () => {
 		// What it noted: the archived note is not listed (spec-8b-ajustes §6.3).
 		await expect(page.locator(`${PAGE} .mp-note-title`)).toHaveText([
 			"El exportador va primero que la importación",
-			"Los informes de Educación HZ se revisan los jueves",
+			"Los informes de Plataforma web se revisan los jueves",
 		]);
 		await expect(page.locator(`${PAGE} .mp-note-row .mp-note-sub`).first()).toContainText(
 			"vigente · escrita por Manager · verificada por vos",
@@ -337,7 +337,7 @@ test.describe("Manager · a phone's touch targets", () => {
 			expect(box?.height ?? 0, name).toBeGreaterThanOrEqual(44);
 		};
 		await app.login("alice", "#/manager/settings");
-		await page.getByRole("checkbox", { name: "Educación HZ" }).uncheck();
+		await page.getByRole("checkbox", { name: "Plataforma web" }).uncheck();
 		await tall("Deshacer");
 		await tall("Ir a Memoria ›", "link");
 		await tall("Abrir su sesión ›", "link");

@@ -49,7 +49,7 @@ test.describe("Manager · on a backend of 8B", () => {
 		page,
 	}) => {
 		await app.login("alice", "#/manager/settings");
-		await expect(page.getByRole("checkbox", { name: "Educación HZ" })).toBeVisible();
+		await expect(page.getByRole("checkbox", { name: "Plataforma web" })).toBeVisible();
 		await expect(page.locator(`${PAGE} .mp-profile`)).toHaveCount(0);
 		await expect(page.locator(PAGE)).not.toContainText("Perfil");
 		await expect(page.locator(PAGE)).not.toContainText("No se pudo leer su perfil");

@@ -10,9 +10,9 @@ import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 import { SUBPIXEL } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
-const RAIL = `#/projects/${HZ}`;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const RAIL = `#/projects/${WEB}`;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
@@ -30,7 +30,7 @@ function longUnread(backend: MockBackend, n: number): void {
 			body: `@arq punto ${i}: revisá esta parte del prototipo.\n\nCon detalle, línea por línea.`,
 			state: "done",
 			result_text: `Revisado el punto ${i}.\n\nTodo bien salvo un detalle de espaciado en el borde.`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			created_at: at(610 + i),
 			finished_at: at(1000 + i * 10),
@@ -57,7 +57,7 @@ test.describe("project rail and topics", () => {
 		const main = page.url();
 		// Into the project from its row in the sidebar.
 		await app.openSidebar();
-		await page.locator(`a.project-row[data-project-id="${HZ}"]`).click();
+		await page.locator(`a.project-row[data-project-id="${WEB}"]`).click();
 		await expect(rail(page)).toBeVisible();
 		const back = page.locator(".rail-head .rail-back");
 		await expect(back).toHaveAccessibleName("Volver a proyectos");
@@ -70,7 +70,7 @@ test.describe("project rail and topics", () => {
 			await back.click();
 			await expect(page.locator("body")).toHaveClass(/\bhome-on\b/);
 			await expect(page.locator("main")).not.toHaveClass(/sidebar-open/);
-			await expect(page.locator(`a.project-row[data-project-id="${HZ}"]`)).toBeFocused();
+			await expect(page.locator(`a.project-row[data-project-id="${WEB}"]`)).toBeFocused();
 			await page.goBack();
 			await expect(back).toBeVisible();
 			// In a topic, ‹ is still the way back up to the rail.
@@ -86,7 +86,7 @@ test.describe("project rail and topics", () => {
 		await back.click();
 		await expect(page.locator("#project-view")).toBeHidden();
 		await expect(page).toHaveURL(main);
-		await expect(page.locator(`a.project-row[data-project-id="${HZ}"]`)).toBeFocused();
+		await expect(page.locator(`a.project-row[data-project-id="${WEB}"]`)).toBeFocused();
 		// Back leaves the main level for what came before it — not the project again.
 		await page.goBack();
 		await expect(page).not.toHaveURL(/#\/projects\//);
@@ -107,7 +107,7 @@ test.describe("project rail and topics", () => {
 			{
 				id: "ci-cache",
 				agent: "dev",
-				projectId: HZ,
+				projectId: WEB,
 				conversationId: CONV_IDS.ci,
 				branch: "work/ci-cache",
 				state: "active",
@@ -117,7 +117,7 @@ test.describe("project rail and topics", () => {
 			{
 				id: "old-try",
 				agent: "arq",
-				projectId: HZ,
+				projectId: WEB,
 				conversationId: null,
 				branch: "work/old-try",
 				state: "closed",
@@ -127,7 +127,7 @@ test.describe("project rail and topics", () => {
 			{
 				id: "gone-try",
 				agent: "arq",
-				projectId: HZ,
+				projectId: WEB,
 				conversationId: null,
 				branch: "work/gone-try",
 				state: "cleaned",
@@ -139,7 +139,7 @@ test.describe("project rail and topics", () => {
 		// unread one stays unread); a phone's project screen is the rail.
 		await app.login("alice", app.mobile ? RAIL : topic(CONV_IDS.ci));
 		await expect(rail(page)).toBeVisible();
-		await expect(page.locator(".rail-project-name")).toHaveText("Educación HZ");
+		await expect(page.locator(".rail-project-name")).toHaveText("Plataforma web");
 		// Most recently active first; «Rediseño» has an answer not seen yet.
 		await expect(rail(page).locator(".rail-conv .rail-row-title")).toHaveText([
 			"Rediseño de UI/UX",
@@ -185,14 +185,14 @@ test.describe("project rail and topics", () => {
 		await expect(rail(page).locator(".rail-work", { hasText: "gone-try" })).toHaveCount(0);
 		await expect(rail(page).locator(".rail-archive-row")).toHaveAttribute(
 			"href",
-			`#/projects/${HZ}/archive`,
+			`#/projects/${WEB}/archive`,
 		);
 		// Pendientes: wired to the inbox (an interruption to review counts).
 		backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq migrá la tabla",
 			state: "uncertain",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 		});
 		backend.pushAcp({ type: "agents" });
@@ -216,7 +216,7 @@ test.describe("project rail and topics", () => {
 		backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.recipients = { team: true };
 		backend.acpConversations.push({
 			id: "c0000000-0000-4000-8000-0000000000c9",
-			projectId: HZ,
+			projectId: WEB,
 			title: "Plantillas de mensaje",
 			createdAt: "2026-10-20T09:00:00Z",
 			archivedAt: null,
@@ -228,7 +228,7 @@ test.describe("project rail and topics", () => {
 			to_id: "arq",
 			body: "@arq migrá la tabla",
 			state: "uncertain",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: null,
 		});
 		await app.login("alice", app.mobile ? RAIL : topic(CONV_IDS.ci));
@@ -412,7 +412,7 @@ test.describe("project rail and topics", () => {
 		const FREE = "c0000000-0000-4000-8000-0000000000c8";
 		backend.acpConversations.push({
 			id: FREE,
-			projectId: HZ,
+			projectId: WEB,
 			title: "Pruebas de carga",
 			createdAt: at(500),
 			archivedAt: null,
@@ -546,7 +546,7 @@ test.describe("project rail and topics", () => {
 			from_id: "arq",
 			to_id: "dev",
 			body: "Consulta en otro tema",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 		});
 		backend.pushAcp({ type: "message", message: other });
@@ -592,7 +592,7 @@ test.describe("project rail and topics", () => {
 				body: `@dev punto ${i}: revisá esta parte del prototipo.\n\nCon detalle, línea por línea.`,
 				state: "done",
 				result_text: `Revisado el punto ${i}.\n\nTodo bien salvo un detalle de espaciado.`,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.ui,
 				created_at: at(1000 + i * 10),
 				finished_at: at(1000 + i * 10),
@@ -604,7 +604,7 @@ test.describe("project rail and topics", () => {
 					to_id: "qa",
 					body: `@qa mirá el punto ${i}`,
 					state: "pending",
-					project_id: HZ,
+					project_id: WEB,
 					conversation_id: CONV_IDS.ui,
 					created_at: at(1000 + i * 10),
 				});
@@ -650,7 +650,7 @@ test.describe("project rail and topics", () => {
 			from_id: "arq",
 			to_id: "dev",
 			body: "Nueva consulta",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			created_at: at(1795),
 		});
@@ -776,9 +776,9 @@ test.describe("project rail and topics", () => {
 		}
 		// The same form as Equipo's +: a new agent in this project.
 		await expect(page.locator("#new-session-modal-title")).toHaveText(
-			"Agente nuevo en Educación HZ",
+			"Agente nuevo en Plataforma web",
 		);
-		await expect(page.locator("#new-session-acp-project")).toHaveValue(HZ);
+		await expect(page.locator("#new-session-acp-project")).toHaveValue(WEB);
 		expect(app.errors).toEqual([]);
 	});
 

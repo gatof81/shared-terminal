@@ -10,11 +10,11 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const RAIL = `#/projects/${HZ}`;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const RAIL = `#/projects/${WEB}`;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const toolsAt = (from: string | null, agent: string, ws: string, tool: string) =>
-	`#/projects/${HZ}${from ? `/c/${from}` : ""}/tools/${agent}/${ws}/${tool}`;
+	`#/projects/${WEB}${from ? `/c/${from}` : ""}/tools/${agent}/${ws}/${tool}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
@@ -31,7 +31,7 @@ function longThread(backend: MockBackend, n: number): void {
 			body: `@arq punto ${i}: revisá esta parte del prototipo.\n\nCon detalle, línea por línea.`,
 			state: "done",
 			result_text: `Revisado el punto ${i}.\n\nTodo bien salvo un detalle de espaciado en el borde.`,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			created_at: at(610 + i),
 			finished_at: at(1000 + i * 10),
@@ -166,10 +166,12 @@ test.describe("Herramientas", () => {
 		await page.goto(`/${RAIL}`);
 		await page.getByRole("button", { name: /^Desplegar Trabajos/ }).click();
 		await page.locator(".rail-body .rail-work", { hasText: "ci-cache" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}(/c/[^/]+)?/tools/dev/ci-cache/git$`));
+		await expect(page).toHaveURL(
+			new RegExp(`#/projects/${WEB}(/c/[^/]+)?/tools/dev/ci-cache/git$`),
+		);
 		if (app.mobile) {
 			await expect(page).toHaveURL(urlEnds(toolsAt(null, "dev", "ci-cache", "git")));
-			await expect(page.locator(".tools-back-label")).toHaveText("Educación HZ");
+			await expect(page.locator(".tools-back-label")).toHaveText("Plataforma web");
 		}
 		await expect(strip(page)).toContainText("Trabajo ci-cache");
 		expect(app.errors).toEqual([]);
@@ -395,7 +397,7 @@ test.describe("Herramientas", () => {
 		await app.login("alice", RAIL);
 		// (Wide, the project opened its last topic: Herramientas comes from it.)
 		const fromTopic = (agent: string, tool: string) =>
-			new RegExp(`#/projects/${HZ}(/c/[^/]+)?/tools/${agent}/~/${tool}$`);
+			new RegExp(`#/projects/${WEB}(/c/[^/]+)?/tools/${agent}/~/${tool}$`);
 		const row = page.locator(".rail-body .rail-agent", { hasText: "@arq" });
 		await expect(row).toHaveAccessibleName(/^@arq .* — abrir Terminal$/);
 		// The team (the tab's agents list) can show before the topics: wide,
@@ -407,7 +409,7 @@ test.describe("Herramientas", () => {
 		await app.expectView("terminal");
 		await expect(page.locator("#terminal-toolbar")).toHaveAttribute(
 			"data-session-name",
-			"hz-architect",
+			"web-architect",
 		);
 		// The project's page stayed under it: Back is where it was.
 		await page.goBack();
@@ -434,7 +436,7 @@ test.describe("Herramientas", () => {
 		await expect(page).toHaveURL(fromTopic("dev", "git"));
 		await expect(page.locator("#terminal-toolbar")).toHaveAttribute(
 			"data-session-name",
-			"hz-dev-2",
+			"web-developer",
 		);
 		expect(app.errors).toEqual([]);
 	});

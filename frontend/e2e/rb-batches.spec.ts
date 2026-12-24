@@ -9,12 +9,12 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const PANEL = ".acp-inbox-card";
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
 const landing = (mobile: boolean) =>
-	mobile ? `#/projects/${HZ}` : `#/projects/${HZ}/c/${CONV_IDS.ci}`;
+	mobile ? `#/projects/${WEB}` : `#/projects/${WEB}/c/${CONV_IDS.ci}`;
 const MUTED =
 	"Tema silenciado: sus resultados no aparecen en Actividad. Dentro del tema vas a seguir viendo lo nuevo. Las preguntas y las interrupciones se muestran y avisan siempre.";
 
@@ -26,7 +26,7 @@ function seedNews(backend: MockBackend): void {
 		body: "@dev medí el endpoint de sesiones",
 		state: "done",
 		result_text: "El endpoint tarda 40 ms en p95.",
-		project_id: HZ,
+		project_id: WEB,
 		conversation_id: CONV_IDS.backend,
 		finished_at: at(1000),
 	});
@@ -71,10 +71,10 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		// A project's «Marcar como leído»: that project only.
 		await app.escape();
 		await activity(page);
-		await panel.getByRole("button", { name: "Marcar como leído Educación HZ" }).click();
+		await panel.getByRole("button", { name: "Marcar como leído Plataforma web" }).click();
 		await expect(toast(page, "temas marcados como leídos")).toBeVisible();
 		expect(backend.batchCalls).toEqual([
-			{ path: "/acp/conversations/read", body: { projectId: HZ } },
+			{ path: "/acp/conversations/read", body: { projectId: WEB } },
 		]);
 		await expect(panel.locator(".acp-inbox-none")).toHaveText("Nada nuevo");
 		expect(app.errors).toEqual([]);
@@ -138,7 +138,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		backend.enableConversations();
 		// @dev runs a message in «Optimización de CI»: the rail knows, so
 		// Archivar and Eliminar are off, with the reason in sight (STA-5).
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ci}`);
 		await page.locator(".ps-topic-head .pv-menu-btn").click();
 		for (const name of [/^Archivar/, /^Eliminar/]) {
 			const item = page.getByRole("menuitem", { name });
@@ -148,7 +148,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await app.escape();
 		// An open task the rail does not read: the server's 409 says it.
 		backend.addTask({ id: 77, title: "Cachear la suite", conversationId: CONV_IDS.backend });
-		await page.goto(`/#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await page.goto(`/#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		await expect(page.locator("#ps-topic-title")).toHaveText("Mejoras del backend");
 		await page.locator(".ps-topic-head .pv-menu-btn").click();
 		await page.getByRole("menuitem", { name: /^Archivar/ }).click();
@@ -163,7 +163,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		await expect(lines.locator(".dialog-line-link")).toHaveText(["Ver tarea ›"]);
 		await lines.getByRole("button", { name: "Ver tarea ›" }).click();
 		await expect(dialog(page)).toHaveCount(0);
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tasks/77$`));
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tasks/77$`));
 		expect(backend.acpConversations.find((c) => c.id === CONV_IDS.backend)!.archivedAt).toBeNull();
 		expect(app.errors).toEqual([]);
 	});
@@ -225,7 +225,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		page,
 	}) => {
 		seedNews(backend);
-		await app.login("alice", `#/projects/${HZ}`);
+		await app.login("alice", `#/projects/${WEB}`);
 		await page.getByRole("button", { name: "Más acciones de Conversaciones" }).click();
 		await page.getByRole("menuitem", { name: "Ordenar conversaciones…" }).click();
 		const box = page.locator(".topic-sort-card");
@@ -260,7 +260,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 		backend.enableTasks();
 		await app.login("alice");
 		await app.openSidebar();
-		const row = page.locator(`a.project-row[data-project-id="${HZ}"]`);
+		const row = page.locator(`a.project-row[data-project-id="${WEB}"]`);
 		// One task to approve, the epic #30's budget and #32's own (I-15).
 		await expect(row.locator(".psig-pill")).toHaveText("3");
 		await expect(page.locator("#inbox-btn")).toHaveAttribute(
@@ -282,7 +282,7 @@ test.describe("R-B: Pendientes in batch, silence, archive and «Ordenar conversa
 			const m = backend.addAcpMessage({
 				to_id: n % 2 ? "arq" : "dev",
 				body: `@arq pregunta ${n}`,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: n % 2 ? CONV_IDS.ui : CONV_IDS.backend,
 				state: "running",
 			});

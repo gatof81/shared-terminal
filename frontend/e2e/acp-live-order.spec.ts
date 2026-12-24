@@ -9,7 +9,7 @@ import type { Route } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockAcpMessage, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 
 /** The row's `running` frame, then (later) the write's answer with the row as it was written. */
@@ -38,7 +38,7 @@ test.describe("a write's answer after the live frame", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		await expect(page.locator(THREAD)).toContainText("Sin mensajes en esta conversación");
 		backend.override = async (method: string, path: string, route: Route) => {
 			if (method !== "POST" || path !== "/acp/messages") return false;
@@ -49,7 +49,7 @@ test.describe("a write's answer after the live frame", () => {
 			const row = backend.addAcpMessage({
 				to_id: "arq",
 				body: b.body,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				client_id: b.clientId,
 				created_at: "2026-10-31T10:29:59.000Z",
@@ -85,14 +85,14 @@ test.describe("a write's answer after the live frame", () => {
 		const cut = backend.addAcpMessage({
 			to_id: "dev",
 			body: "@dev subí el informe de tiempos",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			state: "uncertain",
 			note: "el contenedor se detuvo",
 			created_at: "2026-10-31T10:20:00.000Z",
 			finished_at: "2026-10-31T10:21:00.000Z",
 		});
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		backend.override = async (method: string, path: string, route: Route) => {
 			if (method !== "POST" || path !== `/acp/messages/${cut.id}/requeue`) return false;
 			Object.assign(cut, { state: "pending", reviewed_at: null, finished_at: null });

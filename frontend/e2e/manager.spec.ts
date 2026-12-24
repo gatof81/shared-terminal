@@ -54,7 +54,7 @@ test.describe("Manager", () => {
 		await expect(rows.first().locator(".project-row-name")).toHaveCSS("font-weight", "700");
 		await expect(rows.nth(1).locator(".project-row-name")).toHaveCSS("font-weight", "600");
 		// Proyectos lists the projects only: not its space (nor the archived one).
-		await expect(page.locator(".sgroup-projects a.project-row")).toHaveText(["Educación HZ"]);
+		await expect(page.locator(".sgroup-projects a.project-row")).toHaveText(["Plataforma web"]);
 		// Its session is under no section: not Agentes sin proyecto, not Sesiones.
 		await expect(
 			page.locator(`.session-item[data-session-id="${MANAGER_IDS.session}"]`),
@@ -85,7 +85,7 @@ test.describe("Manager", () => {
 		await app.openSidebar();
 		await openManager(page);
 		const list = page.locator(".rail-convs a.rail-conv .rail-row-title");
-		await expect(list).toHaveText(["Cómo prefiero los resúmenes", "Qué cambió en Educación HZ"]);
+		await expect(list).toHaveText(["Cómo prefiero los resúmenes", "Qué cambió en Plataforma web"]);
 		// No selector, project pages, Equipo, Trabajos nor Archivo of agents
 		// (ux-manager §2): its strip has its own two pages only (8B·9).
 		await expect(page.locator(".rail-project")).toBeHidden();
@@ -100,7 +100,7 @@ test.describe("Manager", () => {
 			await expect(page.locator(".rail-foot-new")).toBeVisible();
 			await expect(page.locator(".ps-topic")).toBeHidden();
 		}
-		await openConversation(page, "Qué cambió en Educación HZ");
+		await openConversation(page, "Qué cambió en Plataforma web");
 		await expect(page).toHaveURL(new RegExp(`#/manager/c/${MANAGER_IDS.changes}$`));
 		await expect(page.locator(".ps-topic-sub")).toHaveText("Manager · disponible");
 		// F8: your message and the answer — no «Para:», no recipients, no tools.
@@ -125,7 +125,7 @@ test.describe("Manager", () => {
 		await app.login("alice");
 		await app.openSidebar();
 		await openManager(page);
-		const title = "Qué cambió en Educación HZ";
+		const title = "Qué cambió en Plataforma web";
 		await page.getByRole("button", { name: `Más acciones de «${title}»` }).click();
 		// No Actividad in the Manager, so nothing to silence (ux-manager §11.1).
 		await expect(page.locator(".action-menu .actions-menu-item-title")).toContainText([
@@ -232,7 +232,7 @@ test.describe("Manager · lugares", () => {
 		await app.login("alice", "#/overview");
 		await expect(page.locator(".ov-page")).toBeVisible();
 		await expect(page.locator(".ov-group-title")).toHaveText([
-			"Educación HZ",
+			"Plataforma web",
 			"Agentes sin proyecto",
 		]);
 		await expect(page.locator(".ov-page .ov-name")).not.toContainText(["@manager"]);
@@ -244,7 +244,7 @@ test.describe("Manager · lugares", () => {
 		page,
 	}) => {
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
-		await expect(page.locator(".ps-topic-title")).toHaveText("Qué cambió en Educación HZ");
+		await expect(page.locator(".ps-topic-title")).toHaveText("Qué cambió en Plataforma web");
 		await page.locator("#search-btn").click();
 		const dialog = page.getByRole("dialog", { name: "Buscar" });
 		// (On a phone it is behind «Filtros»: its value and options say the same.)
@@ -276,10 +276,10 @@ test.describe("Manager · lugares", () => {
 			await expect(page.locator(ROW)).toBeVisible();
 			return;
 		}
-		await openConversation(page, "Qué cambió en Educación HZ");
+		await openConversation(page, "Qué cambió en Plataforma web");
 		await openConversation(page, "Cómo prefiero los resúmenes");
 		await page.goBack();
-		await expect(page.locator(".ps-topic-title")).toHaveText("Qué cambió en Educación HZ");
+		await expect(page.locator(".ps-topic-title")).toHaveText("Qué cambió en Plataforma web");
 		// The Manager's row marks where you are; the sidebar stays beside it.
 		await expect(page.locator(ROW)).toHaveAttribute("aria-current", "page");
 	});
@@ -318,10 +318,10 @@ test.describe("Manager · estados", () => {
 		await expect(note.getByRole("button", { name: "Conectar cuenta · Claude" })).toBeVisible();
 		const box = page.locator(".ps-topic textarea");
 		await expect(box).toBeEnabled();
-		await box.fill("¿Cómo va Educación HZ?");
+		await box.fill("¿Cómo va Plataforma web?");
 		await page.locator(".ps-topic .acp-chat-send").click();
 		await expect
-			.poll(() => backend.acpMessages.filter((x) => x.body === "¿Cómo va Educación HZ?").length)
+			.poll(() => backend.acpMessages.filter((x) => x.body === "¿Cómo va Plataforma web?").length)
 			.toBe(1);
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-manager-login.png` });
 	});
@@ -365,7 +365,7 @@ test.describe("Manager · estados", () => {
 		m.runningIn = [{ id: 1, conversationId: MANAGER_IDS.changes, work: null }];
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.prefs}`);
 		await expect(page.locator(".ps-topic-sub")).toHaveText(
-			"Manager · ocupado en «Qué cambió en Educación HZ»",
+			"Manager · ocupado en «Qué cambió en Plataforma web»",
 		);
 		// Its row in the list says it by its name.
 		await expect(
