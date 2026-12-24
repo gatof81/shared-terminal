@@ -35,6 +35,14 @@ const DEFAULT_IDENTITY: ManagerIdentity = {
 
 let manager: ManagerRef | null = null;
 let identity: ManagerIdentity = DEFAULT_IDENTITY;
+/**
+ * Whether the backend has the profile (8B.1-a): Pages publishes this
+ * frontend before the backend's deploy, and a backend of 8B answers 404 to
+ * `/manager/profile`. False: «Manager» in its colour of today, no Perfil, no
+ * name saved at the create — and never asked again on this page. Null: not
+ * known yet.
+ */
+let profileSupported: boolean | null = null;
 let known = false;
 /** What `setManager` last reported: a new name or colour counts as a change too. */
 let reported = "";
@@ -55,6 +63,14 @@ export function setManager(m: ManagerRef | null): boolean {
  */
 export function setManagerIdentity(i: ManagerIdentity): void {
 	identity = { displayName: i.displayName, hue: i.hue };
+}
+
+export function setManagerProfileSupported(on: boolean): void {
+	profileSupported = on;
+}
+
+export function managerProfileSupported(): boolean | null {
+	return profileSupported;
 }
 
 /** What the interface calls it, in every place a project's name would go: the name the person gave it. */
@@ -107,6 +123,7 @@ export function isManagerSession(sessionId: string | null | undefined): boolean 
 export function resetManager(): void {
 	manager = null;
 	identity = DEFAULT_IDENTITY;
+	profileSupported = null;
 	known = false;
 	reported = "";
 }

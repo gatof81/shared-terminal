@@ -4,11 +4,13 @@
 // projectsView.ts, with the shape of «Ajustes del proyecto» (pset): its list
 // beside them wide, a screen of their own with ‹ on a phone.
 //
-// Ajustes: the projects it may read (saved per box, no dialog — undone in
-// one tap, CMP-14), its model and effort (the rows of an agent's settings),
-// its session, and the start screen's line. Memoria: its native memory (read
-// only, «Corregir…» writes the request in a new conversation), what it noted
-// (the space's knowledge, live entries only) and the two resets.
+// Ajustes: its Perfil (8B.1-a, managerProfileSection.ts), the projects it may
+// read (saved per box, no dialog — undone in one tap, CMP-14), its model and
+// effort (the rows of an agent's settings), its session, and the start
+// screen's line. Memoria: its native memory by kind, each with its date, the
+// conversation it came from and «Borrar» (deferred, ux-8b1a-detalle §3.3);
+// its index; what it noted (the space's knowledge, live entries only) and
+// the two resets.
 //
 // The resets are destructive: each confirms first with what goes and what
 // stays (the memory one asks to type «reiniciar»), one at a time — the flag
@@ -20,9 +22,12 @@ import { effortRow, modelRow, onAgentSaved } from "./acpSettings.js";
 import { acpAgentsList, onAcpAgentsRead, readAcpAgents } from "./acpStatusFeed.js";
 import {
 	type AcpAgentInfo,
+	type AcpConversation,
 	type AgentMemory,
 	type AgentMemoryFile,
 	acpAgentMemory,
+	acpConversations,
+	acpDeleteManagerMemory,
 	acpKnowledgeInvalidate,
 	acpKnowledgeList,
 	acpKnowledgeShow,
@@ -34,12 +39,13 @@ import {
 	startSession,
 } from "./api.js";
 import { confirmDialog } from "./components/dialog.js";
-import { showToast } from "./components/toast.js";
+import { showToast, showToastEx } from "./components/toast.js";
 import { libraryDate } from "./format.js";
 import { HOME_SCREEN_EVENT, homeScreenLabel } from "./homeScreen.js";
 import { openKnowledgeForm } from "./knowledgeForm.js";
 import { authorText, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
 import { sessions } from "./main.js";
+import { openProfile } from "./managerProfileSection.js";
 import {
 	managerInfo,
 	managerInfoFailed,
@@ -48,12 +54,23 @@ import {
 	readManagerInfo,
 } from "./managerTopic.js";
 import {
+	indexLines,
+	MEMORY_GROUP_ORDER,
+	MEMORY_LEAD,
+	MEMORY_LEAD_8B,
+	memoryDeleted,
+	memoryDeleteFailed,
+	memoryDeleting,
+	memoryGroup,
+	memoryIndexToggle,
 	memoryLineText,
+	NO_INDEX,
 	REMOVED_TEXT,
 	resetContextText,
 	resetDoneText,
 	resetMemoryText,
 	resetRefusal,
+	savedOn,
 } from "./managerWords.js";
 import { managerLabel, managerRef } from "./personalSpace.js";
 import { projects } from "./projectDirectory.js";
@@ -110,6 +127,35 @@ let memory: AgentMemory | null = null;
 let notesLoad: Load = "loading";
 let notes: KnowledgeEntry[] = [];
 let readGen = 0;
+/** Ajustes' Perfil: one node, built and read by managerProfileSection.ts. */
+let profileEl: HTMLElement = document.createElement("div");
+
+/** The space's conversations (active and archived): a memory's origin is named by its title. */
+let conversations: AcpConversation[] = [];
+/** The index open (§3.2): closed by default, per visit. */
+let indexOpen = false;
+
+/**
+ * «Borrar» is deferred (ux-8b1a-detalle §3.3, @architect #11651): the row
+ * says it will go and offers «Deshacer», and the DELETE leaves after 10 s,
+ * on leaving Memoria or when the page hides, whichever comes first. The row
+ * says «Borraste» only once the backend confirmed it.
+ */
+const DELETE_DELAY_MS = 10_000;
+interface Pending {
+	text: string;
+	due: number;
+	timer: ReturnType<typeof setTimeout>;
+	/** The DELETE left: «Deshacer» is no longer possible. */
+	sent: boolean;
+}
+const pending = new Map<string, Pending>();
+/** Deleted while on the page: the note stays in its place until leaving it. */
+const deleted = new Map<string, string>();
+/** A DELETE that failed: the row is back with why (`fresh`: just now, said once). */
+const deleteFailed = new Map<string, { text: string; fresh: boolean }>();
+let countdown: ReturnType<typeof setInterval> | null = null;
+
 /** A reset in flight or being confirmed: the two buttons wait. */
 let resetting = false;
 let resetSaid = "";
@@ -123,10 +169,17 @@ export function managerPage(page: ManagerPage): HTMLElement {
 		removed = null;
 		projectsError = "";
 		resetSaid = "";
+		// Leaving Memoria for Ajustes sends what was waiting to be deleted.
+		if (page !== "memory") leaveMemory();
 		// Read on every visit: another device may have changed it.
 		void readManagerInfo();
-		if (page === "memory") void readMemory();
-		else void readAcpAgents();
+		if (page === "memory") {
+			indexOpen = false;
+			void readMemory();
+		} else {
+			void readAcpAgents();
+			profileEl = openProfile();
+		}
 	}
 	render();
 	return root;
@@ -135,6 +188,7 @@ export function managerPage(page: ManagerPage): HTMLElement {
 /** Off screen: what was said there goes with it (ux-manager §11.4: «hasta salir de la página»). */
 export function suspendManagerPage(): void {
 	if (shown === null) return;
+	leaveMemory();
 	shown = null;
 	readGen++;
 	removed = null;
@@ -194,8 +248,16 @@ function render(): void {
 			: [stateBox("loading", "Cargando…")];
 	else if (shown === "settings") parts = settingsSections();
 	else parts = memorySections(info.nativeMemory);
-	column.replaceChildren(...parts);
-	root.replaceChildren(...(headerInPage ? [managerHeader] : []), scroller);
+	// The Perfil is the same node across repaints (managerProfileSection.ts):
+	// kept in place, so what is being typed there keeps its focus and caret.
+	const keep = parts[0] && parts[0] === column.firstChild ? parts[0] : null;
+	if (keep) {
+		while (keep.nextSibling) keep.nextSibling.remove();
+		keep.after(...parts.slice(1));
+	} else column.replaceChildren(...parts);
+	if (scroller.parentElement !== root || (headerInPage && managerHeader.parentElement !== root))
+		root.replaceChildren(...(headerInPage ? [managerHeader] : []), scroller);
+	else if (!headerInPage && managerHeader.parentElement === root) managerHeader.remove();
 	if (which) root.querySelector<HTMLElement>(`[data-ctl="${CSS.escape(which)}"]`)?.focus();
 }
 
@@ -214,6 +276,7 @@ function settingsSections(): HTMLElement[] {
 	const info = managerInfo()!;
 	const a = managerAgent();
 	return [
+		profileEl,
 		projectsSection(info.projects),
 		section(
 			"Modelo y esfuerzo",
@@ -386,7 +449,10 @@ function sessionSection(a: AcpAgentInfo | null): HTMLElement {
 	open.href = routeHash({ sessionId: m.sessionId, view: "terminal", detail: null });
 	open.dataset.ctl = "open-session";
 	sess.append(" · ", open);
-	return section("Su sesión", "mp-set-session-h", account, sess);
+	// The one place its id shows (ux-8b1a-detalle §1).
+	const id = el("p", "mp-line");
+	id.append("Nombre interno: ", el("code", "mp-id", `@${m.name}`));
+	return section("Su sesión", "mp-set-session-h", account, sess, id);
 }
 
 /** «Pantalla inicial: Resumen · Cambiar en Cuenta ›» (ux-manager §11.2): the value lives in Cuenta. */
@@ -409,11 +475,18 @@ async function readMemory(): Promise<void> {
 	if (!memory) memLoad = "loading";
 	if (!notes.length) notesLoad = "loading";
 	render();
-	const [mem, kn] = await Promise.allSettled([
+	const [mem, kn, active, archived] = await Promise.allSettled([
 		acpAgentMemory(m.name),
 		acpKnowledgeList(m.spaceId, { scope: "project", state: "live" }),
+		acpConversations(m.spaceId),
+		acpConversations(m.spaceId, true),
 	]);
 	if (g !== readGen) return;
+	// Without them a memory reads «sin origen»: an origin is never guessed.
+	conversations = [
+		...(active.status === "fulfilled" ? active.value : []),
+		...(archived.status === "fulfilled" ? archived.value : []),
+	];
 	if (mem.status === "fulfilled") {
 		memory = mem.value;
 		memLoad = "ready";
@@ -425,12 +498,18 @@ async function readMemory(): Promise<void> {
 	render();
 }
 
+/**
+ * A backend of 8B (Pages publishes this frontend before the backend's
+ * deploy): its memory read has no `index` field and there is no DELETE.
+ * Memoria shows what 8B showed — no line of date and origin, no index, no
+ * «Borrar».
+ */
+function memory8b(): boolean {
+	return memory !== null && memory.index === undefined;
+}
+
 function memorySections(nativeMemory: boolean): HTMLElement[] {
-	const lead = el(
-		"p",
-		"pset-help mp-lead",
-		"Lo que recuerda entre conversaciones. Para corregirlo, pedíselo: «Corregir…» te lleva a una conversación con el pedido escrito.",
-	);
+	const lead = el("p", "pset-help mp-lead", memory8b() ? MEMORY_LEAD_8B : MEMORY_LEAD);
 	// Without native memory (spec-8b-ajustes §7) its block is not drawn.
 	return [
 		lead,
@@ -440,7 +519,17 @@ function memorySections(nativeMemory: boolean): HTMLElement[] {
 	];
 }
 
-/** Its native memory, one line per file (the index left out), each with «Corregir…». */
+/** Its memories, without the index (which has its own place). */
+function memoryFiles(): AgentMemoryFile[] {
+	return memory?.files.filter((f) => f.file !== "MEMORY.md") ?? [];
+}
+
+/**
+ * «Lo que recuerda de vos» (ux-8b1a-detalle §3.1): by the kind in each
+ * file's header, a subtitle per kind with memories; each memory in two lines
+ * — its text, then its date, where it came from and whether the index names
+ * it — with «Corregir…» and «Borrar». The index at the end, closed.
+ */
 function prefsSection(): HTMLElement {
 	const retry = () => void readMemory();
 	let body: HTMLElement[];
@@ -448,27 +537,269 @@ function prefsSection(): HTMLElement {
 	else if (memLoad === "error" || !memory)
 		body = [errorState("No se pudo leer su memoria", "Probá de nuevo en un momento.", retry)];
 	else {
-		const files = memory.files.filter((f) => f.file !== "MEMORY.md");
-		body = files.length
-			? files.map(memLine)
-			: [el("p", "pset-note", "Todavía no guardó nada en su memoria.")];
+		const files = memoryFiles();
+		// A deleted memory is no longer listed: its note stays at the end of its group.
+		const goneNotes = [...deleted].filter(([file]) => !files.some((f) => f.file === file));
+		if (!files.length && !goneNotes.length)
+			body = [el("p", "pset-note", "Todavía no guardó nada en su memoria.")];
+		else {
+			body = [];
+			for (const group of MEMORY_GROUP_ORDER) {
+				const mine = files.filter((f) => memoryGroup(f.frontmatter.type) === group);
+				if (!mine.length) continue;
+				body.push(el("h4", "mp-subtitle", group), ...mine.map(memLine));
+			}
+			body.push(...goneNotes.map(([file, text]) => deletedNote(file, text)));
+			if (!memory8b()) body.push(indexBlock());
+		}
 	}
-	return section("Preferencias y datos tuyos", "mp-mem-prefs-h", ...body);
+	return section("Lo que recuerda de vos", "mp-mem-prefs-h", ...body);
+}
+
+/** «guardado el 18-12 · en «Cómo prefiero los resúmenes» › · no está en el índice». */
+function memorySub(f: AgentMemoryFile): HTMLElement {
+	const sub = el("div", "mp-note-sub mp-memline-sub");
+	const parts: Array<string | HTMLElement> = [];
+	const when = savedOn(f.frontmatter.modified) ?? savedOn(f.mtime);
+	if (when) parts.push(when);
+	const m = managerRef();
+	const conv = f.originConversationId
+		? conversations.find((c) => c.id === f.originConversationId)
+		: undefined;
+	if (conv && m) {
+		const a = el("a", "acp-link mp-origin", `en «${conv.title}» ›`);
+		a.href = `#/manager/c/${encodeURIComponent(conv.id)}`;
+		a.addEventListener("click", (e) => {
+			if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+			e.preventDefault();
+			navigateProject({ projectId: m.spaceId, page: "conversation", conversationId: conv.id });
+		});
+		parts.push(a);
+	} else parts.push("sin origen");
+	// Not in the index: it is not read when a conversation starts (§3.2).
+	if (!memory?.index?.text.includes(f.file)) parts.push("no está en el índice");
+	parts.forEach((p, i) => {
+		if (i) sub.append(" · ");
+		sub.append(p);
+	});
+	return sub;
 }
 
 function memLine(f: AgentMemoryFile): HTMLElement {
 	const text = memoryLineText(f);
+	const wait = pending.get(f.file);
+	if (wait) return pendingRow(f.file, wait);
+	const gone = deleted.get(f.file);
+	if (gone !== undefined) return deletedNote(f.file, gone);
 	const row = el("div", `mp-memline${f.flaggedLines.length ? " is-flagged" : ""}`);
+	const body = el("div", "mp-memline-body");
 	const t = el("span", "mp-memline-text");
 	// Said, not only coloured (COL-3).
 	if (f.flaggedLines.length)
 		t.append(el("span", "visually-hidden", "Habla de autorizaciones o permisos: "));
 	t.append(text);
+	body.append(t);
+	if (!memory8b()) body.append(memorySub(f));
+	const acts = el("div", "mp-memline-acts");
 	const fix = button("Corregir…", "acp-link", () => void correct(text, fix));
 	fix.dataset.ctl = `fix:${f.file}`;
 	fix.setAttribute("aria-label", `Corregir «${text}»`);
-	row.append(t, fix);
+	acts.append(fix);
+	if (!memory8b()) {
+		const del = button("Borrar", "acp-link", () => askDelete(f.file, text));
+		del.dataset.ctl = `delete:${f.file}`;
+		del.setAttribute("aria-label", `Borrar «${text}»`);
+		acts.append(del);
+	}
+	row.append(body, acts);
+	const failed = deleteFailed.get(f.file);
+	if (failed) {
+		const err = el("p", "acp-set-error mp-memline-error", failed.text);
+		if (failed.fresh) {
+			err.setAttribute("role", "alert");
+			failed.fresh = false;
+		}
+		row.append(err);
+	}
 	return row;
+}
+
+/** «Se borra en 7 s: «…».» with «Deshacer»: the number changes, the accessible name does not. */
+function pendingRow(file: string, p: Pending): HTMLElement {
+	const words = memoryDeleting(p.text);
+	const row = el("div", "mp-memline is-pending");
+	row.setAttribute("role", "group");
+	row.setAttribute("aria-label", words.label);
+	const body = el("div", "mp-memline-body");
+	const t = el("span", "mp-memline-text");
+	const n = el("span", "mp-countdown", String(secondsLeft(p)));
+	n.dataset.file = file;
+	const lead = el("strong");
+	lead.append(words.lead, n);
+	// The second-by-second number is for the eyes only: a reader hears the group's name once.
+	t.setAttribute("aria-hidden", "true");
+	t.append(lead, words.rest);
+	body.append(t);
+	const acts = el("div", "mp-memline-acts");
+	const undo = button("Deshacer", "acp-link", () => cancelDelete(file));
+	undo.dataset.ctl = `undo:${file}`;
+	undo.disabled = p.sent;
+	acts.append(undo);
+	row.append(body, acts);
+	return row;
+}
+
+/** «Borraste «…».» with «Reiniciar contexto…» (amendment 4): kept while on the page. */
+function deletedNote(file: string, text: string): HTMLElement {
+	const words = memoryDeleted(text);
+	const row = el("div", "mp-memline is-deleted");
+	row.setAttribute("role", "status");
+	const body = el("div", "mp-memline-body");
+	body.append(
+		el("div", "mp-memline-text", words.title),
+		el("div", "mp-note-sub mp-memline-sub", words.note),
+	);
+	const acts = el("div", "mp-memline-acts");
+	const ctl = `reset-after:${file}`;
+	const go = button(words.reset, "acp-link", () => {
+		const info = managerInfo();
+		void reset("context", info?.nativeMemory ?? true, ctl);
+	});
+	go.dataset.ctl = ctl;
+	go.disabled = resetting;
+	acts.append(go);
+	row.append(body, acts);
+	return row;
+}
+
+/** The index it reads when a conversation starts (§3.2): closed by default, text only. */
+function indexBlock(): HTMLElement {
+	const index = memory?.index;
+	if (!index?.text.trim()) return el("p", "pset-note mp-index-none", NO_INDEX);
+	const lines = indexLines(index.text);
+	const wrap = el("div", "mp-index");
+	const id = "mp-index-body";
+	const toggle = button(
+		`${memoryIndexToggle(lines.length)} ${indexOpen ? "▴" : "▾"}`,
+		"acp-link mp-index-toggle",
+		() => {
+			indexOpen = !indexOpen;
+			render();
+		},
+	);
+	toggle.dataset.ctl = "index-toggle";
+	toggle.setAttribute("aria-expanded", String(indexOpen));
+	toggle.setAttribute("aria-controls", id);
+	const block = el("div", "mp-index-body", lines.join("\n"));
+	block.id = id;
+	block.hidden = !indexOpen;
+	wrap.append(toggle, block);
+	return wrap;
+}
+
+// ── «Borrar» (§3.3) ─────────────────────────────────────────────────────────
+
+function secondsLeft(p: Pending): number {
+	return Math.max(0, Math.ceil((p.due - Date.now()) / 1000));
+}
+
+function askDelete(file: string, text: string): void {
+	if (pending.has(file)) return;
+	deleteFailed.delete(file);
+	const timer = setTimeout(() => void sendDelete(file), DELETE_DELAY_MS);
+	pending.set(file, { text, due: Date.now() + DELETE_DELAY_MS, timer, sent: false });
+	tick();
+	render();
+	root.querySelector<HTMLElement>(`[data-ctl="${CSS.escape(`undo:${file}`)}"]`)?.focus();
+}
+
+/** «Deshacer»: nothing was sent; the row is back as it was, the focus on its «Borrar». */
+function cancelDelete(file: string): void {
+	const p = pending.get(file);
+	if (!p || p.sent) return;
+	clearTimeout(p.timer);
+	pending.delete(file);
+	tick();
+	render();
+	root.querySelector<HTMLElement>(`[data-ctl="${CSS.escape(`delete:${file}`)}"]`)?.focus();
+}
+
+/** The countdown's numbers, changed in place once a second while something waits. */
+function tick(): void {
+	if (pending.size === 0) {
+		if (countdown) clearInterval(countdown);
+		countdown = null;
+		return;
+	}
+	countdown ??= setInterval(() => {
+		for (const n of root.querySelectorAll<HTMLElement>(".mp-countdown")) {
+			const p = pending.get(n.dataset.file ?? "");
+			if (p) n.textContent = String(secondsLeft(p));
+		}
+	}, 1000);
+}
+
+/**
+ * The DELETE of one memory. `keepalive`: the page is going away and the
+ * request must outlive it; nobody is left to tell a failure to — the read
+ * on coming back shows the memory still there.
+ */
+async function sendDelete(file: string, keepalive = false): Promise<void> {
+	const p = pending.get(file);
+	if (!p || p.sent) return;
+	clearTimeout(p.timer);
+	p.sent = true;
+	if (shown === "memory") render();
+	try {
+		await acpDeleteManagerMemory(file, keepalive);
+		pending.delete(file);
+		if (memory) memory = { ...memory, files: memory.files.filter((f) => f.file !== file) };
+		if (shown === "memory") deleted.set(file, p.text);
+	} catch (err) {
+		pending.delete(file);
+		const text = memoryDeleteFailed(err, managerLabel());
+		if (shown === "memory") deleteFailed.set(file, { text, fresh: true });
+		else if (!keepalive) {
+			const m = managerRef();
+			showToastEx({
+				message: text,
+				kind: "error",
+				...(m
+					? {
+							action: {
+								label: "Ir a Memoria",
+								run: () => navigateProject({ projectId: m.spaceId, page: "memory" }),
+							},
+						}
+					: {}),
+			});
+		}
+	} finally {
+		tick();
+		if (shown === "memory") render();
+	}
+}
+
+/** Leaving Memoria: what waits is sent now; its notes go with the page. */
+function leaveMemory(): void {
+	for (const file of [...pending.keys()]) void sendDelete(file);
+	deleted.clear();
+	deleteFailed.clear();
+}
+
+if (typeof document !== "undefined") {
+	// Closing the tab, another app, a locked phone: `visibilitychange` is
+	// what Safari on iOS fires reliably (`pagehide` the backup; never
+	// `unload`). Sent with keepalive, all at once.
+	const away = () => {
+		for (const file of [...pending.keys()]) void sendDelete(file, true);
+	};
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") away();
+		// Back: what a request sent on the way out did is read, not assumed.
+		else if (shown === "memory") void readMemory();
+	});
+	window.addEventListener("pagehide", away);
 }
 
 /**
@@ -602,7 +933,11 @@ function resetSection(nativeMemory: boolean): HTMLElement {
 	return section("Reiniciar la memoria", "mp-mem-reset-h", help, acts, said);
 }
 
-async function reset(scope: "context" | "memory", nativeMemory: boolean): Promise<void> {
+async function reset(
+	scope: "context" | "memory",
+	nativeMemory: boolean,
+	returnTo = `reset-${scope}`,
+): Promise<void> {
 	// Taken before the first await: a second tap (or the other button) waits.
 	if (resetting) return;
 	resetting = true;
@@ -612,7 +947,10 @@ async function reset(scope: "context" | "memory", nativeMemory: boolean): Promis
 	try {
 		await confirmDialog({
 			title: scope === "context" ? "Reiniciar contexto" : "Reiniciar memoria completa",
-			message: scope === "context" ? resetContextText() : resetMemoryText(nativeMemory),
+			message:
+				scope === "context"
+					? resetContextText()
+					: resetMemoryText(nativeMemory, memoryFiles().length),
 			confirmLabel: scope === "context" ? "Reiniciar contexto" : "Reiniciar memoria",
 			cancelLabel: "Cancelar",
 			...(scope === "memory"
@@ -642,5 +980,5 @@ async function reset(scope: "context" | "memory", nativeMemory: boolean): Promis
 	}
 	render();
 	// Back to the button it was opened from (the dialog returned it before the re-render).
-	root.querySelector<HTMLElement>(`[data-ctl="reset-${scope}"]`)?.focus();
+	root.querySelector<HTMLElement>(`[data-ctl="${CSS.escape(returnTo)}"]`)?.focus();
 }

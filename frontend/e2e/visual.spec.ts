@@ -730,7 +730,38 @@ test.describe("visual", () => {
 		await page.getByRole("checkbox", { name: "Proyecto B" }).uncheck();
 		await expect(page.locator(".mp-removed")).toBeVisible();
 		await expect(page.locator(".mp-page .acp-chat-model select")).toBeVisible();
+		// Under the Perfil (8B.1-a): the note is brought into view.
+		await page.locator(".mp-removed").scrollIntoViewIfNeeded();
 		await shot(page, "manager-settings");
+	});
+
+	// 8B.1-a (#1356): its Perfil, a field just saved; and a memory just deleted.
+	test("Manager: Ajustes › Perfil, a style just saved", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 265 });
+		await app.login("alice", "#/manager/settings");
+		const styles = page.getByRole("radiogroup", { name: "Estilo" });
+		await styles.getByRole("radio", { name: /^Cercano/ }).click();
+		await page.getByRole("button", { name: "Guardar estilo" }).click();
+		await expect(page.locator(".mp-said.is-ok")).toHaveText(
+			"Guardado · rige desde su próximo mensaje",
+		);
+		await page.locator(".pset-scroll").evaluate((e) => e.scrollTo(0, 0));
+		await page.mouse.move(0, 0);
+		await shot(page, "manager-profile");
+	});
+
+	test("Manager: Memoria, a memory just deleted", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 265 });
+		await page.clock.install();
+		await app.login("alice", "#/manager/memory");
+		await page
+			.locator(".mp-memline", { hasText: "Trabaja de lunes" })
+			.getByRole("button", { name: "Borrar" })
+			.click();
+		await page.clock.fastForward(10_500);
+		await expect(page.locator(".mp-memline.is-deleted")).toBeVisible();
+		await page.mouse.move(0, 0);
+		await shot(page, "manager-memory-deleted");
 	});
 
 	test("Manager: Memoria", async ({ app, backend, page }) => {

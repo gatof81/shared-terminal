@@ -43,7 +43,12 @@ import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
 import { NEW_MANAGER_NAME_HELP, nameError, nameProblem } from "./managerWords.js";
 import { setManageTemplates, showMessagePanel } from "./messageTemplates.js";
-import { managerRef, setManagerIdentity } from "./personalSpace.js";
+import {
+	managerProfileSupported,
+	managerRef,
+	setManagerIdentity,
+	setManagerProfileSupported,
+} from "./personalSpace.js";
 import { MANAGER_PENDING, navigateProject } from "./router.js";
 import { addCreatedSession, openSession, refreshSessions } from "./sessionCore.js";
 
@@ -1623,14 +1628,22 @@ newSessionForm.addEventListener("submit", async (e) => {
 			// Its name is its profile's (spec-8b1a §4), saved with the device's
 			// time zone — the first save carries it (amendment R3). A failure
 			// leaves «Manager»; Ajustes offers the name again («¿Lo llamamos …?»).
-			if (!session.replayed)
+			// A backend of 8B (before its deploy) has no profile: its session keeps
+			// the name, and nothing is said — there was nothing to save it in.
+			if (!session.replayed && managerProfileSupported() !== false)
 				await acpSetManagerProfile({ displayName: name, timezone: deviceTimeZone() }).then(
-					(p) => setManagerIdentity(p),
-					(err: { code?: string; body?: { agent?: string } }) =>
-						showToast(
-							`No se guardó su nombre: ${nameError(err.code, err.body?.agent, name)}`,
-							true,
-						),
+					(p) => {
+						setManagerProfileSupported(true);
+						setManagerIdentity(p);
+					},
+					(err: { status?: number; code?: string; body?: { agent?: string } }) => {
+						if (err.status === 404) setManagerProfileSupported(false);
+						else
+							showToast(
+								`No se guardó su nombre: ${nameError(err.code, err.body?.agent, name)}`,
+								true,
+							);
+					},
 				);
 			// The agents' read names the Manager and its space, which `#/manager` opens.
 			await acpListAgents().then(setAcpAgents, () => {});
