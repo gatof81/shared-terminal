@@ -59,7 +59,9 @@ test.describe("Manager · Ajustes", () => {
 		// It speaks of «el Manager», with one help line for both, no id nor adapter (#1087 review).
 		await expect(page.locator(PAGE)).toContainText("Se aplica desde su próximo mensaje.");
 		await expect(page.locator(PAGE)).not.toContainText("Se aplica cuando");
-		await expect(page.locator(PAGE)).not.toContainText("@manager");
+		// Its id shows in one place only: «Nombre interno», in «Su sesión» (8B.1-a).
+		await expect(page.locator(`${PAGE} .mp-id`)).toHaveText("@manager");
+		await expect(page.locator(PAGE).getByText("@manager")).toHaveCount(1);
 		await expect(page.locator(PAGE)).not.toContainText("adaptador");
 		await expect(page.locator(PAGE)).not.toContainText("el agente");
 		await expect(page.locator(PAGE)).toContainText("Cuenta del modelo: conectada");
@@ -137,17 +139,18 @@ test.describe("Manager · Memoria", () => {
 	}) => {
 		await app.login("alice", "#/manager");
 		await openPage(page, "Memoria");
-		// Native memory: one line per file, the index left out.
+		// Native memory: one line per file by its kind (8B.1-a), the index left out.
+		await expect(page.locator(`${PAGE} .mp-subtitle`)).toHaveText(["Quién sos", "Cómo trabajás"]);
 		await expect(page.locator(`${PAGE} .mp-memline-text`)).toHaveText([
-			"Prefiere listas cortas, primero lo trabado.",
 			"Trabaja de lunes a viernes; los fines de semana no espera respuestas.",
+			"Prefiere listas cortas, primero lo trabado.",
 		]);
 		// What it noted: the archived note is not listed (spec-8b-ajustes §6.3).
 		await expect(page.locator(`${PAGE} .mp-note-title`)).toHaveText([
 			"El exportador va primero que la importación",
 			"Los informes de Educación HZ se revisan los jueves",
 		]);
-		await expect(page.locator(`${PAGE} .mp-note-sub`).first()).toContainText(
+		await expect(page.locator(`${PAGE} .mp-note-row .mp-note-sub`).first()).toContainText(
 			"vigente · escrita por Manager · verificada por vos",
 		);
 		await expect(page.locator(PAGE)).not.toContainText("Una idea que ya no vale");
@@ -204,11 +207,12 @@ test.describe("Manager · Memoria", () => {
 		await app.login("alice", "#/manager/memory");
 		await page.getByRole("button", { name: "Reiniciar memoria completa…" }).click();
 		const dialog = page.getByRole("alertdialog", { name: "Reiniciar memoria completa" });
+		// What goes, with the number on screen, and what stays (ux-8b1a-detalle §3.4).
 		await expect(dialog).toContainText(
-			"Deja de usarse: lo conversado, su memoria (se borra) y lo que anotó (se archiva, con tus ideas y decisiones).",
+			"Se borra su memoria: los 2 recuerdos y su índice. Lo que anotó se archiva, con tus ideas y decisiones.",
 		);
 		await expect(dialog).toContainText(
-			"Se conserva: tus conversaciones, los proyectos que puede leer, sus ajustes y las copias de seguridad.",
+			"Quedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad.",
 		);
 		const go = dialog.getByRole("button", { name: "Reiniciar memoria" });
 		await expect(go).toBeDisabled();
@@ -265,11 +269,11 @@ test.describe("Manager · Memoria", () => {
 		backend.managerNativeMemory = false;
 		await app.login("alice", "#/manager/memory");
 		await expect(page.locator(`${PAGE} .mp-note-title`).first()).toBeVisible();
-		await expect(page.locator(PAGE)).not.toContainText("Preferencias y datos tuyos");
+		await expect(page.locator(PAGE)).not.toContainText("Lo que recuerda de vos");
 		await page.getByRole("button", { name: "Reiniciar memoria completa…" }).click();
 		const dialog = page.getByRole("alertdialog", { name: "Reiniciar memoria completa" });
-		await expect(dialog).toContainText("Deja de usarse: lo conversado, lo que anotó");
-		await expect(dialog).not.toContainText("se borra");
+		await expect(dialog).toContainText("Lo que anotó se archiva, con tus ideas y decisiones.");
+		await expect(dialog).not.toContainText("Se borra su memoria");
 	});
 });
 
@@ -340,6 +344,7 @@ test.describe("Manager · a phone's touch targets", () => {
 		await tall("Cambiar en Cuenta ›");
 		await page.goto("/#/manager/memory");
 		await tall("Corregir «Prefiere listas cortas, primero lo trabado.»");
+		await tall("Borrar «Prefiere listas cortas, primero lo trabado.»");
 		await tall("Editar «El exportador va primero que la importación»");
 		expect(app.errors).toEqual([]);
 	});

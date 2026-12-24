@@ -74,6 +74,7 @@ import {
 	placeManagerHeader,
 	suspendManagerPage,
 } from "./managerPages.js";
+import { resetProfileSection } from "./managerProfileSection.js";
 import {
 	managerProjects,
 	noProjectsNotice,
@@ -1068,6 +1069,7 @@ export function resetProjects(): void {
 	resetRail();
 	resetTopic();
 	resetManagerInfo();
+	resetProfileSection();
 	resetArchive();
 	resetBoard();
 	resetSettings();
