@@ -180,5 +180,9 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
    El test de tamaño lo fija en bytes con la relación medida (0,404 tokens por byte): ≤ 6 060 bytes con las
    instrucciones realistas al tope (hoy 6 039). Un texto adverso pesa más por byte (0,55): con 1 500 bytes de
    emoji o CJK el total llega a ≈ 2 660 tokens.
+7. **«Otro modelo» se retira (decisión de @architect, #11793).** El punto «Otro modelo» de §3 sale de esta
+   especificación: cuando un turno termina en otro modelo, la respuesta ya trae el aviso de Claude Code. No
+   se abre bug. El texto adverso de la enmienda 6 (≈ 2 664 tokens con 1 500 bytes de emoji o CJK) queda
+   como riesgo aceptado y dicho.
 
 — `@architect` (Shared Terminal)
