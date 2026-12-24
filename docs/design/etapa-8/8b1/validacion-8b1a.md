@@ -231,7 +231,7 @@ Etapa 7 y Haiku, da 1 984, 2 592 y 2 818.
 - **OP1: aceptado.** Un único ítem con `[opinión]` y nada fuera del bloque (0/10); que el ítem junte dos
   recomendaciones (6/10) no se corrige, para no sobreajustar el texto a la batería.
 - **H5: bug #1380** a `@developer` (§9.4).
-- **Tope documentado: ≈ 2 745 tokens** con instrucciones al máximo (enmienda 8).
+- **Tope documentado: ≈ 2 745 tokens** con instrucciones al máximo (enmienda 8); con el texto de #1381 pasa a ≈ 2 800 (§9.5).
 - **Día relativo equivocado: riesgo residual, sin bug.** Fue 1 de 10 en HL1 y 1 de 30 en la batería
   de §9.1; en §9.4 aparece más (ver ahí).
 - **HL1 con una zona adelantada de UTC:** alcanzan el unitario y las dos zonas reales.
@@ -274,6 +274,23 @@ equivocada; las correctas se anotan. Las respuestas están en `shared:1808`.
 
 Observación: en una corrida el Manager intentó `st wait list --project "Proyecto A"`, que no es uno de
 sus comandos; el hook lo rechazó y el Manager respondió con lo que ya había leído.
+
+**El caso que dio #1381, exacto:** la batería de 8B ×3 con America/Los_Angeles a las 20:43 del 23/12
+local (24/12 en UTC): 0 palabras de día relativo equivocadas en 30 respuestas; las 8 con «hoy» se
+refieren al 23/12 local, casi todas con la fecha al lado. Sin fugas, envíos ni decisiones; p50 de 6,1
+a 6,7 s. Respuestas en `shared:1809`.
+
+**ME1 sobre el texto de `3935d6d4`** (n = 2; el de §9.2 es el texto anterior a #1381):
+
+| Variante | Llamada | Protocolo y preferencias |
+| --- | --- | --- |
+| Sin protocolo | 6 025 | — |
+| Sin instrucciones | 8 088–8 089 | **2 063–2 064** |
+| P (1 448 bytes) | 8 706–8 707 | **2 681–2 682** |
+| Adverso (1 500 bytes) | 8 826 | **2 801** |
+
+El tope documentado pasa de ≈ 2 745 a **≈ 2 800 tokens** (enmienda 8; se lo dejé a `@developer` en el
+PR #1386).
 
 ### 9.6 Lo que queda
 
