@@ -7,8 +7,8 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const TOPIC = `#/projects/${HZ}/c/${CONV_IDS.backend}`;
+const WEB = PROJECT_IDS.web;
+const TOPIC = `#/projects/${WEB}/c/${CONV_IDS.backend}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 
 function seed(backend: MockBackend): void {
@@ -167,7 +167,7 @@ test.describe("shared files in a topic", () => {
 			result_text:
 				`Listo: [informe final](shared:${md.id}), [request.txt R33 (R-5A)](shared:${txt.id}), ` +
 				`[captura del login](shared:${png.id}) y [el export](shared:${zip.id}).`,
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 			client_id: "shared-no-ext",
 			finished_at: new Date().toISOString(),
@@ -247,7 +247,7 @@ test.describe("shared files in a topic", () => {
 				`- [captura del error al guardar la plantilla con adjuntos y la sesión vencida](shared:${longText.id})\n` +
 				`- [el roto](shared:${broken.id})\n` +
 				`- [registro del servidor durante la prueba de carga nocturna](shared:${brokenLong.id})`,
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 			client_id: "shared-long",
 			finished_at: new Date().toISOString(),
@@ -322,7 +322,7 @@ test.describe("shared files in a topic", () => {
 			body: `@dev el pedido\n\n[${long}](shared:${b.id})`,
 			state: "done",
 			result_text: `Listo:\n\n- [${sentence}](shared:${a.id})\n- [${long}](shared:${b.id})`,
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: CONV_IDS.backend,
 			client_id: "shared-long",
 			finished_at: new Date().toISOString(),

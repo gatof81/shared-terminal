@@ -6,8 +6,8 @@ import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
  * A task's and a goal's detail (4B F2): over the board, its address, the way
  * back, what it says and where it leads, and the topic's chips to it.
  */
-const HZ = PROJECT_IDS.hz;
-const BOARD = `#/projects/${HZ}/tasks`;
+const WEB = PROJECT_IDS.web;
+const BOARD = `#/projects/${WEB}/tasks`;
 const DETAIL = ".tb-detail";
 const card = (page: Page, id: number) => page.locator(`.tb-card[data-task="${id}"]`);
 const at = (sec: number) => new Date(Date.parse("2026-10-31T10:00:00Z") + sec * 1000).toISOString();
@@ -241,7 +241,7 @@ test.describe("task detail", () => {
 		backend,
 		page,
 	}) => {
-		await open(app, backend, `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		await open(app, backend, `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		const chip = page.locator("#project-view .acp-task-chip");
 		await expect(chip).toContainText("#21 Callback OAuth en el backend");
 		const pill = page.locator(".ps-goal-pill");
@@ -286,7 +286,7 @@ test.describe("task detail", () => {
 			await page.setViewportSize({ width, height: 844 });
 			await page.addInitScript((v) => localStorage.setItem("st:text-size", v), size);
 			const title = long ? `Mejoras del backend ${"y algo más ".repeat(10)}`.slice(0, 120) : "";
-			await open(app, backend, `#/projects/${HZ}/c/${CONV_IDS.backend}`, () => {
+			await open(app, backend, `#/projects/${WEB}/c/${CONV_IDS.backend}`, () => {
 				if (!long) return;
 				const c = backend.acpConversations.find((x) => x.id === CONV_IDS.backend);
 				if (c) c.title = title;
@@ -347,7 +347,7 @@ test.describe("task detail", () => {
 			if (/^\/acp\/tasks\?/.test(path)) await held;
 			return false;
 		};
-		await open(app, backend, `#/projects/${HZ}/c/${CONV_IDS.backend}`, () => {
+		await open(app, backend, `#/projects/${WEB}/c/${CONV_IDS.backend}`, () => {
 			// Long titles: on a phone, named chips wrap and their rows grow.
 			backend.acpTasks.find((t) => t.id === 22)!.title =
 				"Pantalla de login, estados de error, sesión vencida y cuenta sin permiso";
@@ -358,7 +358,7 @@ test.describe("task detail", () => {
 					body: `consulta ${i}: ¿lo tomás?`,
 					state: "done",
 					result_text: `respuesta ${i}`,
-					project_id: HZ,
+					project_id: WEB,
 					conversation_id: CONV_IDS.backend,
 					// Delegations of a message of the person's not loaded: read
 					// whole, never in a run between agents (#442).
@@ -408,7 +408,7 @@ test.describe("task detail", () => {
 
 	test("a project with no tasks reads no board in its topics", async ({ app, backend, page }) => {
 		backend.enableConversations();
-		await app.login("alice", `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		await app.login("alice", `#/projects/${WEB}/c/${CONV_IDS.ci}`);
 		await expect(page.locator("#project-view .acp-post").first()).toBeVisible();
 		await page.waitForTimeout(500);
 		expect(backend.requests.filter((r) => /^\/acp\/tasks\?/.test(r.path))).toEqual([]);

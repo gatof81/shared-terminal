@@ -10,8 +10,8 @@ import type { Page } from "@playwright/test";
 import { type App, expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
-const topic = (id: string) => `#/projects/${HZ}/c/${id}`;
+const WEB = PROJECT_IDS.web;
+const topic = (id: string) => `#/projects/${WEB}/c/${id}`;
 const THREAD = "#project-view .ps-topic .acp-chat-thread";
 const T0 = Date.parse("2026-10-31T10:00:00Z");
 const at = (sec: number) => new Date(T0 + sec * 1000).toISOString();
@@ -253,7 +253,7 @@ test.describe("a topic's recipients and their states", () => {
 			from_id: "arq",
 			to_id: "dev",
 			body: "¿La clave de la caché depende del lockfile?",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			depth: 1,
 			state: "done",
@@ -264,7 +264,7 @@ test.describe("a topic's recipients and their states", () => {
 		backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq ¿y los tokens de color?",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			created_at: at(1200),
 		});
@@ -274,7 +274,7 @@ test.describe("a topic's recipients and their states", () => {
 			kind: "reply",
 			reply_to: consult.id,
 			body: answer,
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			depth: 1,
 			created_at: at(1500),
@@ -309,7 +309,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		const cut = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq medí también la variante sin shards.",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ci,
 			state: "uncertain",
 			note: "se reinició el runner de @arq",
@@ -320,7 +320,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 			from_id: "system",
 			to_id: "arq",
 			body: "Tu ejecución anterior se interrumpió: informá de solo lectura qué quedó hecho.",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ci,
 			recovery_of: cut.id,
 			state: "done",
@@ -331,7 +331,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		backend.addAcpMessage({
 			to_id: "dev",
 			body: "@dev subí el informe de tiempos",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			state: "uncertain",
 			note: "el contenedor se detuvo",
@@ -363,8 +363,8 @@ test.describe("Pendientes and the review of an interruption", () => {
 		]);
 		// One heading per topic, «Proyecto › Tema»: decisions first, then «Para ver».
 		await expect(panel.locator(".acp-inbox-topic-line")).toHaveText([
-			"Educación HZ › Mejoras del backend",
-			"Educación HZ › Optimización de CI",
+			"Plataforma web › Mejoras del backend",
+			"Plataforma web › Optimización de CI",
 		]);
 		const item = panel.locator(".acp-ib-item.is-interrupted", { hasText: "variante sin shards" });
 		await expect(item.locator(".acp-ib-what")).toHaveText("@arq se reinició mientras trabajaba");
@@ -484,7 +484,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		const asking = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq elegí el proveedor",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			state: "running",
 		});
@@ -533,7 +533,7 @@ test.describe("Pendientes and the review of an interruption", () => {
 		const asking = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq elegí el proveedor",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			state: "running",
 		});
@@ -609,7 +609,7 @@ test.describe("a long topic", () => {
 				body: `@${i % 2 ? "arq" : "dev"} punto ${i}: revisá esta parte.`,
 				state: "done",
 				result_text: `Revisado el punto ${i}.`,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(i),
 				finished_at: at(i + 1),
@@ -641,7 +641,7 @@ test.describe("a long topic", () => {
 			from_id: "dev",
 			to_id: "arq",
 			body: "Consulta nueva",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			created_at: at(1795),
 		});
@@ -691,7 +691,7 @@ test.describe("a topic whose rows grow after they were placed", () => {
 				body: `@dev punto ${i}: revisá el esquema de sesiones y la clave por tema.`,
 				state: "done",
 				result_text: `Revisado el punto ${i}.`,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(i * 10),
 				finished_at: at(i * 10 + 5),
@@ -784,7 +784,7 @@ test.describe("an open question whose message is on an older page", () => {
 		const asking = backend.addAcpMessage({
 			to_id: "arq",
 			body: "@arq elegí el proveedor de login",
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.backend,
 			state: "running",
 			created_at: at(1),
@@ -795,7 +795,7 @@ test.describe("an open question whose message is on an older page", () => {
 				body: `@dev punto ${i}`,
 				state: "done",
 				result_text: `Revisado el punto ${i}.`,
-				project_id: HZ,
+				project_id: WEB,
 				conversation_id: CONV_IDS.backend,
 				created_at: at(10 + i),
 				finished_at: at(11 + i),
@@ -868,7 +868,7 @@ test.describe("an open question on an earlier page", () => {
 			to_id: "arq",
 			body: "@arq elegí el proveedor",
 			state: "running",
-			project_id: PROJECT_IDS.hz,
+			project_id: PROJECT_IDS.web,
 			conversation_id: cid,
 		});
 		// A full page after it: the asking message is on the earlier one.
@@ -878,7 +878,7 @@ test.describe("an open question on an earlier page", () => {
 				body: `@dev punto ${i}`,
 				state: "done",
 				result_text: `ok ${i}`,
-				project_id: PROJECT_IDS.hz,
+				project_id: PROJECT_IDS.web,
 				conversation_id: cid,
 			});
 		backend.acpQuestions = [
@@ -903,7 +903,7 @@ test.describe("an open question on an earlier page", () => {
 		arq.runningIn = [{ id: asking.id, conversationId: cid, work: null }];
 		arq.waitingInput = true;
 		arq.questions = [{ id: 7, messageId: asking.id, conversationId: cid }];
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}/c/${cid}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/c/${cid}`);
 		const thread = page.locator("#project-view .ps-topic .acp-chat-thread");
 		await expect(thread.locator(".acp-more")).toBeVisible();
 		// Not at the end of the thread…

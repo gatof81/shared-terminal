@@ -8,7 +8,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { PROJECT_IDS } from "./mockBackend.js";
 
-const LIB = `#/projects/${PROJECT_IDS.hz}/shared`;
+const LIB = `#/projects/${PROJECT_IDS.web}/shared`;
 const viewer = (page: Page) => page.locator(".shared-viewer .modal-card");
 
 /** The image's transform scale (1 when fitted). */

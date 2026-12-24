@@ -8,8 +8,8 @@ import { expectMinPx } from "./px.js";
  * a 409 shows the row as it is and never retries by itself, a budget is
  * raised once per confirmation — and none of them sends a message.
  */
-const HZ = PROJECT_IDS.hz;
-const BOARD = `#/projects/${HZ}/tasks`;
+const WEB = PROJECT_IDS.web;
+const BOARD = `#/projects/${WEB}/tasks`;
 const DETAIL = ".tb-detail";
 const card = (page: Page, id: number) => page.locator(`.tb-card[data-task="${id}"]`);
 const menu = (page: Page) => page.locator('[role="menu"].action-menu');
@@ -348,7 +348,7 @@ test.describe("task actions", () => {
 			body: "@arq mirá esto",
 			state: "uncertain",
 			finished_at: new Date().toISOString(),
-			project_id: HZ,
+			project_id: WEB,
 			conversation_id: CONV_IDS.ui,
 			task_id: 21,
 		});
@@ -423,7 +423,7 @@ test.describe("task actions", () => {
 			expectMinPx((await b.boundingBox())?.height, 44);
 		await page.evaluate((h) => {
 			location.hash = h;
-		}, `#/projects/${HZ}/c/${CONV_IDS.backend}`);
+		}, `#/projects/${WEB}/c/${CONV_IDS.backend}`);
 		const chip = page.locator("button.acp-task-chip").first();
 		await expect(chip).toBeVisible();
 		await chip.evaluate((c) => c.scrollIntoView({ block: "center" }));
@@ -473,7 +473,7 @@ test.describe("task actions", () => {
 		await page.locator(".tb-detail-state .tb-approve").click();
 		await page.evaluate((h) => {
 			location.hash = h;
-		}, `#/projects/${HZ}/c/${CONV_IDS.ci}`);
+		}, `#/projects/${WEB}/c/${CONV_IDS.ci}`);
 		await expect(page.locator("#ps-topic-title")).toHaveText("Optimización de CI");
 		const entries = await page.evaluate(() => history.length);
 		release();

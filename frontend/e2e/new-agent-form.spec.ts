@@ -61,10 +61,10 @@ test.describe("new agent form", () => {
 		app,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await openFromRail(page);
 		await expect(page.locator("#new-session-modal-title")).toHaveText(
-			"Agente nuevo en Educación HZ",
+			"Agente nuevo en Plataforma web",
 		);
 		await expect(page.locator("#new-session-submit")).toHaveText("Crear agente");
 		const agent = page.locator("#new-session-acp-agent");
@@ -73,20 +73,20 @@ test.describe("new agent form", () => {
 		// The agent's field comes first.
 		const agentY = (await agent.boundingBox())!.y;
 		expect(agentY).toBeLessThan((await page.locator("#new-session-input").boundingBox())!.y);
-		await expect(page.locator("#new-session-acp-project")).toHaveValue(PROJECT_IDS.hz);
+		await expect(page.locator("#new-session-acp-project")).toHaveValue(PROJECT_IDS.web);
 		await agent.fill("developer");
 		await expect(page.locator("#new-session-input")).toHaveValue("developer");
 		await page.click("#new-session-submit");
 		await expect.poll(() => posts.length).toBe(1);
 		expect(posts[0]).toMatchObject({
 			name: "developer",
-			acpAgent: { name: "developer", projectId: PROJECT_IDS.hz },
+			acpAgent: { name: "developer", projectId: PROJECT_IDS.web },
 		});
 		await expect(app.toast("Agente @developer creado")).toBeVisible();
 	});
 
 	test("a session name written by hand stops following the agent's", async ({ app, page }) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await openFromRail(page);
 		const agent = page.locator("#new-session-acp-agent");
 		const session = page.locator("#new-session-input");
@@ -101,7 +101,7 @@ test.describe("new agent form", () => {
 		app,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await openFromRail(page);
 		const agent = page.locator("#new-session-acp-agent");
 		await agent.fill("Dev_1");
@@ -131,7 +131,7 @@ test.describe("new agent form", () => {
 		app,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await openFromRail(page);
 		await expect(page.locator("#new-session-modal-title")).toHaveText(/Agente nuevo/);
 		await page.keyboard.press("Escape");
@@ -173,7 +173,7 @@ test.describe("new agent form", () => {
 		app,
 		page,
 	}) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		await openFromRail(page);
 		// Agent mode in Spanish: the session's label and the progress toast.
 		await expect(page.locator("#new-session-input-label")).toHaveText("Nombre de la sesión");
@@ -193,7 +193,7 @@ test.describe("new agent form", () => {
 	});
 
 	test("closing gives the focus back to the rail's + that opened it", async ({ app, page }) => {
-		await app.login("alice", `#/projects/${PROJECT_IDS.hz}`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
 		const group = teamAdd(page);
 		for (const close of ["Escape", "cancel", "x"] as const) {
 			await openFromRail(page);

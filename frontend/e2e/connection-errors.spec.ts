@@ -8,7 +8,7 @@ import type { Route } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, PROJECT_IDS } from "./mockBackend.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const BAR = "#conn-bar";
 const SERVER_DOWN = "Sin conexión con el servidor · reintentando…";
 const bad = (route: Route) =>
@@ -57,7 +57,7 @@ test.describe("connection and errors (#121)", () => {
 		expect(resizes(), "the bar sends no resize").toBe(r0);
 
 		// The topic and the board: the same one bar; the live socket's banner stays quiet.
-		for (const at of [`#/projects/${HZ}/c/${CONV_IDS.ui}`, `#/projects/${HZ}/tasks`]) {
+		for (const at of [`#/projects/${WEB}/c/${CONV_IDS.ui}`, `#/projects/${WEB}/tasks`]) {
 			await page.evaluate((h) => {
 				location.hash = h;
 			}, at);

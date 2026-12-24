@@ -8,7 +8,7 @@ import { expect, test } from "./fixtures.js";
 import { type MockBackend, PROJECT_IDS, USERS } from "./mockBackend.js";
 import { expectTarget } from "./px.js";
 
-const HZ = PROJECT_IDS.hz;
+const WEB = PROJECT_IDS.web;
 const SHOTS = process.env.ACP_SHOTS;
 const PAGE = ".ov-page";
 
@@ -43,12 +43,12 @@ test.describe("Resumen", () => {
 			await expect(row).not.toHaveAttribute("aria-current", "page");
 		} else await expect(row).toHaveAttribute("aria-current", "page");
 		await openOverview(page, app.mobile);
-		const hz = page.locator(`.ov-group[data-project-id="${HZ}"]`);
-		await expect(hz.locator(".ov-group-title")).toHaveText("Educación HZ");
-		await expect(hz.locator(".ov-name")).toHaveText(["@arq", "@dev"]);
-		await expect(hz.locator(".ov-state").first()).toHaveText("disponible");
-		await expect(hz.locator(".ov-slots").first()).toContainText("0 de 1");
-		await expect(hz.locator(".ov-group-tasks")).toHaveText("Sin tareas abiertas");
+		const web = page.locator(`.ov-group[data-project-id="${WEB}"]`);
+		await expect(web.locator(".ov-group-title")).toHaveText("Plataforma web");
+		await expect(web.locator(".ov-name")).toHaveText(["@arq", "@dev"]);
+		await expect(web.locator(".ov-state").first()).toHaveText("disponible");
+		await expect(web.locator(".ov-slots").first()).toContainText("0 de 1");
+		await expect(web.locator(".ov-group-tasks")).toHaveText("Sin tareas abiertas");
 		const loose = page.locator(".ov-group", { hasText: "Agentes sin proyecto" });
 		await expect(loose.locator(".ov-name")).toHaveText(["@solo"]);
 		// Not an admin: no line and no section about the server (DEC-14).
@@ -63,16 +63,16 @@ test.describe("Resumen", () => {
 		expect(overflow).toBeLessThanOrEqual(0);
 		if (SHOTS) await page.screenshot({ path: `${SHOTS}/${info.project.name}-overview.png` });
 		// A project's agent opens its Terminal in Herramientas, as its Equipo row.
-		await hz.locator(".ov-agent", { hasText: "@arq" }).click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}/tools/arq/~/terminal$`));
+		await web.locator(".ov-agent", { hasText: "@arq" }).click();
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}/tools/arq/~/terminal$`));
 		// Back returns to Resumen — wide too, where it was `#/`: the entry is
 		// Resumen's own once a row inside it was used.
 		await page.goBack();
 		await expect(page).toHaveURL(/#\/overview$/);
 		await expect(page.locator(PAGE)).toBeVisible();
 		// «Abrir ›»: the project.
-		await hz.locator(".ov-group-open").click();
-		await expect(page).toHaveURL(new RegExp(`#/projects/${HZ}`));
+		await web.locator(".ov-group-open").click();
+		await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}`));
 	});
 
 	test("a phone's ‹ goes back to the list it came from", async ({ app, page }) => {
@@ -93,8 +93,8 @@ test.describe("Resumen", () => {
 	}) => {
 		await app.login("alice");
 		await openOverview(page, app.mobile);
-		const hz = page.locator(`.ov-group[data-project-id="${HZ}"]`);
-		await expect(hz.locator(".ov-state").first()).toHaveText("disponible");
+		const web = page.locator(`.ov-group[data-project-id="${WEB}"]`);
+		await expect(web.locator(".ov-state").first()).toHaveText("disponible");
 		await expect(page.locator(".ov-waits")).toHaveText("Nada te espera.");
 		const summaries = reads(backend, "/acp/tasks/summary");
 		// @dev starts working: its word changes from the frame (and the agents' re-read).
@@ -103,11 +103,11 @@ test.describe("Resumen", () => {
 			body: "@dev revisá",
 			state: "running",
 			started_at: new Date().toISOString(),
-			project_id: HZ,
+			project_id: WEB,
 		});
 		backend.acpAgents.find((a) => a.name === "dev")!.running = [m.id as number];
 		backend.pushAcp({ type: "message", message: m });
-		await expect(hz.locator(".ov-agent", { hasText: "@dev" }).locator(".ov-slots")).toContainText(
+		await expect(web.locator(".ov-agent", { hasText: "@dev" }).locator(".ov-slots")).toContainText(
 			"1 de 1",
 		);
 		// @arq asks: «Te espera» and its word follow.
@@ -124,12 +124,12 @@ test.describe("Resumen", () => {
 		];
 		backend.pushAcp({ type: "question", question: backend.acpQuestions.at(-1)! });
 		await expect(page.locator(".ov-waits")).toContainText("1 decisión te espera");
-		await expect(hz.locator(".ov-agent", { hasText: "@arq" }).locator(".ov-state")).toHaveText(
+		await expect(web.locator(".ov-agent", { hasText: "@arq" }).locator(".ov-state")).toHaveText(
 			"espera tu decisión",
 		);
 		// The groups did not move, and the tasks were not read again.
 		await expect(page.locator(".ov-group-title")).toHaveText([
-			"Educación HZ",
+			"Plataforma web",
 			"Agentes sin proyecto",
 		]);
 		expect(reads(backend, "/acp/tasks/summary")).toBe(summaries);
@@ -149,7 +149,7 @@ test.describe("Resumen", () => {
 		);
 		await app.login("alice");
 		await openOverview(page, app.mobile);
-		const tasks = page.locator(`.ov-group[data-project-id="${HZ}"] .ov-group-tasks`);
+		const tasks = page.locator(`.ov-group[data-project-id="${WEB}"] .ov-group-tasks`);
 		await expect(tasks).toContainText("Tareas: no se pudieron leer");
 		await expect(page.locator(".ov-name").first()).toHaveText("@arq");
 		await page.unroute(/\/api\/acp\/tasks\/summary/);
@@ -291,7 +291,7 @@ test.describe("Resumen", () => {
 	}) => {
 		await app.login("alice");
 		await openOverview(page, app.mobile);
-		const g = page.locator(`.ov-group[data-project-id="${HZ}"]`);
+		const g = page.locator(`.ov-group[data-project-id="${WEB}"]`);
 		const title = g.locator(".ov-group-title");
 		const open = g.locator(".ov-group-open");
 		await expect(open).toBeVisible();
