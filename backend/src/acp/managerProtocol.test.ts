@@ -102,6 +102,13 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		expect(t).toContain("Fuera de ese bloque no recomiendes, no valores ni anticipes");
 	});
 
+	it("«Decir» asks for the mark where the deduction is, the first line and a title too (#1423)", async () => {
+		const t = (await load()).managerProtocol("manager");
+		expect(t).toContain(
+			"[incierto] si el dato es viejo o lo dijo un agente sin evento que lo respalde. La marca va donde está la deducción: también en la primera línea de la respuesta y en un título. Sin eventos nuevos, «sin cambios».",
+		);
+	});
+
 	it("the fixed close is the last thing, with instructions and without (#1375)", async () => {
 		const m = await load();
 		const close =
@@ -155,12 +162,12 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 			}),
 		);
 		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, Haiku, 2026-12-24;
-		// spec-8b1a amendment 9, second version): this text, 6 811 bytes, is 2 766 tokens — 0,406
-		// token per byte. The bound keeps a small margin over it: a change that grows the protocol
+		// spec-8b1a amendment 10): this text, 6 913 bytes, is 2 796 tokens — 0,404 token per
+		// byte. The bound keeps a small margin over it: a change that grows the protocol
 		// past it fails here before it costs every turn of every conversation.
 		expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
 	});
 });
 
-/** ≈ 2 790 tokens at the measured 0,406 token per byte (spec-8b1a amendment 9). */
-const MAX_PROMPT_BYTES = 6_870;
+/** ≈ 2 820 tokens at the measured 0,404 token per byte (spec-8b1a amendment 10). */
+const MAX_PROMPT_BYTES = 6_970;
