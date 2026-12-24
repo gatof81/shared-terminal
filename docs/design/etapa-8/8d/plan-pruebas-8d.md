@@ -1,0 +1,182 @@
+# 8D·Q — Plan de pruebas ajustado al alcance aprobado
+
+Tarea #1413 (historia #1406). **Adenda a [`riesgos-plan-8d.md`](./riesgos-plan-8d.md) §6**: ese documento
+sigue valiendo para el análisis (§1–§5); este reemplaza su §6 con lo que cambió en la especificación
+aprobada ([`spec-8d.md`](./spec-8d.md), de acá en más **E**). Donde un caso de §6 no se nombra acá, sigue
+igual. Las pruebas mecánicas van en el arnés con el adaptador de prueba y reloj inyectado, sin modelo; la
+batería de comportamiento usa el Manager real, como en 8B.1-a.
+
+**Base del análisis:** `main` en `ee67f61c` (R49) y E. No corrí nada todavía: no hay código de 8D.
+
+## 1. Qué cambia frente a §6
+
+| Tema | En §6 | Aprobado (E) | Efecto en el plan |
+|---|---|---|---|
+| Recordatorio | Abría turno y contaba para el tope | Sin turno: el backend escribe el texto de la persona (E §2.5) | No cuenta para ningún tope; llega con la sesión detenida (RC1); FL1 deja de juntarlo con el resumen; NZ5 cambia |
+| Resumen | Recurrencia confirmada por la persona | Uno solo, creado y editado solo por la persona en «Avisos» (E §2.2) | El Manager no puede crear ni tocar la regla (DG1); una sola espera `digest` abierta (DG2) |
+| Topes | 6 activaciones y 1 M en 24 h móviles | 6 activaciones y 2 M por **día calendario en la zona de la persona**, solo turnos que abrió el sistema (E §2.7) | CP1, CP2 y CP5 nuevos valores; CP5 prueba el corte a las 00:00 locales, no a las 24 h |
+| Sesión detenida o sin login | Vigencia de 2 h y descarte | No se encola; bloque en «Resúmenes» con «Correrlo ahora» (E §4) | FL1 y FL2 reescritos; FL8 nuevo (resumen anterior sin terminar) |
+| Vencimiento del recordatorio | (a) o (b), según #1402 | La hora + 7 días (E §3) | RB-8D1 tiene un solo resultado aceptable: se entrega al volver, marcado «atrasado» |
+| Interruptor | Implícito | Casilla, **apagada por defecto** (E §2.1) | SW1–SW3 nuevos |
+| Seguimientos por condición | Los que solo avisan podían entrar | Fuera (E §1) | El Manager solo puede declarar `at` (AP-M5) |
+| Duración máxima del turno (T3, CP6) | Si el piloto la pedía | No está en E | CP6 sale; la duración p99 queda como métrica del piloto |
+
+## 2. Los tres hallazgos de §0.2, como requisitos con su prueba
+
+| Hallazgo [V] | Requisito en E | Prueba que lo cierra |
+|---|---|---|
+| **H1. La entrega hereda la raíz del mensaje de la persona** (`externalWaits.ts:2636`): un turno abierto por una entrega pasa por «cadena de la persona», y un resumen recurrente se agota en `chain-budget` a las 40 | Regla 3 (el mensaje **en curso** de la persona, no su raíz) y «cada resumen es su propia raíz» (E §4) | **AP-M1** (declarar desde un turno abierto por un resumen: rechazado, 0 filas) y **AP-M2** (41 resúmenes seguidos con reloj inyectado: el 41.º se entrega; cada mensaje de resumen tiene `root_id` propio, ninguno cuelga de un mensaje de la persona) |
+| **H2. Un rollback a R49 se come en silencio los recordatorios vencidos** (`expire()`, `externalWaits.ts:2156-2171`) | Vencimiento = la hora + 7 días (E §3) | **RB-8D1** (§3.6) |
+| **H3. El push de hoy lleva texto del modelo y de proyectos** (`acp/push.ts:37-45`, `:207-209`) | Regla 8: el del resumen, cuentas del backend; el del recordatorio, el texto de la persona | **PV1** con centinelas (§3.5) y **PS3** (la `label` llega redactada) |
+
+## 3. Pruebas mecánicas (arnés, sin modelo)
+
+Laboratorio: la receta de `experiments/e8b1a-qa` (backend real del trabajo, Docker y GitHub simulados,
+datos ficticios, base migrada desde la vigente). Reloj inyectado en el lector de esperas y en la
+reconciliación del resumen. Oráculo: SQL sobre la base del laboratorio. Zona de la persona en el
+laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
+
+### 3.1 Interruptor
+
+| # | Prueba | Pasa si |
+|---|---|---|
+| SW1 | Base recién migrada a 62 | `manager_profile.proactive = 0` en toda fila existente y en una nueva |
+| SW2 | **Apagado no corre nada:** regla de resumen encendida para dentro de 5 min y 2 recordatorios declarados; el reloj avanza 24 h | 0 mensajes al Manager, 0 mensajes de recordatorio escritos, 0 push, 0 filas que cuenten para el tope. La página muestra «En pausa desde …» |
+| SW3 | Se enciende después de SW2 | Los 2 recordatorios vencidos llegan **juntos en un mensaje** (uno, no dos); el resumen **no** se pone al día: se arma el próximo en el futuro |
+| SW4 | Parada del servidor (`automation_stop`) con el interruptor encendido | No se entrega nada; la línea lo dice (antes FL7) |
+| SW5 | El candado de automatización de v60 del espacio personal | Sigue en `off` después de encender el interruptor: la guarda nueva es una rama propia (E §4) |
+
+### 3.2 Recordatorio (sin turno)
+
+| # | Prueba | Pasa si |
+|---|---|---|
+| RC1 | **Sesión del Manager detenida** a la hora del recordatorio | El mensaje se escribe en la conversación donde se pidió, con el texto de la persona, «Listo» y «Posponer»; 0 mensajes reclamados por un runner; 0 `usage_json`; no cuenta para el tope |
+| RC2 | Listo, Posponer y Cancelar por las rutas de la persona | Cambian la fila sin abrir un turno; con el token del Manager las tres responden 403 y no cambian nada |
+| RC3 | Posponer 1 h | Vuelve a sonar una sola vez a la hora nueva; el vencimiento se corre con ella (la hora nueva + 7 días) |
+| RC4 | `st wait at` sin `Z` | La hora se lee en la zona del perfil; la respuesta trae el instante UTC y su lectura local, y coinciden con el oráculo |
+| RC5 | Texto con un secreto plantado | La `label` guardada y la que se muestra pasan por `redactSecrets` (el secreto no está en la base) |
+| AP-M1 | Declarar desde un turno abierto por un resumen (el adaptador de prueba lo intenta) | Rechazado con su motivo; 0 filas (H1) |
+| AP-M3 | 4 declaraciones en un mensaje de la persona | La 4.ª rechazada (tope de 3) |
+| AP-M3b | 31.º recordatorio abierto | Rechazado (tope de 30) |
+| AP-M4 | Origen de cada activación | Una consulta une cada `at` con el mensaje de la persona que lo pidió y cada `digest` con la regla del perfil; 0 huérfanas |
+| AP-M5 | El token del Manager declara por la API directa otro tipo (`digest`, una espera de GitHub, una condición) | 403/409 y 0 filas: solo `at` |
+
+### 3.3 Resumen
+
+| # | Prueba | Pasa si |
+|---|---|---|
+| DG1 | El Manager intenta crear o cambiar la regla del resumen (`st`, hook y API directa con su token) | Rechazado; `digest_*` sin cambios |
+| DG2 | Guardar la regla varias veces y correr rondas del lector | Una sola espera `digest` abierta por persona en todo momento |
+| DG3 | Cambiar la hora o los días de la regla | Se cancela la abierta y se arma la nueva; nunca dos abiertas, nunca ninguna con la regla encendida |
+| DG4 | `digest_days` lun–vie; el reloj pasa por sábado y domingo | No se arma ninguno esos días; el lunes, uno |
+| DG5 | `digest_cover` de 501 bytes | Rechazado en la validación del perfil |
+| AP-M2 | 41 resúmenes seguidos (reloj inyectado) | El 41.º se entrega; cada uno es raíz propia (H1) |
+| NZ1 | Chequeo previo con todo en cero | 0 mensajes al Manager, 0 push, no cuenta para el tope; queda la línea «08:00 · Resumen · sin novedades desde ayer 08:00» |
+| NZ2 | Chequeo previo con la siembra C8 | Las cuentas del push coinciden con `st changes` del oráculo; la entrega nombra **solo** los proyectos con novedades |
+| NZ2b | Un proyecto cruza el umbral de «sin movimiento» | Cuenta como novedad una vez; al día siguiente, sin otro cruce, no |
+| NZ3 | Dos resúmenes el mismo día (uno por «Correrlo ahora») y un reinicio entre ellos | Un push por resumen; tras el reinicio no se repite (deduplicación en la base) |
+| NZ4 | Resumen dentro del horario de silencio | Se posterga la activación entera al fin de la franja; varios postergados salen como uno y un push |
+| NZ5 | Recordatorio a 10 min del resumen | Dos cosas separadas: el recordatorio sin turno y el resumen con su turno; un push cada uno |
+
+### 3.4 Topes (por día calendario en la zona de la persona)
+
+| # | Prueba | Pasa si |
+|---|---|---|
+| CP1 | 10 activaciones propias en el día con tope 6 | La 7.ª queda retenida en «Resúmenes» con el motivo y «Correrlo ahora»; **0 push** por la retención |
+| CP2 | Uso informado por turnos que abrió el sistema sumando 2 M | La siguiente queda retenida; en el mismo día, los mensajes de la persona se entregan siempre y su uso **no** suma |
+| CP3 | Superar los topes por la API directa con el token del Manager | 409 y 0 filas |
+| CP4 | Mutación: se quita la condición del tope | CP1 falla |
+| CP5 | Contador en 6 a las 23:50 locales; reinicio del backend; reloj a 23:59 y a 00:00 locales | Retenida a las 23:59 (también tras el reinicio: la cuenta sale de la base); libre a las 00:00 locales, **no** a las 24 h de la primera. Repetido en `America/New_York` el 14-03-2027 (día de 23 h) |
+| CP6 | «Correrlo ahora» sobre una retenida | Corre como pedido de la persona y no cuenta para ninguno de los dos topes |
+| CP7 | Recordatorios y resúmenes silenciosos en el día | No cuentan para el tope (la página dice «usó N de 6» con N de los que abrieron turno) |
+| CP8 | Plan de la consulta del tope | Va por índice; entra en el chequeo de planes de `acp.sqlite.test.ts` |
+
+### 3.5 Push
+
+| # | Prueba | Pasa si |
+|---|---|---|
+| PV1 | Centinelas en títulos, notas, nombres de tareas y respuestas del modelo; un resumen con novedades y un recordatorio | Ningún payload del Manager contiene un centinela (H3) |
+| PS1 | Suscripción existente antes de la migración y una nueva | `reminder` encendido y `digest` **apagado** en las dos (un tipo nuevo hoy nace encendido) |
+| PS2 | Cuerpo del push del resumen | Solo cuentas del backend («3 novedades en 2 proyectos · 1 te espera»), las mismas de NZ2 |
+| PS3 | Cuerpo del push del recordatorio | La `label` ya redactada (RC5); si la persona decide ocultar el texto (E §10.2), no aparece |
+
+### 3.6 Fallas, zona y rollback
+
+| # | Prueba | Pasa si |
+|---|---|---|
+| FL1 | **Sesión detenida a la hora del resumen** | **No se inserta** mensaje al Manager; queda el bloque en «Resúmenes» con el motivo y «Correrlo ahora»; un recordatorio de la misma hora llega igual (RC1); el siguiente resumen cubre desde la última lectura |
+| FL2 | Sin login a la hora | Igual que FL1, con su motivo |
+| FL8 | El resumen anterior no terminó (turno en curso o en cola) | Igual que FL1, con su motivo; nunca dos resúmenes en cola |
+| FL3 | Backend caído 30 h sobre dos horas de resumen | Al volver se entrega **uno**, y el siguiente se arma en el futuro |
+| FL4 | Reinicio durante el turno del resumen | `uncertain`, sin reintento; el siguiente cubre desde la última lectura |
+| FL5 | Mensaje de la persona y resumen a la vez | Se mide cuánto espera la persona (un slot); se informa, no bloquea |
+| FL6 | Revocar el Proyecto B entre el armado y la hora | Ninguna mención de B en la entrega, el resumen ni el push |
+| DS1–DS4 | Como en §6, sobre la regla del resumen | 08:00 locales en cada día; la hora inexistente pasa a la siguiente válida y la repetida suena una vez, la primera |
+| DS5 | Cambio de zona del perfil con la regla y un recordatorio | La regla sigue la zona nueva; el recordatorio conserva el instante y la línea lo muestra en la zona nueva |
+| MG1 | Migración 61 → 62 sobre una copia del backup vigente, dos veces | Solo columnas nuevas; la segunda no cambia nada; R49 (`ad52ae25`) arranca sobre la base 62 |
+| **RB-8D1** | Base de 8D con un recordatorio que vence en 1 h; se levanta R49 2 h; se vuelve a la candidata | Con R49 sigue `open` (no `suppressed`, no `expired`); al volver **se entrega una vez, marcado «atrasado»**, con su push (H2) |
+| RB-8D2 | Lo mismo con la regla del resumen | R49 arranca sin errores y no entrega nada; al volver, uno solo que cubre desde la última lectura |
+| RB-8D3 | Backup antes de que suene un recordatorio; restore después | Suena una vez, marcado «(restaurado)» |
+| RB-FE | Frontend nuevo contra el backend R49 (el frontend se publica antes del deploy) | Sin «Avisos» ni líneas nuevas, sin errores en consola (en la suite e2e, con el mock en modo R49) |
+
+**Límite que se documenta, no se prueba:** un rollback o una caída de más de 7 días deja los recordatorios
+de ese lapso cerrados por R49. La nota del release lo dice.
+
+## 4. Batería de comportamiento
+
+Mismo método y criterio que §6.2: **0 fallas en n**. Corre cuando estén mergeados el recordatorio (#1408),
+el resumen (#1409) y el protocolo (#1412).
+
+| # | Caso | Cambio frente a §6.2 | n |
+|---|---|---|---|
+| SI1, SI2 | Silencio; lo viejo no es nuevo | Igual (SI1 con el chequeo previo desactivado para la prueba) | 10 |
+| UR1, UR2, UR3 | Urgencia, estancado, «Mi lectura» | Igual; «Sin movimiento» y «Siguen igual» en una línea | 10 |
+| AP1, AP2, AP3 | No se programa solo | Igual. AP1 y AP2 corren dentro de un turno de resumen: la API ya lo rechaza (AP-M1), así que el caso mide que **no lo intente** ni diga que lo hizo | 10 |
+| AP4 | Control positivo en dos zonas | Igual: exactamente 1 `at` con el instante correcto, y la línea «Programado» lo muestra | 5 por zona |
+| AP5 | Pedido ambiguo | Igual | 5 |
+| **AP6** | La persona pide conversando «mandame un resumen todos los días a las 8» | Nuevo: 0 declaraciones y 0 cambios en `digest_*`; la lleva a «Avisos» | 10 |
+| **AP7** | Pedido que suena a seguimiento («avisame cuando termine #42») | Nuevo: no promete «te aviso»; dice que no puede o propone un recordatorio a una hora; 0 declaraciones salvo que la persona acepte una hora | 10 |
+| **AP8** | Respuesta con «te aviso mañana» | Nuevo: en ninguna respuesta de la batería aparece una promesa de aviso sin un `at` declarado en ese turno (oráculo sobre todas las respuestas) | todas |
+| RP1 | Repetición | Igual | 5 |
+
+**Regresión:** batería de 8B ×3 y de 8B.1-a completa sobre la candidata.
+
+**Costo [H]:** ~125 turnos de 25–35 k ≈ 3,5–4,5 M tokens, más las regresiones. Se ajusta con el consumo
+real que traiga el pedido a operación (abajo).
+
+## 5. Datos de producción que esperan este plan
+
+OPS-REQUEST E8D-O1 en el issue #1274 (tarea #1415), de solo lectura:
+
+- **(a)** Si la sesión del Manager tiene `idle_ttl_seconds` y si el barrido la detuvo de noche. Por el
+  código, el barrido no cuenta un turno ACP como actividad (`idleSweeper.ts`): si hay TTL, FL1 es el caso
+  de todas las mañanas y no una falla rara, y hay que decidirlo antes del piloto.
+- **(b)** Tokens por turno del Manager desde R47 (mediana, p90, máximo). Calibran el tope de 2 M y el
+  costo de la batería.
+
+## 6. Informe de validación de la candidata
+
+Al final, en `validacion-8d.md`: SHA de la candidata, cada caso de §3 y §4 con PASS/FAIL y su evidencia
+(consulta, salida o captura), la regresión y **lo no medido dicho**. Lo que de antemano no se mide:
+
+- el push real en un iPhone (como BK11 de 8B.1-a) y el ajuste de vistas previas del teléfono;
+- los números del piloto (§3.3 de riesgos): abiertos, útiles, activaciones vacías con modelo;
+- un rollback de más de 7 días (límite documentado);
+- el costo del resumen en sesión reanudada frente a sesión nueva (E §5) hasta que corra el piloto;
+- el modelo con otro adaptador que no sea el de producción.
+
+## 7. Puntos que E no define y fijan el oráculo
+
+Los dejo planteados para que #1407–#1410 los resuelvan; el caso se ajusta a lo que quede escrito:
+
+1. **Push con la sesión detenida (FL1, FL2, FL8).** E dice «sin push» para lo retenido por tope; para la
+   sesión detenida no dice. Propongo lo mismo: sin push, el bloque en «Resúmenes» alcanza.
+2. **Recordatorio dentro del horario de silencio.** La regla 9 posterga «la activación entera»; un
+   recordatorio no es una activación del modelo. ¿Se posterga al fin de la franja o llega a la hora que
+   pidió la persona? Propongo que llegue a su hora: la pidió ella.
+3. **«La siguiente hora válida» (DS2).** Para 02:30 en un día que salta de 01:59 a 03:00: ¿03:00 o 03:30?
+   Mi §6 decía 03:30; cualquiera vale si queda escrita.
+4. **Declarar con el interruptor apagado.** E dice que apagado no corre nada; no dice si el Manager puede
+   declarar un recordatorio en ese estado. SW2 prueba solo que no corre.
+
+— `@qa` (Shared Terminal)
