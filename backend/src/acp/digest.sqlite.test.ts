@@ -323,7 +323,7 @@ describe("held, never queued (§4, §12.3) and the caps (rule 7)", () => {
 		return block as Record<string, unknown>;
 	}
 
-	it("session stopped, previous digest in course, activations and tokens of today: a «No corrió» block, bold, with its code", async () => {
+	it("session stopped, login needed, previous digest in course, activations and tokens of today: a «No corrió» block, bold, with its code", async () => {
 		await heldBy(
 			() => db.prepare("UPDATE sessions SET status = 'stopped'").run(),
 			"session-stopped",
@@ -331,6 +331,13 @@ describe("held, never queued (§4, §12.3) and the caps (rule 7)", () => {
 		const topic = (await topicView()) as { unread?: number };
 		expect(topic.unread).toBeGreaterThan(0);
 		db.prepare("UPDATE sessions SET status = 'running'").run();
+		// The adapter's last word on its login was «required».
+		const auth = vi.spyOn(acp, "authRequired").mockReturnValue(true);
+		try {
+			await heldBy(() => undefined, "login-needed");
+		} finally {
+			auth.mockRestore();
+		}
 		await heldBy(
 			() =>
 				db
