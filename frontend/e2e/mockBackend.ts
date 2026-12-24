@@ -666,6 +666,8 @@ export class MockBackend {
 	>();
 	/** A status GET /tasks/:id/tree answers instead of the subtree (0: normal). */
 	treeStatus = 0;
+	/** A status GET /tasks/goals answers instead of the goals (0: normal; 404 = a backend without the read). */
+	goalsStatus = 0;
 	/** A status (e.g. 500) the project feed answers instead of the feed (0: normal). */
 	projectFeedFailure = 0;
 	/** Idempotency records, by `${owner}\n${clientRequestId}`. */
@@ -2215,6 +2217,56 @@ export class MockBackend {
 		const pid = q.get("projectId") ?? q.get("project");
 		const mine = this.acpTasks.filter((t) => t.projectId === pid);
 		const known = this.projects.some((p) => p.projectId === pid && !p.archivedAt);
+		// Resumen's open goals (acp/tasks.ts goals): every live project's open epic roots.
+		if (path === "/acp/tasks/goals" && method === "GET") {
+			if (this.goalsStatus) {
+				await json(this.goalsStatus, { error: "not-found" });
+				return true;
+			}
+			const live = (pid: string) => this.projects.some((p) => p.projectId === pid && !p.archivedAt);
+			const roots = this.acpTasks.filter(
+				(t) => t.parentId === null && t.type === "epic" && t.status !== "done" && live(t.projectId),
+			);
+			const goals = roots.map((r) => {
+				const sub = this.acpTasks.filter((t) => t.rootId === r.id || t.id === r.id);
+				const ids = new Set(sub.map((t) => t.id));
+				const leaves = sub.filter((t) => t.id !== r.id && !sub.some((c) => c.parentId === t.id));
+				const msgTask = (id: number): number | null =>
+					(this.acpMessages.find((m) => m.id === id)?.task_id as number | null | undefined) ?? null;
+				const budget = r.budget ?? { used: 0, limit: 150, exhausted: false };
+				return {
+					id: r.id,
+					projectId: r.projectId,
+					title: r.title,
+					total: leaves.length,
+					done: leaves.filter((t) => t.status === "done").length,
+					budget: {
+						...budget,
+						warn: !budget.exhausted && budget.used * 100 >= budget.limit * 80,
+					},
+					lastActivityAt:
+						sub
+							.map((t) => t.updatedAt)
+							.sort()
+							.at(-1) ?? r.updatedAt,
+					waits: {
+						questions: this.acpQuestions.filter(
+							(q) => q.state === "open" && ids.has(msgTask(Number(q.message_id)) ?? -1),
+						).length,
+						approvals: sub.filter((t) => t.status === "review" && !t.reviewer).length,
+						budgets:
+							(budget.exhausted ? 1 : 0) +
+							sub.filter((t) => t.status !== "done" && t.taskBudget.exhausted).length,
+						interrupted: this.acpMessages
+							.filter((m) => m.state === "uncertain" && !m.reviewed_at && ids.has(m.task_id ?? -1))
+							.map((m) => m.id),
+					},
+				};
+			});
+			goals.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || b.id - a.id);
+			await json(200, { goals, total: goals.length });
+			return true;
+		}
 		if (path === "/acp/tasks" && method === "GET") {
 			if (!known) {
 				await json(404, { error: "project-not-found" });

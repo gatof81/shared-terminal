@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AcpInbox, AcpMessage } from "./api.js";
+import type { AcpGoal, AcpInbox, AcpMessage } from "./api.js";
 import {
 	badgeName,
 	decisionsText,
+	goalDecisions,
 	inboxWaits,
 	interruptionDecides,
 	withoutBudgetWarnings,
@@ -158,5 +159,18 @@ describe("waitsModel: one meaning of «te esperan» (I-15)", () => {
 		expect(
 			withoutBudgetWarnings({ ...box(), budgets: undefined } as unknown as AcpInbox).budgets,
 		).toEqual([]);
+	});
+
+	it("a goal's decisions: each kind of its subtree, an interruption only until its report is finished", () => {
+		const g = {
+			waits: { questions: 1, approvals: 2, budgets: 1, interrupted: [10, 11] },
+		} as AcpGoal;
+		const b = box({
+			action: { questions: [], interrupted: [msg(10), msg(11)] },
+			reports: [msg(90, { recovery_of: 11, state: "done", result_text: "informe" })],
+		});
+		expect(goalDecisions(g, b)).toBe(5);
+		// Its report not read (past the page, or no inbox yet): in doubt, a decision.
+		expect(goalDecisions(g, null)).toBe(6);
 	});
 });

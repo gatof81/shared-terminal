@@ -75,6 +75,21 @@ test.describe("visual", () => {
 		}
 	});
 
+	// «Objetivos abiertos» (I-16 §5.2), with Normal and «Muy grande» text.
+	for (const [label, size] of [
+		["Normal", null],
+		["Muy grande", "xlarge"],
+	] as const)
+		test(`Resumen: open goals, ${label}`, async ({ app, backend, page }) => {
+			if (size) await page.addInitScript((s) => localStorage.setItem("st:text-size", s), size);
+			backend.enableTasks();
+			await app.login("alice");
+			if (app.mobile) await page.locator("#session-list a.overview-row").click();
+			await expect(page.locator("section.ov-goals a.ov-goal")).toHaveCount(2);
+			await expect(page.locator(".ov-group-tasks").first()).not.toBeEmpty();
+			await shot(page, size ? "overview-goals-xlarge" : "overview-goals");
+		});
+
 	test("Métricas, by model open", async ({ app, page }) => {
 		await app.login("alice", "#/metrics?period=7d");
 		await page.locator(".mx-models-btn").first().click();

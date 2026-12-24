@@ -42,15 +42,18 @@ import {
 import { openAdminModal } from "./admin.js";
 import {
 	type AcpAgentInfo,
+	type AcpGoal,
 	type AcpTaskSummary,
 	type AcpWork,
 	type AdminStats,
+	acpGoals,
 	acpTaskSummary,
 	acpWorks,
 	fetchAdminStats,
 	isAdmin,
 } from "./api.js";
 import { clockTime, formatBytes, formatCpuCores, libraryDate, relativeDate } from "./format.js";
+import { goalBudgetText, goalProgressText } from "./goalBalance.js";
 import { sessions } from "./main.js";
 import { isManagerAgent } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
@@ -76,7 +79,7 @@ import { diskLow, memHigh, SERVER_MEM_BYTES } from "./serverHealth.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
-import { decisionsText, inboxWaits, toSeeText } from "./waitsModel.js";
+import { decisionsText, goalDecisions, inboxWaits, toSeeText } from "./waitsModel.js";
 
 const LIVE_DEBOUNCE_MS = 600;
 
@@ -98,6 +101,20 @@ resumeSlot.append(resumeCard);
 // The count's line: reserved, so the agents below never jump when it lands.
 const waitsEl = el("div", "ov-waits");
 waitsEl.setAttribute("role", "status");
+// «Objetivos abiertos» (I-16 §5.2): one line per open goal, under the decisions.
+const goalsSec = el("section", "ov-section ov-goals");
+const goalsHead = el("h2", "ov-section-title", "Objetivos abiertos");
+goalsHead.id = "ov-goals-title";
+goalsSec.setAttribute("aria-labelledby", goalsHead.id);
+const goalsList = el("ul", "ov-rows ov-goal-rows");
+const goalsMore = el("button", "ov-link ov-goals-more");
+goalsMore.type = "button";
+goalsMore.addEventListener("click", () => {
+	goalsAll = !goalsAll;
+	paint();
+});
+goalsSec.append(goalsHead, goalsList, goalsMore);
+goalsSec.hidden = true;
 const agentsSec = el("section", "ov-section ov-agents");
 const agentsHead = el("h2", "ov-section-title", "Agentes");
 agentsHead.id = "ov-agents-title";
@@ -112,7 +129,7 @@ serverSec.setAttribute("aria-labelledby", serverHead.id);
 const serverBody = el("div", "ov-server-body");
 const serverFoot = el("p", "ov-foot");
 serverSec.append(serverHead, serverBody, serverFoot);
-pageEl.append(head, resumeSlot, waitsEl, agentsSec, serverSec);
+pageEl.append(head, resumeSlot, waitsEl, goalsSec, agentsSec, serverSec);
 
 // A phone's header row (in `#header-project`, like a project page's): ‹ back
 // to the home (the list) and the page's name.
@@ -137,6 +154,10 @@ let offPorts: (() => void) | null = null;
 let agentsFailed = false;
 let works: AcpWork[] = [];
 const summaries = new Map<string, AcpTaskSummary | "error">();
+/** The open goals; null until read — and while the backend has no such read, it stays null: no section. */
+let goals: { goals: AcpGoal[]; total: number } | null = null;
+/** «Ver los N objetivos» pressed: every goal read, not only the first five. */
+let goalsAll = false;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 /** The projects' order, fixed when Resumen is shown (PRF-5). */
 let order: string[] = [];
@@ -238,6 +259,7 @@ function startFollowing(): void {
 	gen++;
 	order = [];
 	summaries.clear();
+	goalsAll = false;
 	agentsFailed = false;
 	offAgents = onAcpAgentsRead(() => {
 		agentsFailed = false;
@@ -254,6 +276,7 @@ function startFollowing(): void {
 				else {
 					requestAcpAgentsRead(0);
 					soon("works", 0);
+					soon("goals", 0);
 					for (const p of projects()) soon(`t:${p.projectId}`, 0);
 				}
 				return;
@@ -270,6 +293,7 @@ function startFollowing(): void {
 				return;
 			case "task":
 				if (ev.task.projectId) soon(`t:${ev.task.projectId}`);
+				soon("goals");
 				return;
 			default:
 				return;
@@ -277,6 +301,7 @@ function startFollowing(): void {
 	});
 	if (!acpAgentsList()) void firstAgentsRead(gen);
 	void loadWorks(gen);
+	void loadGoals(gen);
 	for (const p of projects()) void loadSummary(p.projectId, gen);
 	readServer();
 }
@@ -315,6 +340,7 @@ function soon(what: string, delay = LIVE_DEBOUNCE_MS): void {
 			timers.delete(what);
 			if (g !== gen) return;
 			if (what === "works") void loadWorks(g);
+			else if (what === "goals") void loadGoals(g);
 			else if (what.startsWith("t:")) void loadSummary(what.slice(2), g);
 		}, delay),
 	);
@@ -328,6 +354,17 @@ async function loadWorks(g: number): Promise<void> {
 		paint();
 	} catch {
 		/* keep: a row without its work says less, nothing wrong */
+	}
+}
+
+async function loadGoals(g: number): Promise<void> {
+	try {
+		const r = await acpGoals();
+		if (g !== gen) return;
+		goals = r;
+		paint();
+	} catch {
+		/* keep what was read; never read, no section (a backend without the read says nothing) */
 	}
 }
 
@@ -377,6 +414,7 @@ function paint(): void {
 		paintServerLine();
 		resumeSlot.hidden = where === "page" && phoneMq?.matches === true;
 		paintWaits();
+		paintGoals();
 		paintAgents();
 		paintServer();
 	});
@@ -462,6 +500,58 @@ function paintWaits(): void {
 	const pill = el("span", "psig-pill psig-waits", pillText(n));
 	pill.setAttribute("aria-hidden", "true");
 	waitsEl.replaceChildren(...(n > 0 ? [pill] : []), text, open);
+}
+
+const GOALS_SHOWN = 5;
+
+function paintGoals(): void {
+	const list = goals?.goals ?? [];
+	goalsSec.hidden = list.length === 0;
+	if (!list.length) return;
+	const box = inboxNow();
+	const shown = goalsAll ? list : list.slice(0, GOALS_SHOWN);
+	syncChildren(
+		goalsList,
+		shown.map((g) => {
+			const n = goalDecisions(g, box);
+			const name = projectName(g.projectId) ?? "";
+			return row(`goal:${g.id}`, [g, n, name], () => goalRow(g, n, name));
+		}),
+	);
+	const total = Math.max(goals?.total ?? 0, list.length);
+	goalsMore.hidden = total <= GOALS_SHOWN;
+	goalsMore.textContent = goalsAll ? "Ver menos" : `Ver los ${total} objetivos`; // No «›»: it opens in place, it leads nowhere.
+	goalsMore.setAttribute("aria-expanded", String(goalsAll));
+}
+
+/** «Etapa 7 · Shared-Terminal — 12 de 30 hechas · 240 de 300 pedidos · 2 decisiones ›» */
+function goalRow(g: AcpGoal, decisions: number, project: string): HTMLElement {
+	// Not `.ov-row`: on a wide screen that is the agents' grid (tools.css).
+	const li = el("li", "ov-goal-row");
+	const a = el("a", "ov-goal");
+	a.href = `#/projects/${encodeURIComponent(g.projectId)}/tasks/${g.id}`;
+	const line1 = el("span", "ov-goal-head");
+	line1.append(el("strong", "ov-goal-name", g.title));
+	if (project) line1.append(el("span", "ov-goal-project", ` · ${project}`));
+	const budget = goalBudgetText(g.budget);
+	// Each figure on one line: a narrow screen breaks only between them.
+	const part = (text: string, warn = false) =>
+		el("span", warn ? "ov-goal-part tone-warn" : "ov-goal-part", text);
+	const parts: HTMLElement[] = [];
+	const progress = goalProgressText(g);
+	if (progress) parts.push(part(progress));
+	parts.push(part(budget.text, budget.warn));
+	if (decisions > 0) parts.push(part(decisionsText(decisions)));
+	const line2 = el("span", "ov-goal-facts");
+	for (const [i, p] of parts.entries()) line2.append(...(i ? [" · ", p] : [p]));
+	// A no-break space: «›» never starts a line of its own.
+	line2.append("\u00a0›");
+	a.append(line1, line2);
+	// The whole line, the full name included (the head may end in an ellipsis).
+	const said = parts.map((p) => p.textContent);
+	a.setAttribute("aria-label", `${g.title}${project ? ` · ${project}` : ""} — ${said.join(" · ")}`);
+	li.append(a);
+	return li;
 }
 
 /** Rows kept across paints, rebuilt only when what they show changed (CMP-12). */
