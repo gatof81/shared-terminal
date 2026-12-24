@@ -38,9 +38,11 @@ import {
 } from "./managerWords.js";
 import {
 	DEFAULT_MANAGER_NAME,
+	managerProfileSupported,
 	managerRef,
 	nameInitial,
 	setManagerIdentity,
+	setManagerProfileSupported,
 } from "./personalSpace.js";
 import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
 
@@ -64,7 +66,9 @@ const box = el("div", "mp-profile-box");
 
 /** A visit to Ajustes: the profile is read again (another device may have changed it). */
 export function openProfile(): HTMLElement {
-	void readProfile();
+	// A backend of 8B (before its deploy) has no profile: no section at all.
+	if (managerProfileSupported() === false) box.replaceChildren();
+	else void readProfile();
 	return box;
 }
 
@@ -80,8 +84,15 @@ async function readProfile(): Promise<void> {
 		profile = p;
 		load = "ready";
 		build();
-	} catch {
+	} catch (err) {
 		if (g !== readGen) return;
+		// 404: the backend has no profile yet (8B). Not an error to show: the section goes.
+		if ((err as { status?: number }).status === 404) {
+			setManagerProfileSupported(false);
+			profile = null;
+			box.replaceChildren();
+			return;
+		}
 		if (!profile) {
 			load = "error";
 			paintState();

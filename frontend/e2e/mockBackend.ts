@@ -3372,6 +3372,14 @@ export class MockBackend {
 	 */
 	managerProfile: MockManagerProfile | null = null;
 	managerProfileWrites: Array<Record<string, unknown>> = [];
+	/**
+	 * A backend of 8B (8B.1-a not deployed yet; Pages publishes the frontend
+	 * first): no `/manager/profile` nor `DELETE /manager/memory` (404), no
+	 * `displayName`/`hue` in `GET /manager`, no `index` nor origin in its memory.
+	 */
+	backend8b = false;
+	/** Every request the frontend made to `/acp/manager/profile` (8B.1-a). */
+	managerProfileReads = 0;
 	/** `DELETE /acp/manager/memory/:file` (8B.1-a): the files asked, and what it answers instead. */
 	managerMemoryDeletes: string[] = [];
 	managerMemoryDeleteFailure: "busy" | 500 | null = null;
@@ -4435,7 +4443,16 @@ export class MockBackend {
 			);
 			return true;
 		}
+		if (
+			this.backend8b &&
+			(path === "/acp/manager/profile" || path.startsWith("/acp/manager/memory/"))
+		) {
+			if (path === "/acp/manager/profile") this.managerProfileReads++;
+			await json(404, { error: "not-found" });
+			return true;
+		}
 		if (path === "/acp/manager/profile" && method === "GET") {
+			this.managerProfileReads++;
 			await json(200, this.profileOrDefaults());
 			return true;
 		}
@@ -4475,8 +4492,7 @@ export class MockBackend {
 			const profile = this.profileOrDefaults();
 			await json(200, {
 				name: a.name,
-				displayName: profile.displayName,
-				hue: profile.hue,
+				...(this.backend8b ? {} : { displayName: profile.displayName, hue: profile.hue }),
 				sessionId: a.sessionId,
 				spaceId: MANAGER_IDS.space,
 				projects: this.managerProjects.map((id) => ({
@@ -4936,8 +4952,22 @@ export class MockBackend {
 				dir: "~/.claude/projects/-home-developer-workspace/memory/",
 				readAt: new Date().toISOString(),
 				truncated: false,
-				files,
-				index: index ? { path: index.path, text: index.text, truncated: false } : null,
+				// 8B's read: its files only, without the stamps nor their origin.
+				...(this.backend8b
+					? {
+							files: files.map(({ originConversationId: _o, ...f }) => ({
+								...f,
+								frontmatter: {
+									name: (f.frontmatter as { name: unknown }).name,
+									description: (f.frontmatter as { description: unknown }).description,
+									type: (f.frontmatter as { type: unknown }).type,
+								},
+							})),
+						}
+					: {
+							files,
+							index: index ? { path: index.path, text: index.text, truncated: false } : null,
+						}),
 			});
 			return true;
 		}

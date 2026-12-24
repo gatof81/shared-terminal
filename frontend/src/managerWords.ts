@@ -245,6 +245,10 @@ export const offerName = (name: string) => ({
 
 // ── Memoria (8B.1-a, ux-8b1a-detalle §3) ────────────────────────────────────
 
+/** Memoria's lead on a backend of 8B (no «Borrar» there, before its deploy). */
+export const MEMORY_LEAD_8B =
+	"Lo que recuerda entre conversaciones. Para corregirlo, pedíselo: «Corregir…» te lleva a una conversación con el pedido escrito.";
+
 export const MEMORY_LEAD =
 	"Lo que recuerda entre conversaciones. Para corregirlo, pedíselo; para que lo olvide, borralo.";
 
