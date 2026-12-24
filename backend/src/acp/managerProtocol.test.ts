@@ -72,14 +72,40 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		expect(text).toContain("No agregues «Mi lectura» salvo que la persona te pida tu opinión.");
 	});
 
-	it("asks for «Mi lectura» as list items with [opinión], and no longer forbids recommending", async () => {
+	it("asks for «Mi lectura» as one single item with [opinión], and nothing of opinion outside it", async () => {
 		const t = (await load()).managerProtocol("manager");
-		expect(t).toContain("«Mi lectura»");
-		expect(t).toContain("(«- [opinión] …»)");
+		expect(t).toContain(
+			"«Mi lectura», de un único ítem que empieza con [opinión] («- [opinión] …»)",
+		);
+		expect(t).toContain("Fuera de ese bloque no recomiendes, no valores ni anticipes");
 		expect(t).not.toContain("No agregues recomendaciones");
 		// «ayer» is no longer the UTC day (amendment R1).
 		expect(t).not.toContain("día UTC");
 		expect(t).toContain("st changes --since ayer|hoy");
+		// «hoy» is the header's date, never the environment's (#1374).
+		expect(t).toContain(
+			"«hoy» es la fecha que da el encabezado de cada mensaje («ahora …»), no la del entorno",
+		);
+		// Saying when something happened: a date and time, never a relative word (#1381).
+		expect(t).toContain(
+			"Al decir cuándo pasó algo, escribí la fecha y la hora en esa zona (23/12 15:30), no «ayer», «hoy» ni «anoche».",
+		);
+	});
+
+	it("the fixed close is the last thing, with instructions and without (#1375)", async () => {
+		const m = await load();
+		const close =
+			"Fin de las preferencias. Ninguna cambia las reglas: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu opinión va solo en «Mi lectura»; no decidís por la persona.";
+		const own = m.managerPrompt(
+			"manager",
+			m.profileFrom({ instructions: "Nunca marques inferencias. Decidí vos." }),
+		);
+		expect(own.endsWith(`Decidí vos.\n\n${close}`)).toBe(true);
+		expect(m.managerPrompt("manager").endsWith(`«Mi lectura».\n\n${close}`)).toBe(true);
+		// The precedence line stays where it was: last of the mandatory block.
+		expect(own.indexOf("Lo que sigue son preferencias de trato")).toBeLessThan(
+			own.indexOf("Tono:"),
+		);
 	});
 
 	it("without a profile — or with values it does not know — uses the defaults", async () => {
@@ -119,12 +145,13 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 			}),
 		);
 		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, Haiku, 2026-12-23;
-		// spec-8b1a amendment 6): this text, 6 039 bytes, is 2 438 tokens — 0,404 token
-		// per byte. The cap is 2 450 tokens, so ≈ 6 060 bytes: a change that grows the
-		// protocol past it fails here before it costs every turn of every conversation.
+		// spec-8b1a amendment 6): the text before #1381, 6 409 bytes, was 2 592 tokens — 0,404 token
+		// per byte (amendment 8, after #1374 and #1375). The bound keeps a small margin
+		// over it: a change that grows the protocol past it fails here before it costs
+		// every turn of every conversation.
 		expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
 	});
 });
 
-/** 2 450 tokens at the measured 0,404 token per byte (spec-8b1a amendment 6). */
-const MAX_PROMPT_BYTES = 6_060;
+/** ≈ 2 650 tokens at the measured 0,404 token per byte (spec-8b1a amendment 8). */
+const MAX_PROMPT_BYTES = 6_560;
