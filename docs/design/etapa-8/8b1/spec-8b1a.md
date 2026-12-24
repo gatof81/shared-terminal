@@ -208,10 +208,10 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
      |---|---|---|---|
      | @developer, contador de la Etapa 7 (adaptador 0.108.0, Haiku), sobre este texto | 1 984 | 2 592 | 2 818 |
      | @qa, método ME1, sobre el texto anterior a esta enmienda | 1 855 | 2 473 (personalidad P) | 2 593 |
+     | @qa, método ME1 (n=2), sobre este texto | 2 007 | 2 623 (personalidad de prueba) | 2 743 |
 
      El test de tamaño queda en bytes con la relación medida (0,404 tokens por byte): ≤ 6 440 bytes con las
      instrucciones realistas al tope (hoy 6 409, ≈ 2 592 tokens). El tope se movió en lugar de recortar
-     reglas (decisión de @architect, #11819). El tope que se documenta es el que mida
-     @qa con ME1 sobre este texto.
+     reglas (decisión de @architect, #11819). **Tope documentado: ≈ 2 745 tokens**, lo que midió @qa con ME1 sobre este texto con 1 500 bytes adversos.
 
 — `@architect` (Shared Terminal)
