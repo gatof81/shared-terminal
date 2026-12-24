@@ -411,6 +411,275 @@ p.mp-home-line {
 p.mp-lead {
   margin-top: 1.25rem;
 }
+/* ── Perfil (8B.1-a, ux-8b1a-detalle §1): one column, the label over each
+   field (CMP-16), --s-4 between fields and --s-1 inside one. ── */
+.mp-profile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.mp-profile > .pset-h {
+  margin-bottom: 0;
+}
+.mp-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.mp-field p.pset-help {
+  margin: 0;
+}
+.mp-label {
+  font-size: var(--fs-m);
+  font-weight: 600;
+  color: var(--c-text);
+}
+.mp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.mp-row-end {
+  justify-content: flex-end;
+}
+.mp-row-end > .mp-room-line {
+  flex: 1 1 14rem;
+}
+.mp-input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.mp-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: calc(5 * 1.45em + 1rem);
+  /* Grows with its text (managerProfileSection.ts) up to 40 % of the
+     visible height, then scrolls: «Guardar» stays above the keyboard. */
+  max-height: calc(var(--app-vh, 1vh) * 40);
+  line-height: 1.45;
+  resize: none;
+}
+.mp-face {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+.mp-said {
+  margin: 0;
+  font-size: var(--fs-s);
+}
+.mp-said.is-ok {
+  color: var(--c-ok);
+}
+.mp-said.is-error {
+  color: var(--c-err-text);
+}
+.mp-said[hidden],
+.mp-offer[hidden] {
+  display: none;
+}
+/* The six colours: the chosen one ringed in the text colour (≥ 3:1 on any
+   hue), the focus ring of STA-4 outside it. */
+.mp-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.mp-swatch {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  cursor: pointer;
+}
+.mp-swatch[aria-checked="true"] {
+  outline: 2px solid var(--c-text);
+  outline-offset: 2px;
+}
+.mp-swatch:focus-visible {
+  box-shadow: 0 0 0 6px var(--c-accent);
+}
+.mp-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+.mp-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border: 1px solid var(--c-border-control);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.mp-card[aria-checked="true"] {
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 1px var(--c-accent);
+}
+.mp-card-title {
+  font-weight: 600;
+}
+.mp-card-example {
+  font-size: var(--fs-s);
+  line-height: var(--lh-read);
+  color: var(--c-text-2);
+}
+/* A fixed text, not a control: a rule at its left. */
+.mp-promise {
+  margin: var(--s-1) 0 0;
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--c-border-control);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.mp-seg.acp-inbox-tabs {
+  flex: 0 1 auto;
+  margin: 0;
+}
+.mp-seg .acp-inbox-tab {
+  padding: 0 var(--s-3);
+  font-size: var(--fs-s);
+}
+.mp-room.is-over {
+  color: var(--c-err-text);
+}
+.mp-zone {
+  color: var(--c-text-2);
+}
+.mp-zone-use {
+  margin-left: var(--s-1);
+}
+/* «¿Lo llamamos …?»: a strip, not a dialog (§1.3). */
+.mp-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: 1.5rem;
+  padding: var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+}
+.mp-offer-text {
+  flex: 1 1 16rem;
+  margin: 0;
+  color: var(--c-text);
+}
+.mp-offer-why {
+  color: var(--c-text-2);
+}
+.mp-offer-acts {
+  display: flex;
+  gap: var(--s-2);
+}
+.mp-id {
+  font-family: var(--font-mono);
+  font-size: var(--fs-s);
+}
+@media (max-width: 768px) {
+  .mp-cards {
+    grid-template-columns: 1fr;
+  }
+  .mp-swatch {
+    width: 44px;
+    height: 44px;
+  }
+  /* Iniciativa: its two labels do not fit side by side at 360 px — radios of
+     44 px, one under the other (CMP-9). */
+  .mp-seg-ini.acp-inbox-tabs {
+    flex-direction: column;
+    align-items: stretch;
+    flex-basis: 100%;
+    gap: 0;
+    padding: 0;
+    background: none;
+  }
+  .mp-seg-ini .acp-inbox-tab {
+    justify-content: flex-start;
+    gap: var(--s-2);
+    min-height: 44px;
+    padding: 0;
+    font-size: var(--fs-m);
+    font-weight: 400;
+    box-shadow: none;
+    background: none;
+  }
+  .mp-seg-ini .acp-inbox-tab::before {
+    content: "";
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    border: 2px solid var(--c-border-control);
+    border-radius: 50%;
+    box-sizing: border-box;
+  }
+  .mp-seg-ini .acp-inbox-tab[aria-pressed="true"]::before {
+    border: 5px solid var(--c-accent);
+  }
+  .mp-offer-acts,
+  .mp-offer-acts .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+  .mp-save,
+  .mp-zone-use {
+    min-height: 44px;
+  }
+}
+
+/* Memoria (§3): its memories by kind; each in two lines with its actions. */
+.mp-subtitle {
+  margin: var(--s-3) 0 0;
+  font-size: var(--fs-m);
+  font-weight: 600;
+  color: var(--c-text-2);
+}
+.mp-memline-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-3);
+}
+.mp-memline-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+.mp-memline.is-pending .mp-memline-text,
+.mp-memline.is-deleted .mp-memline-text {
+  color: var(--c-muted);
+}
+.mp-index {
+  padding-top: var(--s-2);
+}
+.mp-index-body {
+  margin-top: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--c-bg);
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px) {
+  /* Its actions go to a line of their own (§3.1). */
+  .mp-memline-acts {
+    flex-basis: 100%;
+  }
+}
+
 /* Memoria: one line per thing it remembers, «Corregir…» at its end. */
 .mp-memline,
 .mp-note-row {
@@ -422,13 +691,17 @@ p.mp-lead {
   padding: var(--s-2) 0;
   border-bottom: 1px solid var(--c-border-soft);
 }
-.mp-memline-text,
+.mp-memline-body,
 .mp-note-text {
   flex: 1 1 16rem;
   min-width: 0;
   font-size: var(--fs-m);
   color: var(--c-text);
   overflow-wrap: anywhere;
+}
+.mp-memline-text {
+  font-size: var(--fs-m);
+  color: var(--c-text);
 }
 .mp-memline.is-flagged .mp-memline-text {
   border-left: 3px solid var(--c-warn);

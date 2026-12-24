@@ -12,11 +12,18 @@ export const REMOVED_TEXT = (name: string) =>
 export const resetContextText = () =>
 	`${managerLabel()} empieza cada conversación sin recordar lo conversado.\n\nSe conserva: tus conversaciones, su memoria y lo que anotó.`;
 
-/** Without native memory (spec-8b-ajustes §7) there are no files to delete: the text does not say so. */
-export function resetMemoryText(nativeMemory: boolean): string {
-	return `Deja de usarse: lo conversado, ${
-		nativeMemory ? "su memoria (se borra) y " : ""
-	}lo que anotó (se archiva, con tus ideas y decisiones).\n\nSe conserva: tus conversaciones, los proyectos que puede leer, sus ajustes y las copias de seguridad.`;
+/**
+ * «Reiniciar memoria completa» (ux-8b1a-detalle §3.4): what goes — `n`, the
+ * memories on screen — and what stays, where it may still be. Without native
+ * memory (spec-8b-ajustes §7) there are no files to delete: the first
+ * sentence is left out.
+ */
+export function resetMemoryText(nativeMemory: boolean, n = 0): string {
+	const memories = n === 1 ? "1 recuerdo" : n > 1 ? `los ${n} recuerdos` : "";
+	const goes = nativeMemory
+		? `Se borra su memoria: ${memories ? `${memories} y su índice` : "su índice"}. `
+		: "";
+	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas transcripciones y copias.`;
 }
 
 /** A refused reset, in the dialog's words: what to do, and that nothing broke. */
@@ -123,4 +130,187 @@ export function nameError(code: string | undefined, agent?: string, name = ""): 
 			// The browser did not see it (another tab, a rule of its own): the rules in one line.
 			return "Ese nombre no se puede usar: una línea, hasta 32 caracteres y sin «@».";
 	}
+}
+
+// ── Perfil (8B.1-a, ux-8b1a-detalle §1, §4bis) ──────────────────────────────
+
+export const NAME_HELP =
+	"Cómo lo ves en Shared Terminal y cómo se presenta. Cambiarlo no borra su memoria ni sus conversaciones.";
+
+/** The same situation in the three, so the tone is compared and not the data (§1.2). */
+export const STYLE_OPTIONS = [
+	{
+		id: "directo",
+		label: "Directo",
+		example: "«Te esperan dos cosas. La urgente es #43: está parada hasta que respondas.»",
+	},
+	{
+		id: "cercano",
+		label: "Cercano",
+		example:
+			"«Buen día. Hoy te esperan dos cosas; la más urgente es #43, que está esperando tu respuesta.»",
+	},
+	{
+		id: "formal",
+		label: "Formal",
+		example: "«Hay dos asuntos pendientes. El prioritario es #43, que aguarda una respuesta.»",
+	},
+] as const;
+
+export const CRITICAL_PROMISE =
+	"Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.";
+
+export const DETAIL_OPTIONS = [
+	{ id: "breve", label: "Breve", help: "Lo esencial, en pocas líneas." },
+	{ id: "normal", label: "Normal", help: "Lo importante y por qué." },
+	{ id: "completo", label: "Completo", help: "Todo lo que encontró, con sus fuentes." },
+] as const;
+
+export const INITIATIVE_OPTIONS = [
+	{
+		id: "pregunta",
+		label: "Solo lo que pregunto",
+		help: "No suma opiniones salvo que se las pidas.",
+	},
+	{
+		id: "sugiere",
+		label: "Sugiere qué mirar",
+		help: "Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.",
+	},
+] as const;
+
+/** The backend's cap (managerProfile.ts, spec-8b1a amendment 6): UTF-8 bytes, never said as bytes. */
+export const INSTRUCTIONS_MAX_BYTES = 1500;
+export const INSTRUCTIONS_HELP = "Orientan cómo te habla; no le dan permisos.";
+export const INSTRUCTIONS_PLACEHOLDER = "Por ejemplo: primero lo trabado; sin emojis.";
+
+/** UTF-8 bytes, as the backend counts them (a «ñ» or an accent weigh two). */
+export const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
+
+/**
+ * The room left, as a percentage rounded down (§1.1): no colour while it is
+ * only little; past the cap, how much is over (rounded up) and `over`.
+ */
+export function instructionsRoom(bytes: number): { text: string; over: boolean } {
+	const max = INSTRUCTIONS_MAX_BYTES;
+	if (bytes > max)
+		return {
+			text: `No entra: sobra un ${Math.ceil(((bytes - max) / max) * 100)} %. Acortalo para guardar.`,
+			over: true,
+		};
+	const left = Math.floor(((max - bytes) / max) * 100);
+	if (left < 1) return { text: "Queda menos del 1 % del espacio", over: false };
+	if (bytes / max > 0.9) return { text: `Queda poco espacio (${left} %)`, over: false };
+	return { text: `Queda el ${left} % del espacio`, over: false };
+}
+
+export const PROFILE_SAVED = "Guardado · rige desde su próximo mensaje";
+
+/** «hora de Argentina» for an IANA zone; the id itself when Intl has no long name. */
+export function zoneName(zone: string, at = new Date()): string {
+	try {
+		const part = new Intl.DateTimeFormat("es", { timeZone: zone, timeZoneName: "longGeneric" })
+			.formatToParts(at)
+			.find((p) => p.type === "timeZoneName");
+		return part?.value || zone;
+	} catch {
+		return zone;
+	}
+}
+
+/**
+ * The time zone's line (§1.1, amendment R3): the saved one, or both when
+ * the device is in another — by their ids when their long names are the
+ * same — with the button's label.
+ */
+export function timezoneLine(saved: string, device: string): { text: string; use: string | null } {
+	if (saved === device)
+		return { text: `Zona horaria: ${zoneName(saved)}. Te dice las horas en esa zona.`, use: null };
+	let a = zoneName(saved);
+	let b = zoneName(device);
+	if (a === b) {
+		a = saved;
+		b = device;
+	}
+	return { text: `Tu zona guardada es ${a}; este dispositivo está en ${b}.`, use: `Usar ${b}` };
+}
+
+/** «¿Lo llamamos …?» (§1.3): the name its session already has. */
+export const offerName = (name: string) => ({
+	title: `¿Lo llamamos «${name}»?`,
+	why: "Es el nombre que le pusiste a su sesión al crearlo.",
+	use: "Usar este nombre",
+	keep: "Dejar «Manager»",
+});
+
+// ── Memoria (8B.1-a, ux-8b1a-detalle §3) ────────────────────────────────────
+
+export const MEMORY_LEAD =
+	"Lo que recuerda entre conversaciones. Para corregirlo, pedíselo; para que lo olvide, borralo.";
+
+/** The subtitle of a memory by the `type` of its header (§3.1). */
+export function memoryGroup(type: string | null | undefined): string {
+	if (type === "user") return "Quién sos";
+	if (type === "feedback") return "Cómo trabajás";
+	return "Otros recuerdos";
+}
+export const MEMORY_GROUP_ORDER = ["Quién sos", "Cómo trabajás", "Otros recuerdos"];
+
+/** «guardado el 18-12», with the year when it is not this one; null when the date is unreadable. */
+export function savedOn(when: string | null | undefined, now = new Date()): string | null {
+	if (!when) return null;
+	const d = new Date(when);
+	if (Number.isNaN(d.getTime())) return null;
+	const dd = String(d.getDate()).padStart(2, "0");
+	const mm = String(d.getMonth() + 1).padStart(2, "0");
+	return `guardado el ${dd}-${mm}${d.getFullYear() === now.getFullYear() ? "" : `-${d.getFullYear()}`}`;
+}
+
+const INDEX_LINE = /^\s*[-*]\s+\[([^\]\n]+)\]\([^)\n]*\)\s*(?:[—–-]\s*(.*))?$/;
+
+/**
+ * The index as the person reads it (§3.2): a line of Claude Code's shape
+ * `- [Título](archivo.md) — gancho` is «Título — gancho» (no file name nor
+ * syntax, TYP-7); any other line as it is. Empty lines go.
+ */
+export function indexLines(text: string): string[] {
+	return text
+		.split("\n")
+		.filter((l) => l.trim() !== "")
+		.map((l) => {
+			const m = INDEX_LINE.exec(l);
+			if (!m) return l;
+			const hook = m[2]?.trim();
+			return hook ? `${m[1]!.trim()} — ${hook}` : m[1]!.trim();
+		});
+}
+
+export const memoryIndexToggle = (n: number) =>
+	`Índice que lee al empezar · ${n} ${n === 1 ? "línea" : "líneas"}`;
+export const NO_INDEX = "Todavía no tiene índice.";
+
+/** A memory's text inside «…» followed by a period: its own final period goes. */
+const quoted = (text: string) => text.trim().replace(/[.。]+$/u, "");
+
+/** A memory on its way out (§3.3, 1): the number is shown, never announced. */
+export const memoryDeleting = (text: string) => ({
+	lead: "Se borra en ",
+	rest: ` s: «${quoted(text)}».`,
+	label: `Se va a borrar en unos segundos: «${quoted(text)}»`,
+});
+
+/** Deleted (§3.3, 2): said only once the backend confirmed it. */
+export const memoryDeleted = (text: string) => ({
+	title: `Borraste «${quoted(text)}».`,
+	note: "Una conversación abierta puede seguir recordándolo hasta que reinicies el contexto.",
+	reset: "Reiniciar contexto…",
+});
+
+/** Not deleted (§3.3, 3), by what came back: busy, no connection, the server. */
+export function memoryDeleteFailed(err: unknown, name: string): string {
+	const e = err as { status?: unknown; code?: unknown } | null;
+	if (e?.code === "busy") return `No se borró: ${name} está respondiendo. Probá cuando termine.`;
+	if (typeof e?.status !== "number" || e.status === 0)
+		return "No se borró: no hay conexión con el servidor. Volvé a intentar.";
+	return "No se borró: el servidor respondió con un error. Volvé a intentar en unos segundos.";
 }

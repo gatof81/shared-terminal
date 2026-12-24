@@ -3372,6 +3372,9 @@ export class MockBackend {
 	 */
 	managerProfile: MockManagerProfile | null = null;
 	managerProfileWrites: Array<Record<string, unknown>> = [];
+	/** `DELETE /acp/manager/memory/:file` (8B.1-a): the files asked, and what it answers instead. */
+	managerMemoryDeletes: string[] = [];
+	managerMemoryDeleteFailure: "busy" | 500 | null = null;
 	/** «Pantalla inicial» by user id; absent reads `overview`. */
 	homeScreens = new Map<string, "overview" | "manager">();
 	homeScreenWrites: string[] = [];
@@ -3465,27 +3468,56 @@ export class MockBackend {
 		});
 		// Its Memoria (8B·9): native memory files, and what it noted in its space
 		// — an archived note too, which Memoria never lists (spec-8b-ajustes §6.3).
-		const memFile = (file: string, description: string, text: string) => ({
+		// 8B.1-a: each with its kind, when it was written and the conversation
+		// it came from (one has none, and the index does not name it).
+		const memFile = (
+			file: string,
+			description: string,
+			text: string,
+			type: string | null,
+			modified: string | null,
+			origin: string | null,
+		) => ({
 			path: `projects/-home-developer-workspace/memory/${file}`,
 			file,
 			size: text.length,
 			mtime: iso(1300),
-			frontmatter: { name: file.replace(/\.md$/, ""), description, type: "user" },
+			frontmatter: {
+				name: file.replace(/\.md$/, ""),
+				description,
+				type,
+				originSessionId: origin ? "0b0b0b0b-0000-4000-8000-000000000001" : null,
+				modified,
+			},
+			originConversationId: origin,
 			text,
 			flaggedLines: [],
 			unreadable: null,
 		});
 		this.agentMemory.set("manager", [
-			memFile("MEMORY.md", "", "- [Listas cortas](listas-cortas.md)\n- [Semana](semana.md)\n"),
+			memFile(
+				"MEMORY.md",
+				"",
+				"- [Listas cortas](listas-cortas.md) — lo trabado arriba\n",
+				null,
+				null,
+				null,
+			),
 			memFile(
 				"listas-cortas.md",
 				"Prefiere listas cortas, primero lo trabado.",
 				"Prefiere listas cortas, primero lo trabado.\n",
+				"feedback",
+				"2026-10-30T12:00:00.000Z",
+				MANAGER_IDS.prefs,
 			),
 			memFile(
 				"semana.md",
 				"Trabaja de lunes a viernes; los fines de semana no espera respuestas.",
 				"Trabaja de lunes a viernes.\n",
+				"user",
+				"2026-10-28T12:00:00.000Z",
+				null,
 			),
 		]);
 		const note = (
@@ -4456,6 +4488,43 @@ export class MockBackend {
 			});
 			return true;
 		}
+		// «Borrar» one memory (8B.1-a): the file and its line of the index.
+		const delMem = /^\/acp\/manager\/memory\/([^/]+)$/.exec(path);
+		if (delMem && method === "DELETE") {
+			const file = decodeURIComponent(delMem[1]!);
+			this.managerMemoryDeletes.push(file);
+			if (this.managerMemoryDeleteFailure === "busy") {
+				await json(409, { error: "busy" });
+				return true;
+			}
+			if (this.managerMemoryDeleteFailure === 500) {
+				await json(500, { error: "internal" });
+				return true;
+			}
+			const files = this.agentMemory.get("manager") ?? [];
+			if (!files.some((f) => f.file === file)) {
+				await json(404, { error: "memory-not-found" });
+				return true;
+			}
+			this.agentMemory.set(
+				"manager",
+				files
+					.filter((f) => f.file !== file)
+					.map((f) =>
+						f.file === "MEMORY.md"
+							? {
+									...f,
+									text: String(f.text)
+										.split("\n")
+										.filter((l) => !l.includes(`(${file})`))
+										.join("\n"),
+								}
+							: f,
+					),
+			);
+			await json(200, { file, deleted: true, index: "updated" });
+			return true;
+		}
 		if (path === "/acp/manager/projects" && method === "PUT") {
 			const ids = (req.postDataJSON() as { projectIds?: unknown }).projectIds;
 			if (!this.manager) {
@@ -4861,11 +4930,14 @@ export class MockBackend {
 				await json(this.agentMemoryFailure, { error: "internal" });
 				return true;
 			}
+			const files = this.agentMemory.get(name) ?? [];
+			const index = files.find((f) => f.file === "MEMORY.md");
 			await json(200, {
 				dir: "~/.claude/projects/-home-developer-workspace/memory/",
 				readAt: new Date().toISOString(),
 				truncated: false,
-				files: this.agentMemory.get(name) ?? [],
+				files,
+				index: index ? { path: index.path, text: index.text, truncated: false } : null,
 			});
 			return true;
 		}
