@@ -629,7 +629,32 @@ export class ManagerChanges {
 	}
 }
 
-/** A board event in a few words: its kind and the fields that changed (old → new). */
+/**
+ * A board event in a few words: its kind and what each field became. A field
+ * that gains or loses its value says the resulting state in words — «bloqueada:
+ * ‹motivo›», «desbloqueada», «responsable pasa a @x», «sin revisor» — never
+ * «— → x»: the Manager read «blockedReason — → …» as a block being lifted
+ * (#1380). Only a change between two real values keeps its arrow.
+ */
+const FIELD_WORDS: Record<string, { label: string; ref?: (v: string) => string }> = {
+	assignee: { label: "responsable", ref: (v) => `@${v}` },
+	reviewer: { label: "revisor", ref: (v) => `@${v}` },
+	priority: { label: "prioridad" },
+	parentId: { label: "padre", ref: (v) => `#${v}` },
+	resolution: { label: "resolución" },
+};
+function fieldText(f: string, o: unknown, n: unknown): string | null {
+	const has = (x: unknown) => x !== null && x !== undefined && x !== "";
+	const s = (x: unknown) => excerpt(String(x));
+	if (f === "blockedReason") return has(n) ? `bloqueada: ${s(n)}` : has(o) ? "desbloqueada" : null;
+	const w = FIELD_WORDS[f];
+	if (!w) return has(o) && has(n) ? `${f} ${s(o)} → ${s(n)}` : null;
+	const v = (x: unknown) => (w.ref ? w.ref(s(x)) : s(x));
+	if (has(o) && has(n)) return `${w.label} ${v(o)} → ${v(n)}`;
+	if (has(n)) return `${w.label} pasa a ${v(n)}`;
+	if (has(o)) return `sin ${w.label}`;
+	return null;
+}
 function taskEventText(kind: string, data: string | null): string {
 	let d: Record<string, unknown> = {};
 	try {
@@ -645,13 +670,14 @@ function taskEventText(kind: string, data: string | null): string {
 		"resolution",
 		"priority",
 		"type",
+		"parentId",
 	];
 	const changed = fields.flatMap((f) => {
 		const v = d[f];
 		if (!Array.isArray(v)) return [];
 		const [o, n] = v as unknown[];
-		const s = (x: unknown) => (x === null || x === undefined ? "—" : excerpt(String(x)));
-		return [`${f} ${s(o)} → ${s(n)}`];
+		const t = fieldText(f, o, n);
+		return t === null ? [] : [t];
 	});
 	return changed.length ? `${kind} · ${changed.join(" · ")}` : kind;
 }
