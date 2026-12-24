@@ -181,5 +181,15 @@ Manager real desde R47.
 2. **`digest` y `at` van en los tipos guardados** (`STORED_WAIT_KINDS`) **pero no en lo que un agente puede
    declarar** (`WAIT_KINDS`): una declaración de un agente los rechaza con `bad-wait-kind`. El recordatorio del Manager
    entra por una ruta aparte (PR 2), con el control de la regla 3.
+3. **Sesión detenida, sin login o resumen anterior sin terminar: sin aviso push.** Queda el bloque en
+   «Resúmenes» con «Correrlo ahora», en negrita, igual que lo retenido por un tope (§4).
+4. **Un recordatorio dentro del horario de silencio se entrega al terminar la franja**, no a su hora. La
+   respuesta del backend a la declaración dice la hora efectiva y el Manager se la repite a la persona en
+   ese turno («cae en tu horario de silencio: te llega a las 08:00»). En este alcance es lo único que hace
+   la franja: el resumen no puede configurarse dentro de ella (`digest-in-quiet-hours`).
+5. **Hora que no existe por el cambio de horario:** se corre por el largo del salto (02:30 pasa a 03:30);
+   una hora repetida suena una vez, la primera (`acp/wallTime.ts`, §4).
+6. **Interruptor apagado:** el backend rechaza la declaración de un recordatorio con un motivo propio y el
+   Manager le dice a la persona que lo encienda en «Avisos». No se acumulan recordatorios que no van a sonar.
 
 — `@architect` (Shared Terminal)
