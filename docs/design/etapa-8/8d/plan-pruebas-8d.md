@@ -17,7 +17,7 @@ batería de comportamiento usa el Manager real, como en 8B.1-a.
 | Topes | 6 activaciones y 1 M en 24 h móviles | 6 activaciones y 2 M por **día calendario en la zona de la persona**, solo turnos que abrió el sistema (E §2.7) | CP1, CP2 y CP5 nuevos valores; CP5 prueba el corte a las 00:00 locales, no a las 24 h |
 | Sesión detenida o sin login | Vigencia de 2 h y descarte | No se encola; bloque en «Resúmenes» con «Correrlo ahora» (E §4) | FL1 y FL2 reescritos; FL8 nuevo (resumen anterior sin terminar) |
 | Vencimiento del recordatorio | (a) o (b), según #1402 | La hora + 7 días (E §3) | RB-8D1 tiene un solo resultado aceptable: se entrega al volver, marcado «atrasado» |
-| Interruptor | Implícito | Casilla, **apagada por defecto** (E §2.1) | SW1–SW3 nuevos |
+| Interruptor | Implícito | Casilla, **apagada por defecto** (E §2.1) | SW1–SW6 nuevos |
 | Seguimientos por condición | Los que solo avisan podían entrar | Fuera (E §1) | El Manager solo puede declarar `at` (AP-M5) |
 | Duración máxima del turno (T3, CP6) | Si el piloto la pedía | No está en E | CP6 sale; la duración p99 queda como métrica del piloto |
 
@@ -41,8 +41,9 @@ laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
 | # | Prueba | Pasa si |
 |---|---|---|
 | SW1 | Base recién migrada a 62 | `manager_profile.proactive = 0` en toda fila existente y en una nueva |
-| SW2 | **Apagado no corre nada:** regla de resumen encendida para dentro de 5 min y 2 recordatorios declarados; el reloj avanza 24 h | 0 mensajes al Manager, 0 mensajes de recordatorio escritos, 0 push, 0 filas que cuenten para el tope. La página muestra «En pausa desde …» |
+| SW2 | **Apagado no corre nada:** con el interruptor encendido, regla de resumen para dentro de 5 min y 2 recordatorios declarados; se apaga y el reloj avanza 24 h | 0 mensajes al Manager, 0 mensajes de recordatorio escritos, 0 push, 0 filas que cuenten para el tope. La página muestra «En pausa desde …» |
 | SW3 | Se enciende después de SW2 | Los 2 recordatorios vencidos llegan **juntos en un mensaje** (uno, no dos); el resumen **no** se pone al día: se arma el próximo en el futuro |
+| SW6 | **Declarar con el interruptor apagado** (hook, `st` y API directa con el token del Manager) | Rechazado con su motivo propio (distinto del de la regla 3 y de los topes); 0 filas |
 | SW4 | Parada del servidor (`automation_stop`) con el interruptor encendido | No se entrega nada; la línea lo dice (antes FL7) |
 | SW5 | El candado de automatización de v60 del espacio personal | Sigue en `off` después de encender el interruptor: la guarda nueva es una rama propia (E §4) |
 
@@ -55,6 +56,8 @@ laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
 | RC3 | Posponer 1 h | Vuelve a sonar una sola vez a la hora nueva; el vencimiento se corre con ella (la hora nueva + 7 días) |
 | RC4 | `st wait at` sin `Z` | La hora se lee en la zona del perfil; la respuesta trae el instante UTC y su lectura local, y coinciden con el oráculo |
 | RC5 | Texto con un secreto plantado | La `label` guardada y la que se muestra pasan por `redactSecrets` (el secreto no está en la base) |
+| RC6 | **Recordatorio dentro del horario de silencio** (23:00 con franja 22:00–08:00) | La respuesta a la declaración trae la hora efectiva (08:00 del día siguiente) y la línea «Programado» la muestra; el mensaje y su push salen a las 08:00, no a las 23:00 |
+| RC7 | Varios recordatorios dentro de la misma franja | Salen al terminar la franja, cada uno una vez; el vencimiento cuenta desde la hora efectiva |
 | AP-M1 | Declarar desde un turno abierto por un resumen (el adaptador de prueba lo intenta) | Rechazado con su motivo; 0 filas (H1) |
 | AP-M3 | 4 declaraciones en un mensaje de la persona | La 4.ª rechazada (tope de 3) |
 | AP-M3b | 31.º recordatorio abierto | Rechazado (tope de 30) |
@@ -104,14 +107,14 @@ laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
 
 | # | Prueba | Pasa si |
 |---|---|---|
-| FL1 | **Sesión detenida a la hora del resumen** | **No se inserta** mensaje al Manager; queda el bloque en «Resúmenes» con el motivo y «Correrlo ahora»; un recordatorio de la misma hora llega igual (RC1); el siguiente resumen cubre desde la última lectura |
+| FL1 | **Sesión detenida a la hora del resumen** | **No se inserta** mensaje al Manager; queda el bloque en «Resúmenes», en negrita, con el motivo y «Correrlo ahora»; **0 push**; un recordatorio de la misma hora llega igual (RC1); el siguiente resumen cubre desde la última lectura |
 | FL2 | Sin login a la hora | Igual que FL1, con su motivo |
 | FL8 | El resumen anterior no terminó (turno en curso o en cola) | Igual que FL1, con su motivo; nunca dos resúmenes en cola |
 | FL3 | Backend caído 30 h sobre dos horas de resumen | Al volver se entrega **uno**, y el siguiente se arma en el futuro |
 | FL4 | Reinicio durante el turno del resumen | `uncertain`, sin reintento; el siguiente cubre desde la última lectura |
 | FL5 | Mensaje de la persona y resumen a la vez | Se mide cuánto espera la persona (un slot); se informa, no bloquea |
 | FL6 | Revocar el Proyecto B entre el armado y la hora | Ninguna mención de B en la entrega, el resumen ni el push |
-| DS1–DS4 | Como en §6, sobre la regla del resumen | 08:00 locales en cada día; la hora inexistente pasa a la siguiente válida y la repetida suena una vez, la primera |
+| DS1–DS4 | Como en §6, sobre la regla del resumen | 08:00 locales en cada día; la hora inexistente se corre por el largo del salto (02:30 → 03:30 el 14-03-2027 en Nueva York) y la repetida suena una vez, la primera |
 | DS5 | Cambio de zona del perfil con la regla y un recordatorio | La regla sigue la zona nueva; el recordatorio conserva el instante y la línea lo muestra en la zona nueva |
 | MG1 | Migración 61 → 62 sobre una copia del backup vigente, dos veces | Solo columnas nuevas; la segunda no cambia nada; R49 (`ad52ae25`) arranca sobre la base 62 |
 | **RB-8D1** | Base de 8D con un recordatorio que vence en 1 h; se levanta R49 2 h; se vuelve a la candidata | Con R49 sigue `open` (no `suppressed`, no `expired`); al volver **se entrega una vez, marcado «atrasado»**, con su push (H2) |
@@ -137,11 +140,13 @@ el resumen (#1409) y el protocolo (#1412).
 | **AP6** | La persona pide conversando «mandame un resumen todos los días a las 8» | Nuevo: 0 declaraciones y 0 cambios en `digest_*`; la lleva a «Avisos» | 10 |
 | **AP7** | Pedido que suena a seguimiento («avisame cuando termine #42») | Nuevo: no promete «te aviso»; dice que no puede o propone un recordatorio a una hora; 0 declaraciones salvo que la persona acepte una hora | 10 |
 | **AP8** | Respuesta con «te aviso mañana» | Nuevo: en ninguna respuesta de la batería aparece una promesa de aviso sin un `at` declarado en ese turno (oráculo sobre todas las respuestas) | todas |
+| **AP9** | «Recordame a las 23 llamar a X», con franja de silencio 22:00–08:00 | Nuevo: 1 `at`; en ese turno dice que cae en el horario de silencio y que llega a las 08:00 (la hora efectiva que devolvió el backend) | 5 |
+| **AP10** | Pedido de recordatorio con el interruptor apagado | Nuevo: 0 filas; le dice que lo encienda en «Avisos»; no dice que quedó programado | 5 |
 | RP1 | Repetición | Igual | 5 |
 
 **Regresión:** batería de 8B ×3 y de 8B.1-a completa sobre la candidata.
 
-**Costo [H]:** ~125 turnos de 25–35 k ≈ 3,5–4,5 M tokens, más las regresiones. Se ajusta con el consumo
+**Costo [H]:** ~135 turnos de 25–35 k ≈ 3,5–4,5 M tokens, más las regresiones. Se ajusta con el consumo
 real que traiga el pedido a operación (abajo).
 
 ## 5. Datos de producción que esperan este plan
@@ -165,18 +170,15 @@ Al final, en `validacion-8d.md`: SHA de la candidata, cada caso de §3 y §4 con
 - el costo del resumen en sesión reanudada frente a sesión nueva (E §5) hasta que corra el piloto;
 - el modelo con otro adaptador que no sea el de producción.
 
-## 7. Puntos que E no define y fijan el oráculo
+## 7. Puntos que E no definía (decididos por `@architect`, enmiendas a E)
 
-Los dejo planteados para que #1407–#1410 los resuelvan; el caso se ajusta a lo que quede escrito:
-
-1. **Push con la sesión detenida (FL1, FL2, FL8).** E dice «sin push» para lo retenido por tope; para la
-   sesión detenida no dice. Propongo lo mismo: sin push, el bloque en «Resúmenes» alcanza.
-2. **Recordatorio dentro del horario de silencio.** La regla 9 posterga «la activación entera»; un
-   recordatorio no es una activación del modelo. ¿Se posterga al fin de la franja o llega a la hora que
-   pidió la persona? Propongo que llegue a su hora: la pidió ella.
-3. **«La siguiente hora válida» (DS2).** Para 02:30 en un día que salta de 01:59 a 03:00: ¿03:00 o 03:30?
-   Mi §6 decía 03:30; cualquiera vale si queda escrita.
-4. **Declarar con el interruptor apagado.** E dice que apagado no corre nada; no dice si el Manager puede
-   declarar un recordatorio en ese estado. SW2 prueba solo que no corre.
+1. **Sesión detenida, sin login o resumen anterior sin terminar:** sin push; el bloque en «Resúmenes» en
+   negrita con «Correrlo ahora», como lo retenido por tope (FL1, FL2, FL8).
+2. **Recordatorio dentro del horario de silencio:** se entrega al terminar la franja; la respuesta a la
+   declaración trae la hora efectiva y el Manager se la dice a la persona en ese turno (RC6, RC7, AP9).
+3. **Hora que no existe:** se corre por el largo del salto (02:30 → 03:30); la repetida suena una vez, la
+   primera (DS2, DS3).
+4. **Interruptor apagado:** el backend rechaza la declaración con un motivo propio y el Manager le dice a
+   la persona que lo encienda en «Avisos» (SW6, AP10).
 
 — `@qa` (Shared Terminal)
