@@ -145,7 +145,11 @@ const browserDocker = new Dockerode(
 );
 const browserExec = execPipe(browserDocker);
 const portForwarder = new PortForwarder({
-	openMux: (id, ports) => browserExec(id, muxScript(ports)),
+	// The mux reports on stderr a port it could not listen on (muxScript).
+	openMux: (id, ports) =>
+		browserExec(id, muxScript(ports), (d) =>
+			logger.warn(`[browser] forward in ${id.slice(0, 12)}: ${d.toString().slice(0, 500).trim()}`),
+		),
 	openRelay: (id, port) => browserExec(id, relayScript(port, "localhost")),
 });
 const browsers = new BrowserManager({

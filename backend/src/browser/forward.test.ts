@@ -241,6 +241,33 @@ describe("muxScript (run for real)", () => {
 		expect(refused).toBe("ECONNREFUSED");
 	}, 20_000);
 
+	it("reports a port it cannot listen on and keeps the others", async () => {
+		const [busy, free] = [BASE + 72, BASE + 73];
+		const taken = net.createServer();
+		await new Promise<void>((r) => taken.listen(busy, "127.0.0.1", r));
+		try {
+			const [cmd, ...args] = muxScript([busy, free]);
+			child = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"] });
+			let err = "";
+			child.stderr?.on("data", (d: Buffer) => {
+				err += d.toString();
+			});
+			await until(() => err.includes(`st-forward: port ${busy} on 127.0.0.1: EADDRINUSE\n`));
+			let ok = false;
+			for (const deadline = Date.now() + 10_000; !ok && Date.now() < deadline; ) {
+				ok = await new Promise<boolean>((r) => {
+					const s = net.connect(free, "127.0.0.1");
+					s.once("connect", () => r(s.destroy() === s));
+					s.once("error", () => r(false));
+				});
+				if (!ok) await new Promise((r) => setTimeout(r, 30));
+			}
+			expect(ok).toBe(true);
+		} finally {
+			taken.close();
+		}
+	}, 20_000);
+
 	it("refuses an invalid port", () => {
 		expect(() => muxScript([0])).toThrow();
 		expect(() => muxScript([70000])).toThrow();
