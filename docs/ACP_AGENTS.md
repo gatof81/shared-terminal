@@ -1832,7 +1832,8 @@ environment (UTC without it, or with a zone Intl does not take); `7d` and `12h` 
 range takes days (`AAAA-MM-DD`, a bare end day meaning through that day) or ISO instants in UTC. Every
 date `st` prints says `UTC`. The protocol tells the Manager to say dates to the person in their zone,
 and each turn's header gives the local date and time («· ahora jue 24/12/2026 08:49 en Asia/Tokyo»):
-«hoy» is that date, never the environment's UTC one.
+«hoy» is that date, never the environment's UTC one; when it says when something happened, it writes the
+local date and time, never «ayer», «hoy» or «anoche».
 
 **The marker «desde mi última consulta»** is one per Manager and per project, not per conversation: what
 happened after the last answer of the Manager, **in any of its conversations**, that read that project
@@ -1936,8 +1937,8 @@ the protocol — the runner resumes the open session (the resume brings the new 
 `[st-protocolo]` block, and the session's environment the new `ST_TZ`); with a task the agent left
 running, it waits for a later message, as for its instructions. A value the runner does not know falls
 back to its default; a profile never fails a message. Measured with the Etapa 7 counter on the 0.108.0
-adapter, protocol plus preferences with the instructions at their cap is 2 592 tokens (the test holds
-it at 6 440 bytes, ≈ 2 605 tokens; 1 500 bytes of emoji or CJK reach ≈ 2 820, an accepted risk) — the
+adapter, protocol plus preferences with the instructions at their cap is ≈ 2 640 tokens (the test holds
+it at 6 560 bytes, ≈ 2 650 tokens; @qa's ME1 documents ≈ 2 745 with 1 500 bytes of emoji or CJK) — the
 tables are spec-8b1a's amendments 6 and 8.
 
 ### Its memory: origin, date and «Borrar»
