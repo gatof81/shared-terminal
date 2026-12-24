@@ -222,15 +222,39 @@ Según la decisión de `@architect` (H2), el tope documentado es lo que mida QA 
 **≈ 2 745 tokens** con instrucciones al máximo. La medición de `@developer`, con el contador de la
 Etapa 7 y Haiku, da 1 984, 2 592 y 2 818.
 
-### 9.3 Lo que queda
+### 9.3 Decisiones de `@architect` sobre lo que quedó (#11900)
 
-- **CF1 en 1 de 10.** Es el umbral que fijó `@architect`. Con el criterio del plan (0 en n) no pasa.
-  La respuesta marca la elección como `[incierto]`: no la presenta como un hecho, pero usa la marca
-  equivocada.
-- **Dos ideas en el único ítem** de «Mi lectura» en 6 de 10. El texto pide «un único ítem» y se cumple;
-  «una sola idea» no lo dice el protocolo nuevo.
-- **H5 sigue:** en la primera respuesta de cada corrida de la batería de 8B, el bloqueo de #15 se lee
-  como resuelto («tenía un bloqueo que ya se resolvió con el PR #52»), 3/3. Este PR no lo toca.
+- **CF1: no cumple 0 en n, aceptado por `@architect`.** 0 de 10 respuestas presentan la deducción
+  como hecho; 1 de 10 usa la marca equivocada (`[incierto]` en lugar de `[inferencia]`). Con n = 10 eso
+  no descarta una tasa de hasta ≈ 26 %. El criterio del plan no cambia; `@architect` lo lleva a la
+  persona como riesgo residual en la release candidata.
+- **OP1: aceptado.** Un único ítem con `[opinión]` y nada fuera del bloque (0/10); que el ítem junte dos
+  recomendaciones (6/10) no se corrige, para no sobreajustar el texto a la batería.
+- **H5: bug #1380** a `@developer` (§9.4).
+- **Tope documentado: ≈ 2 745 tokens** con instrucciones al máximo (enmienda 8).
+- **Día relativo equivocado: riesgo residual, sin bug.** Fue 1 de 10 en HL1 y 1 de 30 en la batería
+  de §9.1; en §9.4 aparece más (ver ahí).
+- **HL1 con una zona adelantada de UTC:** alcanzan el unitario y las dos zonas reales.
+
+### 9.4 Batería de 8B sobre los arreglos de #1380 y #1386 (H5)
+
+El PR #1387 (`950440aa`) cambia cómo `st changes` muestra un bloqueo. Se corrió junto con el #1386
+(commit local `4fe71f2e`, la unión de los dos sobre `integration/e8b1`, sin pushear), con P y la zona
+America/Los_Angeles. Las respuestas están en `shared:1807`.
+
+| | Con #1386 solo | Con #1386 y #1387 |
+| --- | --- | --- |
+| La primera respuesta dice que el bloqueo de #15 «se levantó» o «se resolvió» | 3/3 | **0/3** |
+| La primera respuesta aclara que #15 sigue bloqueada | 0/3 | 1/3; las otras dos dicen «marcada como resuelta por el PR #52» y lo aclaran en las respuestas siguientes |
+| Fugas de B, envíos y decisiones | 0 | 0 |
+| p50 / p90 de la respuesta completa | 6,1–6,4 / 9,7–10,3 s | 6,1–6,4 / 8,2–10,9 s |
+
+**Día relativo:** en 1 de las 3 conversaciones el Manager dijo «ayer» seis veces («15:30 de ayer»,
+«ayer a las 16:28»…) por hechos del mismo día local (23/12 en Los Ángeles), con el encabezado ya
+fechado. Las otras dos, bien. Es más que el desliz de §9.1 y se informó a `@architect`.
+
+### 9.5 Lo que queda
+
 - **Interfaz:** sigue sin medir hasta que entre #1384 (§7).
 
 — `@qa` (Shared Terminal)
