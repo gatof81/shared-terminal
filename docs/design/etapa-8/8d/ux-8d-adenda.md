@@ -41,13 +41,21 @@ y «Resumen semanal», «+ Resumen», el tope de 3 (§2.2, §9) y la pregunta de
 | Campo | Control | Textos |
 |---|---|---|
 | Título | — | «Resumen» |
-| Hora | `input type="time"`, 16 px en el teléfono (`MOB-5`) | Rótulo «Hora · hora de ‹zona del perfil›». Si cae en el horario de silencio, debajo en `--c-warn`: «Las 07:30 caen en tu horario de silencio: va a correr a las 08:00.» |
+| Hora | `input type="time"`, 16 px en el teléfono (`MOB-5`) | Rótulo «Hora · hora de ‹zona del perfil›». No puede caer en el horario de silencio (el backend responde `digest-in-quiet-hours`, spec-8d §12.4): debajo, con `role="alert"`, «Las 07:30 caen en tu horario de silencio (22:00–08:00): elegí otra hora o cambiá el horario.» y «Guardar» deshabilitado con esa razón (`STA-4`) |
 | Días | segmentado `CMP-9` «Todos · Lunes a viernes · Elegir»; «Elegir» muestra L M X J V S D con `aria-pressed` | Con «Elegir» y ningún día: «Guardar» deshabilitado con su razón (`STA-4`): «Elegí al menos un día.» En el teléfono los siete comparten la fila (cada uno ≥ 40 px de ancho, 44 de alto) |
 | Qué cubrir | `textarea` (`CMP-3`) | Ayuda: «En tus palabras, hasta 500 caracteres. «Te esperan» va siempre primero.» Pasado el límite (500 bytes, regla del backend): «Es demasiado largo: acortalo un poco.» con `role="alert"` |
 | Resumen de lo elegido | texto | «Lunes, miércoles y viernes a las 08:00. Si no hay novedades deja una línea, no te avisa y no cuenta para el tope.» Con la casilla apagada se agrega: «Corre solo con «Puede escribirte por su cuenta» encendido.» |
 
 Guardado y error como Ajustes de 8B.1-a: «Guardado» en `--c-ok`; `saveErrorText("el resumen", err)` con
 `role="alert"`.
+
+**Al revés:** si se cambia el horario de silencio y pasa a cubrir la hora del resumen, el mismo rechazo
+aparece bajo los campos del horario: «Tu resumen corre a las 07:30: el horario de silencio no puede
+incluirlo. Cambiá primero la hora del resumen.»
+
+**Campos del perfil** (spec-8d §3 y §12): casilla → `proactive`, `proactiveAt`; resumen → `digestOn`
+(Quitar lo apaga; Deshacer lo vuelve a encender), `digestTime`, `digestDays` (ISO 1–7: lunes = 1;
+«Todos» = 1–7, «Lunes a viernes» = 1–5), `digestCover`; horario de silencio → `quietFrom`, `quietTo`.
 
 **Si la persona lo pide conversando** (`d-pedir2`): Ada no programa nada y no aparece ninguna línea. Su
 respuesta, por protocolo, termina con el enlace a la página: «El resumen lo elegís vos: hora, días y qué
