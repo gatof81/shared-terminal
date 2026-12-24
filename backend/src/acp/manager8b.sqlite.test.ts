@@ -1208,6 +1208,37 @@ describe("8B · personal space and profile [#1081]", () => {
 		sessionsServer?.close();
 	});
 
+	it("8D the Manager's session never gets an idle TTL: refused at creation (no route sets one later), nothing created", async () => {
+		const u = "u-e8d-idle";
+		db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'x')").run(u, u);
+		const before = count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u);
+		expect(
+			await call(
+				"POST",
+				"/api/sessions",
+				{
+					user: u,
+					body: {
+						name: "manager",
+						config: { idleTtlSeconds: 3600 },
+						acpAgent: { name: "manager", profile: "manager" },
+					},
+				},
+				sessionsBase,
+			),
+		).toMatchObject({ status: 400, error: "manager-no-idle-ttl" });
+		expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u)).toBe(before);
+		expect(count("SELECT COUNT(*) AS n FROM acp_agents WHERE owner_user_id = ?", u)).toBe(0);
+		// A developer's session keeps it.
+		const dev = await call(
+			"POST",
+			"/api/sessions",
+			{ user: u, body: { name: "dev", config: { idleTtlSeconds: 3600 } } },
+			sessionsBase,
+		);
+		expect(dev.status).toBe(201);
+	});
+
 	it("F1 two concurrent creations → one agent, one space; a repeat creates nothing; a projectId is refused (AJ §9.2)", async () => {
 		const [a, b] = await Promise.all([createManager("manager"), createManager("manager")]);
 		expect([a.status, b.status].sort()).toEqual([200, 201]);

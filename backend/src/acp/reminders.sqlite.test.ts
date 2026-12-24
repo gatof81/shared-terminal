@@ -416,7 +416,7 @@ describe("delivery without a turn (rule 5)", () => {
 	it("a round cut after the message finds it again by its client id: one message", async () => {
 		const id = await due(60_000);
 		const [w] = reminders();
-		await acp.writeReminder({
+		await acp.writeDone({
 			ownerUserId: OWNER,
 			manager: "manager",
 			projectId: SPACE,

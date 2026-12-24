@@ -1405,7 +1405,7 @@ export class AcpAgents {
 		 * written only while every condition of a delivery holds (WAIT_DELIVERY_GUARD).
 		 */
 		waitId?: number | null;
-		/** With `waitId`: the wait's summary (JSON) stored on the message for the UI. */
+		/** With `waitId`: the wait's summary (JSON) stored on the message for the UI; from `system`, also without one (8D digest). */
 		waitJson?: string | null;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
@@ -1463,7 +1463,9 @@ export class AcpAgents {
 				this.config.goalBudget,
 				m.notice ? 1 : 0,
 				waitId,
-				waitId === null ? null : (m.waitJson ?? null),
+				// A wait's summary, or (8D) Shared Terminal's own tag of a digest it
+				// sends with no GitHub wait (acp/digest.ts): never an agent's or the person's.
+				waitId === null && m.from !== "system" ? null : (m.waitJson ?? null),
 				this.config.maxChain,
 			],
 		);
@@ -1513,29 +1515,31 @@ export class AcpAgents {
 	}
 
 	/**
-	 * A reminder at its hour (8D, spec-8d rule 5, acp/reminders.ts): the
-	 * message the backend writes with the person's text, no turn. A request
-	 * of Shared Terminal to the Manager born `done`, its result the text — so
-	 * the topic shows it as the Manager's, unread until seen — and nothing
-	 * claims it: no slot, no model, no session needed. Its own root (no chain
-	 * to spend), in the topic it was asked in while that topic is live, else
-	 * the Manager's direct chat. `clientId` makes a round cut after it find
-	 * this same row again.
+	 * What the backend writes for the Manager without a turn (8D): a reminder
+	 * at its hour (spec-8d rule 5, acp/reminders.ts) — its result the
+	 * person's text, so the topic shows it as the Manager's, unread until
+	 * seen — and the digest's lines in «Resúmenes» (acp/digest.ts: «sin
+	 * novedades», «No corrió»), a body and no result. A request of Shared
+	 * Terminal to the Manager born `done`: nothing claims it, no slot, no
+	 * model, no session needed. Its own root (no chain to spend), in its
+	 * topic while that topic is live, else the Manager's direct chat.
+	 * `clientId` makes a round cut after it find this same row again.
 	 */
-	async writeReminder(m: {
+	async writeDone(m: {
 		ownerUserId: string;
 		manager: string;
 		projectId: string;
 		conversationId: string | null;
-		waitId: number;
+		waitId: number | null;
 		clientId: string;
-		text: string;
+		body?: string;
+		text: string | null;
 		waitJson: string;
 	}): Promise<MessageRow> {
 		const r = await dbQuery<MessageRow>(
 			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, client_id,
 				conversation_id, wait_id, wait_json, result_text, started_at, finished_at)
-			 SELECT ?1, 'system', ?2, 'request', 'Recordatorio', 'done', ?3, ?4,
+			 SELECT ?1, 'system', ?2, 'request', ?9, 'done', ?3, ?4,
 				(SELECT cv.id FROM conversations cv WHERE cv.id = ?5 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL),
 				?6, ?7, ?8, ${NOW}, ${NOW}
 			 RETURNING *`,
@@ -1548,6 +1552,7 @@ export class AcpAgents {
 				m.waitId,
 				m.waitJson,
 				m.text,
+				m.body ?? "Recordatorio",
 			],
 		);
 		if (r.results[0]) return this.published(r.results[0]) as MessageRow;
@@ -1555,8 +1560,41 @@ export class AcpAgents {
 			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
 			[m.ownerUserId, m.clientId, m.manager],
 		);
-		if (!prior.results[0]) throw new Error("reminder message insert returned nothing");
+		if (!prior.results[0]) throw new Error("message insert returned nothing");
 		return prior.results[0];
+	}
+
+	/**
+	 * A later digest covers the «No corrió» blocks before it (8D, §12.8):
+	 * each gets `coveredBy`, the later message's id, so «Resúmenes» turns it
+	 * into the dim line «… · lo cubrió el de las 09:12 ↓». Once per block.
+	 */
+	async coverDigestBlocks(ownerUserId: string, conversationId: string, by: number): Promise<void> {
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET wait_json = json_set(wait_json, '$.coveredBy', ?3)
+			 WHERE owner_user_id = ?1 AND conversation_id = ?2 AND id < ?3 AND from_id = 'system'
+				AND json_extract(wait_json, '$.kind') = 'digest' AND json_extract(wait_json, '$.outcome') = 'held'
+				AND json_extract(wait_json, '$.coveredBy') IS NULL
+			 RETURNING *`,
+			[ownerUserId, conversationId, by],
+		);
+		for (const m of r.results) this.published(m);
+	}
+
+	/**
+	 * «Correrlo ahora» on a «No corrió» block: the message of the run it asked
+	 * for (`ranBy`), so the button reads «Pedido · 09:11». False: no such block.
+	 */
+	async markDigestRun(ownerUserId: string, blockId: number, by: number): Promise<boolean> {
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET wait_json = json_set(wait_json, '$.ranBy', ?3)
+			 WHERE owner_user_id = ?1 AND id = ?2 AND from_id = 'system'
+				AND json_extract(wait_json, '$.kind') = 'digest' AND json_extract(wait_json, '$.outcome') = 'held'
+			 RETURNING *`,
+			[ownerUserId, blockId, by],
+		);
+		for (const m of r.results) this.published(m);
+		return r.results.length > 0;
 	}
 
 	/**

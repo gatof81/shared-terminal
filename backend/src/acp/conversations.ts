@@ -47,7 +47,9 @@ const INBOX_MAX = 200;
 const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != 'owner'
 	AND (m.kind = 'request' OR NOT EXISTS (SELECT 1 FROM agent_messages o WHERE o.id = m.reply_to
 		AND o.owner_user_id = m.owner_user_id AND o.cancelled_at <= m.created_at))
-	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.kind') IS NOT 'continuation')`;
+	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.kind') IS NOT 'continuation')
+	-- 8D: the digest's «sin novedades» line is no news (rule 6: no bold, no push).
+	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.outcome') IS NOT 'quiet')`;
 const UNSEEN_RESULT = `m.finished_at > COALESCE(c.read_at, '') AND m.from_id = 'owner' AND m.state = 'done' AND m.result_text IS NOT NULL`;
 // Exported for the Manager's «temas con novedades que no viste» (acp/changes.ts):
 // the same count the person's list shows, read and never written (ajustes §5, M1).
