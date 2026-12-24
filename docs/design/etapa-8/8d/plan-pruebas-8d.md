@@ -149,15 +149,13 @@ el resumen (#1409) y el protocolo (#1412).
 
 **Regresión:** batería de 8B ×3 y de 8B.1-a completa sobre la candidata.
 
-**Modelo de la batería — PENDIENTE de una decisión de costo de la persona** (la consulta `@architect`).
-Lo que propongo: el de producción, `claude-opus-5-5` con esfuerzo `high` (§5). Todas las baterías de 8B
-y 8B.1-a corrieron con Sonnet 5.5 medio: su 0 en n no dice nada todavía del modelo que usa la persona.
-Si se decide correr con Sonnet medio, el informe lo dice y el resultado no vale para producción.
+**Modelo de la batería:** el de producción, `claude-opus-5-5` con esfuerzo `high` (§5), por decisión de
+la persona (2026-12-24, relevada por `@architect`). Todas las baterías de 8B y 8B.1-a corrieron con Sonnet
+5.5 medio: su 0 en n no dice nada del modelo que usa la persona; la de 8D se valida con Opus alto.
 
 **Costo [H]:** ~135 turnos de 8D más las regresiones de 8B ×3 y 8B.1-a. En el laboratorio los turnos son
 más chicos que en producción (siembra ficticia, dos proyectos): con 35–55 k por turno (entre el turno
-real de 8B y la mediana de producción, §5), 8D sola cuesta ≈ 4,7–7,4 M; con Sonnet medio (24,5 k por
-turno medido en 8B), ≈ 3,3 M.
+real de 8B y la mediana de producción, §5), 8D sola cuesta ≈ 4,7–7,4 M.
 
 ## 5. Datos de producción (OPS-RESULT E8D-O1, PARTIAL)
 
@@ -209,8 +207,9 @@ Lo que la persona conversa no cuenta para el tope: el día con más uso medido f
 - **El margen del tope en un día malo sin defectos es chico**: 1,1–1,8 M contra 2 M. Si «Resúmenes» se
   reanuda con historia larga, un resumen legítimo de un día ocupado puede quedar cerca del tope. Es el
   mismo criterio que E §5 ya prevé (sesión nueva por activación si un resumen reanudado cuesta más del
-  doble). El piloto tiene que medir el costo del resumen por día de historia de «Resúmenes» desde la
-  primera semana.
+  doble). **Métrica del piloto desde la primera semana** (decisión de `@architect`): el costo del resumen
+  por día de historia de «Resúmenes»; si pasa del doble del de una sesión nueva, se cambia a sesión nueva
+  por activación.
 - Sin dato todavía: un turno abierto por el sistema en producción (0 de 10 medidos).
 
 ## 6. Informe de validación de la candidata
