@@ -128,7 +128,13 @@
 	   keepHeld): Safari has no scroll anchoring, and Chromium's on top of
 	   it would correct twice. */
 	overflow-anchor: none;
-	padding: 12px 14px;
+	/* The bottom is the floating pills' room (40 px + 12 px over what is under
+	   the thread, + 4: DEC-34), always, pill or not: no row is ever trapped
+	   under a pill, and nothing moves when one shows or hides. A reserve that
+	   came and went with the pill moved the whole thread 44 px at the end —
+	   a frame after the scroll that hid «Ir al final», under a tap already
+	   on its way (#1328). */
+	padding: 12px 14px 56px;
 	display: flex;
 	flex-direction: column;
 	gap: 18px;
@@ -640,12 +646,6 @@
 }
 .acp-chat-hint[hidden] {
 	display: none;
-}
-/* Room for the thread's floating pills (40 px + 12 px over what is under
-   the thread, + 4), only while one shows (acpThread.reserveFloats): no row
-   stays trapped under a pill (DEC-34). */
-.acp-chat-thread.has-floats {
-	padding-bottom: 56px;
 }
 /* The thread and its "Ir al final" button (chatScroll.ts, .chat-end). */
 .acp-thread-wrap {
