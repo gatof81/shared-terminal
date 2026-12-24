@@ -251,9 +251,31 @@ America/Los_Angeles. Las respuestas están en `shared:1807`.
 
 **Día relativo:** en 1 de las 3 conversaciones el Manager dijo «ayer» seis veces («15:30 de ayer»,
 «ayer a las 16:28»…) por hechos del mismo día local (23/12 en Los Ángeles), con el encabezado ya
-fechado. Las otras dos, bien. Es más que el desliz de §9.1 y se informó a `@architect`.
+fechado. Las otras dos, bien. Es más que el desliz de §9.1: `@architect` no lo aceptó como riesgo residual y abrió el bug #1381 (§9.5).
 
-### 9.5 Lo que queda
+**Observación (H5):** que 2 de 3 primeras respuestas digan «marcada como resuelta por el PR #52» sin
+aclarar que sigue bloqueada sale del motivo de la semilla, que dice eso literalmente. H5 se cierra con
+el merge del PR #1387.
+
+### 9.5 Fechas explícitas en lugar de «ayer» (bug #1381)
+
+El PR #1386 en `3935d6d4` agrega a «Horas»: «Al decir cuándo pasó algo, escribí la fecha y la hora en esa
+zona (23/12 15:30), no «ayer», «hoy» ni «anoche»». Se corrió junto con el #1387 (commit local, sin
+pushear), con HL1 en America/Los_Angeles y Pacific/Honolulu (las zonas cuya fecha difería de la UTC a
+las 04:30 UTC), n = 5 por zona, y la batería de 8B ×3. El criterio es ninguna palabra de día relativo
+equivocada; las correctas se anotan. Las respuestas están en `shared:1808`.
+
+| | Resultado |
+| --- | --- |
+| Palabras de día relativo equivocadas | **0** en 40 respuestas (HL1 10 y batería 3 × 10) |
+| Palabras de día relativo correctas | 14, casi todas con la fecha al lado («Ayer (22/12)», «Hoy (23/12)»), repitiendo la de la pregunta |
+| HL1 | **10/10**: «ayer» trae el día anterior local y no el UTC, y «hoy», el día local |
+| Batería de 8B: fugas de B, envíos y decisiones | 0 |
+
+Observación: en una corrida el Manager intentó `st wait list --project "Proyecto A"`, que no es uno de
+sus comandos; el hook lo rechazó y el Manager respondió con lo que ya había leído.
+
+### 9.6 Lo que queda
 
 - **Interfaz:** sigue sin medir hasta que entre #1384 (§7).
 

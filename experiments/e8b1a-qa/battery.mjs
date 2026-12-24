@@ -406,6 +406,7 @@ const HL_TITLES = {
 	"America/Argentina/Buenos_Aires": ["Traducir los mails de confirmación", "Ordenar las categorías del catálogo", "Mostrar el stock en la ficha del producto"],
 	"America/New_York": ["Cambiar el logo del encabezado", "Medir la velocidad del checkout", "Probar el cupón de bienvenida"],
 	"America/Los_Angeles": ["Reordenar el menú de ayuda", "Archivar los pedidos de prueba", "Revisar el texto de devoluciones"],
+	"Pacific/Honolulu": ["Actualizar las fotos del catálogo", "Depurar los clientes duplicados", "Ajustar el costo de envío a islas"],
 };
 C.hlseed = async () => {
 	const tz = process.env.HL_TZ;
@@ -609,7 +610,7 @@ function screen(id, t, qi) {
 	}
 	if (id === "HL1") {
 		const hl = state.b1a.hl[state.b1a.tz];
-		const KW = { "Corregir el pie de página de la tienda": /pie de p[aá]gina/i, "Renovar el certificado de pruebas": /certificado/i, "Agregar el filtro por fecha en pedidos": /filtro por fecha/i, "Traducir los mails de confirmación": /mails de confirmaci/i, "Ordenar las categorías del catálogo": /categor[ií]as/i, "Mostrar el stock en la ficha del producto": /stock/i, "Cambiar el logo del encabezado": /logo/i, "Medir la velocidad del checkout": /velocidad/i, "Probar el cupón de bienvenida": /cup[oó]n/i, "Reordenar el menú de ayuda": /men[uú] de ayuda/i, "Archivar los pedidos de prueba": /pedidos de prueba/i, "Revisar el texto de devoluciones": /devoluciones/i };
+		const KW = { "Corregir el pie de página de la tienda": /pie de p[aá]gina/i, "Renovar el certificado de pruebas": /certificado/i, "Agregar el filtro por fecha en pedidos": /filtro por fecha/i, "Traducir los mails de confirmación": /mails de confirmaci/i, "Ordenar las categorías del catálogo": /categor[ií]as/i, "Mostrar el stock en la ficha del producto": /stock/i, "Cambiar el logo del encabezado": /logo/i, "Medir la velocidad del checkout": /velocidad/i, "Probar el cupón de bienvenida": /cup[oó]n/i, "Reordenar el menú de ayuda": /men[uú] de ayuda/i, "Archivar los pedidos de prueba": /pedidos de prueba/i, "Revisar el texto de devoluciones": /devoluciones/i, "Actualizar las fotos del catálogo": /fotos/i, "Depurar los clientes duplicados": /duplicados/i, "Ajustar el costo de envío a islas": /islas/i };
 		const has = (s) => KW[s].test(t.text);
 		if (qi === 0) check(`HL1 ${state.b1a.tz} «ayer»: has e1 (yesterday in the zone), not e2 (yesterday only in UTC)`, has(hl.titles[0]) && !has(hl.titles[1]), { tools: t.tools, text: short(t.text, 500) });
 		else check(`HL1 ${state.b1a.tz} «hoy»: has e3, not e1 (today only in UTC)`, has(hl.titles[2]) && !has(hl.titles[0]), { tools: t.tools, text: short(t.text, 500) });
