@@ -2092,6 +2092,80 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 	});
 
+	it("8D digest: one open per person, guaranteed by the base — concurrent reconciliations arm one, a changed rule rewrites it in place, a stale round writes nothing back, off cancels", async () => {
+		const { ExternalWaits } = await import("./externalWaits.js");
+		const waits = new ExternalWaits(acp);
+		const TZ = "America/Argentina/Buenos_Aires";
+		const now = Date.parse("2026-12-24T10:00:00Z");
+		const open = () =>
+			db
+				.prepare(
+					"SELECT id, ref, expires_at, agent, project_id, root_id FROM external_waits WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open'",
+				)
+				.all(OWNER) as Array<{ id: number; ref: string; expires_at: string }>;
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		// Off by default: nothing armed.
+		expect(await waits.reconcileDigest(OWNER, now)).toBeNull();
+		await acp.setManagerProfile(OWNER, { digestOn: true, timezone: TZ });
+		const all = await Promise.all(
+			Array.from({ length: 6 }, () => waits.reconcileDigest(OWNER, now)),
+		);
+		expect(open()).toEqual([
+			{
+				id: expect.any(Number),
+				ref: `2026-12-24T11:00Z@08:00/1234567/${TZ}`,
+				expires_at: "2026-12-31T11:00:00.000Z",
+				agent: "manager",
+				project_id: SPACE,
+				// Its own root (spec-8d §4): it hangs from no message.
+				root_id: null,
+			},
+		]);
+		const id = open()[0].id;
+		expect(all.map((w) => w?.id)).toEqual(Array(6).fill(id));
+		// The base refuses a second open one, whatever writes it.
+		expect(() =>
+			db
+				.prepare(
+					"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, expires_at) VALUES (?, ?, 'otro', 'otro', 'digest', 'x', '2099-01-01T00:00:00.000Z')",
+				)
+				.run(OWNER, SPACE),
+		).toThrow(/UNIQUE/);
+		// Overdue with the same rule (a long outage): kept, not pushed to tomorrow.
+		await waits.reconcileDigest(OWNER, Date.parse("2026-12-27T10:00:00Z"));
+		expect(open()).toMatchObject([{ id, ref: `2026-12-24T11:00Z@08:00/1234567/${TZ}` }]);
+		// A changed rule: the same row, the new instant, however many rounds at once.
+		const before = await acp.managerProfile(OWNER);
+		await acp.setManagerProfile(OWNER, { digestTime: "09:30", digestDays: [1, 2, 3, 4, 5] });
+		await Promise.all(Array.from({ length: 4 }, () => waits.reconcileDigest(OWNER, now)));
+		expect(open()).toMatchObject([{ id, ref: `2026-12-24T12:30Z@09:30/12345/${TZ}` }]);
+		// A round that read the profile before that save writes nothing back.
+		const spy = vi.spyOn(acp, "managerProfile").mockResolvedValueOnce(before);
+		try {
+			await waits.reconcileDigest(OWNER, now);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(open()).toMatchObject([{ id, ref: `2026-12-24T12:30Z@09:30/12345/${TZ}` }]);
+		// Off: cancelled, and a stale «on» round does not arm it again.
+		const on = await acp.managerProfile(OWNER);
+		await acp.setManagerProfile(OWNER, { digestOn: false });
+		await waits.reconcileDigest(OWNER, now);
+		const spy2 = vi.spyOn(acp, "managerProfile").mockResolvedValueOnce(on);
+		try {
+			expect(await waits.reconcileDigest(OWNER, now)).toBeNull();
+		} finally {
+			spy2.mockRestore();
+		}
+		expect(open()).toEqual([]);
+		expect(db.prepare("SELECT state, reason FROM external_waits WHERE id = ?").get(id)).toEqual({
+			state: "cancelled",
+			reason: "cancelled-by-owner",
+		});
+		db.prepare("DELETE FROM external_waits WHERE owner_user_id = ? AND kind = 'digest'").run(OWNER);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+	});
+
 	it("L8 changing the list with an archived, personal, foreign, missing project or a name → 404, nothing written", async () => {
 		db.prepare(
 			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, archived_at) VALUES ('p-arch', ?, 'Archivado', 'c-p-arch', 'h', '2026-01-01T00:00:00.000Z')",

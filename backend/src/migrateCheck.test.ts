@@ -846,6 +846,9 @@ describe("db:migrate-check (release gate)", () => {
 						(c) => V62_COLUMNS.some(([, x]) => x === c),
 					),
 					profile: await acp.managerProfile(U1),
+					digestIndex: await one(
+						"SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_external_waits_one_digest'",
+					),
 					applied: await one(
 						"SELECT version FROM schema_migrations WHERE version > 61 ORDER BY version",
 					),
@@ -878,6 +881,7 @@ describe("db:migrate-check (release gate)", () => {
 				quietTo: "08:00",
 				updatedAt: "2026-12-20T10:00:00.000Z",
 			},
+			digestIndex: [{ name: "idx_external_waits_one_digest" }],
 			applied: [{ version: 62 }],
 		});
 	});

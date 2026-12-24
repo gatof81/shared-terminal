@@ -167,4 +167,19 @@ Manager real desde R47.
 3. **«Sin movimiento» se evalúa todos los días**, no solo los hábiles: un proyecto que cruza el umbral un
    sábado cuenta como novedad ese sábado (§4, chequeo previo).
 
+## 12. Enmiendas
+
+1. **Un solo resumen abierto por persona lo garantiza la base**, no el código que lo arma: índice único
+   parcial `idx_external_waits_one_digest` sobre `external_waits(owner_user_id)` con `kind = 'digest'` y
+   `state = 'open'`, en la v62. La reconciliación (`ExternalWaits.reconcileDigest`) es una sola sentencia:
+   inserta con `ON CONFLICT DO NOTHING` o, si la regla cambió, reescribe el resumen abierto en el lugar con
+   la próxima hora («cancela y rearma» sin dejar una fila cancelada por cada edición). La referencia es
+   `<instante>@<hora>/<días>/<zona>`: se compara la regla, no el instante, así un resumen atrasado por una
+   caída no se corre a mañana antes de entregarse una vez. Arma solo si el perfil, leído en esa misma
+   sentencia, sigue diciendo esa regla: una ronda que leyó el perfil antes de un guardado no escribe la regla
+   vieja ni vuelve a armar uno recién apagado.
+2. **`digest` y `at` van en los tipos guardados** (`STORED_WAIT_KINDS`) **pero no en lo que un agente puede
+   declarar** (`WAIT_KINDS`): una declaración de un agente los rechaza con `bad-wait-kind`. El recordatorio del Manager
+   entra por una ruta aparte (PR 2), con el control de la regla 3.
+
 — `@architect` (Shared Terminal)
