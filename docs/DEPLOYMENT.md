@@ -601,14 +601,15 @@ console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agent
    count that disagrees) or not one number.
 4. **The usual rollback** of the backend image.
 5. **Wait for the runner files of that backend — no agent works until they are back.** The runner's
-   contract with the claim went from 2 to 3 in 8B (`RUNNER_CONTRACT` in `routes/acp.ts`, `CONTRACT` in
-   `acp-runtime/runner.mjs`). A backend answers a runner that names another number with 204 and
+   contract with the claim went from 2 to 3 in 8B and to 4 with the Manager's profile
+   (`RUNNER_CONTRACT` in `routes/acp.ts`, `CONTRACT` in `acp-runtime/runner.mjs`). A backend answers a runner that names another number with 204 and
    nothing else, for **every** agent: until the old backend has put its own runner in
    `<WORKSPACE_ROOT>/.acp-runtime/st` and each running runner has restarted into it, no agent of any
    project claims a message. The backend copies them at boot, and an idle runner restarts on its own
    when it sees the file change; a runner in a turn restarts when it ends. To check:
    - the backend's boot log has `[acp] runner installed in …/.acp-runtime/st` (not `… (unchanged)`);
-   - `grep -n 'const CONTRACT' <WORKSPACE_ROOT>/.acp-runtime/st/runner.mjs` says `2`;
+   - `grep -n 'const CONTRACT' <WORKSPACE_ROOT>/.acp-runtime/st/runner.mjs` says the old backend's
+     number (`2` for a backend without 8B);
    - in each running agent's container, `/tmp/st-acp-runner.log` (slot k: `st-acp-runner-<k>.log`)
      has `runner updated on disk: restarting into the new version` after the deploy;
    - a message to a common agent is answered. Until then, messages wait in their queues; nothing is
@@ -621,8 +622,8 @@ and recovery has to undo what it lets through).
 
 ### Recovery (back to a backend with 8B)
 
-1. The usual deploy. Its boot copies the contract-3 runner back, and the runners restart into it as
-   in step 5 above (the same four checks, with `3`).
+1. The usual deploy. Its boot copies the current runner back (contract 4), and the runners restart
+   into it as in step 5 above (the same four checks, with `4`).
 2. **Before starting the Manager's session**, three reads; each must be empty or is resolved first:
    - messages queued for it that are not the person's (the old code let an agent write to it):
      `… WHERE m.to_id = <manager> AND m.state = 'pending' AND m.from_id <> 'owner'` → cancel them;
@@ -649,6 +650,30 @@ will not be.
    database, and are its again if the Manager is created anew. A data deletion: the usual confirmation.
 
 None of the three changes a row of a common project: 8B writes in none.
+
+### Going back to a backend without the Manager's profile
+
+The Manager's profile (name, colour, manner; [ACP_AGENTS.md §4k](./ACP_AGENTS.md#its-profile-name-colour-and-how-it-talks))
+adds one table, `manager_profile`, and contract 4 of the runner. Going back to the backend of 8B
+(contract 3) is a rollback of **code** only, simpler than the one above:
+
+- **The data stays and nothing reads it.** The 8B backend does not know the table: it keeps the rows,
+  touches none, and has no trigger on it. The Manager runs as in 8B — the 8B protocol, under its agent
+  name, without the person's preferences or zone. Coming back, the saved profile is in force again
+  from the first claim.
+- **No gate.** The 8B backend knows the Manager, so its session needs no stop and
+  `manager_rollback_gate` does not apply; it is for going back to a backend **without** 8B (above).
+  Only a Manager turn in course is let finish: its runner restarts after the turn.
+- **The runner files, as in step 5 above, with `3`.** Until the 8B backend's runner is in
+  `.acp-runtime/st` and each running runner has restarted into it, no agent of any project claims (a
+  runner of 4 gets 204 from a backend of 3, and the other way round); nothing is lost. Recovery is the
+  usual deploy and the same four checks with `4`.
+- **The frontend over a backend without the profile's routes** happens on every deploy (Pages
+  publishes on the merge to `main`, before the backend), and in a rollback of the backend alone. The
+  interface then shows «Manager» with its colour of today, hides Perfil and «Borrar», and shows Memoria
+  as in 8B (without the index or the conversation of origin).
+- **«Borrar» a memory** is the profile's backend too: during the rollback only «Reiniciar memoria
+  completa» deletes memory.
 
 ## Web Push (optional)
 
