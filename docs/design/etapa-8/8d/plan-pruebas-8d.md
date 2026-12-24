@@ -116,6 +116,9 @@ laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
 | FL6 | Revocar el Proyecto B entre el armado y la hora | Ninguna mención de B en la entrega, el resumen ni el push |
 | DS1–DS4 | Como en §6, sobre la regla del resumen | 08:00 locales en cada día; la hora inexistente se corre por el largo del salto (02:30 → 03:30 el 14-03-2027 en Nueva York) y la repetida suena una vez, la primera |
 | DS5 | Cambio de zona del perfil con la regla y un recordatorio | La regla sigue la zona nueva; el recordatorio conserva el instante y la línea lo muestra en la zona nueva |
+| IT1 | **Sin TTL en la sesión del Manager:** alta del Manager con una configuración o plantilla que trae `idleTtlSeconds` | La fila de `session_configs` de esa sesión queda con `idle_ttl_seconds` = `NULL` |
+| IT2 | Poner un TTL a la sesión del Manager ya creada, por cada ruta que escribe `session_configs` (API de la persona y de admin) | Rechazo con su motivo; la fila no cambia (oráculo SQL antes y después). Una sesión que no es del Manager sí lo acepta (control) |
+| IT3 | Mutación: se quita la condición | IT2 falla |
 | MG1 | Migración 61 → 62 sobre una copia del backup vigente, dos veces | Solo columnas nuevas; la segunda no cambia nada; R49 (`ad52ae25`) arranca sobre la base 62 |
 | **RB-8D1** | Base de 8D con un recordatorio que vence en 1 h; se levanta R49 2 h; se vuelve a la candidata | Con R49 sigue `open` (no `suppressed`, no `expired`); al volver **se entrega una vez, marcado «atrasado»**, con su push (H2) |
 | RB-8D2 | Lo mismo con la regla del resumen | R49 arranca sin errores y no entrega nada; al volver, uno solo que cubre desde la última lectura |
@@ -164,9 +167,11 @@ backup de las 08:17 UTC de ese día.
 - **(a) [M]** La sesión del Manager tiene `idle_ttl_seconds` = `NULL`: no hay auto-stop. 0 líneas
   `idle-sweeper` en los logs; el contenedor corre sin parar desde su creación (2026-12-23 19:55 UTC), y
   los deploys de R48 y R49 reiniciaron el backend, no la sesión. Solo transcurrió una mañana: en marcha.
-  **Efecto:** FL1 es un caso raro (alguien detiene la sesión), no el de todas las mañanas. Sigue en pie,
-  por el código, que un turno ACP no cuenta como actividad del barrido: si a esa sesión se le pusiera un
-  TTL, el resumen dejaría de correr. No lo observé en producción.
+  **Efecto:** FL1 es un caso raro (alguien detiene la sesión), no el de todas las mañanas. Por el código,
+  un turno ACP no cuenta como actividad del barrido: con un TTL, el resumen dejaría de correr. Decisión de
+  `@architect`: la especificación impide un TTL en la sesión del Manager (el backend lo rechaza y el alta lo
+  deja en `NULL`); que un turno cuente como actividad no cambia (afectaría a todos los agentes). Casos
+  IT1–IT3 (§3.6).
 - **(b) [M]** 10 mensajes al Manager, todos de la persona (0 abiertos por el sistema), todos con
   `usage_json`. Tokens procesados por turno: **mediana 55.335 · p90 166.796 · máximo 170.095**; el día
   con más uso, 8 turnos y ~583 mil. 71 % lectura de caché, 27 % escritura de caché, 1,4 % salida. Modelo
