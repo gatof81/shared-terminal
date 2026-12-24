@@ -19,7 +19,6 @@ import {
 	type Board,
 	boardOf,
 	boardSub,
-	budgetText,
 	byStatus,
 	childrenOf,
 	countText,
@@ -302,7 +301,7 @@ describe("live: declared and derived never mix", () => {
 			b,
 			frame(task(1, { version: 5, budget: { used: 3, limit: 23 } })),
 		).tasks.get(1)!;
-		expect(raised.budget).toEqual({ used: 3, limit: 23, exhausted: false });
+		expect(raised.budget).toEqual({ used: 3, limit: 23, exhausted: false, warn: false });
 	});
 
 	it("a frame's counter spends the task's known cap", () => {
@@ -310,7 +309,7 @@ describe("live: declared and derived never mix", () => {
 			board(running),
 			frame({ ...running, version: 2, requestsUsed: 3 }),
 		).tasks.get(21)!;
-		expect(t.taskBudget).toEqual({ used: 3, limit: 3, exhausted: true });
+		expect(t.taskBudget).toEqual({ used: 3, limit: 3, exhausted: true, warn: false });
 	});
 
 	it("a new task appears; a message row moves its activity and never its column", () => {
@@ -450,13 +449,30 @@ describe("what a card says", () => {
 		expect(awaitsOwner(task(1))).toBe(false);
 	});
 
-	it("the goal's budget and the rail's line", () => {
-		expect(budgetText({ used: 31, limit: 150, exhausted: false })!.text).toBe("31/150 pedidos");
-		expect(budgetText({ used: 40, limit: 40, exhausted: true })).toEqual({
-			text: "Presupuesto agotado 40/40",
-			spent: true,
+	it("a frame keeps the 80 % a read said while its numbers stand (I-14)", () => {
+		const read = task(5, {
+			budget: { used: 240, limit: 300, exhausted: false, warn: true },
 		});
-		expect(budgetText({ used: 1, limit: null })).toBeNull();
+		let b = applyTask(board(), read);
+		expect(b.tasks.get(5)?.budget).toMatchObject({ warn: true, exhausted: false });
+		// A frame carries the declared part only: no `warn`.
+		b = applyTask(b, { ...read, budget: { used: 240, limit: 300 } });
+		expect(b.tasks.get(5)?.budget?.warn).toBe(true);
+		// Raised: its numbers moved — the 80 % is the next read's to say.
+		b = applyTask(b, { ...read, budget: { used: 240, limit: 450 } });
+		expect(b.tasks.get(5)?.budget?.warn).toBe(false);
+		expect(
+			taskWord(
+				task(6, { status: "todo", taskBudget: { used: 32, limit: 40, warn: true } }),
+				board(),
+			),
+		).toEqual({
+			text: "presupuesto al 80 %",
+			tone: "warn",
+		});
+	});
+
+	it("the rail's line", () => {
 		expect(summaryText({ open: 9, blocked: 1, awaitingOwner: 2, archived: 0 })).toBe(
 			"9 abiertas · 1 bloqueada",
 		);

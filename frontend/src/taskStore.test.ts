@@ -80,7 +80,7 @@ describe("late answers", () => {
 		api.acpTask.mockReturnValueOnce(read.promise);
 		const reread = store.rereadTask(30);
 		store.awaitTask().take(goal({ budget: { used: 150, limit: 200 } }));
-		expect(row().budget).toEqual({ used: 150, limit: 200, exhausted: false });
+		expect(row().budget).toEqual({ used: 150, limit: 200, exhausted: false, warn: false });
 		read.resolve({ task: goal() });
 		expect((await reread)!.budget!.limit).toBe(200);
 		expect(row().budget!.limit).toBe(200);

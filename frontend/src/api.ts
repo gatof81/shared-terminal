@@ -2441,7 +2441,7 @@ export interface AcpConversation {
 }
 
 /** GET /api/acp/inbox: the global attention (§4b Inbox). */
-/** A budget in Pendientes (I-15); `warn` (80 %) arrives with I-14. */
+/** A budget in Pendientes: spent (I-15), or a root at 80 % not dismissed (`warn`, I-14). */
 export interface AcpInboxBudget {
 	taskId: number;
 	projectId: string;
@@ -2563,6 +2563,19 @@ export interface TaskBudget {
 	used: number;
 	limit: number | null;
 	exhausted?: boolean;
+	/** At 80 % and not spent (I-14): the backend's, never computed here. Only in a read. */
+	warn?: boolean;
+}
+
+/** What a budget went on (I-14, GET /tasks/:id `spend`): a root's subtree, a task's own. */
+export interface TaskSpend {
+	work: number;
+	coordination: number;
+	waits: number;
+	/** Deleted rows, drift, the cancelled ones counted before v58: shown only when > 0. */
+	other: number;
+	/** Only on a root: the three tasks of its subtree that spent the most. */
+	top?: Array<{ id: number; title: string; used: number }>;
 }
 
 /**
@@ -2720,6 +2733,8 @@ export interface AcpTaskShow {
 		duplicatedBy: TaskBrief[];
 	};
 	tokens: TaskTokens;
+	/** I-14: what its budget went on (absent from a backend before v59). */
+	spend?: TaskSpend;
 	events: TaskEvent[];
 	/** Stage 5B: its external waits, open and closed in the last 30 days. */
 	waits?: ExternalWait[];
@@ -3772,9 +3787,29 @@ export const acpUnlinkTask = (id: number, version: number, kind: TaskLink["kind"
 		method: "POST",
 		body: JSON.stringify({ version, kind, ref }),
 	});
-/** Adds to a limit; no version — sent twice, it adds twice. */
-export const acpRaiseTaskBudget = (id: number, add: number, scope: "goal" | "task") =>
-	acpJson<AcpTask>(`/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ add, scope }) });
+export interface BudgetRaise {
+	id: number;
+	add: number;
+	scope: "goal" | "task";
+}
+/**
+ * Adds to a limit; no version — sent twice, it adds twice. `also`: other caps
+ * of the same root in the same decision, all or none (I-14); their views come
+ * back in `also`.
+ */
+export const acpRaiseTaskBudget = (
+	id: number,
+	add: number,
+	scope: "goal" | "task",
+	also: BudgetRaise[] = [],
+) =>
+	acpJson<AcpTask & { also?: AcpTask[] }>(`/tasks/${id}/budget`, {
+		method: "POST",
+		body: JSON.stringify(also.length ? { add, scope, also } : { add, scope }),
+	});
+/** «Está bien así» on a root's 80 % notice (I-14): for the limit in force, idempotent. */
+export const acpDismissBudgetWarning = (id: number) =>
+	acpJson<AcpTask>(`/tasks/${id}/budget-warning/dismiss`, { method: "POST", body: "{}" });
 /** A counter summed over the messages that reported it (`n`); absent = none did. */
 export interface MetricSum {
 	sum: number;

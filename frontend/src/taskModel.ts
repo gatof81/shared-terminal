@@ -24,6 +24,7 @@ import type {
 	TaskStatus,
 	TaskType,
 } from "./api.js";
+import { percentText } from "./budgetModel.js";
 import { continuationOf, continuationWhy, startedByText } from "./continuationModel.js";
 import { libraryDate } from "./format.js";
 import { cardWaitText, waitWhat } from "./waitModel.js";
@@ -73,8 +74,20 @@ export interface Board {
 	nextDone: string | null;
 }
 
-function withBudget(b: TaskBudget | null | undefined): TaskBudget | null {
-	return b ? { ...b, exhausted: b.limit !== null && b.used >= b.limit } : null;
+/**
+ * A budget as a frame left it: `exhausted` follows the numbers; `warn` (the
+ * 80 %, I-14) is the backend's and comes only with a read — a frame keeps the
+ * one read last while its numbers stand, and drops it when they move.
+ */
+function withBudget(
+	b: TaskBudget | null | undefined,
+	was?: TaskBudget | null | undefined,
+): TaskBudget | null {
+	if (!b) return null;
+	const exhausted = b.limit !== null && b.used >= b.limit;
+	const same = was && was.used === b.used && was.limit === b.limit;
+	const warn = !exhausted && (b.warn ?? (same ? was.warn : undefined)) === true;
+	return { ...b, exhausted, warn };
 }
 
 export function boardOf(page: AcpTaskPage): Board {
@@ -185,11 +198,20 @@ export function applyTask(b: Board, t: AcpTask): Board {
 		...t,
 		links,
 		budget: t.budget
-			? withBudget({ used: t.budget.used, limit: limit(t.budget, prev?.budget) })
+			? withBudget(
+					{ used: t.budget.used, limit: limit(t.budget, prev?.budget), warn: t.budget.warn },
+					prev?.budget,
+				)
 			: null,
 		taskBudget:
-			withBudget({ used: t.requestsUsed, limit: limit(t.taskBudget, prev?.taskBudget) }) ??
-			undefined,
+			withBudget(
+				{
+					used: t.requestsUsed,
+					limit: limit(t.taskBudget, prev?.taskBudget),
+					warn: t.taskBudget?.warn,
+				},
+				prev?.taskBudget,
+			) ?? undefined,
 		dependencies:
 			t.dependencies ??
 			links
@@ -661,6 +683,12 @@ export function taskWord(t: AcpTask, b: Board): TaskWord | null {
 	if (open && t.blockedReason) return { text: "bloqueada", tone: "err" };
 	if (has("running")) return { text: "trabajando", tone: "busy" };
 	if (has("queued")) return { text: "en cola", tone: "busy" };
+	// I-14: its budget at 80 % — in words (COL-3), never over what is in course.
+	const near = open
+		? [t.taskBudget, t.parentId === null ? t.budget : null].find((x) => x?.warn)
+		: null;
+	if (near && near.limit !== null)
+		return { text: `presupuesto al ${percentText(near.used, near.limit)}`, tone: "warn" };
 	if (open) {
 		// The row on the board is newer than what the last read said of it (as flags()).
 		const dep = (t.dependencies ?? []).find((d) => {
@@ -733,14 +761,6 @@ export function waitingItems(b: Board): WaitItem[] {
 /** «Te esperan»'s count: `N+` while there are open tasks not read. */
 export function waitCount(b: Board, n: number): string {
 	return b.nextOpen !== null ? `${n}+` : String(n);
-}
-
-/** A goal's budget of agent requests, in its stripe. */
-export function budgetText(b: TaskBudget | null): { text: string; spent: boolean } | null {
-	if (!b || b.limit === null) return null;
-	return b.exhausted
-		? { text: `Presupuesto agotado ${b.used}/${b.limit}`, spent: true }
-		: { text: `${b.used}/${b.limit} pedidos`, spent: false };
 }
 
 /**

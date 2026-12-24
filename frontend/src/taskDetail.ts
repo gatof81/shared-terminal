@@ -20,6 +20,7 @@ import {
 	type TaskLink,
 } from "./api.js";
 import { automationOf, ensureAutomation, onAutomation } from "./automationStore.js";
+import { percentText } from "./budgetModel.js";
 import { markdownBlock } from "./chatMarkdown.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { nowReasonText } from "./continuationModel.js";
@@ -792,8 +793,8 @@ function fields(p: string, t: AcpTask, goal: boolean, b: Board): HTMLElement {
 				"Pedidos",
 				el(
 					"span",
-					tb.exhausted ? "tb-alert" : "tb-detail-note",
-					`${tb.used} de ${tb.limit} propios${all !== undefined && all !== tb.used ? ` · ${all} en todo lo que contiene` : ""}`,
+					tb.exhausted ? "tb-alert" : tb.warn ? "tb-detail-note tone-warn" : "tb-detail-note",
+					`${tb.used} de ${tb.limit} propios${tb.warn ? ` · ${percentText(tb.used, tb.limit)}` : ""}${all !== undefined && all !== tb.used ? ` · ${all} en todo lo que contiene` : ""}`,
 				),
 				act("Ampliar", "tb-link", "budget-task", (now) => openBudget(now, "task")),
 			);
@@ -859,18 +860,21 @@ function budget(t: AcpTask): HTMLElement | null {
 	const b = t.budget;
 	if (!b || b.limit === null) return null;
 	const { used, limit, exhausted } = b;
+	const warn = !exhausted && b.warn === true;
 	return part("budget", b, () => {
-		const meter = el("div", `tb-meter${exhausted ? " is-full" : ""}`);
+		const meter = el("div", `tb-meter${exhausted ? " is-full" : warn ? " tone-warn" : ""}`);
 		meter.setAttribute("aria-hidden", "true");
 		const fill = el("i");
 		fill.style.width = `${limit > 0 ? Math.min(100, (used / limit) * 100) : 100}%`;
 		meter.append(fill);
 		const text = el(
 			"p",
-			"tb-budget-text",
+			warn ? "tb-budget-text tone-warn" : "tb-budget-text",
 			exhausted
-				? `Agotado: ${used} de ${limit}. Los pedidos nuevos entre agentes se rechazan.`
-				: `${used} de ${limit} usados`,
+				? `Agotado: ${used} de ${limit}. Los agentes no pueden pedir trabajo ni recibir resultados de CI hasta que amplíes.`
+				: warn
+					? `${used} de ${limit} usados · ${percentText(used, limit)}`
+					: `${used} de ${limit} usados`,
 		);
 		const line = el("div", "tb-budget-line");
 		line.append(
