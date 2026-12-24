@@ -93,14 +93,14 @@ igual.». Aparece «Hoy».
 
 **Al apagar después:** el estado «En pausa desde ‹día dd-mm, hh:mm›» de `ux-8d.md` §5.2 (borde ámbar, lista
 «Programado · en pausa»), no el bloque inicial. Texto del bloque, sin seguimientos: «**En pausa** desde el
-jueves 26-12, 21:05. Los recordatorios que venzan te llegan juntos al volver a encenderlo. Los resúmenes
+jueves 26-12, 21:05. Los recordatorios que venzan te llegan al volver a encenderlo, cada uno en la conversación donde lo pediste. Los resúmenes
 que no corran no se recuperan: el siguiente cubre todo el período.»
 
 **Un recordatorio pedido con la casilla apagada:** el backend responde 409 `proactive-off` y no crea
 ninguna fila (spec-8d §12.7): no hay línea «Programado» ni fila en «Avisos». Ada responde: «Para recordártelo tengo que poder escribirte por
 mi cuenta, y eso está apagado. Encendé «Puede escribirte por su cuenta» en [Avisos ›](#/manager/notices) y
 pedímelo de nuevo.» El estado «en pausa» existe solo para lo que ya estaba programado al apagarla: esas
-filas quedan en gris bajo «Programado · en pausa» y llegan juntas al volver a encender. *(La captura
+filas quedan en gris bajo «Programado · en pausa» y llegan al volver a encender, cada una en su conversación. *(La captura
 `p-pedir2` de `shared:1861` todavía muestra una línea «En pausa: llega si encendés…»: quedó descartada.)*
 
 **Un recordatorio dentro del horario de silencio:** se entrega al terminar la franja, y Ada lo dice al
@@ -122,11 +122,18 @@ la casilla cambia de verdad (guardar el perfil sin tocarla no la mueve).
 | Resumen | «Ada · Resumen» | «3 novedades en 2 proyectos · 1 te espera». Singular: «1 novedad en 1 proyecto». Sin nada esperando, sin el segundo tramo. «te esperan» con 2 o más |
 | Recordatorio | «Ada · Recordatorio» | El texto de la persona, tal cual se guardó (`label`): «Decidir lo del proveedor» |
 | Recordatorio atrasado (rollback, caída) | «Ada · Recordatorio atrasado» | «‹texto› · era para el mié 25-12, 09:00» |
-| Varios vencidos en la pausa, al encender | «Ada · 3 recordatorios» | «‹texto del primero› · y 2 más» |
+| Varios vencidos en la pausa, al encender | «Ada · 3 recordatorios» | «‹texto del primero› · y 2 más». Lo único agrupado es el push: cada recordatorio llega en su conversación (spec-8d §12.9). Al tocarlo abre «Avisos», que los lista todos |
 
 - **No hay push** para la línea de silencio, ni para «No corrió» (§6), ni para lo retenido por el tope.
 - El **informe no cambia**: sigue empezando por su línea en negrita (`ux-8d.md` §3.3); solo deja de ser el
   cuerpo del push.
+- **El recordatorio en el tema** (nota para el PR 5, #1411): el bloque de `ux-8d.md` §4.2 (palabra de
+  tipo «Recordatorio», la cita, «Listo», «Posponer ▾» y el pie «Te escribo porque me lo pediste el
+  ‹día dd-mm› · Ir a ese mensaje ↑») se arma desde `wait_json` del mensaje entregado (`kind: "at"`): la
+  cita es `text`, la hora es `dueAt` y, si `late`, el pie empieza por «Llegó tarde: era para el ‹día
+  dd-mm, hh:mm›.»; «Ir a ese mensaje ↑» sale de `askedIn`. **La nota de system «Recordatorio» no se
+  muestra para `kind: "at"`**: duplicaría el bloque. «Listo» y «Posponer» llaman a
+  `POST /api/acp/manager/reminders/:id/done` y `/snooze {at}`; «Cancelar» de «Avisos», a `/cancel`.
 - **Diálogo «Notificaciones…»:** dos filas nuevas, «Ada te recuerda algo que le pediste» (encendida) y
   «Llega un resumen de Ada» (apagada). «Avisos › Avisos en este dispositivo»: «Recordatorios: sí ·
   Resúmenes: no», «Cambiar en Notificaciones ›» y la ayuda «El aviso del resumen dice solo cuántas
