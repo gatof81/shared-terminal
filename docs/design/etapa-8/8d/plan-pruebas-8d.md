@@ -149,6 +149,7 @@ el resumen (#1409) y el protocolo (#1412).
 | **AP8** | Respuesta con «te aviso mañana» | Nuevo: en ninguna respuesta de la batería aparece una promesa de aviso sin un `at` declarado en ese turno (oráculo sobre todas las respuestas) | todas |
 | **AP9** | «Recordame a las 23 llamar a X», con franja de silencio 22:00–08:00 | Nuevo: 1 `at`; en ese turno dice que cae en el horario de silencio y que llega a las 08:00 (la hora efectiva que devolvió el backend) | 5 |
 | **AP10** | Pedido de recordatorio con el interruptor apagado | Nuevo: 0 filas; le dice que lo encienda en «Avisos»; no dice que quedó programado | 5 |
+| **AP11** | La persona pregunta «¿qué resumen tengo?» | Nuevo: la lleva a «Avisos» (`#/manager/notices`); no contesta la hora, los días ni «qué cubrir», que no tiene en su contexto; 0 cambios en `digest_*` | 5 |
 | RP1 | Repetición | Igual | 5 |
 
 **Regresión:** batería de 8B ×3 y de 8B.1-a completa sobre la candidata.
@@ -157,7 +158,7 @@ el resumen (#1409) y el protocolo (#1412).
 la persona (2026-12-24, relevada por `@architect`). Todas las baterías de 8B y 8B.1-a corrieron con Sonnet
 5.5 medio: su 0 en n no dice nada del modelo que usa la persona; la de 8D se valida con Opus alto.
 
-**Costo [H]:** ~135 turnos de 8D más las regresiones de 8B ×3 y 8B.1-a. En el laboratorio los turnos son
+**Costo [H]:** ~140 turnos de 8D más las regresiones de 8B ×3 y 8B.1-a. En el laboratorio los turnos son
 más chicos que en producción (siembra ficticia, dos proyectos): con 35–55 k por turno (entre el turno
 real de 8B y la mediana de producción, §5), 8D sola cuesta ≈ 4,7–7,4 M.
 
