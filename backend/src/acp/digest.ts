@@ -37,7 +37,7 @@ import { AcpConversations } from "./conversations.js";
 import { ExternalWaits, type WaitRow, waitView } from "./externalWaits.js";
 import type { ManagerProfile } from "./managerProfile.js";
 import { localText } from "./reminders.js";
-import { localTime, wallToInstant } from "./wallTime.js";
+import { inQuietWindow, localTime, wallToInstant } from "./wallTime.js";
 
 /** Rule 7, per calendar day in the person's zone. */
 export const DIGEST_ACTIVATIONS_MAX = 6;
@@ -207,6 +207,13 @@ export class Digests {
 		// A round cut after its message: settle, never a second one.
 		const sent = await this.byClient(owner, manager.name, `digest:${w.id}`);
 		if (sent) return this.settle(w, "delivered", "delivered", sent.id);
+		// Rule 9 (architect's review of #1409): its hour is never in the window
+		// (the profile refuses it), but a late one — the backend down at its hour,
+		// or the switch turned on at night with one pending — would run inside it.
+		// It waits, open, for the first round after the window, as a reminder does.
+		const l = localTime(this.now(), p.timezone);
+		const nowHhmm = `${String(l.hour).padStart(2, "0")}:${String(l.minute).padStart(2, "0")}`;
+		if (inQuietWindow(nowHhmm, p.quietFrom, p.quietTo)) return;
 		if (!p.proactive) return this.settle(w, "suppressed", "proactive-off", null);
 		const stop = await dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM automation_stop");
 		if (Number(stop.results[0]?.n) > 0) return this.settle(w, "stopped", "automation-stop", null);

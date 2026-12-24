@@ -95,6 +95,22 @@ function markersNow() {
 	);
 }
 const round = () => new Digests(acp).round();
+/** A wall time in the profile's zone, `ms` from now. */
+const hhmmIn = (ms: number) =>
+	new Intl.DateTimeFormat("en-GB", {
+		timeZone: TZ,
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+	}).format(Date.now() + ms);
+/**
+ * The quiet window moved off the clock (written past the profile's validation):
+ * every case runs at whatever hour the suite does, never inside 22–08 by chance.
+ */
+const quietAway = () =>
+	db
+		.prepare("UPDATE manager_profile SET quiet_from = ?, quiet_to = ? WHERE owner_user_id = ?")
+		.run(hhmmIn(3 * 3_600_000), hhmmIn(4 * 3_600_000), OWNER);
 /** «Resúmenes» as the person's list shows it (pinned, unread). */
 const topicView = async () =>
 	(
@@ -164,6 +180,7 @@ beforeEach(async () => {
 			})
 		).status,
 	).toBe(200);
+	quietAway();
 });
 
 describe("pure", () => {
@@ -427,6 +444,25 @@ describe("held, never queued (§4, §12.3) and the caps (rule 7)", () => {
 		).toMatchObject({
 			status: 403,
 			error: "owner-only",
+		});
+	});
+
+	it("a late one inside the quiet window waits, open, for the first round after it (rule 9)", async () => {
+		await call("POST", "/tasks", { projectId: PA, title: "Algo de noche" });
+		const id = dueNow();
+		// A window around the clock now: what a late digest meets at night.
+		db.prepare(
+			"UPDATE manager_profile SET quiet_from = ?, quiet_to = ? WHERE owner_user_id = ?",
+		).run(hhmmIn(-3_600_000), hhmmIn(3_600_000), OWNER);
+		await round();
+		expect(toManager()).toEqual([]);
+		expect(db.prepare("SELECT state FROM external_waits WHERE id = ?").get(id)).toEqual({
+			state: "open",
+		});
+		quietAway();
+		await round();
+		expect(db.prepare("SELECT delivery FROM external_waits WHERE id = ?").get(id)).toEqual({
+			delivery: "delivered",
 		});
 	});
 
