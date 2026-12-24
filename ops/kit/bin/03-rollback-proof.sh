@@ -70,20 +70,6 @@ chk "${H[APP_IMAGE_REPO]}:latest still the running image" "$(docker image inspec
 chk "session containers identical" "$(sessions_snapshot | diff -q "$LOG/sessions-before.txt" - >/dev/null && echo same || echo differ)" same
 sessions_changed "$LOG/sessions-before.txt"
 
-if [ "${R[MIGRATION]}" = none ]; then
-	SCHEMA="R$REL has no migration (ledger stays v${R[LEDGER_VERSION]}): the old image runs on the same schema."
-else
-	SCHEMA="R$REL MIGRATES v${R[LEDGER_VERSION]} -> v${R[MIGRATION]}. Migrations only go forward: this rollback brings back the OLD CODE on the
-NEW schema. Do it only if the release's notes say the old code works on v${R[MIGRATION]}. Getting the old DATA back
-means restoring $(cat "$LOG/backup-dir.txt" 2>/dev/null || echo 'the pre-deploy backup') (npm run restore -- <dir> --force):
-destructive, loses everything written since — owner decision only. Once the release has closed (06 OK) that
-directory is only on the NAS, under ./${H[NAS_MANUAL_DIR]}/ with the same name: download it first and check it
-against its .INVENTORY.sha256."
-	if [ -n "$(lst R MIGRATION_DROPS)" ]; then
-		SCHEMA+="
-This migration DELETES data ($(lst R MIGRATION_DROPS | tr '\n' ' ')): nothing of it exists after the deploy except in that backup."
-	fi
-fi
 cat >"$LOG/ROLLBACK.md" <<MD
 Rollback of the backend to P = ${FROM:0:7} (release R$REL's FROM; exact image $OLD), proven by 03-rollback-proof.sh.
 Never automatic. Order:
@@ -97,10 +83,7 @@ Never automatic. Order:
   4. docker inspect ${H[APP_CONTAINER]} --format '{{.Image}}'   # must print $OLD
      docker exec ${H[APP_CONTAINER]} sh -c 'cd /app && find dist -type f | LC_ALL=C sort | xargs sha256sum' | diff -q - ${R[P_DIST_FILE]}
      curl -sf http://localhost:${RUN[API_PORT]}/health
-Schema: $SCHEMA
-Database: the image tag does not touch it (the SQLite file under DB_DIR stays as the new build left it). If this
-  release applied migrations, going back to P's image ALSO needs the pre-deploy backup restored with
-  \`npm run restore\` and the backend stopped (destructive: owner decision only).
+$(rollback_data_text "$REL" "$(cat "$LOG/backup-dir.txt" 2>/dev/null)")
 Frontend: Pages serves main independently; revert a frontend change with a PR, not with this.
 ACP runners restart themselves into the runner of the restored image when idle (same ACP session).
 MD
