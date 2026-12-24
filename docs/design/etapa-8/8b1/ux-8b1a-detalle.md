@@ -42,7 +42,7 @@ Separación entre campos: `--s-4`; dentro de un campo, `--s-1`.
 | **Nombre** | `input` (CMP-3) con el avatar mediano a la izquierda, que se actualiza mientras escribís (vista previa, no guarda) | Ayuda: «Cómo lo ves en Shared Terminal y cómo se presenta. Cambiarlo no borra su memoria ni sus conversaciones.» |
 | **Color** | `role="radiogroup"` de seis círculos con la inicial; flechas mueven, Espacio elige | Debajo, el nombre del color elegido («Violeta»), que también es el `aria-label` de cada círculo (§2) |
 | **Estilo** | tres tarjetas-radio (`role="radiogroup"`) con su frase de ejemplo; en el teléfono, apiladas y **con la frase** (la frase es lo que se elige) | §1.2 |
-| *(promesa)* | texto fijo debajo de Estilo, con una regla izquierda de 2 px `--c-border-control`; no es un control | «Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.» |
+| *(promesa)* | texto fijo debajo de Estilo, con una regla izquierda de 2 px `--c-border-control`; no es un control | «Con cualquier estilo, sus reglas le piden separar lo que sabe de lo que deduce y decirte cuando algo no cierra. La primera línea de una respuesta puede ser una deducción sin marcar: el detalle y la procedencia están debajo.» |
 | **Detalle** | segmentado CMP-9 (reusar `.acp-inbox-tabs` como dice CMP-9, con `aria-pressed`) | Ayuda según el elegido: Breve «Lo esencial, en pocas líneas.» · Normal «Lo importante y por qué.» · Completo «Todo lo que encontró, con sus fuentes.» |
 | **Iniciativa** | segmentado en escritorio; **radios de 44 px** en el teléfono (los dos rótulos no entran a 360 px, CMP-9) | «Solo lo que pregunto» · «Sugiere qué mirar». Ayuda según el elegido: «No suma opiniones salvo que se las pidas.» / «Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.» |
 | **Instrucciones** | `textarea` (CMP-3, no el editor CMP-22: es un campo, no un archivo), 5 líneas, crece hasta 40 % del alto y después hace scroll | Espacio restante + ayuda en una línea: «Queda el 92 % del espacio · Orientan cómo te habla; no le dan permisos.» Placeholder: «Por ejemplo: primero lo trabado; sin emojis.» |
@@ -349,7 +349,7 @@ Los que llevan el nombre son funciones `(name) => …`; los demás, constantes.
 | `nameError(code, agent?)` | los de §1.4, por código: `bad-display-name` (los cuatro del navegador y el genérico del backend), `display-name-reserved`, `display-name-taken` (con `agent`) |
 | `COLOR_NAMES` | Rosa · Ocre · Oliva · Verde · Azul · Violeta |
 | `STYLE_EXAMPLES` | las tres frases de §1.2 |
-| `CRITICAL_PROMISE` | «Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.» |
+| `CRITICAL_PROMISE` | «Con cualquier estilo, sus reglas le piden separar lo que sabe de lo que deduce y decirte cuando algo no cierra. La primera línea de una respuesta puede ser una deducción sin marcar: el detalle y la procedencia están debajo.» |
 | `DETAIL_HELP` | Breve «Lo esencial, en pocas líneas.» · Normal «Lo importante y por qué.» · Completo «Todo lo que encontró, con sus fuentes.» |
 | `INITIATIVE_LABELS` | «Solo lo que pregunto» · «Sugiere qué mirar» |
 | `INITIATIVE_HELP` | «No suma opiniones salvo que se las pidas.» · «Al final de un informe puede sumar «Mi lectura»: una sola idea, marcada como opinión.» |
