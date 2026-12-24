@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo · 8D — El Manager avisa</title>
+<!-- Prototipo estático de ux-8d.md (tarea #1403). Datos ficticios: el Manager se llama «Ada».
+     Reusa la hoja de 8b1/prototipo-8b1a.html (copiada abajo) y los tokens reales de la app: abrilo
+     desde el repo. Escritorio a 1280×800 (#d-…), teléfono a 390×844 (#p-…). -->
+<link rel="stylesheet" href="../../../../frontend/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--c-bg); color: var(--c-text); font-family: var(--font-ui); }
+body { font-size: var(--fs-m); line-height: var(--lh-ui); }
+a { color: var(--c-accent); text-decoration: none; }
+button, input, textarea, select { font: inherit; color: inherit; }
+p { margin: 0; }
+.screen { display: none; height: 100vh; flex-direction: column; overflow: hidden; }
+.screen:target { display: flex; }
+#index { padding: var(--s-5); max-width: 52rem; }
+body:has(.screen:target) #index { display: none; }
+#index h1 { font-size: var(--fs-title); margin: 0 0 var(--s-3); }
+#index li { margin: var(--s-1) 0; font-size: var(--fs-base); }
+#index p { color: var(--c-text-2); margin-bottom: var(--s-3); }
+
+/* ── Piezas comunes ───────────────────────────── */
+.hdr { display: flex; align-items: center; gap: var(--s-3); height: 57px; padding: 0 var(--s-4) 0 var(--s-5); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.hdr .brand { font-weight: 600; font-size: var(--fs-l); }
+.sp { flex: 1; }
+.ibtn { width: 32px; height: 32px; display: inline-grid; place-items: center; border-radius: var(--radius-s); color: var(--c-text-2); border: 1px solid transparent; background: none; }
+.ibtn.box { border-color: var(--c-border); background: var(--c-surface-2); }
+.ibtn svg { width: 18px; height: 18px; }
+.btn { min-height: 32px; padding: 0 var(--s-3); border-radius: var(--radius-s); border: 1px solid var(--c-border); background: var(--c-surface-2); color: var(--c-text); font-size: var(--fs-m); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
+.btn.primary { background: var(--c-ok-bg); border-color: var(--c-ok-bg); color: var(--c-white); font-weight: 600; }
+.btn.danger { color: var(--c-err-text); }
+.btn.lg { min-height: 44px; }
+.link { color: var(--c-accent); background: none; border: 0; padding: 0; font-size: inherit; cursor: pointer; }
+.muted { color: var(--c-muted); }
+.t2 { color: var(--c-text-2); }
+.small { font-size: var(--fs-s); }
+.xs { font-size: var(--fs-xs); }
+
+/* Avatar: inicial + tono elegido (DESIGN §2: el tono solo en avatar y nombre) */
+.av { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: inline-grid; place-items: center; color: var(--c-white); font-size: var(--fs-xs); font-weight: 600; background: hsl(var(--acp-hue, 210) 45% 32%); flex: none; }
+.av.md { width: 2.25rem; height: 2.25rem; font-size: var(--fs-m); }
+.av.lg { width: 4.5rem; height: 4.5rem; font-size: 1.75rem; }
+.ada { --acp-hue: 265; }
+.arq { --acp-hue: 25; } .dev { --acp-hue: 170; }
+.aname { color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l)); font-weight: 600; }
+
+/* Marca (la de la procedencia de 8B): palabra + forma, sin color semántico */
+.mark { display: inline-flex; align-items: center; height: 1.375rem; padding: 0 7px; margin-right: var(--s-2); border-radius: var(--radius-xs); font-size: var(--fs-s); font-weight: 600; color: var(--c-text); background: var(--c-surface-2); border: 1px solid var(--c-border-control); white-space: nowrap; line-height: 1; vertical-align: 1px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 1.25rem; padding: 0 8px; border-radius: var(--radius-m); font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--c-border); color: var(--c-muted); white-space: nowrap; }
+.chip.ok { color: var(--c-ok); border-color: rgba(var(--c-ok-rgb), .45); }
+.chip.warn { color: var(--c-warn); border-color: rgba(var(--c-warn-rgb), .5); }
+
+/* ── Escritorio ───────────────────────────────── */
+.body { flex: 1; display: flex; min-height: 0; }
+.side { width: 296px; flex: none; background: var(--c-surface); border-right: 1px solid var(--c-border); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; }
+.row, .ident { color: var(--c-text); }
+.row { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); border-radius: var(--radius-s); min-height: 36px; position: relative; }
+.row.sel { background: var(--c-accent-bg); }
+.row.sel::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--c-accent); }
+.row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.row .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.row .s { font-size: var(--fs-s); color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .tm { font-size: var(--fs-xs); color: var(--c-muted); flex: none; }
+.ico { width: 16px; height: 16px; color: var(--c-muted); flex: none; }
+.sgroup { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-2) var(--s-1); font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); }
+.indent { margin-left: 12px; border-left: 1px solid var(--c-border-soft); padding-left: var(--s-2); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--c-ok); }
+.rail { width: 288px; flex: none; border-right: 1px solid var(--c-border-soft); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; background: var(--c-bg); }
+.ident { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2); border-radius: var(--radius-s); }
+.ident .nm { font-weight: 600; font-size: var(--fs-l); display: block; }
+.ident .st { font-size: var(--fs-s); color: var(--c-ok); }
+.pages { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); margin-bottom: var(--s-2); }
+.pages .row { min-height: 40px; color: var(--c-text-2); }
+.cvh { display: flex; align-items: center; padding: var(--s-2); font-weight: 600; font-size: var(--fs-s); }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.thead { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-border); min-height: 53px; }
+.thead .tt { font-weight: 600; font-size: var(--fs-l); }
+.thead .ts { font-size: var(--fs-s); color: var(--c-muted); }
+.scroll { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); }
+.col { max-width: var(--chat-col); margin: 0 auto; display: flex; flex-direction: column; gap: var(--s-4); }
+.pcol { max-width: 44rem; display: flex; flex-direction: column; gap: var(--s-5); }
+
+/* Hilo */
+.msg { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3) var(--s-3); background: var(--c-surface); }
+.msg.me { align-self: flex-end; max-width: 80%; background: var(--c-user-bg); border-color: var(--c-user-border); }
+.mh { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-s); color: var(--c-muted); margin-bottom: var(--s-1); }
+.mh .tm { margin-left: auto; font-size: var(--fs-xs); }
+.mb { font-size: var(--fs-base); line-height: var(--lh-read); }
+.mb p { margin: 0 0 var(--s-2); }
+.mb h4 { font-size: var(--fs-m); margin: var(--s-3) 0 var(--s-1); color: var(--c-text); }
+.mb ul { margin: 0 0 var(--s-2); padding-left: 1.25rem; }
+.mb li { margin-bottom: var(--s-1); }
+.mb li::marker { color: var(--c-muted); }
+.lead { font-weight: 600; }
+.opinion { border-left: 2px solid var(--c-dim); padding-left: var(--s-3); margin: var(--s-2) 0; }
+.mfoot { display: flex; align-items: center; gap: var(--s-3); margin-top: var(--s-2); padding-top: var(--s-2); border-top: 1px solid var(--c-border-soft); font-size: var(--fs-s); flex-wrap: wrap; }
+.sysnote { align-self: center; text-align: center; font-size: var(--fs-s); color: var(--c-muted); }
+.sugs { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.composer { border-top: 1px solid var(--c-border); padding: var(--s-3) var(--s-5); }
+.composer .box { max-width: var(--chat-col); margin: 0 auto; border: 1px solid var(--c-border-control); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); color: var(--c-muted); background: var(--c-surface); min-height: 44px; display: flex; align-items: center; }
+
+/* Páginas (receta de Ajustes del proyecto) */
+.ph { font-size: var(--fs-title); font-weight: 600; margin: 0; }
+.sec { display: flex; flex-direction: column; gap: var(--s-2); }
+.sec > h3 { font-size: var(--fs-base); margin: 0; }
+.help { font-size: var(--fs-s); color: var(--c-text-2); }
+.field { display: flex; flex-direction: column; gap: var(--s-1); }
+.field > label, .lab { font-weight: 600; font-size: var(--fs-m); }
+.input { border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-bg); padding: 0 var(--s-3); min-height: 40px; display: flex; align-items: center; font-size: var(--fs-base); }
+.input.ta { min-height: 7.5rem; align-items: flex-start; padding: var(--s-2) var(--s-3); line-height: var(--lh-read); color: var(--c-text); }
+.input.focus { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent); }
+.saved { font-size: var(--fs-s); color: var(--c-ok); }
+.seg { align-self: flex-start; display: inline-flex; border: 1px solid var(--c-border-control); border-radius: var(--radius-m); overflow: hidden; }
+.seg span { padding: 0 var(--s-3); min-height: 36px; display: inline-flex; align-items: center; border-right: 1px solid var(--c-border-control); }
+.seg span:last-child { border-right: 0; }
+.seg .on { background: var(--c-accent-bg); color: var(--c-accent); font-weight: 600; }
+.swatches { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.sw { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: hsl(var(--acp-hue) 45% 32%); border: 2px solid transparent; display: grid; place-items: center; color: var(--c-white); font-weight: 600; font-size: var(--fs-s); }
+.sw.on { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); }
+.card { border: 1px solid var(--c-border-control); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-1); }
+.card.on { border-color: var(--c-accent); box-shadow: 0 0 0 1px var(--c-accent); }
+.card .ct { font-weight: 600; display: flex; align-items: center; gap: var(--s-2); }
+.card .ex { font-size: var(--fs-s); color: var(--c-text-2); line-height: var(--lh-read); }
+.radio { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid var(--c-border-control); flex: none; }
+.on .radio { border: 5px solid var(--c-accent); }
+.check { width: 1.1rem; height: 1.1rem; border-radius: var(--radius-xs); border: 2px solid var(--c-border-control); flex: none; display: inline-grid; place-items: center; font-size: var(--fs-xs); }
+.check.on { background: var(--c-accent); border-color: var(--c-accent); color: var(--c-bg); }
+.ck { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; font-size: var(--fs-base); }
+.list { display: flex; flex-direction: column; }
+.li { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); }
+.li .tx { flex: 1; min-width: 0; }
+.li .tx .m { font-size: var(--fs-base); }
+.li .tx .sub { font-size: var(--fs-s); color: var(--c-muted); }
+.li .acts { display: flex; gap: var(--s-3); flex: none; font-size: var(--fs-base); }
+.can, .cant { margin: 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-1); font-size: var(--fs-base); }
+.can li::before { content: "✓"; color: var(--c-ok); margin-right: var(--s-2); font-weight: 600; }
+.cant li::before { content: "×"; color: var(--c-muted); margin-right: var(--s-2); font-weight: 600; }
+.fixed { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); }
+.kv { display: grid; grid-template-columns: 12rem 1fr; gap: var(--s-2) var(--s-3); font-size: var(--fs-base); align-items: center; }
+.kv .k { color: var(--c-text-2); }
+.mono { font-family: var(--font-mono); font-size: var(--fs-s); }
+.tag { font-size: var(--fs-xs); font-weight: 600; color: var(--c-text-2); border: 1px dashed var(--c-border-control); border-radius: var(--radius-xs); padding: 0 6px; }
+
+/* Diálogo de alta */
+.veil { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; }
+.stage { position: relative; flex: 1; display: flex; min-height: 0; }
+.dlg { width: 40rem; max-height: 92%; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-l); display: flex; flex-direction: column; overflow: hidden; }
+.dlg .dh { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5) var(--s-2); }
+.dlg .dh h2 { font-size: var(--fs-l); margin: 0; flex: 1; }
+.dlg .steps { font-size: var(--fs-s); color: var(--c-muted); padding: 0 var(--s-5); }
+.dlg .db { padding: var(--s-3) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); overflow: auto; }
+.dlg .df { display: flex; gap: var(--s-2); justify-content: flex-end; padding: var(--s-3) var(--s-5) var(--s-4); border-top: 1px solid var(--c-border-soft); align-items: center; }
+.preview { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--c-border-soft); border-radius: var(--radius-m); background: var(--c-bg); }
+
+/* ── Teléfono ─────────────────────────────────── */
+.ph-hdr { display: flex; align-items: center; gap: var(--s-2); height: 52px; padding: 0 var(--s-2) 0 var(--s-1); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.ph-hdr .back { width: 44px; height: 44px; display: grid; place-items: center; font-size: 1.5rem; color: var(--c-text-2); }
+.ph-hdr .tt { font-weight: 600; font-size: var(--fs-l); }
+.ph-hdr .ts { font-size: var(--fs-s); color: var(--c-muted); display: block; }
+.ph-body { flex: 1; overflow: auto; padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-4); }
+.ph-foot { border-top: 1px solid var(--c-border); padding: var(--s-2) var(--s-3); display: flex; gap: var(--s-2); align-items: center; background: var(--c-surface); }
+.ph-foot .btn { flex: 1; min-height: 44px; }
+.screen.phone .cards { grid-template-columns: 1fr; }
+.screen.phone .kv { grid-template-columns: 1fr; gap: 2px; }
+.screen.phone .kv .k { margin-top: var(--s-2); }
+.screen.phone .li { flex-wrap: wrap; }
+.screen.phone .li .acts { width: 100%; gap: var(--s-4); }
+.screen.phone .row { min-height: 48px; }
+.screen.phone .msg.me { max-width: 88%; }
+.screen.phone .seg span { min-height: 44px; }
+.screen.phone .pages { grid-template-columns: 1fr 1fr; }
+.screen.phone .pages .row { min-height: 48px; }
+.notif { border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface-2); padding: var(--s-2) var(--s-3); display: flex; gap: var(--s-2); align-items: flex-start; }
+.cap { font-size: var(--fs-s); color: var(--c-muted); border-top: 1px dashed var(--c-border-soft); padding-top: var(--s-2); }
+.menu { position: absolute; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-1); width: 17rem; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.menu .mi { padding: var(--s-2) var(--s-3); border-radius: var(--radius-s); min-height: 36px; display: flex; align-items: center; gap: var(--s-2); }
+.menu .mi.hl { background: var(--c-accent-bg); }
+.opt { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-4); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.opt.rec { border-color: var(--c-accent); }
+.opt h3 { margin: 0; font-size: var(--fs-base); }
+.opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-3); }
+.demo { display: flex; gap: var(--s-2); align-items: center; padding: var(--s-2); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); background: var(--c-bg); }
+.img-av { width: 2.25rem; height: 2.25rem; border-radius: 50%; background: radial-gradient(circle at 40% 35%, hsl(30 30% 62%), hsl(220 20% 28%)); flex: none; }
+/* ── Propio de 8B.1-a ─────────────────────────── */
+.seg2 { align-self: flex-start; display: inline-flex; gap: 3px; padding: 3px; background: var(--c-surface-2); border-radius: var(--radius-m); }
+.seg2 span { padding: 0 var(--s-3); min-height: 30px; display: inline-flex; align-items: center; border-radius: var(--radius-s); color: var(--c-text-2); border: 1px solid transparent; }
+.seg2 .on { background: var(--c-bg); border-color: var(--c-border-control); color: var(--c-text); font-weight: 600; }
+.sw.on { outline: 2px solid var(--c-text); outline-offset: 2px; }
+.frow { display: flex; align-items: flex-end; gap: var(--s-2); }
+.frow .input { flex: 1; }
+.savebtn { min-height: 40px; }
+.err { font-size: var(--fs-s); color: var(--c-err-text); }
+.input.bad { border-color: var(--c-err); }
+.promise { font-size: var(--fs-s); color: var(--c-text-2); border-left: 2px solid var(--c-border-control); padding-left: var(--s-3); }
+.offer { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); }
+.offer p { flex: 1 1 16rem; }
+.radios { display: flex; flex-direction: column; }
+.radios .ck { min-height: 44px; }
+.mline { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-3); padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); }
+.mline .tx { flex: 1 1 16rem; min-width: 0; }
+.mline .m { font-size: var(--fs-m); }
+.mline .sub { font-size: var(--fs-s); color: var(--c-muted); margin-top: 2px; }
+.mline .acts { display: flex; gap: var(--s-4); font-size: var(--fs-m); }
+.mline.gone .m { color: var(--c-muted); }
+.sub3 { font-size: var(--fs-m); font-weight: 600; color: var(--c-text-2); margin: var(--s-3) 0 0; }
+.idx { font-size: var(--fs-s); color: var(--c-text-2); white-space: pre-wrap; background: var(--c-bg); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); padding: var(--s-2) var(--s-3); line-height: var(--lh-read); }
+.discl { color: var(--c-accent); font-size: var(--fs-m); }
+.mb li .prov { color: var(--c-muted); font-size: var(--fs-s); }
+.dlg.confirm { width: 30rem; }
+.dlg .db p { font-size: var(--fs-base); line-height: var(--lh-read); }
+.screen.phone .mline .acts { width: 100%; gap: var(--s-5); }
+.screen.phone .mline .acts a { min-height: 44px; display: inline-flex; align-items: center; }
+.screen.phone .seg2 span { min-height: 38px; }
+.screen.phone .savebtn { min-height: 44px; }
+/* ── Propio de 8D ─────────────────────────────── */
+.ada { --acp-hue: 341; }
+.pages3 { grid-template-columns: 1fr 1fr 1fr; }
+.pages3 .row { justify-content: center; padding: var(--s-2) var(--s-1); }
+.pin { width: 12px; height: 12px; color: var(--c-muted); flex: none; }
+.row .n.unread { font-weight: 700; color: var(--c-text); }
+.row .n.read { font-weight: 400; }
+.kind { font-size: var(--fs-s); color: var(--c-text-2); font-weight: 600; }
+.kind::before { content: "· "; color: var(--c-muted); font-weight: 400; }
+/* Línea del sistema: la escribe el backend desde la fila programada, no el modelo */
+.sysline { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); font-size: var(--fs-s); color: var(--c-text-2); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); padding: var(--s-2) var(--s-3); background: var(--c-bg); }
+.sysline b { color: var(--c-text); font-weight: 600; }
+.sysline .acts { display: inline-flex; gap: var(--s-3); margin-left: auto; }
+.daysep { align-self: center; font-size: var(--fs-xs); color: var(--c-muted); font-weight: 600; letter-spacing: .02em; }
+.quiet { align-self: stretch; display: flex; gap: var(--s-2); align-items: baseline; font-size: var(--fs-s); color: var(--c-muted); padding: 0 var(--s-1); }
+.quiet .tm { flex: none; font-variant-numeric: tabular-nums; }
+.why { font-size: var(--fs-s); color: var(--c-text-2); }
+.chips { display: flex; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-2); }
+.quote { border-left: 2px solid var(--c-border-control); padding-left: var(--s-3); font-size: var(--fs-base); line-height: var(--lh-read); }
+.held { border: 1px solid rgba(var(--c-warn-rgb), .5); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); background: var(--c-surface); display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; font-size: var(--fs-m); }
+.held .w { color: var(--c-warn); font-weight: 600; }
+.held p { flex: 1 1 18rem; }
+/* Página Avisos */
+.master { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-3); border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); min-height: 44px; }
+.master .tx { flex: 1; }
+.master .check { margin-top: 3px; }
+.master .lab { display: block; }
+.usage { font-size: var(--fs-base); }
+.usage b { font-variant-numeric: tabular-nums; }
+.paused { border: 1px solid rgba(var(--c-warn-rgb), .5); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); font-size: var(--fs-m); }
+.paused b { color: var(--c-warn); }
+.pr { display: grid; grid-template-columns: 8.5rem 1fr auto; gap: var(--s-1) var(--s-3); align-items: baseline; padding: var(--s-2) 0; border-bottom: 1px solid var(--c-border-soft); }
+.pr .wh { font-size: var(--fs-m); color: var(--c-text); font-variant-numeric: tabular-nums; }
+.pr .wh .k { display: block; font-size: var(--fs-s); color: var(--c-muted); }
+.pr .m { font-size: var(--fs-base); }
+.pr .sub { font-size: var(--fs-s); color: var(--c-muted); margin-top: 2px; }
+.pr .acts { display: flex; gap: var(--s-4); font-size: var(--fs-m); white-space: nowrap; }
+.pr.off .m, .pr.off .wh { color: var(--c-muted); }
+.screen.phone .pr { grid-template-columns: 1fr; gap: 2px; }
+.screen.phone .pr .acts { gap: var(--s-5); }
+.screen.phone .pr .acts a { min-height: 44px; display: inline-flex; align-items: center; }
+.days { display: flex; gap: var(--s-1); flex-wrap: wrap; }
+.day { min-width: 2.5rem; min-height: 36px; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); display: inline-grid; place-items: center; font-size: var(--fs-m); }
+.day.on { background: var(--c-accent-bg); border-color: var(--c-accent); color: var(--c-accent); font-weight: 600; }
+.screen.phone .day { min-width: 2.75rem; min-height: 44px; }
+.formbox { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-4); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-4); }
+.formfoot { display: flex; gap: var(--s-2); justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.screen.phone .formfoot .btn { flex: 1; min-height: 44px; }
+.input.time { width: 7rem; }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--c-surface); border-top: 1px solid var(--c-border); border-radius: var(--radius-l) var(--radius-l) 0 0; padding: var(--s-3) var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: 2px; box-shadow: 0 -8px 24px rgba(0,0,0,.4); }
+.sheet .grab { width: 2.5rem; height: 4px; border-radius: 2px; background: var(--c-border-control); align-self: center; margin-bottom: var(--s-2); }
+.sheet .mi { min-height: 48px; display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-base); border-bottom: 1px solid var(--c-border-soft); }
+.sheet .mi .muted { font-size: var(--fs-m); }
+.lock { flex: 1; background: linear-gradient(180deg, hsl(220 25% 14%), hsl(250 20% 10%)); display: flex; flex-direction: column; align-items: center; padding: var(--s-6, 2rem) var(--s-3) var(--s-3); gap: var(--s-2); }
+.lock .clock { font-size: 4.5rem; font-weight: 300; line-height: 1; margin-top: var(--s-5); }
+.lock .date { font-size: var(--fs-base); color: var(--c-text-2); margin-bottom: var(--s-5); }
+.pn { width: 100%; background: rgba(255,255,255,.10); border-radius: 1.1rem; padding: var(--s-3); display: flex; gap: var(--s-3); backdrop-filter: blur(8px); }
+.pn .av { width: 2.25rem; height: 2.25rem; font-size: var(--fs-m); }
+.pn .t { flex: 1; min-width: 0; }
+.pn .h { display: flex; font-size: var(--fs-m); font-weight: 600; }
+.pn .h .tm { margin-left: auto; font-weight: 400; color: var(--c-text-2); font-size: var(--fs-s); }
+.pn .b { font-size: var(--fs-m); color: var(--c-text); line-height: 1.35; }
+.ph-body > *, .ph-body > div > *, .pcol > * { flex-shrink: 0; }
+.screen.phone .pr .wh .k { display: inline; }
+.screen.phone .pr .wh .k::before { content: " · "; }
+.capbar { position: fixed; left: 0; right: 0; bottom: 0; font-size: var(--fs-xs); color: var(--c-muted); background: var(--c-bg); border-top: 1px dashed var(--c-border-soft); padding: 4px var(--s-3); }
+</style>
+</head>
+<body>
+
+<div id="index">
+<h1>Prototipo · 8D — El Manager avisa</h1>
+<p>Acompaña a <code>ux-8d.md</code> (tarea #1403). Estático, con los tokens reales de la app: abrilo desde el repo. Datos ficticios: el Manager se llama «Ada» (Rosa). Escritorio a 1280×800 (#d-…), teléfono a 390×844 (#p-…). Lo que dice «línea del sistema» lo escribe el backend a partir de lo programado, nunca el modelo.</p>
+<ol>
+<li>Pedir un resumen conversando — <a href="#d-pedir">escritorio</a> · <a href="#p-pedir">teléfono</a></li>
+<li>El resumen de la mañana en «Resúmenes» — <a href="#d-informe">escritorio</a> · <a href="#p-informe">teléfono</a></li>
+<li>Cómo llega al teléfono: aviso en la pantalla bloqueada — <a href="#p-push">teléfono</a></li>
+<li>Silencio: días sin novedades — <a href="#d-silencio">escritorio</a> · <a href="#p-silencio">teléfono</a></li>
+<li>Un recordatorio que llega, con «Listo» y «Posponer» — <a href="#d-recordatorio">escritorio</a> · <a href="#p-recordatorio">teléfono</a></li>
+<li>Página «Avisos»: control y lo programado — <a href="#d-avisos">escritorio</a> · <a href="#p-avisos">teléfono</a></li>
+<li>Un resumen nuevo o editado desde «Avisos» — <a href="#d-form">escritorio</a> · <a href="#p-form">teléfono</a></li>
+<li>Tope alcanzado: lo retenido — <a href="#d-retenido">escritorio</a> · <a href="#p-retenido">teléfono</a></li>
+<li>Todo en pausa (interruptor apagado) — <a href="#d-pausa">escritorio</a> · <a href="#p-pausa">teléfono</a></li>
+</ol>
+</div>
+
+<template id="tpl-hdr"><header class="hdr"><span class="ibtn box">☰</span><span class="brand">Shared Terminal</span><span class="sp"></span><span class="ibtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg></span><span class="ibtn">✉</span><span class="ibtn box">◯</span></header></template>
+<template id="tpl-side"><nav class="side">
+	<span class="btn primary" style="width:100%;margin-bottom:var(--s-2)">+ Sesión nueva</span>
+	<a class="row sel"><span class="av ada">A</span><span class="t"><span class="n">Ada</span></span><span class="tm">08:00</span></a>
+	<a class="row"><svg class="ico" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6"/><rect x="9" y="1" width="6" height="6"/><rect x="1" y="9" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/></svg><span class="t"><span class="n">Resumen</span></span></a>
+	<div class="sgroup">▾ Proyectos</div>
+	<div class="indent"><a class="row"><span class="t"><span class="n">Plataforma web</span></span></a><a class="row"><span class="t"><span class="n">Sitio de ventas</span></span></a><a class="row"><span class="t"><span class="n">App de reservas</span></span></a></div>
+</nav></template>
+<template id="tpl-rail"><aside class="rail">
+	<a class="ident"><span class="av md ada">A</span><span><span class="nm">Ada</span><span class="st">disponible</span></span></a>
+	<div class="pages pages3"><a class="row" data-p="memoria">Memoria</a><a class="row" data-p="avisos" href="#d-avisos">Avisos</a><a class="row" data-p="ajustes">Ajustes</a></div>
+	<div class="cvh"><span class="sp">Conversaciones</span><span class="muted">⋯ +</span></div>
+	<a class="row" data-c="resumenes" href="#d-informe"><svg class="pin" viewBox="0 0 16 16" fill="currentColor"><path d="M10 1l5 5-2 1-3 3 .5 3.5L9 15l-3-3-4 3 3-4-3-3 1.5-1.5L7 6l3-3z"/></svg><span class="t"><span class="n" data-unread>Resúmenes</span></span><span class="tm">08:00</span></a>
+	<a class="row" data-c="proveedores" href="#d-recordatorio"><span class="t"><span class="n read">Proveedores</span></span><span class="tm">23-12</span></a>
+	<a class="row" data-c="prefs" href="#d-pedir"><span class="t"><span class="n read">Cómo prefiero los resúmenes</span></span><span class="tm">20-12</span></a>
+	<a class="row"><span class="t"><span class="n read">Qué cambió en Plataforma web</span></span><span class="tm">18-12</span></a>
+</aside></template>
+
+<!-- El informe de la mañana (lo comparten escritorio y teléfono) -->
+<template id="tpl-informe"><div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="kind">Resumen diario</span><span class="tm">08:00</span></div>
+	<div class="mb"><p class="lead">Te esperan 2 decisiones; anoche se cerraron 3 tareas.</p>
+	<p><b>Te esperan</b> · <a>Pendientes ›</a></p><ul>
+		<li><a>#43</a> Formato de las fechas en el exportador — @arq te pregunta desde ayer 18:40.</li>
+		<li><a>#51</a> Revisión del cambio de precios — en revisión sin revisor; solo vos podés aprobarla.</li></ul>
+	<p><b>Esta noche</b> <span class="muted small">(desde ayer 20:00)</span></p><ul>
+		<li><b>Plataforma web:</b> se cerraron #44, #46 y #47; se mergeó el PR #52 «Filtro por cliente».</li>
+		<li><b>Sitio de ventas:</b> @dev abrió el PR #19; los checks fallaron dos veces y quedó trabado en <a>#28</a> (espera un token que no tiene).</li></ul>
+	<p><b>Sin movimiento</b></p><ul>
+		<li><b>App de reservas:</b> ningún cambio desde el lunes 16:10, con 2 tareas abiertas. <span class="mark">inferencia</span>Parece esperar tu respuesta en #12.</li></ul>
+	<p class="muted small">Siguen igual que ayer: #28 trabada.</p>
+	<p><b>Mi lectura</b></p><ul><li><span class="mark">opinión</span>Si respondés #43 hoy, el exportador puede estar el viernes.</li></ul>
+	<p class="muted small">Leído de ayer 08:00 a hoy 08:00 · hora de Argentina.</p></div>
+	<div class="mfoot"><span class="why">Te escribo por tu resumen diario de las 08:00, pedido el 20-12 en «Cómo prefiero los resúmenes» · <a>Cambiar ›</a></span><span class="sp"></span><a>Procedencia y fuentes ▾</a></div></div></template>
+
+<!-- Página Avisos (escritorio y teléfono) -->
+<template id="tpl-avisos"><div style="display:contents">
+	<div class="master"><span class="check on">✓</span><span class="tx"><span class="lab">Puede escribirte por su cuenta</span><span class="help">Resúmenes, recordatorios y seguimientos. Apagado, no corre nada de lo programado; tus mensajes le llegan igual.</span></span></div>
+	<div class="sec"><h3>Hoy</h3>
+		<p class="usage">Usó <b>2 de 6</b> activaciones propias. <span class="t2">Se renuevan a las 00:00.</span></p>
+		<p class="help">Cuenta 1 cada resumen con novedades y cada seguimiento que pediste que te explique. Un recordatorio, un resumen sin novedades y lo que le preguntás vos no cuentan.</p></div>
+	<div class="sec"><h3>Programado</h3>
+		<div class="pr"><span class="wh">08:00<span class="k">todos los días</span></span><div class="tx"><p class="m">Resumen diario · «Lo que me espera y lo que pasó a la noche»</p><p class="sub">Último: hoy 08:00 · con novedades · <a>Ir ›</a></p></div><span class="acts"><a href="#d-form">Editar</a><a>Quitar</a></span></div>
+		<div class="pr"><span class="wh">vie 27-12, 09:00<span class="k">una vez</span></span><div class="tx"><p class="m">Recordatorio · «Decidir lo del proveedor»</p><p class="sub">Lo pediste el 23-12 en «Proveedores» ›</p></div><span class="acts"><a>Posponer</a><a>Cancelar</a></span></div>
+		<div class="pr"><span class="wh">vie 27-12, 17:00<span class="k">los viernes</span></span><div class="tx"><p class="m">Resumen semanal · «La semana por proyecto y qué quedó trabado»</p><p class="sub">Último: vie 20-12 · con novedades</p></div><span class="acts"><a>Editar</a><a>Quitar</a></span></div>
+		<div class="pr"><span class="wh">cuando ocurra<span class="k">hasta el 23-01</span></span><div class="tx"><p class="m">Seguimiento · cuando termine <a>#42</a> «Investigación de pagos», avisarte y resumir sus conclusiones</p><p class="sub">Lo pediste el 22-12 en «Proveedores» › · cuenta 1 activación al cumplirse</p></div><span class="acts"><a>Cancelar</a></span></div>
+		<div style="display:flex;gap:var(--s-3);align-items:center;flex-wrap:wrap;margin-top:var(--s-2)"><span class="btn">+ Resumen</span><span class="help">Los recordatorios y seguimientos se piden conversando: «recordame…», «avisame cuando…».</span></div>
+		<p class="discl" style="margin-top:var(--s-2)">Anteriores · 6 ▸</p></div>
+	<div class="sec"><h3>Horario de silencio</h3>
+		<div class="frow" style="align-items:center;gap:var(--s-2)"><span>de</span><div class="input time">22:00</div><span>a</span><div class="input time">08:00</div></div>
+		<p class="help">En esa franja no te escribe ni te avisa: lo que venza se entrega al terminar. Las preguntas de los agentes no pasan por Ada y siguen su propio aviso.</p></div>
+	<div class="sec"><h3>Avisos en este dispositivo</h3>
+		<p class="usage">Recordatorios y seguimientos: <b>sí</b> · Resúmenes: <b>no</b></p>
+		<p class="help"><a>Cambiar en Notificaciones ›</a> Sin aviso, igual los ves en negrita en su conversación.</p></div>
+</div></template>
+
+<!-- ════════════ 1. Pedir ════════════ -->
+<section class="screen" id="d-pedir">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="prefs"></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Cómo prefiero los resúmenes</span><br><span class="ts">Ada · disponible</span></span></div>
+		<div class="scroll"><div class="col">
+			<div class="msg me"><div class="mh">Vos → Ada<span class="tm">20-12, 21:14</span></div><div class="mb">Mandame un resumen todos los días a las 8: lo que me espera y lo que pasó a la noche.</div></div>
+			<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">21:14</span></div>
+				<div class="mb"><p>Listo: todos los días a las 08:00 te escribo en «Resúmenes» con lo que te espera y lo que pasó desde el resumen anterior.</p><p>Si no hay novedades, dejo una sola línea y no te aviso.</p></div>
+				<div class="sysline"><span><b>Programado</b> · Resumen diario · todos los días, 08:00 · «Lo que me espera y lo que pasó a la noche»</span><span class="acts"><a href="#d-avisos">Ver en Avisos ›</a><a>Deshacer</a></span></div></div>
+			<div class="msg me"><div class="mh">Vos → Ada<span class="tm">21:16</span></div><div class="mb">Y los viernes a las 5 de la tarde, la semana por proyecto.</div></div>
+			<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">21:16</span></div>
+				<div class="mb"><p>Hecho: los viernes a las 17:00, la semana por proyecto y qué quedó trabado.</p></div>
+				<div class="sysline"><span><b>Programado</b> · Resumen semanal · viernes, 17:00 · «La semana por proyecto y qué quedó trabado»</span><span class="acts"><a>Ver en Avisos ›</a><a>Deshacer</a></span></div></div>
+		</div></div>
+		<div class="composer"><div class="box">Escribile a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-pedir">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Cómo prefiero los resúmenes</span><span class="ts">Ada · disponible</span></span></header>
+	<div class="ph-body">
+		<div class="msg me"><div class="mh">Vos → Ada<span class="tm">21:14</span></div><div class="mb">Mandame un resumen todos los días a las 8: lo que me espera y lo que pasó a la noche.</div></div>
+		<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">21:14</span></div>
+			<div class="mb"><p>Listo: todos los días a las 08:00 te escribo en «Resúmenes» con lo que te espera y lo que pasó desde el resumen anterior.</p><p>Si no hay novedades, dejo una sola línea y no te aviso.</p></div>
+			<div class="sysline"><span><b>Programado</b> · Resumen diario · todos los días, 08:00 · «Lo que me espera y lo que pasó a la noche»</span><span class="acts"><a>Ver en Avisos ›</a><a>Deshacer</a></span></div></div>
+		<div class="msg me"><div class="mh">Vos → Ada<span class="tm">21:20</span></div><div class="mb">Mejor a las 7 y media, y solo de lunes a viernes.</div></div>
+		<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">21:20</span></div>
+			<div class="mb"><p>Cambiado: de lunes a viernes a las 07:30. Las 07:30 caen dentro de tu horario de silencio (hasta las 08:00): ¿lo corro igual o lo paso a las 08:00?</p></div></div>
+	</div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Escribile a Ada…</div></div>
+</section>
+
+<!-- ════════════ 2. Informe ════════════ -->
+<section class="screen" id="d-informe">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="resumenes" data-read></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Resúmenes</span><br><span class="ts">Lo que Ada te escribe por su cuenta</span></span></div>
+		<div class="scroll"><div class="col">
+			<div class="quiet"><span class="tm">ayer 08:00</span><span>Resumen diario · sin novedades desde el lunes 08:00.</span></div>
+			<span class="daysep">HOY · MARTES 24-12</span>
+			<div data-tpl="tpl-informe"></div>
+		</div></div>
+		<div class="composer"><div class="box">Respondele a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-informe">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Resúmenes</span><span class="ts">Ada · por su cuenta</span></span></header>
+	<div class="ph-body"><span class="daysep">HOY · MARTES 24-12</span><div data-tpl="tpl-informe"></div></div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Respondele a Ada…</div></div>
+</section>
+
+<!-- ════════════ 3. Push ════════════ -->
+<section class="screen phone" id="p-push">
+	<div class="lock">
+		<span class="clock">9:01</span><span class="date">viernes, 27 de diciembre</span>
+		<div class="pn"><span class="av ada">A</span><span class="t"><span class="h">Ada · Recordatorio<span class="tm">ahora</span></span><span class="b">Decidir lo del proveedor. Lo pediste el lunes en «Proveedores».</span></span></div>
+		<div class="pn"><span class="av ada">A</span><span class="t"><span class="h">Ada · Resumen diario<span class="tm">08:00</span></span><span class="b">Te esperan 2 decisiones; anoche se cerraron 3 tareas.</span></span></div>
+		<div class="pn" style="opacity:.75"><span class="av" style="--acp-hue:25">A</span><span class="t"><span class="h">@arq te pregunta<span class="tm">ayer 18:40</span></span><span class="b">Plataforma web · ¿Fechas en ISO o en formato local?</span></span></div>
+	</div>
+	<p class="capbar">El de resumen solo llega si lo encendés en Notificaciones (apagado por defecto). El de @arq existe hoy y no pasa por Ada.</p>
+</section>
+
+<!-- ════════════ 4. Silencio ════════════ -->
+<template id="tpl-quiet"><div style="display:contents">
+	<span class="daysep">SÁBADO 21-12</span>
+	<div class="quiet"><span class="tm">08:00</span><span>Resumen diario · sin novedades desde el viernes 08:00.</span></div>
+	<span class="daysep">DOMINGO 22-12</span>
+	<div class="quiet"><span class="tm">08:00</span><span>Resumen diario · sin novedades. Sigue esperándote 1 decisión · <a>Pendientes ›</a></span></div>
+	<span class="daysep">LUNES 23-12</span>
+	<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="kind">Resumen diario</span><span class="tm">08:00</span></div>
+		<div class="mb"><p class="lead">Una sola novedad: @dev cerró #45 en Plataforma web. Sigue esperándote #43.</p></div>
+		<div class="mfoot"><span class="why">Te escribo por tu resumen diario de las 08:00 · <a>Cambiar ›</a></span></div></div>
+	<span class="daysep">MARTES 24-12</span>
+	<div class="quiet"><span class="tm">08:00</span><span>Resumen diario · sin novedades desde ayer 08:00.</span></div>
+</div></template>
+<section class="screen" id="d-silencio">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="resumenes" data-read></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Resúmenes</span><br><span class="ts">Lo que Ada te escribe por su cuenta</span></span></div>
+		<div class="scroll"><div class="col"><div data-tpl="tpl-quiet"></div></div></div>
+		<div class="composer"><div class="box">Respondele a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-silencio">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Resúmenes</span><span class="ts">Ada · por su cuenta</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-quiet"></div></div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Respondele a Ada…</div></div>
+</section>
+
+<!-- ════════════ 5. Recordatorio ════════════ -->
+<template id="tpl-rec"><div style="display:contents">
+	<div class="msg me"><div class="mh">Vos → Ada<span class="tm">lun 23-12, 19:02</span></div><div class="mb">Recordame decidir lo del proveedor el viernes.</div></div>
+	<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="tm">19:02</span></div>
+		<div class="mb"><p>Te lo recuerdo el viernes 27-12 a las 09:00. Si preferís otra hora, decime.</p></div>
+		<div class="sysline"><span><b>Programado</b> · Recordatorio · vie 27-12, 09:00 · «Decidir lo del proveedor»</span><span class="acts"><a>Ver en Avisos ›</a><a>Deshacer</a></span></div></div>
+	<span class="daysep">VIERNES 27-12</span>
+	<div class="msg"><div class="mh"><span class="av ada">A</span><span class="aname ada">Ada</span><span class="kind">Recordatorio</span><span class="tm">09:00</span></div>
+		<div class="mb"><p class="quote">Decidir lo del proveedor.</p></div>
+		<div class="chips"><span class="btn">Listo</span><span class="btn">Posponer ▾</span></div>
+		<div class="mfoot"><span class="why">Te escribo porque me lo pediste el lunes 23-12 · <a>Ir a ese mensaje ↑</a></span></div></div>
+</div></template>
+<section class="screen" id="d-recordatorio">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="proveedores"></div>
+	<main class="main" style="position:relative">
+		<div class="thead"><span style="flex:1"><span class="tt">Proveedores</span><br><span class="ts">Ada · disponible</span></span></div>
+		<div class="scroll"><div class="col"><div data-tpl="tpl-rec"></div></div></div>
+		<div class="composer"><div class="box">Escribile a Ada…</div></div>
+		<div class="menu" style="left:calc(50% - 21rem + 6.5rem);bottom:9.5rem"><div class="mi hl">En 1 hora <span class="sp"></span><span class="muted small">10:00</span></div><div class="mi">Mañana <span class="sp"></span><span class="muted small">sáb 09:00</span></div><div class="mi">El lunes <span class="sp"></span><span class="muted small">30-12, 09:00</span></div><div class="mi">Elegir día y hora…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-recordatorio">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Proveedores</span><span class="ts">Ada · disponible</span></span></header>
+	<div class="ph-body" style="position:relative"><div data-tpl="tpl-rec"></div></div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Escribile a Ada…</div></div>
+	<div class="veil" style="place-items:end stretch"><div class="sheet" role="dialog" aria-label="Posponer"><span class="grab"></span><b style="padding:var(--s-1) 0 var(--s-2)">Posponer «Decidir lo del proveedor»</b>
+		<div class="mi">En 1 hora<span class="muted">10:00</span></div><div class="mi">Mañana<span class="muted">sáb 28-12, 09:00</span></div><div class="mi">El lunes<span class="muted">30-12, 09:00</span></div><div class="mi" style="border:0">Elegir día y hora…</div></div></div>
+</section>
+
+<!-- ════════════ 6. Avisos ════════════ -->
+<section class="screen" id="d-avisos">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="avisos"></div>
+	<main class="main"><div class="scroll"><div class="pcol"><h2 class="ph">Avisos de Ada</h2><div data-tpl="tpl-avisos"></div></div></div></main></div>
+</section>
+<section class="screen phone" id="p-avisos">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Avisos</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-avisos"></div></div>
+</section>
+
+<!-- ════════════ 7. Formulario ════════════ -->
+<template id="tpl-form"><div class="formbox" role="group" aria-labelledby="h-form">
+	<b id="h-form">Resumen diario</b>
+	<div class="field"><label>Hora</label><div class="input time">08:00</div></div>
+	<div class="field"><span class="lab">Días</span>
+		<span class="seg2"><span class="on">Todos</span><span>Lunes a viernes</span><span>Elegir</span></span>
+		<div class="days" aria-hidden="true"><span class="day on">L</span><span class="day on">M</span><span class="day on">X</span><span class="day on">J</span><span class="day on">V</span><span class="day on">S</span><span class="day on">D</span></div></div>
+	<div class="field"><label>Qué cubrir</label><div class="input ta">Lo que me espera y lo que pasó a la noche.</div>
+		<span class="help">En tus palabras. «Te esperan» va siempre primero y lo que no se movió entra solo si cambió.</span></div>
+	<p class="help">Corre 1 vez por día (hora de Argentina). Si no hay novedades deja una línea y no cuenta para el tope.</p>
+	<div class="formfoot"><span class="btn">Cancelar</span><span class="btn primary">Guardar</span></div>
+</div></template>
+<section class="screen" id="d-form">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="avisos"></div>
+	<main class="main"><div class="scroll"><div class="pcol"><h2 class="ph">Avisos de Ada</h2>
+		<div class="master"><span class="check on">✓</span><span class="tx"><span class="lab">Puede escribirte por su cuenta</span></span></div>
+		<div class="sec"><h3>Programado</h3>
+			<div data-tpl="tpl-form"></div>
+			<div class="pr"><span class="wh">vie 27-12, 09:00<span class="k">una vez</span></span><div class="tx"><p class="m">Recordatorio · «Decidir lo del proveedor»</p></div><span class="acts"><a>Posponer</a><a>Cancelar</a></span></div></div>
+	</div></div></main></div>
+</section>
+<section class="screen phone" id="p-form">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Avisos</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-form"></div></div>
+</section>
+
+<!-- ════════════ 8. Retenido ════════════ -->
+<template id="tpl-held"><div style="display:contents">
+	<span class="daysep">HOY · VIERNES 27-12</span>
+	<div class="quiet"><span class="tm">08:00</span><span>Resumen diario · <a>con novedades ↓</a></span></div>
+	<div class="held" role="status"><span class="w">Retenido</span><p>El resumen semanal de las 17:00 no corrió: hoy Ada ya usó 6 de 6 activaciones propias.</p><span class="btn">Correrlo ahora</span><a>Saltearlo</a></div>
+	<p class="why" style="align-self:center">«Correrlo ahora» es un pedido tuyo: no cuenta para el tope. Si no hacés nada, el próximo resumen cubre este período.</p>
+</div></template>
+<section class="screen" id="d-retenido">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-conv="resumenes"></div>
+	<main class="main">
+		<div class="thead"><span style="flex:1"><span class="tt">Resúmenes</span><br><span class="ts">Lo que Ada te escribe por su cuenta</span></span></div>
+		<div class="scroll"><div class="col"><div data-tpl="tpl-held"></div></div></div>
+		<div class="composer"><div class="box">Respondele a Ada…</div></div>
+	</main></div>
+</section>
+<section class="screen phone" id="p-retenido">
+	<header class="ph-hdr"><span class="back">‹</span><span class="av ada">A</span><span style="flex:1;min-width:0"><span class="tt">Resúmenes</span><span class="ts">Ada · por su cuenta</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-held"></div></div>
+	<div class="ph-foot"><div class="input" style="flex:1;min-height:44px;color:var(--c-muted)">Respondele a Ada…</div></div>
+</section>
+
+<!-- ════════════ 9. Pausa ════════════ -->
+<template id="tpl-pausa"><div style="display:contents">
+	<div class="master"><span class="check"></span><span class="tx"><span class="lab">Puede escribirte por su cuenta</span><span class="help">Apagado: no corre nada de lo programado. Tus mensajes le llegan igual.</span></span></div>
+	<p class="paused"><b>En pausa</b> desde el jueves 26-12, 21:05. Mientras tanto venció 1 recordatorio: te lo muestro al volver a encenderlo. Los resúmenes que no corran no se recuperan: el siguiente cubre todo el período.</p>
+	<div class="sec"><h3>Programado · en pausa</h3>
+		<div class="pr off"><span class="wh">08:00<span class="k">todos los días</span></span><div class="tx"><p class="m">Resumen diario · «Lo que me espera y lo que pasó a la noche»</p></div><span class="acts"><a>Editar</a><a>Quitar</a></span></div>
+		<div class="pr off"><span class="wh">vie 27-12, 09:00<span class="k">venció en la pausa</span></span><div class="tx"><p class="m">Recordatorio · «Decidir lo del proveedor»</p></div><span class="acts"><a>Posponer</a><a>Cancelar</a></span></div></div>
+</div></template>
+<section class="screen" id="d-pausa">
+	<div data-tpl="tpl-hdr"></div>
+	<div class="body"><div data-tpl="tpl-side"></div><div data-tpl="tpl-rail" data-page="avisos" data-read></div>
+	<main class="main"><div class="scroll"><div class="pcol"><h2 class="ph">Avisos de Ada</h2><div data-tpl="tpl-pausa"></div></div></div></main></div>
+</section>
+<section class="screen phone" id="p-pausa">
+	<header class="ph-hdr"><span class="back">‹</span><span><span class="tt">Avisos</span><span class="ts">Ada</span></span></header>
+	<div class="ph-body"><div data-tpl="tpl-pausa"></div></div>
+</section>
+
+<script>
+// Clona las plantillas (sin datos) y marca la página o conversación elegida.
+function fill(root) {
+	for (const slot of root.querySelectorAll("[data-tpl]")) {
+		const node = document.getElementById(slot.dataset.tpl).content.firstElementChild.cloneNode(true);
+		if (slot.dataset.page) for (const a of node.querySelectorAll("[data-p]")) if (a.dataset.p === slot.dataset.page) a.classList.add("sel");
+		if (slot.dataset.conv) for (const a of node.querySelectorAll("[data-c]")) if (a.dataset.c === slot.dataset.conv) a.classList.add("sel");
+		for (const n of node.querySelectorAll("[data-unread]")) n.classList.add(slot.hasAttribute("data-read") ? "read" : "unread");
+		slot.replaceWith(node);
+		fill(node.parentElement ?? root);
+	}
+}
+fill(document);
+</script>
+</body>
+</html>

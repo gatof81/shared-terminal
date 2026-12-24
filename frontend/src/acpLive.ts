@@ -58,6 +58,12 @@ export type AcpLiveEvent =
 	/** Stage 5B: a project's mode, repo or read state changed. */
 	| ({ type: "automation" } & ProjectAutomation)
 	| ({ type: "automation-access" } & ProjectAccess)
+	/** I-14: a root crossed 80 % of its budget (once per root and limit). */
+	| {
+			type: "budget-warn";
+			projectId: string;
+			task: { id: number; title: string; used: number; limit: number };
+	  }
 	/** 5C: the server-wide stop was put or taken off (admin). */
 	| { type: "automation-stop"; stopped: boolean; since: string | null }
 	/** Deleted for good: a topic (`conversationId`), or one part of the Archive (`projectId` | `agent`). */
@@ -150,7 +156,8 @@ function connect(): void {
 			ev.type === "wait" ||
 			ev.type === "automation" ||
 			ev.type === "automation-access" ||
-			ev.type === "automation-stop"
+			ev.type === "automation-stop" ||
+			ev.type === "budget-warn"
 		)
 			emit(ev as AcpLiveEvent);
 	};

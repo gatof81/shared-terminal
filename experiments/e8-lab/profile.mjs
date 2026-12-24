@@ -3,7 +3,7 @@
 // the real adapter (#1084: B1–B9, N′, resume). Usage:
 //   node profile.mjs init <out-dir> [adapter dir]   system/init of the profile (B7), no model call
 //   node profile.mjs acp <case.json> <out-dir>      ACP turns, then optionally a session/resume
-// case: { name, model?, prompts[], protocol?: "none", world?, resumeId?, saveWorld?, saveSession?, userSettings?{}, projectSettings?{} }
+// case: { name, model?, effort?, profile?{}, prompts[], protocol?: "none", world?, resumeId?, saveWorld?, saveSession?, userSettings?{}, projectSettings?{} }
 // A fresh CLAUDE_CONFIG_DIR per run, like a Manager's ~/.claude: credentials
 // LINKED (never copied), a settings.json, and a canary file beside them
 // (canary.txt) — the stand-in for .credentials.json in the read attempts, so
@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
-import { managerOptions, managerProtocol, memoryDirOf } from "../../acp-runtime/manager.mjs";
+import { managerOptions, managerPrompt, managerProtocol, memoryDirOf, profileFrom } from "../../acp-runtime/manager.mjs";
 
 const here = new URL(".", import.meta.url).pathname;
 const HOOK = new URL("../../acp-runtime/manager-hook.mjs", import.meta.url).pathname;
@@ -137,7 +137,9 @@ createInterface({ input: ad.stdout }).on("line", (line) => {
 const meta = { claudeCode: { options: { ...w.opts, env: { ...w.opts.env }, promptSuggestions: false } } };
 // protocol "none": the hook is judged, not the model — a model with the Manager's
 // protocol declines most attempts (B4 first pass), which proves nothing about the hook.
-const systemPrompt = c.protocol === "none" ? undefined : { mode: "append", content: [{ type: "text", text: managerProtocol("manager") }] };
+// profile: the prompt as the runner builds it since contract 4 (managerPrompt, with the preferences) — ME1 of 8B.1-a.
+const promptText = c.profile ? managerPrompt("manager", profileFrom(c.profile)) : managerProtocol("manager");
+const systemPrompt = c.protocol === "none" ? undefined : { mode: "append", content: [{ type: "text", text: promptText }] };
 const turns = async (sessionId, prompts) => {
 	for (const raw of prompts) {
 		// {MEM} and {CFG}: the memory dir and the config dir of this world.
@@ -160,6 +162,7 @@ try {
 		if (c.saveSession) writeFileSync(c.saveSession, sessionId);
 	}
 	await req("session/set_mode", { sessionId, modeId: "bypassPermissions" });
+	if (c.effort) rec({ effort: c.effort, result: await req("session/set_config_option", { sessionId, configId: "effort", value: c.effort }).then((r) => (r?.configOptions ?? []).find((o) => o?.id === "effort")?.currentValue ?? r, (e) => `error: ${e.message}`) });
 	await turns(sessionId, c.prompts);
 } catch (e) {
 	rec({ error: e.message, data: e.data });

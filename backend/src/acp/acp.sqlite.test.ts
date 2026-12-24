@@ -8027,6 +8027,23 @@ describe("Pendientes in batch (#893): archive, delete, read, review; the inbox's
 			db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
 	});
 
+	it("the inbox's budgets are a page of 200 tasks, like its other lists", async () => {
+		const ins = db.prepare(
+			`INSERT INTO tasks (owner_user_id, project_id, type, title, status, requests_used, requests_limit, created_by, updated_by)
+			 VALUES (?, ?, 'task', 'agotada', 'todo', 5, 5, 'owner', 'owner')`,
+		);
+		const ids = Array.from({ length: 205 }, () => Number(ins.run(OWNER, PB).lastInsertRowid));
+		const box = (await call(owner, "GET", "/inbox")).body;
+		// The cap is on tasks: a root spent on both caps gives two rows.
+		expect(
+			new Set((box.budgets as Array<{ taskId: number }>).map((b) => b.taskId)).size,
+		).toBeLessThanOrEqual(200);
+		expect(box.totals.budgets).toBe(box.budgets.length);
+		db.prepare("DELETE FROM tasks WHERE id IN (SELECT value FROM json_each(?))").run(
+			JSON.stringify(ids),
+		);
+	});
+
 	it("the inbox: real totals past the page of 200, and the tasks awaiting the person per project", async () => {
 		const many = Array.from({ length: 205 }, () => msg(t[4], "uncertain"));
 		db.prepare(
