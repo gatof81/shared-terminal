@@ -7,7 +7,6 @@
 
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
 import { type AcpInbox, acpInbox } from "./api.js";
-import { withoutBudgetWarnings } from "./waitsModel.js";
 
 const DEBOUNCE_MS = 500;
 const POLL_MS = 15_000;
@@ -60,6 +59,8 @@ export function startInbox(): void {
 			// A task changed: one in review with no reviewer, or a budget spent or
 			// raised — decisions of the project's pill and the rail (I-15).
 			ev.type === "task" ||
+			// I-14: a root crossed 80 % — its row in Pendientes, a decision.
+			ev.type === "budget-warn" ||
 			// 5C: a project's read state changed (unreadable rows), or a held result
 			// / an expired deploy was born or reviewed — not every read of a wait.
 			ev.type === "automation" ||
@@ -109,7 +110,7 @@ export function refreshInbox(delay = DEBOUNCE_MS): void {
 			.then(() => acpInbox())
 			.then((box) => {
 				if (g !== gen) return;
-				inbox = withoutBudgetWarnings(box);
+				inbox = box;
 				failed = false;
 				for (const l of listeners) l();
 			})

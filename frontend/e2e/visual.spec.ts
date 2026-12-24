@@ -588,8 +588,9 @@ test.describe("visual", () => {
 		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await detailSettled(page);
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
-		await page.getByRole("radio", { name: "+50 pedidos" }).check();
-		await expect(page.locator(".tb-budget-sum")).toContainText("200");
+		await page.getByRole("radio", { name: "+150 (×2)" }).check();
+		await expect(page.locator(".tb-budget-sum")).toContainText("300");
+		await expect(page.locator(".tb-spend-list")).toBeVisible();
 		await shot(page, "task-budget");
 	});
 

@@ -318,7 +318,7 @@ test.describe("task board", () => {
 		await more.click();
 		await rows.nth(3).getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
 		await expect(
-			page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" }),
+			page.getByRole("dialog", { name: "Ampliar el presupuesto de «Optimización de CI»" }),
 		).toBeVisible();
 	});
 

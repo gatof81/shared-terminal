@@ -52,6 +52,7 @@ import {
 	type AcpMessage,
 	type AcpQuestion,
 	acpConversations,
+	acpDismissBudgetWarning,
 	acpReadAll,
 	acpReadConversation,
 	acpReview,
@@ -62,6 +63,7 @@ import {
 	type ExternalWait,
 } from "./api.js";
 import { continuationCapOf, ensureAutomation, onAutomation } from "./automationStore.js";
+import { percentText } from "./budgetModel.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
@@ -720,18 +722,29 @@ function decideNodes(
 }
 
 /**
- * A spent budget (I-15): «Etapa 6 sin presupuesto: 150 de 150 pedidos.» and
- * «Ampliar…». No «Dar por vista»: it goes by raising it or finishing the task.
+ * A budget that needs the person (I-15, I-14): a spent one — «Etapa 6 sin
+ * presupuesto: 150 de 150 pedidos.» and «Ampliar…», no «Dar por vista»: it
+ * goes by raising it or finishing the task — or a root at 80 % (`warn`):
+ * «Etapa 6 usó 240 de 300 pedidos (80 %).», «Ampliar…» and «Está bien así»,
+ * which dismisses it for this limit. Raised, the row goes by itself.
  */
 function budgetItem(b: AcpInboxBudget): HTMLElement {
 	return keep(`bg:${b.taskId}:${b.scope}`, [b.title, b.used, b.limit, b.state], () => {
-		const item = el("div", "acp-ib-item is-budget");
+		const warn = b.state === "warn";
+		const item = el("div", `acp-ib-item is-budget${warn ? " is-warn" : ""}`);
 		const face = el("span", "acp-ib-tasks-icon");
 		face.append(icon("budget"));
 		const main = el("div", "acp-ib-main");
 		const what = el("p", "acp-ib-what");
 		const nums = el("strong", undefined, `${b.used} de ${b.limit}`);
-		if (b.scope === "goal")
+		if (warn)
+			what.append(
+				el("strong", undefined, b.title),
+				" usó ",
+				nums,
+				` pedidos (${percentText(b.used, b.limit)}).`,
+			);
+		else if (b.scope === "goal")
 			what.append(el("strong", undefined, b.title), " sin presupuesto: ", nums, " pedidos.");
 		else
 			what.append(
@@ -745,7 +758,9 @@ function budgetItem(b: AcpInboxBudget): HTMLElement {
 			el(
 				"p",
 				"acp-ib-consequence",
-				"Los agentes no pueden pedir trabajo ni recibir resultados de CI hasta que amplíes.",
+				warn
+					? "Cuando se agote, los agentes no pueden pedir trabajo ni recibir resultados de CI."
+					: "Los agentes no pueden pedir trabajo ni recibir resultados de CI hasta que amplíes.",
 			),
 		);
 		const status = el("p", "acp-ib-status");
@@ -760,7 +775,7 @@ function budgetItem(b: AcpInboxBudget): HTMLElement {
 			void acpTask(b.taskId)
 				.then((show) => {
 					dialog?.close();
-					openBudget(show.task, b.scope);
+					openBudget(show.task, b.scope, show);
 				})
 				.catch(() => {
 					status.textContent = "No se pudo leer la tarea. Volvé a intentar.";
@@ -770,6 +785,28 @@ function budgetItem(b: AcpInboxBudget): HTMLElement {
 				});
 		});
 		acts.append(raise);
+		if (warn) {
+			const ok = el("button", "btn sm", "Está bien así");
+			ok.type = "button";
+			ok.setAttribute(
+				"aria-label",
+				`Está bien así: dejar el presupuesto de #${b.taskId} como está`,
+			);
+			ok.addEventListener("click", () => {
+				ok.disabled = true;
+				ok.textContent = "Guardando…";
+				status.textContent = "";
+				void acpDismissBudgetWarning(b.taskId)
+					// The row goes with the next read of the inbox.
+					.then(() => refreshInbox(0))
+					.catch(() => {
+						status.textContent = "No se pudo guardar. Volvé a intentar.";
+						ok.disabled = false;
+						ok.textContent = "Está bien así";
+					});
+			});
+			acts.append(ok);
+		}
 		main.append(acts, status);
 		item.append(face, main);
 		return item;

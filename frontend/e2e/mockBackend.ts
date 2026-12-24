@@ -282,7 +282,9 @@ export interface MockTask {
 	originKey: string | null;
 	originMessageId: number | null;
 	conversationId: string | null;
-	budget: { used: number; limit: number; exhausted: boolean } | null;
+	budget: { used: number; limit: number; exhausted: boolean; warn?: boolean } | null;
+	/** I-14: the limit its 80 % notice was dismissed for («Está bien así»). */
+	warnDismissed?: number | null;
 	requestsUsed: number;
 	createdBy: string;
 	updatedBy: string;
@@ -295,7 +297,12 @@ export interface MockTask {
 	contradiction: string | null;
 	dependencies: Array<{ taskId: number; title: string | null; status: string | null }>;
 	previousRunActive: Array<{ messageId: number; agent: string }>;
-	taskBudget: { used: number; limit: number; exhausted: boolean };
+	taskBudget: { used: number; limit: number; exhausted: boolean; warn?: boolean };
+}
+
+/** The backend's 80 % (acp/budgets.ts): at or past it, and not spent. */
+function budgetWarn(b: { used: number; limit: number }): boolean {
+	return b.used < b.limit && b.used * 100 >= b.limit * 80;
 }
 
 /** The topics `enableConversations()` seeds in "Plataforma web". */
@@ -664,6 +671,15 @@ export class MockBackend {
 		number,
 		{ output?: number; reported: number; missing: number; truncated: boolean }
 	>();
+	/**
+	 * What a budget went on (I-14, GET /tasks/:id `spend`), by task; absent: all
+	 * of it «Trabajo pedido». `spendFails`: a backend without it (no `spend`).
+	 */
+	taskSpend = new Map<
+		number,
+		{ work: number; coordination: number; waits: number; other: number }
+	>();
+	spendFails = false;
 	/** A status GET /tasks/:id/tree answers instead of the subtree (0: normal). */
 	treeStatus = 0;
 	/** A status GET /tasks/goals answers instead of the goals (0: normal; 404 = a backend without the read). */
@@ -2144,6 +2160,30 @@ export class MockBackend {
 
 	/** A task as a read answers it: with its progress when it has children (the backend's rule). */
 	taskRead(t: MockTask): MockTask & { progress?: Record<string, number> } {
+		const read = this.taskRead0(t);
+		const w = <B extends { used: number; limit: number; exhausted: boolean }>(b: B) => ({
+			...b,
+			exhausted: b.used >= b.limit,
+			warn: budgetWarn(b),
+		});
+		return { ...read, budget: read.budget && w(read.budget), taskBudget: w(read.taskBudget) };
+	}
+
+	/** GET /tasks/:id `spend`: a root's subtree, a task's own (I-14). */
+	spendOf(t: MockTask) {
+		const root = t.parentId === null;
+		const used = root ? (t.budget?.used ?? 0) : t.taskBudget.used;
+		const sp = this.taskSpend.get(t.id) ?? { work: used, coordination: 0, waits: 0, other: 0 };
+		if (!root) return sp;
+		const top = [t, ...this.acpTasks.filter((x) => this.pathOf(x).includes(t))]
+			.filter((x) => x.taskBudget.used > 0)
+			.sort((x, y) => y.taskBudget.used - x.taskBudget.used || x.id - y.id)
+			.slice(0, 3)
+			.map((x) => ({ id: x.id, title: x.title, used: x.taskBudget.used }));
+		return { ...sp, top };
+	}
+
+	private taskRead0(t: MockTask): MockTask & { progress?: Record<string, number> } {
 		const under = this.acpTasks.filter((x) => this.pathOf(x).includes(t));
 		if (!under.length) return t;
 		const leaf = (x: MockTask) => !this.acpTasks.some((k) => k.parentId === x.id);
@@ -2358,6 +2398,7 @@ export class MockBackend {
 					children: this.acpTasks.filter((x) => x.parentId === t.id).map((x) => this.taskRead(x)),
 					relations: this.relationsOf(t),
 					tokens: this.taskTokens.get(t.id) ?? { reported: 0, missing: 0, truncated: false },
+					...(this.spendFails ? {} : { spend: this.spendOf(t) }),
 					events: this.taskEvents.get(t.id) ?? [this.createdEvent(t)],
 					waits: this.waits.filter((w) => w.taskId === t.id).sort((x, y) => y.id - x.id),
 				});
@@ -2581,17 +2622,68 @@ export class MockBackend {
 		const raise = /^\/acp\/tasks\/(\d+)\/budget$/.exec(path);
 		if (raise && method === "POST") {
 			const t = this.acpTasks.find((x) => x.id === Number(raise[1]));
-			const b = JSON.parse(req.postData() ?? "{}") as { add: number; scope?: string };
+			const b = JSON.parse(req.postData() ?? "{}") as {
+				add: number;
+				scope?: string;
+				also?: Array<{ id: number; add: number; scope?: string }>;
+			};
 			this.taskWrites.push({ id: Number(raise[1]), ...b });
-			const cur = b.scope === "task" ? t?.taskBudget : t?.budget;
-			if (!t || !cur) {
+			if (!t) {
 				await json(404, { error: "task-not-found" });
 				return true;
 			}
-			cur.limit += b.add;
-			cur.exhausted = cur.used >= cur.limit;
+			// Like the backend (I-14): every cap checked first, then all of them or none.
+			const asked = [{ id: t.id, add: b.add, scope: b.scope }, ...(b.also ?? [])].map((x) => {
+				const row = this.acpTasks.find((o) => o.id === x.id);
+				const scope = x.scope ?? (row?.parentId === null ? "goal" : "task");
+				return { row, add: x.add, cur: scope === "task" ? row?.taskBudget : row?.budget };
+			});
+			const rootOf = (x: MockTask) => this.pathOf(x)[0]?.id ?? x.id;
+			for (const x of asked) {
+				if (!x.row || !x.cur) {
+					await json(404, { error: "task-not-found" });
+					return true;
+				}
+				if (rootOf(x.row) !== rootOf(t)) {
+					await json(400, { error: "other-root" });
+					return true;
+				}
+				if (!Number.isInteger(x.add) || x.add < 1 || x.add > 10_000) {
+					await json(400, { error: "bad-add" });
+					return true;
+				}
+			}
+			for (const x of asked) {
+				const cur = x.cur as { used: number; limit: number; exhausted: boolean };
+				cur.limit += x.add;
+				cur.exhausted = cur.used >= cur.limit;
+				// A root raised into its 80 %: told and dismissed for the new limit.
+				if (x.row && cur === x.row.budget && budgetWarn(cur)) x.row.warnDismissed = cur.limit;
+			}
+			for (const x of asked) if (x.row) this.pushTask(x.row.id);
+			const view = this.taskRead(t);
+			await json(
+				200,
+				b.also
+					? {
+							...view,
+							also: asked.slice(1).map((x) => this.taskRead(x.row as MockTask)),
+						}
+					: view,
+			);
+			return true;
+		}
+		const dismiss = /^\/acp\/tasks\/(\d+)\/budget-warning\/dismiss$/.exec(path);
+		if (dismiss && method === "POST") {
+			const t = this.acpTasks.find((x) => x.id === Number(dismiss[1]));
+			this.taskWrites.push({ id: Number(dismiss[1]), dismiss: true });
+			if (!t || !t.budget) {
+				await json(t ? 400 : 404, { error: t ? "not-a-root" : "task-not-found" });
+				return true;
+			}
+			t.warnDismissed = t.budget.limit;
 			this.pushTask(t.id);
-			await json(200, t);
+			await json(200, this.taskRead(t));
 			return true;
 		}
 		return false;
@@ -4746,10 +4838,13 @@ export class MockBackend {
 				.sort((a, b) => a.projectId.localeCompare(b.projectId) || a.id - b.id)
 				.flatMap((t) => {
 					const base = { taskId: t.id, projectId: t.projectId, title: t.title, state: "exhausted" };
+					const g = t.parentId === null ? t.budget : null;
 					return [
-						...(t.parentId === null && t.budget && t.budget.used >= t.budget.limit
-							? [{ ...base, scope: "goal", used: t.budget.used, limit: t.budget.limit }]
-							: []),
+						...(g && g.used >= g.limit
+							? [{ ...base, scope: "goal", used: g.used, limit: g.limit }]
+							: g && budgetWarn(g) && t.warnDismissed !== g.limit
+								? [{ ...base, scope: "goal", state: "warn", used: g.used, limit: g.limit }]
+								: []),
 						...(t.taskBudget.used >= t.taskBudget.limit
 							? [{ ...base, scope: "task", used: t.taskBudget.used, limit: t.taskBudget.limit }]
 							: []),

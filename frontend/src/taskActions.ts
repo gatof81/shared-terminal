@@ -10,22 +10,34 @@
 // lost answer is never followed by another try either: the task is read again
 // and its limit shown first.
 
+import { inboxNow } from "./acpInboxStore.js";
 import {
 	type AcpTask,
+	type AcpTaskShow,
 	acpPatchTask,
 	acpRaiseTaskBudget,
+	acpTask,
 	type TaskChange,
 	type TaskEvent,
 	type TaskPriority,
+	type TaskSpend,
 	type TaskStatus,
 } from "./api.js";
+import {
+	budgetSteps,
+	budgetTone,
+	type LinkedCap,
+	linkedCaps,
+	parseAdd,
+	percentText,
+} from "./budgetModel.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
-import { navigateProject, readProjectRoute } from "./router.js";
+import { navigateProject, projectRouteHash, readProjectRoute } from "./router.js";
 import { hierItems, openClose, runHier } from "./taskHierActions.js";
-import { type Board, budgetText, COLUMNS, eventText, PRIORITY, STATUS, when } from "./taskModel.js";
+import { type Board, COLUMNS, eventText, PRIORITY, STATUS, when } from "./taskModel.js";
 import { linesOf, who } from "./taskParts.js";
 import { awaitTask, boardNow, rereadTask } from "./taskStore.js";
 import { button, el } from "./ui.js";
@@ -511,178 +523,378 @@ function coordinate(t: AcpTask, to: string): void {
 
 // ── Budget ──────────────────────────────────────────────────────────────────
 
-const ADD: Record<"goal" | "task", readonly number[]> = {
-	goal: [25, 50, 100],
-	task: [10, 20, 40],
-};
+/** «2 tareas», «la épica»: what else the button raises. */
+function alsoText(caps: readonly LinkedCap[]): string {
+	if (!caps.length) return "";
+	if (caps[0].scope === "goal") return caps[0].task.type === "epic" ? " y la épica" : " y la raíz";
+	return caps.length === 1 ? " y 1 tarea" : ` y ${caps.length} tareas`;
+}
+
+/** The held results this cap keeps (5C): informative, raising does not deliver them (P3 is out). */
+function heldBy(t: AcpTask, scope: "goal" | "task"): number {
+	const b = boardOfTask(t);
+	return (inboxNow()?.automation?.held ?? []).filter(
+		(w) =>
+			w.delivery === "held" &&
+			(scope === "goal"
+				? w.heldReason === "goal-budget" &&
+					(w.taskId === t.id || b.tasks.get(w.taskId ?? -1)?.rootId === t.id)
+				: w.heldReason === "task-budget" && w.taskId === t.id),
+	).length;
+}
 
 /**
- * «Ampliar»: how much, with nothing chosen beforehand, and what the limit
- * becomes. It only adds and has no version — sending it twice adds twice —
- * so the button sends once, and a lost answer is said, with the limit read
- * again before another try can be made. `scope` always goes explicit.
+ * «Ampliar» (I-14, ux-e7-especificacion §4.2): what was used and on what, how
+ * much to add (+50 %, ×2 or another number — nothing chosen beforehand), what
+ * the limit becomes, and the other spent caps of the same decision, ticked.
+ * It only adds and has no version — sending it twice adds twice — so the
+ * button sends once, and a lost answer is said with every limit read again
+ * before another try can be made. `scope` always goes explicit. `shown`: the
+ * task's read when the caller has it (Pendientes), so its spend shows at once.
  */
-export function openBudget(t: AcpTask, scope: "goal" | "task"): void {
+export function openBudget(t: AcpTask, scope: "goal" | "task", shown?: AcpTaskShow): void {
 	const isGoalScope = scope === "goal";
-	const what = isGoalScope ? (t.type === "epic" ? "de la épica" : "de la raíz") : "de la tarea";
 	let now = t;
-	let add: number | null = null;
-	/** The limit was read again (or could not be): until then nothing is sent. */
+	let choice: "half" | "double" | "other" | null = null;
 	let ready = false;
 	let unread = false;
-	const c = card(`Ampliar el presupuesto ${what}`, "Ampliar");
+	const c = card(
+		isGoalScope
+			? `Ampliar el presupuesto de «${t.title}»`
+			: `Ampliar los pedidos de «#${t.id} ${t.title}»`,
+		"Ampliar",
+	);
+	c.body.parentElement?.classList.add("tb-budget-dialog");
+	const sub = el("p", "tb-budget-sub");
 	const used = el("p", "tb-budget-used");
-	const sum = el("p", "tb-budget-sum", "Elegí cuánto sumar.");
-	sum.setAttribute("role", "status");
-	const group = el("div", "tb-options");
+
+	// What it was spent on: a list of definitions, bars on a wide screen only.
+	const spendBox = el("section", "tb-spend");
+	spendBox.setAttribute("aria-label", "En qué se gastó");
+	const spendState = el("p", "tb-budget-note", "Leyendo en qué se gastó…");
+	spendBox.append(el("h3", "tb-spend-h", "En qué se gastó"), spendState);
+	const paintSpend = (sp: TaskSpend | null | undefined, failed: boolean) => {
+		spendBox.replaceChildren(el("h3", "tb-spend-h", "En qué se gastó"));
+		if (failed || !sp) {
+			spendBox.append(
+				el(
+					"p",
+					"tb-budget-note",
+					failed ? "No se pudo leer el detalle del gasto." : "Leyendo en qué se gastó…",
+				),
+			);
+			return;
+		}
+		const rows: Array<[string, number]> = [
+			["Trabajo pedido", sp.work],
+			["Coordinación (avisos)", sp.coordination],
+			["Esperas y CI", sp.waits],
+		];
+		if (sp.other > 0) rows.push(["Sin detalle", sp.other]);
+		const max = Math.max(1, ...rows.map((r) => r[1]));
+		const dl = el("dl", "tb-spend-list");
+		for (const [k, n] of rows) {
+			const dd = el("dd");
+			const bar = el("span", "tb-spend-bar");
+			bar.setAttribute("aria-hidden", "true");
+			const fill = el("i");
+			fill.style.width = `${(100 * n) / max}%`;
+			bar.append(fill);
+			dd.append(bar, el("span", "tb-spend-n", String(n)));
+			dl.append(el("dt", undefined, k), dd);
+		}
+		spendBox.append(dl, el("p", "tb-budget-note", "Los reintentos no cuentan."));
+		if (isGoalScope && sp.top?.length) {
+			const top = el("p", "tb-budget-note tb-spend-top");
+			top.append("Más gastaron: ");
+			for (const [n, x] of sp.top.entries()) {
+				if (n) top.append(" · ");
+				const a = el("a", "tb-link", `#${x.id}`);
+				a.href = projectRouteHash({ projectId: t.projectId, page: "tasks", taskId: x.id });
+				a.setAttribute("aria-label", `#${x.id} ${x.title}: ${x.used} pedidos`);
+				a.addEventListener("click", (e) => {
+					e.preventDefault();
+					c.close();
+					navigateProject({ projectId: t.projectId, page: "tasks", taskId: x.id });
+				});
+				top.append(a, ` (${x.used})`);
+			}
+			// The phone keeps it behind «Ver tareas ›» (§4.2): one more line, not three links.
+			const more = el("button", "tb-link tb-spend-more", "Ver tareas ›");
+			more.type = "button";
+			more.setAttribute("aria-expanded", "false");
+			more.addEventListener("click", () => {
+				spendBox.classList.add("is-open");
+				more.setAttribute("aria-expanded", "true");
+				top.querySelector<HTMLElement>("a")?.focus();
+			});
+			spendBox.append(more, top);
+		}
+	};
+
+	// How much: +50 %, ×2, or another whole number.
+	const group = el("div", "tb-options tb-budget-options");
 	group.setAttribute("role", "radiogroup");
 	group.setAttribute("aria-label", "Cuánto sumar");
-	const inputs = ADD[scope].map((n) => {
-		const label = el("label", "tb-option");
+	const otherField = el("div", "tb-budget-other");
+	const otherId = `tb-add-other-${seq}`;
+	const otherLabel = el("label", undefined, "Cuántos pedidos sumar");
+	otherLabel.htmlFor = otherId;
+	const otherInput = el("input", "tb-budget-input");
+	otherInput.id = otherId;
+	otherInput.type = "text";
+	otherInput.inputMode = "numeric";
+	otherInput.autocomplete = "off";
+	const otherErr = el("p", "tb-budget-err");
+	otherErr.id = `${otherId}-err`;
+	otherInput.setAttribute("aria-describedby", otherErr.id);
+	otherField.append(otherLabel, otherInput, otherErr);
+	otherField.hidden = true;
+	otherInput.addEventListener("input", () => paint());
+	const radios: HTMLInputElement[] = [];
+	const option = (key: "half" | "double" | "other", label: string) => {
+		const l = el("label", "tb-option");
 		const input = el("input");
 		input.type = "radio";
 		input.name = `tb-add-${seq}`;
-		input.value = String(n);
+		input.value = key;
 		input.addEventListener("change", () => {
-			add = n;
+			choice = key;
 			lost.hidden = true;
+			otherField.hidden = key !== "other";
 			paint();
+			if (key === "other") otherInput.focus();
 		});
-		label.append(input, el("span", undefined, `+${n} pedidos`));
-		group.append(label);
-		return input;
-	});
-	const notes = el("div", "tb-budget-notes");
+		l.append(input, el("span", undefined, label));
+		radios.push(input);
+		return l;
+	};
+	const sum = el("p", "tb-budget-sum", "Elegí cuánto sumar.");
+	sum.setAttribute("role", "status");
+
+	// The other spent caps of this decision, ticked by default.
+	const linkedBox = el("fieldset", "tb-budget-linked");
+	const ticks = new Map<number, HTMLInputElement>();
+	let linked: LinkedCap[] = [];
+	let linkedAll = false;
+	const paintLinked = () => {
+		linkedBox.replaceChildren();
+		linkedBox.hidden = !linked.length;
+		if (!linked.length) return;
+		linkedBox.append(el("legend", undefined, "Lo demás agotado, en la misma decisión"));
+		const shownCaps = linkedAll ? linked : linked.slice(0, 3);
+		for (const x of shownCaps) {
+			const l = el("label", "tb-option tb-budget-tick");
+			const box = ticks.get(x.task.id) ?? el("input");
+			if (!ticks.has(x.task.id)) {
+				box.type = "checkbox";
+				box.checked = true;
+				box.addEventListener("change", () => paint());
+				ticks.set(x.task.id, box);
+			}
+			const what =
+				x.scope === "goal"
+					? `#${x.task.id} ${x.task.title}: su presupuesto también está agotado (${x.used}/${x.limit}) → +${x.add}`
+					: `#${x.task.id} ${x.task.title}: su tope propio también está agotado (${x.used}/${x.limit}) → +${x.add}`;
+			l.append(box, el("span", undefined, what));
+			linkedBox.append(l);
+		}
+		if (!linkedAll && linked.length > 3) {
+			const more = el("button", "tb-link", `Ver las ${linked.length}`);
+			more.type = "button";
+			more.addEventListener("click", () => {
+				linkedAll = true;
+				paintLinked();
+				paint();
+			});
+			linkedBox.append(more);
+		}
+	};
+	const chosenLinked = () => linked.filter((x) => ticks.get(x.task.id)?.checked !== false);
+
+	const held = el("p", "tb-budget-note");
 	const lost = el("p", "tb-warnbox is-err");
 	lost.setAttribute("role", "alert");
 	lost.hidden = true;
 	c.body.append(
-		el("p", "tb-dialog-task", `#${t.id} ${t.title}`),
+		sub,
 		used,
+		spendBox,
 		group,
+		otherField,
 		sum,
-		notes,
+		linkedBox,
+		held,
 		lost,
 		el(
 			"p",
-			"tb-dialog-small",
-			"Los pedidos rechazados no se reintentan solos: quien los hizo tiene que volver a hacerlos. Una ampliación no se puede restar.",
+			"tb-budget-note",
+			"Los pedidos rechazados no se reintentan solos. Una ampliación no se puede restar.",
 		),
 	);
 
 	const current = () => (isGoalScope ? now.budget : (now.taskBudget ?? null));
+	const addOf = (): number | null => {
+		const steps = budgetSteps(current()?.limit ?? null);
+		if (choice === "other") return parseAdd(otherInput.value);
+		return steps.find((x) => x.key === choice)?.add ?? null;
+	};
+	let stepsFor: number | null | undefined;
 	const paint = () => {
 		const b = current();
 		const limit = b?.limit ?? null;
+		// The steps follow the limit read: drawn again only when it changes.
+		if (stepsFor !== limit) {
+			stepsFor = limit;
+			const keep = choice === "other" ? "other" : null;
+			radios.length = 0;
+			group.replaceChildren(
+				...budgetSteps(limit).map((x) => option(x.key, x.label)),
+				option("other", "Otro…"),
+			);
+			choice = keep;
+			for (const r of radios) r.checked = r.value === choice;
+		}
+		const tone = budgetTone(b);
+		sub.textContent =
+			b && limit !== null
+				? `#${t.id}${tone === "spent" ? " · agotado" : tone === "warn" ? ` · ${percentText(b.used, limit)} usado` : ""}`
+				: `#${t.id}`;
 		used.replaceChildren();
 		if (b && limit !== null)
-			used.append(
-				el("strong", undefined, `Usados ${b.used} de ${limit}`),
-				` pedidos entre agentes${b.used >= limit ? " (agotado)" : ""}.`,
-			);
+			used.append("Usados ", el("strong", undefined, `${b.used} de ${limit}`), " pedidos");
 		else used.append("Leyendo el tope actual…");
-		if (unread) used.append(" No se pudo releer: es lo último que se leyó.");
+		if (unread) used.append(" · no se pudo releer: es lo último que se leyó.");
+		const add = addOf();
+		const bad = choice === "other" && otherInput.value.trim() !== "" && add === null;
+		otherErr.textContent = bad ? "Entre 1 y 10.000." : "";
+		otherInput.setAttribute("aria-invalid", bad ? "true" : "false");
+		const extra = chosenLinked();
 		c.ok.disabled = !ready || add === null || limit === null;
-		c.ok.textContent = add === null ? "Ampliar" : `Ampliar +${add}`;
+		c.ok.textContent = add === null ? "Ampliar" : `Ampliar +${add}${alsoText(extra)}`;
 		if (add === null || !b || limit === null) sum.replaceChildren("Elegí cuánto sumar.");
 		else
 			sum.replaceChildren(
-				`Suma ${add}: el tope pasa de ${limit} a `,
+				"El tope pasa de ",
+				el("strong", undefined, String(limit)),
+				" a ",
 				el("strong", undefined, String(limit + add)),
-				`; quedan ${Math.max(0, limit + add - b.used)} pedidos.`,
+				"; quedan ",
+				el("strong", undefined, String(Math.max(0, limit + add - b.used))),
+				".",
 			);
-		notes.replaceChildren(...crossed(now, scope));
+		const n = heldBy(now, scope);
+		held.hidden = n === 0;
+		held.textContent = n
+			? `Hay ${n} ${n === 1 ? "resultado de CI retenido" : "resultados de CI retenidos"} por este tope. Ampliar no los reenvía; los que lleguen después, sí.`
+			: "";
 	};
 	// What is on screen may be older than the counters (agents' requests push
-	// no frame): the limit and the uses are read again as the dialog opens.
+	// no frame): the task, its limit and its spend are read again as it opens.
 	const refresh = async (): Promise<void> => {
-		const r = await rereadTask(t.id);
+		const answer = awaitTask();
+		let read: AcpTaskShow | null = null;
+		try {
+			read = await acpTask(t.id);
+			now = answer.take(read.task);
+		} catch {
+			read = null;
+		} finally {
+			answer.end();
+		}
 		if (!c.isOpen()) return;
-		if (r) now = r;
-		unread = !r;
+		unread = !read;
 		ready = true;
+		paintSpend(read?.spend, !read || read.spend === undefined);
 		paint();
 	};
 	c.ok.addEventListener("click", () => void send());
 	const send = async (): Promise<void> => {
-		const n = add;
+		const n = addOf();
 		if (n === null || c.ok.disabled) return;
+		const extra = chosenLinked();
+		const before = [
+			{ id: t.id, scope, limit: current()?.limit ?? null },
+			...extra.map((x) => ({ id: x.task.id, scope: x.scope, limit: x.limit })),
+		];
 		c.ok.disabled = true;
-		for (const i of inputs) i.disabled = true;
+		for (const i of [...radios, otherInput, ...ticks.values()]) i.disabled = true;
 		c.setSending(true);
 		const answer = awaitTask();
 		try {
-			const r = answer.take(await acpRaiseTaskBudget(t.id, n, scope));
+			const r = await acpRaiseTaskBudget(
+				t.id,
+				n,
+				scope,
+				extra.map((x) => ({ id: x.task.id, add: x.add, scope: x.scope })),
+			);
+			const main = answer.take(r);
+			for (const o of r.also ?? []) awaitTask().take(o);
 			c.setSending(false);
 			c.close();
 			hooks.flash(t.id);
-			const b = isGoalScope ? r.budget : r.taskBudget;
+			const b = isGoalScope ? main.budget : main.taskBudget;
+			const others = (r.also ?? []).map((o) => {
+				const x = extra.find((e) => e.task.id === o.id);
+				const ob = x?.scope === "goal" ? o.budget : o.taskBudget;
+				return ob?.limit != null ? ` · #${o.id}: tope ${ob.limit}` : "";
+			});
 			showToast(
-				b && b.limit !== null
+				(b && b.limit !== null
 					? `#${t.id}: tope ${b.limit}, quedan ${Math.max(0, b.limit - b.used)} pedidos`
-					: `#${t.id}: sumaste ${n} pedidos`,
+					: `#${t.id}: sumaste ${n} pedidos`) + others.join(""),
 			);
 		} catch (err) {
 			const { status, code } = err as { status?: number; code?: string };
-			const before = current()?.limit ?? null;
-			add = null;
 			if (status && status < 500)
 				lost.textContent =
-					status === 404 ? "La tarea ya no existe." : `No se amplió (${code ?? status}).`;
+					status === 404
+						? "La tarea ya no existe."
+						: code === "other-root"
+							? "Una de las tareas cambió de raíz: no se amplió nada. Cerrá y volvé a abrir."
+							: `No se amplió nada (${code ?? status}).`;
 			else {
-				// It may have been added: read what is there before offering another try.
-				lost.textContent = "No sabemos si se amplió. Leyendo el tope actual…";
+				// It may have been added: read every limit before offering another try.
+				lost.textContent = "No sabemos si se amplió. Leyendo los topes actuales…";
 				lost.hidden = false;
-				const r = await rereadTask(t.id);
-				if (r) now = r;
-				unread = !r;
-				const limit = current()?.limit ?? null;
-				lost.textContent =
-					r && limit !== null
-						? `No sabemos si se amplió: antes el tope era ${before ?? "desconocido"} y ahora es ${limit}. Si ya está, cancelá; repetirlo suma otra vez.`
-						: "No sabemos si se amplió y no se pudo leer la tarea. Cerrá y fijate en su detalle antes de repetirlo: sumaría otra vez.";
-				if (!r) {
-					lost.hidden = false;
+				const reads = await Promise.all(before.map((x) => rereadTask(x.id)));
+				const r0 = reads[0];
+				if (r0) now = r0;
+				unread = !r0;
+				if (reads.some((x) => !x)) {
+					lost.textContent =
+						"No sabemos si se amplió y no se pudo leer cada tarea. Cerrá y fijate en su detalle antes de repetirlo: sumaría otra vez.";
 					c.setSending(false);
 					return;
 				}
+				const said = before.map((x, k) => {
+					const row = reads[k] as AcpTask;
+					const lim = (x.scope === "goal" ? row.budget : row.taskBudget)?.limit ?? null;
+					return `#${x.id}: antes era ${x.limit ?? "desconocido"}, ahora es ${lim ?? "desconocido"}`;
+				});
+				lost.textContent = `No sabemos si se amplió (${said.join("; ")}). Si ya está, cancelá; repetirlo suma otra vez.`;
 			}
 			lost.hidden = false;
 			c.setSending(false);
-			for (const i of inputs) {
-				i.disabled = false;
-				i.checked = false;
-			}
+			choice = null;
+			otherField.hidden = true;
+			otherInput.value = "";
+			for (const i of [...radios, otherInput, ...ticks.values()]) i.disabled = false;
+			for (const r of radios) r.checked = false;
+			linked = linkedCaps(now, scope, boardOfTask(now));
+			paintLinked();
 			paint();
 		} finally {
 			answer.end();
 		}
 	};
+	linked = linkedCaps(t, scope, boardOfTask(t));
+	paintLinked();
+	if (shown) {
+		now = shown.task;
+		paintSpend(shown.spend, shown.spend === undefined);
+	}
 	paint();
 	c.open();
 	void refresh();
-}
-
-/** The two limits cross: raising one is not enough while the other is spent. */
-function crossed(t: AcpTask, scope: "goal" | "task"): HTMLElement[] {
-	const b = boardOfTask(t);
-	if (scope === "task") {
-		const root = t.parentId === null ? t : b.tasks.get(t.rootId);
-		const spent = root && budgetText(root.budget);
-		return root && spent?.spent && root.budget
-			? [
-					warnBox(
-						`«${root.title}» también está agotado (${root.budget.used}/${root.budget.limit}): ampliar solo ${root.id === t.id ? "los pedidos propios" : "esta tarea"} no alcanza.`,
-					),
-				]
-			: [];
-	}
-	// Everything under the root spends its budget, however deep.
-	const capped = [...b.tasks.values()].filter((x) => x.rootId === t.id && x.taskBudget?.exhausted);
-	if (!capped.length) return [];
-	return [
-		warnBox(
-			`${capped.map((x) => `#${x.id}`).join(", ")} ${capped.length > 1 ? "tienen" : "tiene"} además su propio tope agotado: se amplía aparte, en cada tarea.`,
-		),
-	];
 }
