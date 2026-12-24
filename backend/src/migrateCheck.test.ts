@@ -136,7 +136,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(61);
+		expect(r.schemaTo).toBe(62);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -268,7 +268,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(61);
+		expect(r.schemaTo).toBe(62);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -289,7 +289,7 @@ describe("db:migrate-check (release gate)", () => {
 					Object.entries(r).filter(([k]) => !retired.has(k)),
 				) as (typeof f.sessions)[number],
 		);
-		await writeBackup(f, 61);
+		await writeBackup(f, 62);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -341,7 +341,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(61);
+		expect(r.schemaTo).toBe(62);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -391,7 +391,7 @@ describe("db:migrate-check (release gate)", () => {
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 61]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 62]);
 		const of = (n: string) => r.tables.find((x) => x.name === n);
 		for (const n of ["tasks", "task_links", "task_events"])
 			expect([
@@ -433,7 +433,7 @@ describe("db:migrate-check (release gate)", () => {
 		await writeBackup(t, 46);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 61]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 62]);
 		const w = r.tables.find((x) => x.name === "external_waits");
 		expect([w?.rowsBefore, w?.rowsAfter, w?.hashBefore === w?.hashAfter]).toEqual([2, 2, true]);
 		expect(r.newTables.map((x) => x.name)).toContain("automation_stop");
@@ -541,7 +541,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
-		expect(text).toMatch(/schema v39 → v61 in \d+ ms/);
+		expect(text).toMatch(/schema v39 → v62 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.
@@ -659,7 +659,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([58, 61]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([58, 62]);
 		for (const name of ["projects", "acp_agents", "agent_messages", "users"])
 			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
 		expect(r.newTables.find((t) => t.name === "manager_projects")).toEqual({
@@ -672,7 +672,7 @@ describe("db:migrate-check (release gate)", () => {
 			messages: [{ profile_attempt: null }],
 			users: [{ home_screen: "overview" }],
 			budgetColumns: ["budget_warned_limit", "budget_warn_dismissed_limit"],
-			applied: [{ version: 59 }, { version: 60 }, { version: 61 }],
+			applied: [{ version: 59 }, { version: 60 }, { version: 61 }, { version: 62 }],
 		});
 	});
 
@@ -735,7 +735,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([60, 61]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([60, 62]);
 		for (const name of ["projects", "acp_agents", "users", "sessions"])
 			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
 		expect(r.newTables).toEqual([{ name: "manager_profile", rows: 0 }]);
@@ -750,9 +750,135 @@ describe("db:migrate-check (release gate)", () => {
 				initiative: "sugiere",
 				instructions: "",
 				timezone: "UTC",
+				proactive: false,
+				digestOn: false,
+				digestTime: "08:00",
+				digestDays: [1, 2, 3, 4, 5, 6, 7],
+				digestCover: "",
+				quietFrom: "22:00",
+				quietTo: "08:00",
 				updatedAt: null,
 			},
-			applied: [{ version: 61 }],
+			applied: [{ version: 61 }, { version: 62 }],
+		});
+	});
+
+	it("v62 (8D #1407): a real v61 database with a Manager and a saved profile gets the columns at their defaults, every saved value intact", async () => {
+		const f = fixture();
+		const { RETIRED_SESSION_COLUMNS } = await import("./db.js");
+		const retired = new Set<string>(RETIRED_SESSION_COLUMNS);
+		f.sessions = f.sessions.map(
+			(r) =>
+				Object.fromEntries(
+					Object.entries(r).filter(([k]) => !retired.has(k)),
+				) as (typeof f.sessions)[number],
+		);
+		const V62_COLUMNS: Array<[string, string]> = [
+			["manager_profile", "proactive"],
+			["manager_profile", "digest_on"],
+			["manager_profile", "digest_time"],
+			["manager_profile", "digest_days"],
+			["manager_profile", "digest_cover"],
+			["manager_profile", "quiet_from"],
+			["manager_profile", "quiet_to"],
+			["external_waits", "label"],
+		];
+		await writeBackup(
+			{
+				...f,
+				projects: [
+					{
+						project_id: "p-space",
+						owner_user_id: U1,
+						name: "Espacio",
+						client_request_id: "c-space",
+						request_hash: "h",
+						kind: "personal",
+					},
+				],
+				acp_agents: [
+					{
+						agent_id: "ag-m",
+						session_id: S1,
+						owner_user_id: U1,
+						name: "ada",
+						runtime: "claude-code",
+						project_id: "p-space",
+						profile: "manager",
+						context_epoch: 1,
+					},
+				],
+				manager_profile: [
+					{
+						owner_user_id: U1,
+						display_name: "Ada",
+						hue: 200,
+						style: "cercano",
+						detail: "breve",
+						initiative: "pregunta",
+						instructions: "Hablame corto.\nSin emojis.",
+						timezone: "Europe/Madrid",
+						updated_at: "2026-12-20T10:00:00.000Z",
+					},
+				],
+			} as never,
+			61,
+		);
+		let after: Record<string, unknown> = {};
+		const { migrateDb, dbQuery } = await import("./db.js");
+		const { AcpAgents } = await import("./acp/agents.js");
+		vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
+		const r = await runMigrateCheck(dir, {
+			migrate: async () => {
+				const one = async (sql: string) => (await dbQuery(sql)).results;
+				const acp = new AcpAgents({} as never, {} as never);
+				const cols = async (t: string) =>
+					(await one(`SELECT name FROM pragma_table_info('${t}')`)).map(
+						(c) => (c as { name: string }).name,
+					);
+				const before = [...(await cols("manager_profile")), ...(await cols("external_waits"))];
+				// writeBackup holds v62 back, so the backup is R49's schema: none of its columns yet.
+				expect(before.filter((c) => V62_COLUMNS.some(([, x]) => x === c))).toEqual([]);
+				await migrateDb();
+				after = {
+					agents: await one("SELECT name, profile, context_epoch FROM acp_agents"),
+					present: [...(await cols("manager_profile")), ...(await cols("external_waits"))].filter(
+						(c) => V62_COLUMNS.some(([, x]) => x === c),
+					),
+					profile: await acp.managerProfile(U1),
+					applied: await one(
+						"SELECT version FROM schema_migrations WHERE version > 61 ORDER BY version",
+					),
+				};
+			},
+		});
+		expect(r.failures).toEqual([]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([61, 62]);
+		for (const name of ["manager_profile", "external_waits", "acp_agents", "projects"])
+			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
+		expect(r.newTables).toEqual([]);
+		expect(after).toEqual({
+			agents: [{ name: "ada", profile: "manager", context_epoch: 1 }],
+			present: V62_COLUMNS.map(([, c]) => c),
+			profile: {
+				displayName: "Ada",
+				hue: 200,
+				style: "cercano",
+				detail: "breve",
+				initiative: "pregunta",
+				instructions: "Hablame corto.\nSin emojis.",
+				timezone: "Europe/Madrid",
+				// Off until the person turns it on (spec-8d rule 1): a migrated profile schedules nothing.
+				proactive: false,
+				digestOn: false,
+				digestTime: "08:00",
+				digestDays: [1, 2, 3, 4, 5, 6, 7],
+				digestCover: "",
+				quietFrom: "22:00",
+				quietTo: "08:00",
+				updatedAt: "2026-12-20T10:00:00.000Z",
+			},
+			applied: [{ version: 62 }],
 		});
 	});
 

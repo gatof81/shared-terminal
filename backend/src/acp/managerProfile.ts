@@ -4,9 +4,15 @@
  * `manager_profile` (v61), apart from the agent and its session, so it
  * survives recreating the Manager; without a row every value is its default.
  *
+ * 8D (v62, spec-8d §2–§3) adds what lets it write first: the switch
+ * (`proactive`, off by default), the one digest rule (a wall time, the days
+ * and «what to cover») and the quiet hours.
+ *
  * This module is the validation only (pure); the reads and the write are
  * `AcpAgents.managerProfile` / `setManagerProfile`, as every ACP write.
  */
+
+import { HHMM_RE, inQuietWindow } from "./wallTime.js";
 
 export const MANAGER_STYLES = ["directo", "cercano", "formal"] as const;
 export const MANAGER_DETAILS = ["breve", "normal", "completo"] as const;
@@ -23,6 +29,17 @@ export interface ManagerProfile {
 	initiative: ManagerInitiative;
 	instructions: string;
 	timezone: string;
+	/** «Puede escribirte por su cuenta» (rule 1): nothing scheduled runs while off. */
+	proactive: boolean;
+	digestOn: boolean;
+	/** «HH:MM», a wall time in `timezone`. */
+	digestTime: string;
+	/** ISO weekdays (1 Monday … 7 Sunday), ascending, at least one. */
+	digestDays: number[];
+	digestCover: string;
+	/** The quiet window [quietFrom, quietTo), crossing midnight when from > to. */
+	quietFrom: string;
+	quietTo: string;
 	/** When it was last saved; null while the person never saved one. */
 	updatedAt: string | null;
 }
@@ -34,6 +51,8 @@ export const DISPLAY_NAME_MAX = 32;
  * 1 500 keeps protocol + preferences under 2 450 tokens (measured, amendment 6).
  */
 export const INSTRUCTIONS_MAX_BYTES = 1500;
+/** «Qué cubrir» (spec-8d §3), in UTF-8 bytes like the instructions: it goes into the digest's delivery. */
+export const DIGEST_COVER_MAX_BYTES = 500;
 
 /**
  * The hue the interface gives the Manager today: the frontend's
@@ -50,6 +69,13 @@ export const DEFAULT_MANAGER_PROFILE: ManagerProfile = {
 	initiative: "sugiere",
 	instructions: "",
 	timezone: "UTC",
+	proactive: false,
+	digestOn: false,
+	digestTime: "08:00",
+	digestDays: [1, 2, 3, 4, 5, 6, 7],
+	digestCover: "",
+	quietFrom: "22:00",
+	quietTo: "08:00",
 	updatedAt: null,
 };
 
@@ -102,14 +128,25 @@ export type ProfileError =
 	| "bad-detail"
 	| "bad-initiative"
 	| "bad-instructions"
-	| "bad-timezone";
+	| "bad-timezone"
+	| "bad-proactive"
+	| "bad-digest-on"
+	| "bad-digest-time"
+	| "bad-digest-days"
+	| "bad-digest-cover"
+	| "bad-quiet-hours"
+	| "digest-in-quiet-hours";
 
 /**
  * What a refused PUT answers (400): one code per case the interface words
  * differently (ux-8b1a-detalle §1.4) — `bad-display-name` (empty, over 32,
  * `@`, a control, an invisible character or a line break: the browser tells
  * those apart before sending), `display-name-reserved` and
- * `display-name-taken` with the `agent` it collides with.
+ * `display-name-taken` with the `agent` it collides with. `bad-quiet-hours`
+ * also covers a window that starts where it ends (empty or whole day: either
+ * reading is a mistake); `digest-in-quiet-hours` is a digest time inside the
+ * window, judged on the profile as it would be saved (rule 9 would postpone
+ * it every day).
  */
 export type ProfileRefusal = { error: ProfileError; agent?: string };
 
@@ -121,6 +158,13 @@ const FIELDS = [
 	"initiative",
 	"instructions",
 	"timezone",
+	"proactive",
+	"digestOn",
+	"digestTime",
+	"digestDays",
+	"digestCover",
+	"quietFrom",
+	"quietTo",
 ] as const;
 export type ProfilePatch = Partial<Omit<ManagerProfile, "updatedAt">>;
 
@@ -148,6 +192,52 @@ export function displayNameOf(
 	const taken = otherAgents.find((a) => nameKey(a) === key);
 	if (taken) return { error: "display-name-taken", agent: taken };
 	return { value: name };
+}
+
+/**
+ * Free text as stored (CRLF → LF, NFC), keeping line breaks and tabs and
+ * refusing any other control, or null when it is not text or over `maxBytes`.
+ */
+function freeTextOf(v: unknown, maxBytes: number): string | null {
+	if (typeof v !== "string" || !isWellFormed(v)) return null;
+	const text = v.replace(/\r\n?/g, "\n").normalize("NFC");
+	if (
+		Buffer.byteLength(text, "utf8") > maxBytes ||
+		[...text].some((c) => INSTRUCTIONS_FORBIDDEN_RE.test(c) && !INSTRUCTIONS_ALLOWED_CC.has(c))
+	)
+		return null;
+	return text;
+}
+
+/** ISO weekdays, deduplicated and ascending; null when empty or not 1–7. */
+function daysOf(v: unknown): number[] | null {
+	if (!Array.isArray(v) || v.length === 0) return null;
+	if (!v.every((d) => Number.isInteger(d) && d >= 1 && d <= 7)) return null;
+	return [...new Set(v as number[])].sort((a, b) => a - b);
+}
+
+/**
+ * Whether the profile as it would be saved — `current` with `patch` over it —
+ * holds together: a window that starts where it ends, and a digest inside it.
+ * Checked on every save that touches one of the three times, digest on or
+ * off, so turning the digest on later never meets a rule it cannot keep.
+ */
+export function profileConflict(
+	current: Pick<ManagerProfile, "digestTime" | "quietFrom" | "quietTo">,
+	patch: ProfilePatch,
+): ProfileRefusal | null {
+	if (
+		patch.digestTime === undefined &&
+		patch.quietFrom === undefined &&
+		patch.quietTo === undefined
+	)
+		return null;
+	const from = patch.quietFrom ?? current.quietFrom;
+	const to = patch.quietTo ?? current.quietTo;
+	if (from === to) return { error: "bad-quiet-hours" };
+	if (inQuietWindow(patch.digestTime ?? current.digestTime, from, to))
+		return { error: "digest-in-quiet-hours" };
+	return null;
 }
 
 /** The canonical IANA name (Intl's spelling), or null. */
@@ -201,14 +291,8 @@ export function profilePatchOf(
 		patch.initiative = b.initiative as ManagerInitiative;
 	}
 	if ("instructions" in b) {
-		const t = b.instructions;
-		if (typeof t !== "string" || !isWellFormed(t)) return { error: "bad-instructions" };
-		const text = t.replace(/\r\n?/g, "\n").normalize("NFC");
-		if (
-			Buffer.byteLength(text, "utf8") > INSTRUCTIONS_MAX_BYTES ||
-			[...text].some((c) => INSTRUCTIONS_FORBIDDEN_RE.test(c) && !INSTRUCTIONS_ALLOWED_CC.has(c))
-		)
-			return { error: "bad-instructions" };
+		const text = freeTextOf(b.instructions, INSTRUCTIONS_MAX_BYTES);
+		if (text === null) return { error: "bad-instructions" };
 		patch.instructions = text;
 	}
 	if ("timezone" in b) {
@@ -216,5 +300,34 @@ export function profilePatchOf(
 		if (!tz) return { error: "bad-timezone" };
 		patch.timezone = tz;
 	}
+	if ("proactive" in b) {
+		if (typeof b.proactive !== "boolean") return { error: "bad-proactive" };
+		patch.proactive = b.proactive;
+	}
+	if ("digestOn" in b) {
+		if (typeof b.digestOn !== "boolean") return { error: "bad-digest-on" };
+		patch.digestOn = b.digestOn;
+	}
+	if ("digestTime" in b) {
+		if (typeof b.digestTime !== "string" || !HHMM_RE.test(b.digestTime))
+			return { error: "bad-digest-time" };
+		patch.digestTime = b.digestTime;
+	}
+	if ("digestDays" in b) {
+		const days = daysOf(b.digestDays);
+		if (!days) return { error: "bad-digest-days" };
+		patch.digestDays = days;
+	}
+	if ("digestCover" in b) {
+		const text = freeTextOf(b.digestCover, DIGEST_COVER_MAX_BYTES);
+		if (text === null) return { error: "bad-digest-cover" };
+		patch.digestCover = text;
+	}
+	for (const k of ["quietFrom", "quietTo"] as const)
+		if (k in b) {
+			const v = b[k];
+			if (typeof v !== "string" || !HHMM_RE.test(v)) return { error: "bad-quiet-hours" };
+			patch[k] = v;
+		}
 	return { patch };
 }

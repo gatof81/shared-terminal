@@ -1955,6 +1955,13 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			initiative: "sugiere",
 			instructions: "",
 			timezone: "UTC",
+			proactive: false,
+			digestOn: false,
+			digestTime: "08:00",
+			digestDays: [1, 2, 3, 4, 5, 6, 7],
+			digestCover: "",
+			quietFrom: "22:00",
+			quietTo: "08:00",
 			updatedAt: null,
 		});
 		const seen: string[] = [];
@@ -2010,6 +2017,78 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect((await call("GET", "/api/acp/manager/profile", { user: "u-other" })).json).toMatchObject(
 			{ displayName: "Manager", updatedAt: null },
 		);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+	});
+
+	it("8D profile: the switch, the digest rule and the quiet hours save per field; the digest never lands in the window, not even by two saves at once", async () => {
+		const get = () => call("GET", "/api/acp/manager/profile");
+		const put = (body: unknown) => call("PUT", "/api/acp/manager/profile", { body });
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		// The first save of an 8D field inserts the row with every default.
+		expect((await put({ proactive: true })).json).toMatchObject({
+			displayName: "Manager",
+			proactive: true,
+			digestOn: false,
+			quietFrom: "22:00",
+		});
+		const r = await put({
+			digestOn: true,
+			digestTime: "07:30",
+			digestDays: [5, 1],
+			digestCover: "Lo que me espera",
+			quietFrom: "23:00",
+			quietTo: "07:00",
+		});
+		expect(r.status).toBe(200);
+		expect(r.json).toMatchObject({
+			proactive: true,
+			digestOn: true,
+			digestTime: "07:30",
+			digestDays: [1, 5],
+			digestCover: "Lo que me espera",
+			quietFrom: "23:00",
+			quietTo: "07:00",
+		});
+		expect(
+			db
+				.prepare("SELECT digest_days, proactive FROM manager_profile WHERE owner_user_id = ?")
+				.get(OWNER),
+		).toEqual({ digest_days: "15", proactive: 1 });
+		// Judged against what is saved: each refused, nothing written.
+		const cases: Array<[unknown, string]> = [
+			[{ digestTime: "06:59" }, "digest-in-quiet-hours"],
+			[{ quietTo: "08:00" }, "digest-in-quiet-hours"],
+			[{ quietFrom: "07:00" }, "bad-quiet-hours"],
+			[{ digestOn: false, digestTime: "23:30", digestCover: "x" }, "digest-in-quiet-hours"],
+			[{ digestDays: [] }, "bad-digest-days"],
+			[{ digestCover: "x".repeat(501) }, "bad-digest-cover"],
+			[{ proactive: "sí" }, "bad-proactive"],
+		];
+		for (const [body, error] of cases)
+			expect(await put(body), JSON.stringify(body)).toMatchObject({ status: 400, error });
+		// Both moved in one save: fine.
+		expect((await put({ digestTime: "09:30", quietTo: "09:00" })).json).toMatchObject({
+			digestTime: "09:30",
+			quietTo: "09:00",
+		});
+		expect((await get()).json).toMatchObject({ digestOn: true, digestCover: "Lo que me espera" });
+		// Two saves at once, each fine against what the route read: the write's own
+		// guard refuses the one that would put the digest in the window.
+		expect(await acp.setManagerProfile(OWNER, { quietTo: "10:00" })).toBeNull();
+		expect(await acp.setManagerProfile(OWNER, { quietFrom: "09:00" })).toBeNull();
+		expect((await get()).json).toMatchObject({
+			digestTime: "09:30",
+			quietFrom: "23:00",
+			quietTo: "09:00",
+		});
+		// The Manager's own token cannot turn its switch on.
+		expect(
+			await call("PUT", "/api/acp/manager/profile", {
+				agent: "manager",
+				body: { proactive: false },
+			}),
+		).toMatchObject({ status: 403 });
+		expect((await get()).json).toMatchObject({ proactive: true });
 		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 	});
 
@@ -2713,6 +2792,13 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			initiative: "sugiere",
 			instructions: "",
 			timezone: "UTC",
+			proactive: false,
+			digestOn: false,
+			digestTime: "08:00",
+			digestDays: [1, 2, 3, 4, 5, 6, 7],
+			digestCover: "",
+			quietFrom: "22:00",
+			quietTo: "08:00",
 			updatedAt: null,
 		});
 		endRun(first.id);

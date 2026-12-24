@@ -1,0 +1,170 @@
+# Etapa 8D — Especificación: el Manager avisa (resumen y recordatorios)
+
+Tarea #1405 (historia #1401). **Solo diseño:** nada de esto se implementa sin la aprobación del alcance
+por la persona. Base: `main` con 8B.1-a en producción (R49, v61, contrato del runner 4). En los ejemplos
+el Manager se llama «Ada».
+
+**Fuentes**, cada una con lo que verificó y lo que no: [`inv-tecnica-8d.md`](./inv-tecnica-8d.md)
+(`@developer`), [`riesgos-plan-8d.md`](./riesgos-plan-8d.md) (`@qa`), [`ux-8d.md`](./ux-8d.md) con
+[`prototipo-8d.html`](./prototipo-8d.html) (`@designer`). Donde difieren, acá queda la decisión y su
+motivo (§9). No corrí nada: leí los tres documentos enteros.
+
+## 1. Qué es y qué no es
+
+**Es:** un resumen a la hora que la persona elige, y recordatorios que ella pide conversando. El Manager
+escribe primero solo por una hora que la persona declaró.
+
+**No es** (fuera de esta entrega): activarse por un evento; seguimientos por condición («avisame cuando
+termine #42»); que el Manager programe algo por su cuenta; encargar trabajo (8C); más de un resumen;
+ponerse al día con todo lo atrasado; un planificador o una cola de notificaciones nuevos.
+
+**No cambia:** herramientas del perfil, lecturas por proyecto autorizado, envíos cerrados, secretos
+negados, adaptador e imagen de sesión.
+
+## 2. Reglas firmes
+
+1. **Apagado hasta que la persona lo enciende.** Un interruptor único, «Puede escribirte por su cuenta»,
+   apagado por defecto. Apagado, no corre nada de lo programado.
+2. **El resumen es una regla de la persona**, guardada en su perfil: hora, días y «qué cubrir» en texto
+   libre. La crea y la edita ella en la página «Avisos». El backend calcula cada próxima vez con su zona;
+   el Manager nunca la declara ni la vuelve a declarar.
+3. **Un recordatorio lo declara el Manager solo en un turno cuyo mensaje en curso escribió la persona.**
+   No alcanza con que la cadena nazca de ella: un turno abierto por una entrega del sistema no declara
+   nada. Como mucho 3 por mensaje y 30 abiertos.
+4. **Todo lo programado se ve desde los datos, no desde el texto del modelo:** debajo de la respuesta, una
+   línea de la interfaz «Programado · Recordatorio · vie 27-12, 09:00 · "…" · Deshacer». Sin esa línea, no
+   quedó nada programado.
+5. **Un recordatorio no despierta al modelo.** A su hora, el backend escribe el mensaje con el texto que
+   dijo la persona, en la conversación donde lo pidió, con «Listo» y «Posponer». No gasta turno ni tope, y
+   llega aunque la sesión del Manager esté detenida.
+6. **Silencio decidido por el backend.** Antes de un resumen comprueba, sin modelo, si hay algo nuevo desde
+   la última lectura en los proyectos autorizados. Si no hay: no abre la sesión, no avisa y no cuenta para
+   el tope; queda una línea apagada «08:00 · Resumen · sin novedades desde ayer 08:00».
+7. **Topes en el backend, por día calendario en la zona de la persona:** 6 resúmenes o turnos propios, y
+   2 M de tokens procesados por turnos que abrió el sistema. Un mensaje de la persona nunca se retiene.
+8. **Ningún aviso push lleva texto del modelo ni de un proyecto.** El del resumen lleva cuentas que arma el
+   backend («3 novedades en 2 proyectos · 1 te espera»); el del recordatorio, el texto de la persona.
+9. **Horario de silencio:** en la franja (22:00–08:00 por defecto) se posterga la activación entera, no
+   solo el aviso. No afecta los avisos que no pasan por el Manager.
+
+## 3. Datos (migración 62, solo columnas nuevas)
+
+| Tabla | Columnas | Para |
+|---|---|---|
+| `manager_profile` | `proactive` (0/1, por defecto 0) | Regla 1 |
+| | `digest_on` (0/1), `digest_time` (`HH:MM`), `digest_days` (días de la semana), `digest_cover` (texto, ≤ 500 bytes) | Regla 2 |
+| | `quiet_from`, `quiet_to` (`HH:MM`) | Regla 9 |
+| `external_waits` | `label` (texto de la persona, pasado por la redacción de secretos) | Reglas 4 y 5 |
+
+Dos tipos nuevos de espera, en el código: `digest` (lo arma el backend; una sola abierta por persona) y
+`at` (el recordatorio). La hora de un `at` va en su referencia y su vencimiento es **la hora más 7 días**:
+así un backend anterior, en un rollback, no lo cierra en silencio y la versión nueva lo entrega tarde,
+marcado «atrasado».
+
+## 4. Backend
+
+- **Guarda de entrega del espacio personal:** una rama propia (`proactive` encendido) sin tocar el candado
+  de automatización de v60. La parada general del servidor sigue mandando.
+- **Reconciliación del resumen** en cada ronda del lector y al guardar el perfil: si la regla está
+  encendida y no hay un `digest` abierto, arma el próximo; si la regla cambió, cancela y rearma. Tras una
+  caída larga se entrega **uno**, y el siguiente se arma en el futuro.
+- **Hora de pared a instante** con `Intl` y la zona del perfil: una hora que no existe por el cambio de
+  horario pasa a la siguiente válida; una que ocurre dos veces suena una vez, la primera.
+- **Chequeo previo** con las mismas lecturas indexadas que «qué cambió». Cuenta como novedad que un
+  proyecto cruce el umbral de «sin movimiento», una vez por cruce. Con novedades, el texto de la entrega
+  nombra los proyectos que las tienen y el Manager lee solo esos.
+- **Cada resumen es su propia raíz** (no cuelga del mensaje que lo pidió): no se agota a las 40 entregas.
+- **Si a la hora del resumen la sesión del Manager está detenida, pide login, o el resumen anterior no
+  terminó:** no se encola. Queda un bloque en «Resúmenes» con el motivo y «Correrlo ahora»; el siguiente
+  cubre desde la última lectura.
+- **Topes** (regla 7): la cuenta sale de la base (sobrevive a un reinicio). Lo retenido queda en
+  «Resúmenes» con «Correrlo ahora», que es un pedido de la persona y no cuenta. Sin aviso push.
+- **Recordatorio:** `POST` del Manager solo para `at`, con el control de la regla 3; la persona puede
+  completar, posponer y cancelar por rutas propias, sin modelo. Al volver a encender el interruptor, los
+  vencidos en la pausa llegan juntos en un mensaje.
+- **Push:** dos tipos nuevos, `reminder` (encendido) y `digest` (**apagado** por defecto, con un valor por
+  defecto por tipo: hoy un tipo nuevo nace encendido). Deduplicación en la base.
+- **Conversación «Resúmenes»:** la crea el backend en el espacio personal, fija.
+
+## 5. Runner, CLI y protocolo
+
+- Hook y CLI: `st wait at <fecha y hora> "<texto>"`, `st wait list`, `st wait cancel`. Sin `Z`, la hora es
+  la de la zona del perfil; el backend responde el instante y su lectura local.
+- Protocolo: cómo atender un resumen (el orden del informe de 8B.1-a, con «Sin movimiento» y «Siguen
+  igual» en una línea); nunca prometer «te aviso» sin declarar el recordatorio en ese turno; no declarar
+  nada por un recuerdo ni por algo leído en un proyecto; pedir la hora si el pedido es ambiguo.
+- El contrato del runner no cambia. La sesión de «Resúmenes» se reanuda; si en el piloto un resumen cuesta
+  más del doble que en una sesión nueva, se pasa a sesión nueva por activación (contrato 5).
+
+## 6. Interfaz
+
+Página nueva **«Avisos»** en el Manager (Memoria · Avisos · Ajustes), sin gráficos ni tablero:
+
+1. La casilla «Puede escribirte por su cuenta» y, apagada, «En pausa desde …».
+2. «Hoy: usó 2 de 6 activaciones propias. Se renuevan a las 00:00.»
+3. «Programado»: el resumen (Editar · Quitar) y los recordatorios (Posponer · Cancelar), con «Deshacer» en
+   el lugar, y «Anteriores» plegado.
+4. Horario de silencio.
+5. Qué avisa este dispositivo, con enlace a Notificaciones.
+
+En la conversación: la línea «Programado» bajo la respuesta; la palabra de tipo («Resumen»,
+«Recordatorio») en la cabecera del mensaje que el Manager escribió por su cuenta, y el pie «Te escribo
+por tu resumen de las 08:00 · Cambiar ›» o «…porque me lo pediste el lunes 23-12 · Ir a ese mensaje ↑»,
+todo desde los datos. «Listo» y «Posponer» en el recordatorio. Sobre el backend anterior, la página y
+las líneas no aparecen (el frontend se publica antes del deploy).
+
+## 7. Pruebas
+
+El plan de `riesgos-plan-8d.md` §6: 30 pruebas mecánicas sin modelo (topes contra un agente que quiere
+romperlos y por la API directa, prueba de mutación, reinicio, reloj inyectado, cambios de horario,
+privacidad del push, rollback a R49 y vuelta) y 11 casos de comportamiento sobre la batería de 8B.1-a
+(silencio, no inventar urgencia, no programarse solo, control positivo en dos zonas), con 0 fallas en 10.
+Regresión completa de 8B y 8B.1-a. Ensayo de rollback con un recordatorio que vence durante el rollback.
+
+## 8. Entregas y tamaño
+
+| PR | Qué | Tamaño |
+|---|---|---|
+| 1 | Migración 62, validación del perfil y conversión de hora con sus casos | S |
+| 2 | Recordatorio: declaración sin repo con el control de la regla 3, entrega sin modelo, rutas de la persona, silencio, hook y CLI | M |
+| 3 | Resumen: reconciliación, chequeo previo, «Resúmenes», sesión detenida, topes | M |
+| 4 | Push: tipos, valores por defecto, cuerpo armado por el backend | S |
+| 5 | Interfaz: «Avisos», líneas y pie desde los datos, «Listo» y «Posponer» | M |
+| 6 | Protocolo, documentación, batería y validación | M |
+
+**Total: L**, comparable a 8B.1-a. Rama `integration/e8d`. Una migración aditiva; sin cambio de contrato
+del runner, imagen ni adaptador. Producción: GO aparte.
+
+**Antes de construir**, un pedido de solo lectura a operación: si el barrido de inactividad detiene la
+sesión del Manager por las noches (si lo hace, el resumen de la mañana no correría) y cuánto consumió el
+Manager real desde R47.
+
+## 9. Diferencias entre los informes y cómo quedan
+
+| Tema | Opciones | Decisión | Motivo |
+|---|---|---|---|
+| Quién crea el resumen | Conversando y formulario (UX); solo Ajustes (técnico); confirmación de la persona (riesgos) | Solo la persona, en «Avisos». Si se lo pide conversando, el Manager la lleva ahí | Que el modelo escriba una regla recurrente es una escritura nueva; un recurrente que nadie pidió cuesta todos los días |
+| Cuántos resúmenes | Hasta 3 (UX); diario o semanal (técnico); solo diario (riesgos) | Uno, con días elegibles | Cubre el diario y el semanal sin lista de reglas |
+| Recordatorio con o sin turno | Con turno (técnico); sin turno (UX) | Sin turno | Cero costo, no depende de la sesión, y el texto es el de la persona |
+| Tope de consumo | 15 M de todo (técnico); 1 M de lo propio en 24 h móviles (riesgos) | 2 M de lo propio, por día calendario | Lo que hay que acotar es lo que la persona no pidió; «hoy» se entiende mejor que una ventana móvil. El valor lo ajusta el piloto |
+| Sesión detenida a la hora | Retener en Pendientes (técnico); descartar a las 2 h (riesgos) | No encolar; bloque en «Resúmenes» con «Correrlo ahora» | Sin resúmenes atrasados en fila, y Pendientes queda para lo que frena a un equipo |
+| Cuerpo del push del resumen | Primera línea del informe (UX); solo cuentas del backend (riesgos) | Cuentas del backend | Una nota plantada no puede volverse una notificación |
+| Seguimientos por condición | Dibujados (UX); fuera (riesgos) | Fuera de esta entrega | Primero medir resumen y recordatorios |
+| Interruptor | Encendido implícito; casilla | Casilla, apagada por defecto | Nada escribe solo sin un gesto de la persona |
+
+## 10. Decisiones para la persona
+
+1. **¿Se aprueba este alcance?**
+2. **¿El texto de un recordatorio se ve en la notificación?** Recomiendo sí: es texto suyo, y sin él hay
+   que abrir siempre.
+3. **«Sin movimiento», ¿solo en días hábiles?** Recomiendo sí.
+
+## 11. Decisiones de la persona (2026-12-24)
+
+1. **Alcance aprobado** tal como está en este documento: se implementa en `integration/e8d`, en los PRs
+   de §8. Producción sigue con su GO aparte.
+2. **El texto de un recordatorio se muestra en la notificación** (regla 8: es texto de la persona).
+3. **«Sin movimiento» se evalúa todos los días**, no solo los hábiles: un proyecto que cruza el umbral un
+   sábado cuenta como novedad ese sábado (§4, chequeo previo).
+
+— `@architect` (Shared Terminal)
