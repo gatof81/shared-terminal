@@ -668,8 +668,10 @@ adds one table, `manager_profile`, and contract 4 of the runner. Going back to t
   `.acp-runtime/st` and each running runner has restarted into it, no agent of any project claims (a
   runner of 4 gets 204 from a backend of 3, and the other way round); nothing is lost. Recovery is the
   usual deploy and the same four checks with `4`.
-- **The frontend goes back with it**, both ways, as in 8B: the profile's frontend over a backend
-  without its routes is not a supported pair.
+- **The frontend over a backend without the profile's routes** happens on every deploy (Pages
+  publishes on the merge to `main`, before the backend), and in a rollback of the backend alone. The
+  interface then shows «Manager» with its colour of today, hides Perfil and «Borrar», and shows Memoria
+  as in 8B (without the index or the conversation of origin).
 - **«Borrar» a memory** is the profile's backend too: during the rollback only «Reiniciar memoria
   completa» deletes memory.
 
