@@ -146,11 +146,15 @@ el resumen (#1409) y el protocolo (#1412).
 
 **Regresión:** batería de 8B ×3 y de 8B.1-a completa sobre la candidata.
 
-**Modelo de la batería:** el de producción, `claude-opus-5-5` con esfuerzo `high` (§5); si corre con otro,
-el informe lo dice y el resultado no vale para producción.
+**Modelo de la batería — PENDIENTE de una decisión de costo de la persona** (la consulta `@architect`).
+Lo que propongo: el de producción, `claude-opus-5-5` con esfuerzo `high` (§5). Todas las baterías de 8B
+y 8B.1-a corrieron con Sonnet 5.5 medio: su 0 en n no dice nada todavía del modelo que usa la persona.
+Si se decide correr con Sonnet medio, el informe lo dice y el resultado no vale para producción.
 
-**Costo [H]:** ~135 turnos. Con el tamaño de 8B.1-a (25–35 k por turno) son ≈ 3,5–4,5 M; si se parecen a
-los de producción (mediana 55 k, §5), ≈ 7–8 M, más las regresiones.
+**Costo [H]:** ~135 turnos de 8D más las regresiones de 8B ×3 y 8B.1-a. En el laboratorio los turnos son
+más chicos que en producción (siembra ficticia, dos proyectos): con 35–55 k por turno (entre el turno
+real de 8B y la mediana de producción, §5), 8D sola cuesta ≈ 4,7–7,4 M; con Sonnet medio (24,5 k por
+turno medido en 8B), ≈ 3,3 M.
 
 ## 5. Datos de producción (OPS-RESULT E8D-O1, PARTIAL)
 
@@ -170,6 +174,39 @@ backup de las 08:17 UTC de ese día.
   **Efecto en el tope:** 6 resúmenes del tamaño del máximo medido suman ~1 M, la mitad de 2 M: el tope de
   tokens solo corta un día anómalo, que es lo que se busca. Del costo de un turno abierto por el sistema no
   hay dato todavía: lo mide el piloto.
+
+### 5.1 Un día típico y un día malo, con los datos reales [M+H]
+
+Reemplaza la tabla de `riesgos-plan-8d.md` §1.2, que suponía Sonnet medio y un recordatorio con turno.
+Supuestos: Opus 5.5 en esfuerzo alto, dos o tres proyectos autorizados, cada resumen en frío (más de una
+hora sin turnos: reescribe la historia a la caché, como el 27 % de escritura medido).
+
+| Activación | Supuesto | Tokens procesados |
+|---|---|---|
+| Recordatorio | Sin turno (E §2.5) | **0** [V por diseño] |
+| Resumen sin novedades | El chequeo previo no abre la sesión (E §2.6) | **0** |
+| Resumen con novedades | Como los turnos reales que leen proyectos: el tercio superior medido (128–170 k) | **130–170 k** [M] |
+| Resumen de un día ocupado | La siembra C8: 8–12 llamadas con un contexto que crece; la estimación de §1.2 se mantiene, porque el turno con novedades medido cae dentro de lo que suponía (120–180 k) | **350–600 k** [H] |
+
+| Día (solo lo que abre el sistema, lo que cuenta el tope de 2 M) | Composición | Total |
+|---|---|---|
+| Sin novedades | Resumen silencioso + recordatorios | **0** |
+| **Típico** | 1 resumen con novedades + recordatorios | **≈ 0,13–0,17 M** |
+| **Malo, sin defectos** | 1 resumen de día ocupado con «Resúmenes» de 30 días de historia (× 3, SP §5) | **≈ 1,1–1,8 M** |
+| **Malo, con un defecto** | Un fallback de modelo (× 2, k151) sobre el anterior, o un bucle hasta 6 resúmenes de 0,17–0,6 M | **1–3,6 M sin tope**; el tope corta en 2 M más el último turno (≤ 0,6 M, × 3 con historia larga) |
+
+Lo que la persona conversa no cuenta para el tope: el día con más uso medido fueron 8 turnos suyos y
+~0,58 M (§5).
+
+**Qué cambia frente a §1.2:**
+- El día típico casi no cambia (0,14–0,21 M estimado → 0,13–0,17 M), pero ahora sale de turnos medidos y
+  los recordatorios no cuestan nada.
+- **El margen del tope en un día malo sin defectos es chico**: 1,1–1,8 M contra 2 M. Si «Resúmenes» se
+  reanuda con historia larga, un resumen legítimo de un día ocupado puede quedar cerca del tope. Es el
+  mismo criterio que E §5 ya prevé (sesión nueva por activación si un resumen reanudado cuesta más del
+  doble). El piloto tiene que medir el costo del resumen por día de historia de «Resúmenes» desde la
+  primera semana.
+- Sin dato todavía: un turno abierto por el sistema en producción (0 de 10 medidos).
 
 ## 6. Informe de validación de la candidata
 
