@@ -1648,6 +1648,39 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of MANAGER_PROFILE_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Etapa 8D (#1407, spec-8d §3): the Manager writes first only at an hour
+		// the person declared. Columns only, each default what a row of before
+		// already meant: `proactive` 0 is «off until the person turns it on»
+		// (rule 1), so a migrated profile schedules nothing. The values (HH:MM,
+		// the days, the 500 bytes, the digest outside the quiet window) live in
+		// code like the rest of the profile (acp/managerProfile.ts), the route
+		// being the only writer. `external_waits.label` is the person's text of
+		// a reminder (rule 5); NULL on every wait of before.
+		version: 62,
+		description:
+			"ACP: the Manager writes first (8D) — switch, digest rule and quiet hours in the profile, a wait's label",
+		apply: async () => {
+			await addColumnIfMissing("manager_profile", "proactive INTEGER NOT NULL DEFAULT 0");
+			// When `proactive` last changed; NULL = never turned on («Avisos»'s first
+			// state, and «En pausa desde …» once turned off).
+			await addColumnIfMissing("manager_profile", "proactive_at TEXT");
+			await addColumnIfMissing("manager_profile", "digest_on INTEGER NOT NULL DEFAULT 0");
+			await addColumnIfMissing("manager_profile", "digest_time TEXT NOT NULL DEFAULT '08:00'");
+			await addColumnIfMissing("manager_profile", "digest_days TEXT NOT NULL DEFAULT '1234567'");
+			await addColumnIfMissing("manager_profile", "digest_cover TEXT NOT NULL DEFAULT ''");
+			await addColumnIfMissing("manager_profile", "quiet_from TEXT NOT NULL DEFAULT '22:00'");
+			await addColumnIfMissing("manager_profile", "quiet_to TEXT NOT NULL DEFAULT '08:00'");
+			await addColumnIfMissing("external_waits", "label TEXT");
+			// One open digest per person, guaranteed by the base and not by the
+			// reconciliation that arms it (ExternalWaits.reconcileDigest): two
+			// rounds at once, or a round and a save, cannot leave two.
+			await dbQuery(
+				`CREATE UNIQUE INDEX IF NOT EXISTS idx_external_waits_one_digest
+				 ON external_waits(owner_user_id) WHERE kind = 'digest' AND state = 'open'`,
+			);
+		},
+	},
 ];
 
 /**

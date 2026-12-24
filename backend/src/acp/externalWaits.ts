@@ -76,8 +76,11 @@ const CONTINUATION_LOOP = 3;
 import { continuationDestination } from "./continuationEngine.js";
 import { ProjectSecrets } from "./projectSecrets.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
+import { nextWallTime } from "./wallTime.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+/** A digest or reminder expires a week after its hour (spec-8d §3). */
+const DIGEST_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 /** Open waits per agent (spec §5). */
 export const MAX_OPEN_WAITS = 10;
 /** Ajustes' record (closed waits) and a task's «Esperas»: the last 30 days. */
@@ -175,6 +178,10 @@ export const STORED_WAIT_KINDS = [
 	"task-deps",
 	"continuation",
 	"comment",
+	// 8D (spec-8d §3): written by the backend — `digest` from the profile, `at`
+	// by its own route — never declared by an agent (not in WAIT_KINDS).
+	"digest",
+	"at",
 ] as const;
 export type WaitKind = (typeof STORED_WAIT_KINDS)[number];
 /** What an agent can declare. */
@@ -227,7 +234,7 @@ export const LOOP_FAILURES = 3;
 export type ReadState = "ok" | "unreadable" | "retrying";
 export type ReadReason = "no-repo" | "no-token" | "rejected" | "quota" | "network";
 
-const REF_RE: Record<Exclude<WaitKind, "task-deps" | "continuation">, RegExp> = {
+const REF_RE: Record<Exclude<WaitKind, "task-deps" | "continuation" | "digest" | "at">, RegExp> = {
 	"pr-checks": /^[1-9]\d{0,8}$/,
 	"pr-merged": /^[1-9]\d{0,8}$/,
 	run: /^[1-9]\d{0,19}$/,
@@ -531,7 +538,13 @@ export class ExternalWaits {
 		const ref = String(body.ref ?? "")
 			.trim()
 			.toLowerCase();
-		if (kind === "task-deps" || kind === "continuation" || !REF_RE[kind].test(ref))
+		if (
+			kind === "task-deps" ||
+			kind === "continuation" ||
+			kind === "digest" ||
+			kind === "at" ||
+			!REF_RE[kind].test(ref)
+		)
 			throw new WaitError(400, "bad-wait-ref", { kind });
 		if (kind === "deploy") await this.deployDeclarable(agent, ref);
 		// A kind the project's last diagnosis says its token cannot read (#335): refused now.
@@ -793,6 +806,70 @@ export class ExternalWaits {
 				? "stopped"
 				: x.automation;
 		return { delivers: mode === "active", mode };
+	}
+
+	/**
+	 * The person's one digest wait, as their profile says now (spec-8d §4):
+	 * armed when the rule is on and none is open, re-armed when the rule
+	 * changed, cancelled when it is off. Called on every reader round and on
+	 * saving the profile; any number at once leave one open digest, which the
+	 * base guarantees (`idx_external_waits_one_digest`, v62), not this code.
+	 *
+	 * The ref is `<instant>@<rule>`: the next instant, then the rule it came
+	 * from (time, days, zone). Re-arming compares the rule, not the instant, so
+	 * a digest overdue after a long outage is not pushed to tomorrow before it
+	 * is delivered once (that is the delivery's, PR 3). One statement does
+	 * both: the insert, or — on the open one, only when its rule differs — the
+	 * same row rewritten in place with the new instant; the last
+	 * `ON CONFLICT DO NOTHING` takes the per-agent index's conflict when the
+	 * open one is the very same. And it arms only while the profile, read in
+	 * that statement, still says this rule: a round that read the profile
+	 * before a save cannot write back the old one, nor re-arm one just turned
+	 * off.
+	 */
+	async reconcileDigest(ownerUserId: string, nowMs = Date.now()): Promise<WaitRow | null> {
+		const p = await this.acp.managerProfile(ownerUserId);
+		if (!p.digestOn) {
+			const r = await dbQuery<WaitRow>(
+				`UPDATE external_waits SET state = 'cancelled', reason = 'cancelled-by-owner', closed_at = ${NOW}
+				 WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open' RETURNING *`,
+				[ownerUserId],
+			);
+			for (const w of r.results) publishWait(this.acp, w);
+			return null;
+		}
+		const days = p.digestDays.join("");
+		const at = nextWallTime(nowMs, p.digestTime, p.digestDays, p.timezone);
+		if (at === null) return null;
+		const rule = `${p.digestTime}/${days}/${p.timezone}`;
+		// To the minute, as an `at`'s ref; the 7 days are spec-8d §3's (a backend
+		// of before closes an expired wait, and must not before it is delivered).
+		const ref = `${new Date(at).toISOString().slice(0, 16)}Z@${rule}`;
+		const expires = new Date(at + DIGEST_EXPIRY_MS).toISOString();
+		const r = await dbQuery<WaitRow>(
+			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, expires_at)
+			 SELECT a.owner_user_id, a.project_id, a.agent_id, a.name, 'digest', ?2, ?3
+			 FROM acp_agents a JOIN manager_profile mp ON mp.owner_user_id = a.owner_user_id
+			 WHERE a.owner_user_id = ?1 AND a.profile = 'manager' AND mp.digest_on = 1
+				AND mp.digest_time = ?4 AND mp.digest_days = ?5 AND mp.timezone = ?6
+			 ON CONFLICT (owner_user_id) WHERE kind = 'digest' AND state = 'open' DO UPDATE SET
+				ref = excluded.ref, expires_at = excluded.expires_at,
+				project_id = excluded.project_id, agent_id = excluded.agent_id, agent = excluded.agent
+				WHERE substr(ref, instr(ref, '@') + 1) <> ?7
+			 ON CONFLICT DO NOTHING
+			 RETURNING *`,
+			[ownerUserId, ref, expires, p.digestTime, days, p.timezone, rule],
+		);
+		const made = r.results[0];
+		if (made) {
+			publishWait(this.acp, made);
+			return made;
+		}
+		const open = await dbQuery<WaitRow>(
+			"SELECT * FROM external_waits WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open'",
+			[ownerUserId],
+		);
+		return open.results[0] ?? null;
 	}
 
 	/** An open wait cancelled by its agent or by the person (never anyone else's: the same 404). */

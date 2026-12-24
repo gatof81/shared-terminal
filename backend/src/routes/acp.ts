@@ -58,7 +58,7 @@ import {
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
-import { profilePatchOf } from "../acp/managerProfile.js";
+import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
@@ -1408,7 +1408,9 @@ export function buildAcpRouter(
 	// preferences that frame its own protocol — gets 403 owner-only. Without a
 	// Manager it still answers: the profile is the person's and outlives one.
 	// PUT takes any subset of the fields, validates each whole and writes none
-	// when one is wrong; it answers the saved profile.
+	// when one is wrong; it answers the saved profile. The digest and the quiet
+	// window (8D) are also judged together, on the profile as it would be
+	// saved: the route against what it read, the write again against its row.
 	router.get(
 		"/manager/profile",
 		wrap(async (_req, res) => {
@@ -1426,7 +1428,16 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			const r = profilePatchOf(req.body, await acp.otherAgentNames(owner));
 			if ("error" in r) return void res.status(400).json(r);
-			res.json(await acp.setManagerProfile(owner, r.patch));
+			const conflict = profileConflict(await acp.managerProfile(owner), r.patch);
+			if (conflict) return void res.status(400).json(conflict);
+			const saved = await acp.setManagerProfile(owner, r.patch);
+			if (saved) return void res.json(saved);
+			// Another save moved the window or the time in between.
+			res.status(400).json(
+				profileConflict(await acp.managerProfile(owner), r.patch) ?? {
+					error: "digest-in-quiet-hours",
+				},
+			);
 		}),
 	);
 
