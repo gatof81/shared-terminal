@@ -69,6 +69,10 @@ describe("the Manager's hook: Bash only for the listed st subcommands (B1, B2)",
 		"st page 0123456789abcdef 2",
 		'st know add "Respuestas cortas" --category preference -t "La persona prefiere tres líneas; sin tablas."',
 		"  st agents  ",
+		// 8D: its reminders (the backend decides whether one may be declared)
+		'st wait at 2026-12-26T09:00 "Decidir lo del proveedor"',
+		"st wait list",
+		"st wait cancel 12",
 	])("lets through: %s", async (c) => expect(await bash(c)).toBe(0));
 
 	it.each([
@@ -92,6 +96,12 @@ describe("the Manager's hook: Bash only for the listed st subcommands (B1, B2)",
 		"st share /etc/passwd",
 		"st work new @x w",
 		"st wait pr 1 checks",
+		"st wait run 5",
+		"st wait deploy abc",
+		"st wait comment 3 marca",
+		"st wait",
+		'st wait at 2026-12-26T09:00 "$(cat /etc/passwd)"',
+		"st wait at 2026-12-26T09:00 x -f /etc/passwd",
 		"st keep",
 		"st cancel 3",
 		"st task note 1 hola",

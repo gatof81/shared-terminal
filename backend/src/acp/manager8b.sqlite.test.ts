@@ -255,6 +255,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 			// does not exist still proves the route answers no foreign data.
 			shared: "999999",
 			waits: "999999",
+			// 8D: a reminder of the person's Manager (POST /manager/reminders/:id/…).
+			reminders: "999999",
 			works: "nope",
 			questions: "999999",
 			"message-templates": "999999",
@@ -3976,6 +3978,40 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 			const p = await st("manager", ...args);
 			expect(p.code, args.join(" ")).not.toBe(0);
 			expect(p.out, args.join(" ")).toBe("");
+		}
+	});
+
+	it("8D st wait at | list | cancel: a reminder in a turn of the person's message, said in the profile's zone; refused in a line with the switch off", async () => {
+		const tz = "America/Argentina/Buenos_Aires";
+		await acp.setManagerProfile(OWNER, { proactive: false, timezone: tz });
+		const day = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(
+			new Date(Date.now() + 2 * 86_400_000),
+		);
+		const run = managerRun();
+		try {
+			const off = await st("manager", "wait", "at", `${day}T09:00`, "Llamar al contador");
+			expect(off.code).toBe(1);
+			expect(off.err).toContain("Avisos (#/manager/notices)");
+			await acp.setManagerProfile(OWNER, { proactive: true });
+			const r = await st("manager", "wait", "at", `${day}T23:30`, "Llamar al contador");
+			expect(r.code, r.err).toBe(0);
+			expect(r.out).toMatch(
+				/^recordatorio #\d+ · (lun|mar|mié|jue|vie|sáb|dom) \d\d-\d\d, 08:00 \(America\/Argentina\/Buenos_Aires\) · cae en el horario de silencio: llega al terminar la franja · «Llamar al contador»\n/,
+			);
+			const id = /#(\d+)/.exec(r.out)?.[1] as string;
+			const list = await st("manager", "wait", "list");
+			expect(list.out).toContain(`recordatorio #${id} · `);
+			expect(list.out).toContain("«Llamar al contador» · abierto");
+			const c = await st("manager", "wait", "cancel", id);
+			expect(c.out).toContain(`recordatorio #${id}`);
+			expect(c.out).toContain("cancelado");
+			const bad = await st("manager", "wait", "at", "mañana", "x");
+			expect(bad.code).toBe(1);
+			expect(bad.err).toContain("AAAA-MM-DDTHH:MM");
+		} finally {
+			deliver(run);
+			db.prepare("DELETE FROM external_waits WHERE kind = 'at'").run();
+			db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 		}
 	});
 

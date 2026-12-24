@@ -214,4 +214,30 @@ Manager real desde R47.
        «‹primero› · y N−1 más».
      - No hay push para la línea de silencio, ni para «No corrió», ni para lo retenido por un tope.
 
+9. **El recordatorio, como quedó en el PR 2** (#1408, `acp/reminders.ts`):
+   - **Fila:** una espera `at`. `ref` = `<instante pedido, UTC al minuto>/<8 hex del texto>`: dos
+     recordatorios pueden compartir hora, y una declaración repetida encuentra la suya (200 `existing`).
+     `label` guarda el texto redactado, de una línea y hasta 200 bytes. `expires_at` = la hora + 7 días.
+     Este backend no la hace vencer: una atrasada se entrega marcada «atrasado» (más de 15 min después
+     de su hora efectiva).
+   - **Hora efectiva:** se calcula y no se guarda. Es la pedida o, si cae en el horario de silencio, el
+     final de la franja, con la franja vigente al momento de entregar.
+   - **Declaración:** `POST /api/acp/manager/reminders {at, text}`, con la credencial de sesión del
+     Manager. Exige que el mensaje en curso sea de la persona (`from_id = 'owner'` y `wait_id` nulo).
+     Errores propios: `manager-only`, `owner-message-required`, `proactive-off`, `bad-at`, `at-past`,
+     `at-too-far`, `bad-reminder-text` y `too-many-reminders {scope: message|open, max}`. La respuesta
+     trae `at`, `dueAt`, `quiet` y `local` («vie 26-12, 09:00»).
+   - **Rutas de la persona** (solo con su sesión; ninguna despierta al modelo): `GET /manager/reminders`
+     (abiertos y los de los últimos 30 días); `POST …/:id/done {done?}` («Listo» y su «Deshacer»);
+     `POST …/:id/snooze {at}` («Posponer»; también deshace un cancelar y vuelve a abrir uno entregado);
+     `POST …/:id/cancel`.
+   - **Entrega:** en la ronda del lector, sin modelo. Es un mensaje de `system` al Manager que nace en
+     `done`, con el texto como resultado y `wait_json {kind: "at", text, at, dueAt, late, askedIn}`. Va
+     en su tema si sigue vivo y, si no, al chat directo del Manager. Es su propia raíz. No lo toma ningún
+     slot y no necesita la sesión. La espera pasa a `met`/`delivered` en la misma pasada. Una ronda
+     cortada encuentra el mensaje por su `client_id` y no escribe un segundo.
+   - **Al volver a encender el interruptor**, los vencidos en la pausa llegan en la misma ronda, **uno
+     por tema**: cada mensaje lleva su propio «Listo/Posponer», y un mensaje tiene una sola espera
+     (`wait_id`). Lo de «juntos» lo hace el push (adenda §3: «‹Manager› · N recordatorios»), en el PR 4.
+
 — `@architect` (Shared Terminal)

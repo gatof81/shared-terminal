@@ -70,6 +70,7 @@ import {
 	redactorFor,
 	SecretError,
 } from "../acp/projectSecrets.js";
+import { ReminderError, type ReminderRow, Reminders, reminderView } from "../acp/reminders.js";
 import {
 	AcpSearch,
 	GROUPS,
@@ -218,6 +219,7 @@ export function buildAcpRouter(
 	const knowledge = new AcpKnowledge(acp);
 	const changes = new ManagerChanges(acp);
 	const waits = new ExternalWaits(acp);
+	const reminders = new Reminders(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
 	const search = new AcpSearch(acp);
@@ -1439,6 +1441,78 @@ export function buildAcpRouter(
 				},
 			);
 		}),
+	);
+
+	// ── Reminders (8D, spec-8d rules 3–5, acp/reminders.ts) ──────────────
+	// POST /manager/reminders {at, text} — the Manager's session credential,
+	// while a message the PERSON wrote runs (rule 3: checked on the message in
+	// course, not its root). 201 with the reminder, 200 `existing` when the
+	// same one is already open; `dueAt`/`quiet` say when it really arrives.
+	const reminderRefusal = (res: Response, err: unknown) => {
+		if (!(err instanceof ReminderError)) throw err;
+		res.status(err.status).json({ error: err.code, ...err.detail });
+	};
+	router.post(
+		"/manager/reminders",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			res.setHeader("Cache-Control", "no-store");
+			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
+				return void res.status(403).json({ error: "manager-only" });
+			const running = await acp.runningIn(c.agent, c.key);
+			if (!running) return void res.status(409).json({ error: "execution-ended" });
+			try {
+				const r = await reminders.declare(acp.current(c.agent), running, req.body);
+				res
+					.status(r.existing ? 200 : 201)
+					.json({ ...reminderView(r.row, r.profile), existing: r.existing });
+			} catch (err) {
+				reminderRefusal(res, err);
+			}
+		}),
+	);
+	// GET /manager/reminders — the person's: open ones and the last 30 days'.
+	// POST /manager/reminders/:id/done {done?: boolean} («Listo» / its undo),
+	// /snooze {at} («Posponer», also the undo of a cancel), /cancel — the
+	// person's only, by their browser session: none wakes the model.
+	router.get(
+		"/manager/reminders",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const p = await acp.managerProfile(owner);
+			res.json((await reminders.list(owner)).map((w) => reminderView(w, p)));
+		}),
+	);
+	const reminderAction = (fn: (owner: string, id: number, body: unknown) => Promise<ReminderRow>) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "reminder-not-found" });
+			try {
+				const w = await fn(owner, id, req.body);
+				res.json(reminderView(w, await acp.managerProfile(owner)));
+			} catch (err) {
+				reminderRefusal(res, err);
+			}
+		});
+	router.post(
+		"/manager/reminders/:id/done",
+		reminderAction((owner, id, body) =>
+			reminders.done(owner, id, (body as { done?: unknown } | undefined)?.done !== false),
+		),
+	);
+	router.post(
+		"/manager/reminders/:id/snooze",
+		reminderAction((owner, id, body) => reminders.snooze(owner, id, body)),
+	);
+	router.post(
+		"/manager/reminders/:id/cancel",
+		reminderAction((owner, id) => reminders.cancel(owner, id)),
 	);
 
 	// POST /manager/reset {scope: "context"} | {scope: "memory", confirm: "reiniciar"}

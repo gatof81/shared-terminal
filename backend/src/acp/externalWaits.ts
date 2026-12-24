@@ -75,6 +75,7 @@ const CONTINUATION_LOOP = 3;
 
 import { continuationDestination } from "./continuationEngine.js";
 import { ProjectSecrets } from "./projectSecrets.js";
+import { Reminders } from "./reminders.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
 import { nextWallTime } from "./wallTime.js";
 
@@ -287,6 +288,8 @@ export interface WaitRow {
 	created_at: string;
 	expires_at: string;
 	closed_at: string | null;
+	/** 8D (v62): a reminder's text (`at`), redacted; NULL for every other kind. */
+	label: string | null;
 }
 
 interface ProjectRow {
@@ -388,6 +391,7 @@ export function waitView(w: WaitRow) {
 		heldDetail: w.held_detail,
 		deliveredMessageId: w.delivered_message_id,
 		reviewedAt: w.reviewed_at,
+		...(w.kind === "at" ? { label: w.label } : {}),
 		createdAt: w.created_at,
 		expiresAt: w.expires_at,
 		closedAt: w.closed_at,
@@ -2173,13 +2177,16 @@ export class WaitReader {
 	private readonly secrets = new ProjectSecrets();
 	/** Deploy waits already compared with this process's build (once per process). */
 	private readonly deployRead = new Set<number>();
+	private readonly reminders: Reminders;
 
 	constructor(
 		private readonly acp: AcpAgents,
 		private readonly fetchFn: Fetch = fetch,
 		private readonly config: WaitConfig = waitConfigFromEnv(),
 		private readonly now: () => number = Date.now,
-	) {}
+	) {
+		this.reminders = new Reminders(acp, now);
+	}
 
 	start(): void {
 		if (this.timer) return;
@@ -2202,6 +2209,12 @@ export class WaitReader {
 		this.running = true;
 		try {
 			await this.expire();
+			// 8D: reminders need no GitHub and no session (acp/reminders.ts).
+			try {
+				await this.reminders.deliverDue();
+			} catch (err) {
+				logger.warn(`[reminders] round failed: ${(err as Error).message}`);
+			}
 			const projects = await dbQuery<ProjectRow>(
 				`SELECT ${PROJECT_COLS.split(", ")
 					.map((c) => `p.${c}`)
@@ -2241,6 +2254,10 @@ export class WaitReader {
 						WHEN 'github' THEN json_object('environment', p.deploy_env) END
 					 FROM projects p WHERE p.project_id = external_waits.project_id) END
 			 WHERE id IN (SELECT id FROM external_waits INDEXED BY idx_external_waits_open WHERE state = 'open')
+			 -- 8D: a reminder or a digest is not expired by this backend — a late
+			 -- one is delivered, marked late (acp/reminders.ts). Their +7 days are
+			 -- for a backend of before 8D, which does expire them (spec-8d §3).
+			 AND kind NOT IN ('at', 'digest')
 			 AND expires_at <= ${NOW} RETURNING *`,
 			[this.config.buildSha],
 		);
