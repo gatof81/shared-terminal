@@ -344,6 +344,7 @@ test.describe("Manager · a phone's touch targets", () => {
 		await tall("Cambiar en Cuenta ›");
 		await page.goto("/#/manager/memory");
 		await tall("Corregir «Prefiere listas cortas, primero lo trabado.»");
+		await tall("Borrar «Prefiere listas cortas, primero lo trabado.»");
 		await tall("Editar «El exportador va primero que la importación»");
 		expect(app.errors).toEqual([]);
 	});

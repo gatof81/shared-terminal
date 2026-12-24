@@ -731,6 +731,12 @@ p.mp-lead {
     padding-block: 0;
     margin-block: 0;
   }
+  /* A memory's origin is a link inside its line of text (WCAG 2.5.8's
+     inline exception): a 44 px box would push it to a line of its own. */
+  .mp-page .acp-link.mp-origin {
+    display: inline;
+    min-height: 0;
+  }
 }
 .ps-home .mgr-noprojects {
   justify-content: center;

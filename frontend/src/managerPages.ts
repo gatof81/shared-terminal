@@ -656,8 +656,8 @@ function deletedNote(file: string, text: string): HTMLElement {
 	row.setAttribute("role", "status");
 	const body = el("div", "mp-memline-body");
 	body.append(
-		el("span", "mp-memline-text", words.title),
-		el("span", "mp-note-sub mp-memline-sub", words.note),
+		el("div", "mp-memline-text", words.title),
+		el("div", "mp-note-sub mp-memline-sub", words.note),
 	);
 	const acts = el("div", "mp-memline-acts");
 	const ctl = `reset-after:${file}`;
