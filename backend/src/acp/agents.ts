@@ -166,6 +166,7 @@ interface ManagerProfileRow {
 	instructions: string;
 	timezone: string;
 	proactive: number;
+	proactive_at: string | null;
 	digest_on: number;
 	digest_time: string;
 	/** ISO weekdays as digits, ascending: «12345» is Monday to Friday. */
@@ -186,6 +187,7 @@ function profileOf(r: ManagerProfileRow): ManagerProfile {
 		instructions: r.instructions,
 		timezone: r.timezone,
 		proactive: Number(r.proactive) === 1,
+		proactiveAt: r.proactive_at,
 		digestOn: Number(r.digest_on) === 1,
 		digestTime: r.digest_time,
 		digestDays: [...r.digest_days].map(Number),
@@ -868,6 +870,10 @@ export class AcpAgents {
 	 * fine alone — cannot leave a digest inside the window. Refused there, it
 	 * writes nothing and answers null. The insert needs no such guard: the
 	 * route judged it against the defaults, which is what a missing row is.
+	 *
+	 * `proactive_at` moves in the same statement, and only when the switch
+	 * really changes: saving «on» over «on» keeps the date «En pausa desde»
+	 * and Avisos' first state read. A first save of «off» leaves it NULL.
 	 */
 	async setManagerProfile(
 		ownerUserId: string,
@@ -885,16 +891,17 @@ export class AcpAgents {
 		const e = "COALESCE(?22, quiet_to)";
 		const r = await dbQuery<ManagerProfileRow>(
 			`INSERT INTO manager_profile (owner_user_id, display_name, hue, style, detail, initiative, instructions, timezone,
-				proactive, digest_on, digest_time, digest_days, digest_cover, quiet_from, quiet_to)
+				proactive, proactive_at, digest_on, digest_time, digest_days, digest_cover, quiet_from, quiet_to)
 			 VALUES (?1, COALESCE(?2, ?9), COALESCE(?3, ?10), COALESCE(?4, ?11), COALESCE(?5, ?12),
 				COALESCE(?6, ?13), COALESCE(?7, ?14), COALESCE(?8, ?15),
-				COALESCE(?16, ?23), COALESCE(?17, ?24), COALESCE(?18, ?25), COALESCE(?19, ?26),
+				COALESCE(?16, ?23), CASE WHEN COALESCE(?16, ?23) <> ?23 THEN ${NOW} END, COALESCE(?17, ?24), COALESCE(?18, ?25), COALESCE(?19, ?26),
 				COALESCE(?20, ?27), COALESCE(?21, ?28), COALESCE(?22, ?29))
 			 ON CONFLICT (owner_user_id) DO UPDATE SET
 				display_name = COALESCE(?2, display_name), hue = COALESCE(?3, hue),
 				style = COALESCE(?4, style), detail = COALESCE(?5, detail),
 				initiative = COALESCE(?6, initiative), instructions = COALESCE(?7, instructions),
 				timezone = COALESCE(?8, timezone),
+				proactive_at = CASE WHEN ?16 IS NOT NULL AND ?16 <> proactive THEN ${NOW} ELSE proactive_at END,
 				proactive = COALESCE(?16, proactive), digest_on = COALESCE(?17, digest_on),
 				digest_time = ${t}, digest_days = COALESCE(?19, digest_days),
 				digest_cover = COALESCE(?20, digest_cover),

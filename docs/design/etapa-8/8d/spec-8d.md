@@ -52,6 +52,7 @@ negados, adaptador e imagen de sesión.
 | Tabla | Columnas | Para |
 |---|---|---|
 | `manager_profile` | `proactive` (0/1, por defecto 0) | Regla 1 |
+| | `proactive_at` (fecha del último cambio real de `proactive`; nula = nunca encendida) | «Avisos»: estado inicial y «En pausa desde» (§12.7) |
 | | `digest_on` (0/1), `digest_time` (`HH:MM`), `digest_days` (días de la semana), `digest_cover` (texto, ≤ 500 bytes) | Regla 2 |
 | | `quiet_from`, `quiet_to` (`HH:MM`) | Regla 9 |
 | `external_waits` | `label` (texto de la persona, pasado por la redacción de secretos) | Reglas 4 y 5 |
@@ -191,5 +192,26 @@ Manager real desde R47.
    una hora repetida suena una vez, la primera (`acp/wallTime.ts`, §4).
 6. **Interruptor apagado:** el backend rechaza la declaración de un recordatorio con un motivo propio y el
    Manager le dice a la persona que lo encienda en «Avisos». No se acumulan recordatorios que no van a sonar.
+7. **Interruptor apagado, confirmado** (pregunta de `@designer`): con la casilla apagada el Manager **no**
+   puede declarar un recordatorio que quede esperando. El backend lo rechaza con el código propio
+   `proactive-off` (409) y no escribe ninguna fila ni línea «Programado». «En pausa» vale solo para lo que ya
+   estaba programado al apagarla: eso llega junto al volver a encender (§4). La fecha del último cambio
+   de la casilla es `manager_profile.proactive_at` (v62): se escribe en la misma sentencia que cambia
+   `proactive` y solo si el valor cambia de verdad (guardar «encendido» sobre «encendido» no la mueve).
+8. **Contrato para los PR 2 a 4** (adenda de interfaz `ux-8d-adenda.md`):
+   - La página «Avisos» está en la ruta `#/manager/notices`.
+   - El bloque «No corrió» de «Resúmenes» trae el motivo como código, nunca como texto:
+     `session-stopped` (sesión detenida), `login-needed` (sin cuenta), `previous-running` (el anterior en
+     curso), `activation-cap` (tope de activaciones) y `token-cap` (tope de consumo). También trae un
+     indicador de si ya hay un resumen posterior, corrido o el siguiente: con él, el bloque pasa a la línea
+     apagada «lo cubrió el de las …».
+   - Los cuerpos del push los arma el backend según la adenda §3:
+     - resumen: «N novedades en M proyectos · K te esperan». En singular, «1 novedad en 1 proyecto» y
+       «1 te espera»; con 0 esperando, sin el segundo tramo;
+     - recordatorio: el texto de la persona (`label`);
+     - recordatorio atrasado: «‹texto› · era para el ‹día dd-mm, hh:mm›»;
+     - varios vencidos en la pausa, al encender: título «‹Manager› · N recordatorios» y cuerpo
+       «‹primero› · y N−1 más».
+     - No hay push para la línea de silencio, ni para «No corrió», ni para lo retenido por un tope.
 
 — `@architect` (Shared Terminal)

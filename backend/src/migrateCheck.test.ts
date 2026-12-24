@@ -751,6 +751,7 @@ describe("db:migrate-check (release gate)", () => {
 				instructions: "",
 				timezone: "UTC",
 				proactive: false,
+				proactiveAt: null,
 				digestOn: false,
 				digestTime: "08:00",
 				digestDays: [1, 2, 3, 4, 5, 6, 7],
@@ -775,6 +776,7 @@ describe("db:migrate-check (release gate)", () => {
 		);
 		const V62_COLUMNS: Array<[string, string]> = [
 			["manager_profile", "proactive"],
+			["manager_profile", "proactive_at"],
 			["manager_profile", "digest_on"],
 			["manager_profile", "digest_time"],
 			["manager_profile", "digest_days"],
@@ -873,6 +875,7 @@ describe("db:migrate-check (release gate)", () => {
 				timezone: "Europe/Madrid",
 				// Off until the person turns it on (spec-8d rule 1): a migrated profile schedules nothing.
 				proactive: false,
+				proactiveAt: null,
 				digestOn: false,
 				digestTime: "08:00",
 				digestDays: [1, 2, 3, 4, 5, 6, 7],

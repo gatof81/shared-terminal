@@ -31,6 +31,8 @@ export interface ManagerProfile {
 	timezone: string;
 	/** «Puede escribirte por su cuenta» (rule 1): nothing scheduled runs while off. */
 	proactive: boolean;
+	/** When `proactive` last changed (written by the save, not patchable); null = never turned on. */
+	proactiveAt: string | null;
 	digestOn: boolean;
 	/** «HH:MM», a wall time in `timezone`. */
 	digestTime: string;
@@ -70,6 +72,7 @@ export const DEFAULT_MANAGER_PROFILE: ManagerProfile = {
 	instructions: "",
 	timezone: "UTC",
 	proactive: false,
+	proactiveAt: null,
 	digestOn: false,
 	digestTime: "08:00",
 	digestDays: [1, 2, 3, 4, 5, 6, 7],
@@ -166,7 +169,7 @@ const FIELDS = [
 	"quietFrom",
 	"quietTo",
 ] as const;
-export type ProfilePatch = Partial<Omit<ManagerProfile, "updatedAt">>;
+export type ProfilePatch = Partial<Omit<ManagerProfile, "updatedAt" | "proactiveAt">>;
 
 const isWellFormed = (s: string) => (s as string & { isWellFormed(): boolean }).isWellFormed();
 const length = (s: string) => [...s].length;

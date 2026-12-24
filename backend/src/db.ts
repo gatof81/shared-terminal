@@ -1662,6 +1662,9 @@ export const MIGRATIONS: readonly Migration[] = [
 			"ACP: the Manager writes first (8D) — switch, digest rule and quiet hours in the profile, a wait's label",
 		apply: async () => {
 			await addColumnIfMissing("manager_profile", "proactive INTEGER NOT NULL DEFAULT 0");
+			// When `proactive` last changed; NULL = never turned on («Avisos»'s first
+			// state, and «En pausa desde …» once turned off).
+			await addColumnIfMissing("manager_profile", "proactive_at TEXT");
 			await addColumnIfMissing("manager_profile", "digest_on INTEGER NOT NULL DEFAULT 0");
 			await addColumnIfMissing("manager_profile", "digest_time TEXT NOT NULL DEFAULT '08:00'");
 			await addColumnIfMissing("manager_profile", "digest_days TEXT NOT NULL DEFAULT '1234567'");

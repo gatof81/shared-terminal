@@ -1956,6 +1956,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			instructions: "",
 			timezone: "UTC",
 			proactive: false,
+			proactiveAt: null,
 			digestOn: false,
 			digestTime: "08:00",
 			digestDays: [1, 2, 3, 4, 5, 6, 7],
@@ -2024,13 +2025,40 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const get = () => call("GET", "/api/acp/manager/profile");
 		const put = (body: unknown) => call("PUT", "/api/acp/manager/profile", { body });
 		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		// A first save of «off» is not a change: never turned on, no date.
+		expect((await put({ proactive: false })).json).toMatchObject({
+			proactive: false,
+			proactiveAt: null,
+		});
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 		// The first save of an 8D field inserts the row with every default.
-		expect((await put({ proactive: true })).json).toMatchObject({
+		const on = (await put({ proactive: true })).json;
+		expect(on).toMatchObject({
 			displayName: "Manager",
 			proactive: true,
+			proactiveAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
 			digestOn: false,
 			quietFrom: "22:00",
 		});
+		// The date moves only when the switch really changes.
+		db.prepare(
+			"UPDATE manager_profile SET proactive_at = '2026-12-20T10:00:00.000Z' WHERE owner_user_id = ?",
+		).run(OWNER);
+		expect((await put({ proactive: true, hue: 10 })).json).toMatchObject({
+			proactiveAt: "2026-12-20T10:00:00.000Z",
+		});
+		expect((await put({ digestCover: "x" })).json).toMatchObject({
+			proactiveAt: "2026-12-20T10:00:00.000Z",
+		});
+		const off = (await put({ proactive: false })).json;
+		expect(off.proactiveAt).not.toBe("2026-12-20T10:00:00.000Z");
+		expect(off).toMatchObject({ proactive: false });
+		// Not patchable: it is the save's.
+		expect(await put({ proactiveAt: "2026-01-01T00:00:00.000Z" })).toMatchObject({
+			status: 400,
+			error: "bad-profile",
+		});
+		expect((await put({ proactive: true })).json.proactive).toBe(true);
 		const r = await put({
 			digestOn: true,
 			digestTime: "07:30",
@@ -2867,6 +2895,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			instructions: "",
 			timezone: "UTC",
 			proactive: false,
+			proactiveAt: null,
 			digestOn: false,
 			digestTime: "08:00",
 			digestDays: [1, 2, 3, 4, 5, 6, 7],
