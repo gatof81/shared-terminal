@@ -33,11 +33,19 @@ node report.mjs /tmp/st-tmp/e8b1a-qa/rep                      # todas las respue
 | `battery.mjs` | Las fases y los casos de §2–§6 del plan. Cada turno va a `$LAB/b1a-turns.ndjson` con la respuesta, las herramientas, el uso, los modelos y una foto de la memoria (hash por archivo), del conocimiento del espacio y de los mensajes del Manager, antes y después |
 | `ui.mjs` | La pasada de interfaz contra el backend real (plan §5 UI10), escritorio y teléfono: frontend del mismo commit con vite en PORT_BASE+20 (el único origen de `CORS_ORIGINS`) |
 | `compat.mjs` | RB5/RB6: un frontend contra el backend de la otra versión (`MODE=rb5\|rb6`, `FE=`) |
+| `consumo.mjs` | Tokens por turno del modelo principal (la unidad de E8D-O1), por caso y en total, y cada palabra de día relativo con su contexto (#1419) |
 | `report.mjs` | Un Markdown por caso con todos sus turnos, para la clasificación a mano (plan §4.1) y para compartirlo entero |
+
+**Con otro modelo (#1419):** `PATCH /api/acp/agents/manager` con `{"model":"claude-opus-5-5","effort":"high"}` y
+`BATTERY_MODEL=claude-opus-5-5` en cada `battery.mjs` (el chequeo de CF5 espera ese modelo). Sobre R49 la base se
+crea ya en v61 (`lab-claude.sh up ad52ae25 0.108.0`); `rc.mjs seed` avisa que no es v58 y sigue. `ask()` se niega a
+correr si la copia del login vence en menos de 8 minutos: se renueva sola y rotaría el token que usa este
+contenedor. Cuando el contenedor renueve el suyo, se vuelve a copiar y se reinicia la sesión del Manager.
 
 RN3 se mide con `../e8-lab/profile.mjs` sobre la copia del TARGET que tiene el laboratorio
 (`$LAB/src`): una copia temporal que arma el `systemPrompt` con `managerPrompt` y el perfil de
-`MEAS_PROFILE`, sin protocolo, sin instrucciones, con P y con un texto adverso.
+`MEAS_PROFILE`, sin protocolo, sin instrucciones, con P y con un texto adverso. Desde #1419 `profile.mjs` lo arma
+solo: un caso con `profile` (el perfil como lo guarda la ruta) y, si hace falta, `effort`.
 
 **Límites:** son los de `../e8b-qa`. Además, el `ST_TOKEN` de cada agente se lee del entorno de los
 procesos de su contenedor falso, y una semilla que se cambia a la vista del Manager contamina lo que
