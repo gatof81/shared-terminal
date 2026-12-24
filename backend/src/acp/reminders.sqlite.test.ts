@@ -227,7 +227,21 @@ describe("declaration (rule 3, against the API)", () => {
 		const again = await declare({ at, text: "Decidir lo del proveedor" });
 		expect(again).toMatchObject({ status: 200, json: { id: r.json.id, existing: true } });
 		expect(reminders()).toHaveLength(1);
+		// Retried after it already rang (review bot): the delivered one, not a second.
+		db.prepare("UPDATE external_waits SET state = 'met', delivery = 'delivered' WHERE id = ?").run(
+			r.json.id,
+		);
+		expect(await declare({ at, text: "Decidir lo del proveedor" })).toMatchObject({
+			status: 200,
+			json: { id: r.json.id, existing: true, state: "met" },
+		});
+		expect(reminders()).toHaveLength(1);
 		end(m);
+		// The person asking again, in a later message: a new reminder.
+		const m2 = run();
+		expect((await declare({ at, text: "Decidir lo del proveedor" })).status).toBe(201);
+		expect(reminders()).toHaveLength(2);
+		end(m2);
 	});
 
 	it("a turn opened by Shared Terminal — a wait's delivery, or any system message — declares nothing, though its root is the person's", async () => {

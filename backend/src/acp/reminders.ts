@@ -207,7 +207,11 @@ export class Reminders {
 		const label = await redactSecrets(agent.owner_user_id, text);
 		const ref = `${minuteIso(at)}/${createHash("sha256").update(label).digest("hex").slice(0, 8)}`;
 		// Both caps in the INSERT (concurrent declarations cannot overshoot);
-		// the same reminder again is the per-agent index's conflict.
+		// the same reminder again is the per-agent index's conflict while it is
+		// open — and, once delivered, the NOT EXISTS: a command retried in the
+		// same turn after its reminder already rang must not ring it twice.
+		// Scoped to the message in course, so the person asking again later for
+		// the same hour and text is a new reminder.
 		const r = await dbQuery<ReminderRow>(
 			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, context, conversation_id, root_id, message_id, kind, ref, expires_at, label)
 			 SELECT a.owner_user_id, a.project_id, a.agent_id, a.name, ?2, ?3, ?4, ?5, 'at', ?6, ?7, ?8
@@ -216,6 +220,9 @@ export class Reminders {
 					WHERE w.owner_user_id = a.owner_user_id AND w.agent_id = a.agent_id AND w.state = 'open' AND w.kind = 'at') < ?9
 				AND (SELECT COUNT(*) FROM external_waits w INDEXED BY idx_external_waits_agent
 					WHERE w.owner_user_id = a.owner_user_id AND w.agent_id = a.agent_id AND w.kind = 'at' AND w.message_id = ?5) < ?10
+				AND NOT EXISTS (SELECT 1 FROM external_waits w INDEXED BY idx_external_waits_agent
+					WHERE w.owner_user_id = a.owner_user_id AND w.agent_id = a.agent_id AND w.kind = 'at'
+						AND w.message_id = ?5 AND w.ref = ?6 AND w.state IN ('open', 'met'))
 			 ON CONFLICT DO NOTHING RETURNING ${COLS}`,
 			[
 				agent.agent_id,
@@ -237,10 +244,13 @@ export class Reminders {
 			);
 			return { row: r.results[0], existing: false, profile: p };
 		}
+		// Open (any message), or delivered from this very message.
 		const same = await dbQuery<ReminderRow>(
-			`SELECT ${COLS} FROM external_waits INDEXED BY idx_external_waits_open_owner
-			 WHERE owner_user_id = ? AND agent_id = ? AND state = 'open' AND kind = 'at' AND ref = ?`,
-			[agent.owner_user_id, agent.agent_id, ref],
+			`SELECT ${COLS} FROM external_waits INDEXED BY idx_external_waits_agent
+			 WHERE owner_user_id = ?1 AND agent_id = ?2 AND kind = 'at' AND ref = ?3
+				AND (state = 'open' OR (state = 'met' AND message_id = ?4))
+			 ORDER BY state = 'open' DESC, id DESC LIMIT 1`,
+			[agent.owner_user_id, agent.agent_id, ref, running.id],
 		);
 		if (same.results[0]) return { row: same.results[0], existing: true, profile: p };
 		const n = await dbQuery<{ open: number; here: number }>(
