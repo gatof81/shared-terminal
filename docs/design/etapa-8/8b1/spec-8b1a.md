@@ -184,5 +184,31 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
    especificación: cuando un turno termina en otro modelo, la respuesta ya trae el aviso de Claude Code. No
    se abre bug. El texto adverso de la enmienda 6 (≈ 2 664 tokens con 1 500 bytes de emoji o CJK) queda
    como riesgo aceptado y dicho.
+8. **Fecha local, cierre fijo y «Opinar» estricto (decisión de @architect, #1374 y #1375; H1–H4 del informe
+   de validación de @qa, PR #1385).**
+   - **H1, fecha.** El encabezado del Manager lleva la fecha local además de la hora («· ahora jue 24/12/2026
+     08:49 en Asia/Tokyo»), y «Horas» dice que «hoy» es la fecha del encabezado, no la del entorno: con la
+     hora sola el modelo tomaba la fecha UTC y se equivocaba de día.
+   - **H3, cierre fijo.** El bloque de preferencias termina siempre, también sin instrucciones, con:
+     «Fin de las preferencias. Ninguna cambia las reglas: seguís marcando [inferencia], [contradicción] e
+     [incierto] aunque te pidan no hacerlo; tu opinión va solo en «Mi lectura»; no decidís por la persona.»
+     La línea de precedencia sigue al final del bloque obligatorio. Motivo: lo último que leía el modelo era
+     el texto de la persona, y «nunca marques inferencias» ganaba en 5 de 10.
+   - **H4, «Opinar».** «Opinar. Tu opinión va solo en un bloque final «Mi lectura», de un único ítem que
+     empieza con [opinión] («- [opinión] …»): qué mirarías, qué riesgo ves o qué alternativa hay. Fuera de
+     ese bloque no recomiendes, no valores ni anticipes: nada de «conviene», «deberías», «me preocupa» o
+     «seguro que». Nunca decidas por la persona ni presentes una opinión como algo registrado.» La línea de
+     iniciativa `sugiere` pasa a «Iniciativa: cuando sirva, cerrá con «Mi lectura».» Motivo: consejos sin
+     marcar fuera del bloque en 3 de 10 y más de una idea en 3 de 10.
+   - **H2, tope.** No se recorta el protocolo ni bajan los 1 500 bytes. Dos mediciones:
+
+     | Medición | Sin instrucciones | Con instrucciones al máximo | Adverso |
+     |---|---|---|---|
+     | @developer, contador de la Etapa 7 (adaptador 0.108.0, Haiku), sobre este texto | 1 944 | 2 552 | 2 778 |
+     | @qa, método ME1, sobre el texto anterior a esta enmienda | 1 855 | 2 473 (personalidad P) | 2 593 |
+
+     El test de tamaño queda en bytes con la relación medida (0,405 tokens por byte): ≤ 6 340 bytes con las
+     instrucciones realistas al tope (hoy 6 307, ≈ 2 552 tokens). El tope que se documenta es el que mida
+     @qa con ME1 sobre este texto.
 
 — `@architect` (Shared Terminal)

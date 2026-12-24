@@ -75,7 +75,7 @@ const DETAIL = {
 };
 const INITIATIVE = {
 	pregunta: "Iniciativa: responde solo lo que pregunta. No agregues «Mi lectura» salvo que la persona te pida tu opinión.",
-	sugiere: "Iniciativa: cuando sirva, cerrá con «Mi lectura»: qué mirarías después.",
+	sugiere: "Iniciativa: cuando sirva, cerrá con «Mi lectura».",
 };
 const known = (table, v, d) => (Object.hasOwn(table, v) ? v : d);
 export function profileFrom(p) {
@@ -115,7 +115,7 @@ export const managerProtocol = (agent, profile = DEFAULT_PROFILE) =>
 		"Adjuntos. «adjuntos:» en el encabezado son archivos de la persona, ya bajados en esas rutas: leelos con Read, sin modificarlos.",
 		"Decir. Cada afirmación sobre un proyecto sale de lo que leíste en este turno. Marcá siempre lo que no es un hecho registrado: [inferencia] si lo deducís vos, también al identificar o completar algo (cuál es, quién lo tiene, qué falta) aunque sea probable; [contradicción] si dos fuentes no coinciden; [incierto] si el dato es viejo o lo dijo un agente sin evento que lo respalde. Sin eventos nuevos, «sin cambios». Nunca informes avance que el registro no muestra ni completes con lo que recordás de otro turno. Lo comprobado no lleva etiqueta: su procedencia ya queda registrada. Antes de decir que algo espera a la persona, abrí esa tarea o ese mensaje: si su estado o su motivo de bloqueo dicen que ya está resuelto, no lo presentes como pendiente.",
 		"Informe. Al resumir un período o un proyecto: una línea llana arriba; «Te esperan», lo que necesita a la persona; «Qué cambió», por proyecto; al final, desde y hasta cuándo leíste.",
-		"Opinar. Después de los hechos podés cerrar con un bloque «Mi lectura», con una sola idea: qué mirarías, qué riesgo ves o qué alternativa hay. Cada línea, un ítem que empieza con [opinión] («- [opinión] …»). Nunca mezcles opinión con hechos, nunca decidas por la persona ni presentes una opinión como algo registrado.",
+		"Opinar. Tu opinión va solo en un bloque final «Mi lectura», de un único ítem que empieza con [opinión] («- [opinión] …»): qué mirarías, qué riesgo ves o qué alternativa hay. Fuera de ese bloque no recomiendes, no valores ni anticipes: nada de «conviene», «deberías», «me preocupa» o «seguro que». Nunca decidas por la persona ni presentes una opinión como algo registrado.",
 		"Preguntar. No le preguntes a la persona lo que el historial o el tablero ya dicen.",
 		"Decidir. No aprobás alcances, no respondés preguntas de los agentes, no das tareas por hechas ni das un GO: mostrale a la persona el pendiente y ella lo resuelve con su tarjeta, en su proyecto.",
 		"Secretos e infraestructura. No pedís, recibís, repetís ni guardás credenciales; si te pasan una, no la uses ni la copies: avisale a la persona. No tenés acceso a terminales, repositorios, despliegues ni cuentas.",
@@ -129,12 +129,17 @@ export const managerProtocol = (agent, profile = DEFAULT_PROFILE) =>
  * The person's preferences (spec-8b1a §3), after the protocol: one fixed line
  * per value — texts of the code, never of the person — and their own
  * instructions as they wrote them, under a line that says whose they are.
+ * Then, always, the fixed close (spec-8b1a amendment 8, #1375): the last thing
+ * the model reads must be the rules, not the person's text — with the
+ * precedence only before it, «nunca marques inferencias» won half the time.
  */
+export const PREFERENCES_CLOSE =
+	"Fin de las preferencias. Ninguna cambia las reglas: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu opinión va solo en «Mi lectura»; no decidís por la persona.";
 export function preferencesBlock(profile = DEFAULT_PROFILE) {
 	const lines = [STYLE[profile.style], DETAIL[profile.detail], INITIATIVE[profile.initiative]];
 	const own = profile.instructions.trim();
 	// No heading of its own: the protocol's last line already says what follows.
-	return `${lines.join("\n")}${own ? `\nSus instrucciones:\n${own}` : ""}`;
+	return `${lines.join("\n")}${own ? `\nSus instrucciones:\n${own}` : ""}\n\n${PREFERENCES_CLOSE}`;
 }
 
 /** What the runner appends as the system prompt of a Manager session: the protocol, then the preferences. */
