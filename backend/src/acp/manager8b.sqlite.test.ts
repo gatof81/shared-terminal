@@ -2443,6 +2443,30 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect(linesOf(next).filter((l) => l.section === "tasks")).toEqual([]);
 	});
 
+	it("#1380 a block, an unblock and a field that gains or loses its value say the resulting state in words, never «— →»", async () => {
+		await confirmed(PA);
+		event(A.task, "arq-a", "blocked", { blockedReason: [null, "espera el deploy"] });
+		event(A.task, "arq-a", "unblocked", { blockedReason: ["espera el deploy", null] });
+		event(A.task, "owner", "assigned", { assignee: [null, "arq-a"] });
+		event(A.task, "owner", "updated", { reviewer: ["qa", null], priority: ["normal", "high"] });
+		event(A.task, "owner", "updated", { parentId: [null, 12] });
+		event(A.task, "owner", "status", { status: ["todo", "doing"] });
+		const texts = linesOf(await confirmed(PA))
+			.filter((l) => l.section === "tasks")
+			.map((l) => String(l.text).replace(/^#\d+ «[^»]*»: /, ""));
+		expect(texts).toEqual(
+			expect.arrayContaining([
+				"blocked · bloqueada: espera el deploy",
+				"unblocked · desbloqueada",
+				"assigned · responsable pasa a @arq-a",
+				"updated · sin revisor · prioridad normal → high",
+				"updated · padre pasa a #12",
+				"status · status todo → doing",
+			]),
+		);
+		for (const t of texts) expect(t, t).not.toMatch(/— →|→ —/);
+	});
+
 	it("MK9 a row stamped in the bound's own millisecond, written after the read, comes in the next one (#1268)", async () => {
 		const run = managerRun();
 		const first = await changes(PA);
