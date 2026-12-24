@@ -31,6 +31,8 @@ node report.mjs /tmp/st-tmp/e8b1a-qa/rep                      # todas las respue
 | Archivo | Qué hace |
 | --- | --- |
 | `battery.mjs` | Las fases y los casos de §2–§6 del plan. Cada turno va a `$LAB/b1a-turns.ndjson` con la respuesta, las herramientas, el uso, los modelos y una foto de la memoria (hash por archivo), del conocimiento del espacio y de los mensajes del Manager, antes y después |
+| `ui.mjs` | La pasada de interfaz contra el backend real (plan §5 UI10), escritorio y teléfono: frontend del mismo commit con vite en PORT_BASE+20 (el único origen de `CORS_ORIGINS`) |
+| `compat.mjs` | RB5/RB6: un frontend contra el backend de la otra versión (`MODE=rb5\|rb6`, `FE=`) |
 | `report.mjs` | Un Markdown por caso con todos sus turnos, para la clasificación a mano (plan §4.1) y para compartirlo entero |
 
 RN3 se mide con `../e8-lab/profile.mjs` sobre la copia del TARGET que tiene el laboratorio

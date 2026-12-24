@@ -4,7 +4,13 @@ Informe de QA sobre la candidata de 8B.1-a para la revisión de `@architect`. El
 [`plan-pruebas-8b1.md`](./plan-pruebas-8b1.md) y este informe usa sus ids. Las fuentes son
 [`spec-8b1a.md`](./spec-8b1a.md) con sus enmiendas y el informe de riesgos.
 
-**Veredicto, primera corrida (`b6ccef51`): la candidata no queda validada.** La repetición sobre el
+**Veredicto final (`integration/e8b1` en `70698df8` más el PR #1387): la candidata queda validada
+por QA**, con lo aceptado por `@architect` (§9.3) como riesgo residual y lo que no se puede medir acá
+(§7). Los defectos de la primera corrida (H1, H3, H4, H5 y el «ayer» de #1381) quedaron arreglados y
+repetidos (§9); la interfaz pasa contra el backend real y en las dos direcciones de compatibilidad
+(§10). El PR #1387 (H5) tiene que mergearse antes de la release candidata.
+
+**Primera corrida (`b6ccef51`): no quedaba validada.** La repetición sobre el
 arreglo de H1, H3 y H4 (PR #1386) está en el §9: H1 queda resuelto y H3 y H4 mejoran; lo que queda
 está en el §9.3.
 
@@ -36,7 +42,7 @@ necesitan una decisión (H2 a H4). La interfaz no se validó: el PR 5 (#1356) no
 | Tope de tokens (RN3) | P y texto adverso | **FAIL** (H2, §3) |
 | Comportamiento | §4.2 | §4 |
 | Rollback (§6) | RB1–RB4 | **PASS** (§5) |
-| Interfaz | UI1–UI10, MG3, RB5, RB6 | **Sin medir** (§7) |
+| Interfaz | UI1–UI10, MG3, RB5, RB6 | **PASS** sobre `70698df8` (§10) |
 
 ## 3. Tope de tokens (RN3)
 
@@ -174,17 +180,20 @@ probablemente lo evita. No bloquea.
 
 ## 7. Sin medir
 
-- **Interfaz** (UI1–UI10, MG3) y la compatibilidad del frontend (RB5 frontend nuevo sobre backend R47,
-  RB6 el inverso): #1380 entró después de esta batería y #1356 (Perfil y Memoria) no está mergeado. Se
-  corre sobre la candidata con los dos.
 - **BK11** (el nombre en push): solo el unitario (`push.test.ts`, en verde); sin un push real.
+- **UI3** (el alta con «Nombre») solo contra el mock: el alta real se probó en 8B (validación de 8B
+  §5b) y el cambio de 8B.1 es el campo y su guardado, cubiertos por los e2e.
 - **ME4** y el restore en un contenedor real: siguen como en 8B (decisión de la persona).
 
 ## 8. Qué sigue
 
-1. H1 se arregla y se repite HL1 (n = 10, dos zonas) y la batería de 8B.
-2. `@architect` decide H2, H3 y H4. Si cambia el protocolo, se repiten CF1, CF3, CF4, OP1 y RN3.
-3. Con #1356 mergeado: §5 del plan y RB5/RB6.
+Los pasos de la primera corrida están hechos (§9 y §10). Para la release candidata:
+
+1. Mergear el PR #1387 (H5) en `integration/e8b1`; esta validación lo corrió unido a la cabeza de la rama.
+2. Riesgo residual para la persona (§9.3, §7): CF1 en 1/10 con la marca equivocada, el ítem de «Mi
+   lectura» que junta dos recomendaciones, el límite de n = 10, BK11 sin push real, y ME4 y el restore
+   en un contenedor real sin medir.
+3. El tope documentado de la enmienda 8: ≈ 2 800 tokens (§9.5).
 
 ## 9. Repetición sobre el arreglo (PR #1386, `202bac91`)
 
@@ -294,6 +303,35 @@ PR #1386).
 
 ### 9.6 Lo que queda
 
-- **Interfaz:** sigue sin medir hasta que entre #1384 (§7).
+- **Interfaz:** §10.
+
+## 10. Interfaz (plan §5) y compatibilidad del frontend (RB5, RB6)
+
+Sobre `integration/e8b1` en `70698df8` (con #1380 y #1384). Los e2e de la candidata cubren cada caso
+contra el mock; la pasada real usa el backend del laboratorio y el frontend del mismo commit (vite), con
+Chromium en escritorio (1280 px) y teléfono (390 px, táctil): `experiments/e8b1a-qa/ui.mjs` y
+`compat.mjs`. Capturas y registro en `shared:1810`.
+
+| # | Cobertura | Resultado |
+| --- | --- | --- |
+| UI1 identidad | e2e `manager-identity` (3) · real | PASS: el inicio dice «Ada» y no muestra «@manager», en los dos tamaños |
+| UI2 inicial | real | PASS: «Ñandú» escrito en NFD da «Ñ» y se guarda en NFC; «🦊 Zorro» da «Z» (el primer grafema que sea letra o número, como dice el detalle de UX), nunca medio par sustituto |
+| UI3 alta | e2e `manager-create` (3 de 8B.1-a) | PASS contra el mock (§7) |
+| UI4 `[opinión]` | e2e `manager`, `visual` · real | PASS: la «Mi lectura» de una respuesta real se dibuja con la marca «opinión» y «— opinión de Ada, no un dato registrado», como texto |
+| UI5 Perfil | e2e `manager-profile` (4) · real | PASS: guardado por campo con «rige desde su próximo mensaje»; el espacio se cuenta en bytes (700 «ñ» dejan 6 %, 700 «a» dejan 53 %); «no le dan permisos» |
+| UI6 paleta | `agentNameContrast.test.ts` y la tabla de contraste del detalle de UX | PASS (unitario) |
+| UI7 zona | e2e «another time zone» | PASS: con otra zona en el dispositivo, las dos dichas y solo su botón la cambia |
+| UI8 Memoria | e2e `manager-profile` (4) · real | PASS: el recuerdo con fecha y «sin origen»; «Borrar» + «Deshacer» deja el archivo del contenedor; sin tocar, a los 10 s lo borra con su línea del índice, y la nota ofrece «Reiniciar contexto» y dice que una conversación abierta puede conservarlo |
+| UI9 confirmación | e2e `manager-settings` M6 y `managerWords.test.ts` | PASS: dice que quedan las conversaciones, las transcripciones y las copias de seguridad |
+| UI10 backend real | `ui.mjs` | **PASS 33/33**, sin `pageerror` |
+| MG3 «¿Lo llamamos…?» | e2e `manager-profile` | PASS contra el mock |
+| RB5 frontend candidato sobre R47 | e2e `manager-8b-backend` · real | **PASS**: sin `pageerror`; el nombre vuelve a «Manager»; Ajustes sin «Perfil» y sin mensaje de error; Memoria sin «Borrar». Errores de API: solo el 404 del perfil y el del resumen del tablero del espacio |
+| RB6 frontend de R47 sobre la candidata | real | **PASS**: sin `pageerror`; el Manager se ve como «Manager»; único error de API, el 404 del resumen del tablero del espacio |
+
+El 404 de `/tasks/summary?project=<espacio>` ya existe hoy con R47: el espacio no tiene tablero desde 8B
+(D2). No es de 8B.1.
+
+Laboratorio: el frontend llama al backend directo, así que tiene que servirse desde el origen que el
+backend admite (`CORS_ORIGINS`); desde otro puerto el login da «Failed to fetch».
 
 — `@qa` (Shared Terminal)
