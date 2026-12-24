@@ -470,6 +470,80 @@ describe("delivery without a turn (rule 5)", () => {
 	});
 });
 
+describe("the Manager's side after the declaration (architect's review of #1400)", () => {
+	async function declared() {
+		const m = run();
+		const r = await declare({ at: localAt(2, "09:00"), text: "Pagar la luz" });
+		end(m);
+		return Number(r.json.id);
+	}
+	const cancelAs = (id: number) =>
+		call("POST", `/waits/${id}/cancel`, { agent: managerToken(), body: {} });
+
+	it("cancels a reminder only in a turn of the person's message; a digest never", async () => {
+		const id = await declared();
+		for (const [from, waitId] of [
+			["system", 999],
+			["system", null],
+			["owner", 999],
+		] as const) {
+			const m = run(from, waitId);
+			expect(await cancelAs(id), `${from}/${waitId}`).toMatchObject({
+				status: 403,
+				error: "owner-message-required",
+			});
+			end(m);
+		}
+		expect(reminders()[0]).toMatchObject({ state: "open" });
+		const m = run();
+		expect((await cancelAs(id)).json).toMatchObject({
+			state: "cancelled",
+			reason: "cancelled-by-agent",
+		});
+		const digest = Number(
+			db
+				.prepare(
+					"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, expires_at) VALUES (?, ?, ?, 'manager', 'digest', 'x@08:00/1234567/UTC', '2099-01-01T00:00:00.000Z')",
+				)
+				.run(OWNER, SPACE, MANAGER_ID).lastInsertRowid,
+		);
+		expect(await cancelAs(digest)).toMatchObject({ status: 403, error: "owner-only" });
+		expect(db.prepare("SELECT state FROM external_waits WHERE id = ?").get(digest)).toEqual({
+			state: "open",
+		});
+		end(m);
+	});
+
+	it("the next turn in that topic is told of a reminder delivered there, once", async () => {
+		const id = await declared();
+		db.prepare("UPDATE external_waits SET ref = ? WHERE id = ?").run(
+			`${new Date(Date.now() - 60_000).toISOString().slice(0, 16)}Z${String(reminders()[0].ref).slice(17)}`,
+			id,
+		);
+		await new Reminders(acp).deliverDue();
+		const agent = (await acp.byName(OWNER, "manager")) as import("./agents.js").AgentRow;
+		const msgOf = (mid: number) =>
+			db
+				.prepare("SELECT * FROM agent_messages WHERE id = ?")
+				.get(mid) as import("./agents.js").MessageRow;
+		const r = new Reminders(acp);
+		// The person answers «mañana» in the topic: its turn hears of the reminder.
+		const next = run();
+		const seen = await r.unseenIn(agent, msgOf(next));
+		expect(seen).toEqual([
+			{ text: "Pagar la luz", local: expect.stringMatching(/, 09:00$|, \d\d:\d\d$/) },
+		]);
+		end(next);
+		// The turn after it: already told.
+		const after = run();
+		expect(await r.unseenIn(agent, msgOf(after))).toEqual([]);
+		end(after);
+		// Another topic, or another agent: nothing.
+		const dev = (await acp.byName(OWNER, "dev")) as import("./agents.js").AgentRow;
+		expect(await r.unseenIn(dev, msgOf(after))).toEqual([]);
+	});
+});
+
 describe("the person's routes", () => {
 	async function declared() {
 		const m = run();

@@ -175,7 +175,7 @@ const REASONS = {
 	"wait-not-open": "esa espera ya no está abierta",
 	// 8D: st wait at (the Manager's reminders).
 	"proactive-off": "«Puede escribirte por su cuenta» está apagado: no se programó nada. Pedile a la persona que lo encienda en Avisos (#/manager/notices) y que te lo pida de nuevo",
-	"owner-message-required": "un recordatorio se programa solo en un turno de un mensaje que escribió la persona: no se programó nada",
+	"owner-message-required": "un recordatorio se programa o se cancela solo en un turno de un mensaje que escribió la persona: no se cambió nada",
 	"too-many-reminders": "ya hay demasiados recordatorios (3 por mensaje, 30 abiertos): no se programó",
 	"bad-at": "fecha y hora inválidas: AAAA-MM-DDTHH:MM (en la zona de tu perfil), o con Z en UTC",
 	"at-past": "esa fecha y hora ya pasaron",

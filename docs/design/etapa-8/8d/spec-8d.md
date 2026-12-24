@@ -239,5 +239,17 @@ Manager real desde R47.
    - **Al volver a encender el interruptor**, los vencidos en la pausa llegan en la misma ronda, **uno
      por tema**: cada mensaje lleva su propio «Listo/Posponer», y un mensaje tiene una sola espera
      (`wait_id`). Lo de «juntos» lo hace el push (adenda §3: «‹Manager› · N recordatorios»), en el PR 4.
+   - **Enmienda (revisión de `@architect` del PR #1400):** los vencidos en la pausa llegan en la misma
+     ronda, cada uno en su conversación, con un solo aviso push agrupado (PR 4). Esto reemplaza el «juntos
+     en un mensaje» de §4.
+   - **Cancelar:** el Manager cancela un recordatorio (`st wait cancel`) solo en un turno de un mensaje de
+     la persona, la misma regla 3 de la declaración. Si no, 403 `owner-message-required`, así un texto
+     plantado en lo que trajo una entrega no le hace borrar lo que ella pidió. Un `digest` nunca lo cancela
+     un agente (403 `owner-only`): es una regla de la persona. Ella cancela por sus rutas.
+   - **Contexto:** el recordatorio no pasa por la sesión del Manager. El encabezado del próximo turno en esa
+     conversación lo nombra una vez («desde tu último turno acá, Shared Terminal le entregó a la persona un
+     recordatorio sin pasar por vos: «…» (vie 26-12, 09:00)»), para que una respuesta como «mañana» se
+     entienda. El dato va en el claim como `managerReminders` (hasta 5). El contrato del runner no cambia:
+     un runner que no lo conoce lo ignora.
 
 — `@architect` (Shared Terminal)

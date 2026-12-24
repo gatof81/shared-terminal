@@ -2887,7 +2887,10 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const first = (await (await claim()).json()) as {
 			id: number;
 			managerProfile: Record<string, unknown>;
+			managerReminders: unknown;
 		};
+		// 8D: no reminder delivered in its topic since its last turn there.
+		expect(first.managerReminders).toEqual([]);
 		expect(first.managerProfile).toEqual({
 			displayName: "Manager",
 			hue: 341,

@@ -275,6 +275,54 @@ export class Reminders {
 		throw new Error("reminder insert returned nothing");
 	}
 
+	/**
+	 * The reminders delivered in `msg`'s topic since the Manager's previous
+	 * turn there (architect's review of #1400): they never went through its
+	 * session, so the next turn's header names them once — the person may
+	 * answer one («mañana», «ya lo hice») and the model must know which. The
+	 * previous turn is the last message to it in that topic a runner took
+	 * (`attempts > 0`); a reminder's row is born done with `attempts = 0`.
+	 * At most 5, the newest; said in the profile's zone.
+	 */
+	async unseenIn(
+		agent: AgentRow,
+		msg: MessageRow,
+	): Promise<Array<{ text: string; local: string }>> {
+		if (agent.profile !== "manager") return [];
+		const r = await dbQuery<{ result_text: string | null; wait_json: string | null }>(
+			`SELECT m.result_text, m.wait_json FROM agent_messages m INDEXED BY idx_agent_messages_inbox
+			 WHERE m.owner_user_id = ?1 AND m.to_id = ?2 AND m.state = 'done' AND m.id < ?4
+				AND m.from_id = 'system' AND m.wait_id IS NOT NULL AND m.attempts = 0
+				AND m.conversation_id IS ?3 AND json_extract(m.wait_json, '$.kind') = 'at'
+				AND m.id > COALESCE((SELECT MAX(p.id) FROM agent_messages p INDEXED BY idx_agent_messages_inbox
+					WHERE p.owner_user_id = ?1 AND p.to_id = ?2 AND p.id < ?4 AND p.attempts > 0
+						AND p.conversation_id IS ?3), 0)
+			 ORDER BY m.id DESC LIMIT 5`,
+			[agent.owner_user_id, agent.name, msg.conversation_id, msg.id],
+		);
+		if (!r.results.length) return [];
+		const p = await this.acp.managerProfile(agent.owner_user_id);
+		return r.results.reverse().map((x) => {
+			let due = Number.NaN;
+			try {
+				due = Date.parse(String((JSON.parse(x.wait_json ?? "{}") as { dueAt?: unknown }).dueAt));
+			} catch {}
+			return {
+				text: x.result_text ?? "",
+				local: Number.isNaN(due) ? "" : localText(due, p.timezone),
+			};
+		});
+	}
+
+	/** The kind of one of the agent's waits, or null (the cancel route's check). */
+	async kindOf(ownerUserId: string, agentId: string, id: number): Promise<string | null> {
+		const r = await dbQuery<{ kind: string }>(
+			"SELECT kind FROM external_waits WHERE id = ? AND owner_user_id = ? AND agent_id = ?",
+			[id, ownerUserId, agentId],
+		);
+		return r.results[0]?.kind ?? null;
+	}
+
 	/** The person's reminders: open ones, and the closed of the last 30 days («Anteriores»). */
 	async list(ownerUserId: string): Promise<ReminderRow[]> {
 		const r = await dbQuery<ReminderRow>(

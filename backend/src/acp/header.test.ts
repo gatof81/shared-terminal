@@ -130,6 +130,42 @@ describe("the Manager's header (8B.1-a, amendment R1)", () => {
 		);
 		expect(marker(msg, cwdOf, at)).not.toContain("ahora");
 	});
+
+	it("8D: names the reminders delivered in the topic since its last turn there, once per turn; nothing without them", async () => {
+		const { marker } = await load();
+		const msg = {
+			id: 9,
+			from_id: "owner",
+			kind: "request",
+			conversation: { id: "c", title: "Hoy" },
+			managerProfile: { timezone: "UTC" },
+		};
+		const at = new Date("2026-12-24T02:10:00.000Z");
+		expect(
+			marker(
+				{ ...msg, managerReminders: [{ text: "Pagar la luz", local: "jue 24-12, 09:00" }] },
+				cwdOf,
+				at,
+			),
+		).toBe(
+			"[st-msg #9 de @owner · conversación «Hoy» · ahora jue 24/12/2026 02:10 en UTC · desde tu último turno acá, Shared Terminal le entregó a la persona un recordatorio sin pasar por vos: «Pagar la luz» (jue 24-12, 09:00)]",
+		);
+		expect(
+			marker(
+				{
+					...msg,
+					managerReminders: [
+						{ text: "a", local: "" },
+						{ text: "b", local: "vie 25-12, 10:00" },
+					],
+				},
+				cwdOf,
+				at,
+			),
+		).toContain("2 recordatorios sin pasar por vos: «a», «b» (vie 25-12, 10:00)]");
+		for (const managerReminders of [[], undefined, "x"])
+			expect(marker({ ...msg, managerReminders }, cwdOf, at)).not.toContain("recordatorio");
+	});
 });
 
 describe("the Manager's header carries the local DATE (#1374)", () => {

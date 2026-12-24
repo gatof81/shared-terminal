@@ -331,7 +331,11 @@ export function buildAcpRouter(
 		...(await withContext(agent, msg)),
 		contextEpoch: now.context_epoch,
 		...(now.profile === "manager"
-			? { managerProfile: await acp.managerProfile(agent.owner_user_id) }
+			? {
+					managerProfile: await acp.managerProfile(agent.owner_user_id),
+					// 8D: reminders delivered in this topic since its previous turn there.
+					managerReminders: await reminders.unseenIn(now, msg),
+				}
 			: {}),
 	});
 	const refuse = (res: Response, err: unknown) => {
@@ -1299,6 +1303,20 @@ export function buildAcpRouter(
 			const id = Number(req.params.id);
 			if (!Number.isSafeInteger(id) || id < 1)
 				return void res.status(404).json({ error: "wait-not-found" });
+			// 8D (architect's review of #1400): a reminder is the person's. Its
+			// agent cancels one only in a turn of the person's message — the
+			// declaration's own rule 3 — so a text planted in what a delivery
+			// brought cannot make the Manager drop what she asked for. A digest
+			// is her rule in her profile: never an agent's to cancel.
+			if (actor.kind === "agent") {
+				const k = await reminders.kindOf(owner, actor.agent.agent_id, id);
+				if (k === "digest") return void res.status(403).json({ error: "owner-only" });
+				if (k === "at") {
+					const running = await acp.runningIn(actor.agent, actor.key);
+					if (!running || running.from_id !== "owner" || running.wait_id !== null)
+						return void res.status(403).json({ error: "owner-message-required" });
+				}
+			}
 			const w = await waits.cancel(
 				owner,
 				actor.kind === "owner" ? "owner" : { agentId: actor.agent.agent_id },
