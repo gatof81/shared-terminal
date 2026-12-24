@@ -4,6 +4,7 @@
 // Text only: no chart, no cost.
 
 import type { AcpGoal, AcpTask, TaskTokens } from "./api.js";
+import { percentText } from "./budgetModel.js";
 import { duration, tokens } from "./metricsModel.js";
 
 export interface BugCount {
@@ -92,6 +93,6 @@ export function goalProgressText(g: Pick<AcpGoal, "total" | "done">): string | n
 export function goalBudgetText(b: AcpGoal["budget"]): { text: string; warn: boolean } {
 	const base = `${b.used} de ${b.limit} pedidos`;
 	if (b.exhausted) return { text: `${base} (agotado)`, warn: true };
-	if (b.warn) return { text: `${base} (${Math.floor((b.used * 100) / b.limit)} %)`, warn: true };
+	if (b.warn) return { text: `${base} (${percentText(b.used, b.limit)})`, warn: true };
 	return { text: base, warn: false };
 }

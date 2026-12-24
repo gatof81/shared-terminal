@@ -911,6 +911,14 @@
 .tb-meter.is-full i {
   background: var(--c-err);
 }
+/* I-14: at 80 %, said in words too (« · 80 %», COL-3). */
+.tb-meter.tone-warn i {
+  background: var(--c-warn);
+}
+.tb-budget-text.tone-warn,
+.tb-detail-note.tone-warn {
+  color: var(--c-warn);
+}
 .tb-budget-text {
   font-size: var(--fs-s);
 }
@@ -1386,13 +1394,191 @@ button.tb-decl:focus-visible,
   border-radius: var(--radius-s);
   background: var(--c-bg);
 }
-.tb-budget-notes {
+
+/* «Ampliar» (I-14, ux-e7-especificacion §4.2): what qualifies a number is
+   read at --fs-s in --c-text-2, never --fs-xs grey (§1); the numbers of the
+   decision at --fs-m, bold. */
+.tb-budget-dialog {
+  width: min(520px, calc(100vw - 24px));
+}
+.tb-budget-dialog .tb-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+.tb-budget-sub,
+.tb-budget-note {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.tb-budget-note[hidden] {
+  display: none;
+}
+.tb-budget-used {
+  margin: 0;
+  font-size: var(--fs-m);
+}
+.tb-budget-used strong,
+.tb-budget-sum strong {
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+.tb-spend {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.tb-budget-notes:empty {
+.tb-spend-h {
+  margin: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--c-text);
+}
+.tb-spend-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.tb-spend-list dt {
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.tb-spend-list dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+/* Neutral: no alarm colour per category (§4.2). */
+.tb-spend-bar {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  background: var(--c-border-soft);
+}
+.tb-spend-bar i {
+  display: block;
+  height: 100%;
+  background: var(--c-text-2);
+}
+.tb-spend-n {
+  min-width: 2.5em;
+  text-align: right;
+  font-size: var(--fs-m);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tb-spend-more {
   display: none;
+  align-self: flex-start;
+}
+.tb-budget-other {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tb-budget-other[hidden] {
+  display: none;
+}
+.tb-budget-other label {
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+/* 16 px: iOS zooms into a smaller field (MOB-5). */
+.tb-budget-input {
+  width: 10rem;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-base);
+}
+.tb-budget-input[aria-invalid="true"] {
+  border-color: var(--c-err-text);
+}
+.tb-budget-err {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-err-text);
+}
+.tb-budget-err:empty {
+  display: none;
+}
+.tb-budget-linked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tb-budget-linked[hidden] {
+  display: none;
+}
+.tb-budget-linked legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: var(--fs-s);
+  font-weight: 600;
+}
+.tb-budget-tick span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  /* A sheet the whole screen, the main button fixed at its foot (§1). */
+  .tb-budget-dialog {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    height: var(--app-vh, 100dvh);
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+  }
+  .tb-budget-dialog .tb-dialog-body {
+    flex: 1;
+  }
+  .tb-budget-dialog .tb-dialog-foot {
+    margin-top: 0;
+    padding-top: 10px;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--c-border-soft);
+  }
+  .tb-budget-dialog .tb-dialog-foot .btn {
+    min-height: 44px;
+  }
+  .tb-spend-bar {
+    display: none;
+  }
+  .tb-spend-list dd {
+    justify-content: flex-end;
+  }
+  .tb-spend-more {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+  }
+  .tb-spend.is-open .tb-spend-more,
+  .tb-spend:not(.is-open) .tb-spend-top {
+    display: none;
+  }
+  .tb-budget-input {
+    width: 100%;
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 768px) {

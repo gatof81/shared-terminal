@@ -239,8 +239,11 @@ test.describe("accessibility — axe on the main views", () => {
 		await expectClean(page, "reassign", [".tb-dialog"]);
 		await page.keyboard.press("Escape");
 		await page.locator(".tb-fields").getByRole("button", { name: "Ampliar" }).click();
-		await page.getByRole("radio", { name: "+20 pedidos" }).check();
+		await page.getByRole("radio", { name: "+20 (+50 %)" }).check();
 		await expectClean(page, "budget", [".tb-dialog"]);
+		await page.getByRole("radio", { name: "Otro…" }).check();
+		await page.getByRole("textbox", { name: "Cuántos pedidos sumar" }).fill("0");
+		await expectClean(page, "budget, another number out of range", [".tb-dialog"]);
 		await page.keyboard.press("Escape");
 		backend.beforeTaskWrite.set(21, () => {
 			backend.acpTasks.find((t) => t.id === 21)!.version++;
