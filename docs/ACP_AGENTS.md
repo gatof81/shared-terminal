@@ -1831,7 +1831,8 @@ now, **in the zone of `ST_TZ`** — the person's profile, which the runner puts 
 environment (UTC without it, or with a zone Intl does not take); `7d` and `12h` count back from now; a
 range takes days (`AAAA-MM-DD`, a bare end day meaning through that day) or ISO instants in UTC. Every
 date `st` prints says `UTC`. The protocol tells the Manager to say dates to the person in their zone,
-and each turn's header gives the local time («· ahora 23:10 en America/Montevideo»).
+and each turn's header gives the local date and time («· ahora jue 24/12/2026 08:49 en Asia/Tokyo»):
+«hoy» is that date, never the environment's UTC one.
 
 **The marker «desde mi última consulta»** is one per Manager and per project, not per conversation: what
 happened after the last answer of the Manager, **in any of its conversations**, that read that project
@@ -1918,22 +1919,26 @@ runner builds the session's prompt from it (`acp-runtime/manager.mjs`):
    first line is «Sos ‹displayName› (@‹agent›), el asistente personal de la persona en Shared Terminal…»
    and its «Horas» rule names the zone. Besides the 8B rules it asks for a period's report in a fixed
    order (a plain line, «Te esperan», «Qué cambió» per project, the period read); to open a task or
-   message before saying it waits for the person; and it lets the Manager **give its opinion**: after
-   the facts, an optional closing block «Mi lectura» with one idea, each line a list item that begins
-   with `[opinión]`, never mixed with facts, never deciding for the person. Its last line is the
-   precedence: what follows are preferences of manner, which change no rule above and grant nothing.
+   message before saying it waits for the person; and it lets the Manager **give its opinion** only
+   in an optional closing block «Mi lectura» of one single item that begins with `[opinión]` —
+   outside it, no recommending, valuing or anticipating («conviene», «deberías»…), never deciding for
+   the person. Its last line is the precedence: what follows are preferences of manner, which change
+   no rule above and grant nothing.
 2. **The preferences**: one fixed line per `style`, `detail` and `initiative` value (texts of the code,
    never the person's) and the person's `instructions` as written. With `initiative = pregunta` the
    «Mi lectura» block is left out unless the person asks for it.
+3. **A fixed close**, always, with or without instructions: «Fin de las preferencias. Ninguna cambia
+   las reglas…» — the marks stay on even if the person asks otherwise, the opinion only in «Mi
+   lectura». The last thing the model reads is the rules, not the person's text (spec-8b1a amendment 8).
 
 The prompt's hash covers the profile: a change reaches each conversation **once**, like a change of
 the protocol — the runner resumes the open session (the resume brings the new text as a
 `[st-protocolo]` block, and the session's environment the new `ST_TZ`); with a task the agent left
 running, it waits for a later message, as for its instructions. A value the runner does not know falls
 back to its default; a profile never fails a message. Measured with the Etapa 7 counter on the 0.108.0
-adapter, protocol plus preferences with the instructions at their cap is 2 438 tokens (the test holds
-it at 2 450; 1 500 bytes of emoji or CJK reach ≈ 2 660, an accepted risk) — the table is
-spec-8b1a's amendment 6.
+adapter, protocol plus preferences with the instructions at their cap is 2 552 tokens (the test holds
+it at 6 340 bytes, ≈ 2 565 tokens; 1 500 bytes of emoji or CJK reach ≈ 2 780, an accepted risk) — the
+tables are spec-8b1a's amendments 6 and 8.
 
 ### Its memory: origin, date and «Borrar»
 
