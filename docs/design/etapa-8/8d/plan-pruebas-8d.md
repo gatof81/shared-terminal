@@ -146,18 +146,30 @@ el resumen (#1409) y el protocolo (#1412).
 
 **Regresión:** batería de 8B ×3 y de 8B.1-a completa sobre la candidata.
 
-**Costo [H]:** ~135 turnos de 25–35 k ≈ 3,5–4,5 M tokens, más las regresiones. Se ajusta con el consumo
-real que traiga el pedido a operación (abajo).
+**Modelo de la batería:** el de producción, `claude-opus-5-5` con esfuerzo `high` (§5); si corre con otro,
+el informe lo dice y el resultado no vale para producción.
 
-## 5. Datos de producción que esperan este plan
+**Costo [H]:** ~135 turnos. Con el tamaño de 8B.1-a (25–35 k por turno) son ≈ 3,5–4,5 M; si se parecen a
+los de producción (mediana 55 k, §5), ≈ 7–8 M, más las regresiones.
 
-OPS-REQUEST E8D-O1 en el issue #1274 (tarea #1415), de solo lectura:
+## 5. Datos de producción (OPS-RESULT E8D-O1, PARTIAL)
 
-- **(a)** Si la sesión del Manager tiene `idle_ttl_seconds` y si el barrido la detuvo de noche. Por el
-  código, el barrido no cuenta un turno ACP como actividad (`idleSweeper.ts`): si hay TTL, FL1 es el caso
-  de todas las mañanas y no una falla rara, y hay que decidirlo antes del piloto.
-- **(b)** Tokens por turno del Manager desde R47 (mediana, p90, máximo). Calibran el tope de 2 M y el
-  costo de la batería.
+Resultado en el issue #1274 (Claude A, 2026-12-24, solo lectura). PARTIAL solo porque (b) llega hasta el
+backup de las 08:17 UTC de ese día.
+
+- **(a) [M]** La sesión del Manager tiene `idle_ttl_seconds` = `NULL`: no hay auto-stop. 0 líneas
+  `idle-sweeper` en los logs; el contenedor corre sin parar desde su creación (2026-12-23 19:55 UTC), y
+  los deploys de R48 y R49 reiniciaron el backend, no la sesión. Solo transcurrió una mañana: en marcha.
+  **Efecto:** FL1 es un caso raro (alguien detiene la sesión), no el de todas las mañanas. Sigue en pie,
+  por el código, que un turno ACP no cuenta como actividad del barrido: si a esa sesión se le pusiera un
+  TTL, el resumen dejaría de correr. No lo observé en producción.
+- **(b) [M]** 10 mensajes al Manager, todos de la persona (0 abiertos por el sistema), todos con
+  `usage_json`. Tokens procesados por turno: **mediana 55.335 · p90 166.796 · máximo 170.095**; el día
+  con más uso, 8 turnos y ~583 mil. 71 % lectura de caché, 27 % escritura de caché, 1,4 % salida. Modelo
+  `claude-opus-5-5`, esfuerzo `high` (no Sonnet medio, que es lo que suponía §1.1 de riesgos).
+  **Efecto en el tope:** 6 resúmenes del tamaño del máximo medido suman ~1 M, la mitad de 2 M: el tope de
+  tokens solo corta un día anómalo, que es lo que se busca. Del costo de un turno abierto por el sistema no
+  hay dato todavía: lo mide el piloto.
 
 ## 6. Informe de validación de la candidata
 
