@@ -102,5 +102,10 @@ export function marker(msg, cwdOf, now = new Date()) {
 		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
 		: "";
 	const clock = msg.managerProfile ? localNow(msg.managerProfile.timezone, now) : "";
-	return `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${also}${from}${kind}${files}]`;
+	// 8D: what Shared Terminal delivered here for the Manager without its session
+	// (a reminder at its hour): said once, so an answer to it («mañana») makes sense.
+	const rem = Array.isArray(msg.managerReminders) && msg.managerReminders.length
+		? ` · desde tu último turno acá, Shared Terminal le entregó a la persona ${msg.managerReminders.length === 1 ? "un recordatorio" : `${msg.managerReminders.length} recordatorios`} sin pasar por vos: ${msg.managerReminders.map((r) => `«${r.text}»${r.local ? ` (${r.local})` : ""}`).join(", ")}`
+		: "";
+	return `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${also}${from}${kind}${files}${rem}]`;
 }

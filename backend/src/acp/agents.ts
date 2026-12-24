@@ -349,6 +349,8 @@ export type AcpEvent =
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
 	/** An external wait changed (externalWaits.ts `waitView`). */
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** A Manager's reminder changed (8D, acp/reminders.ts): «Avisos» reloads it. */
+	| { type: "reminder"; projectId: string; id: number }
 	/** A project's access diagnosis changed or started (#335, externalWaits.ts `ProjectAccess`). */
 	| {
 			type: "automation-access";
@@ -1508,6 +1510,53 @@ export class AcpAgents {
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
+	}
+
+	/**
+	 * A reminder at its hour (8D, spec-8d rule 5, acp/reminders.ts): the
+	 * message the backend writes with the person's text, no turn. A request
+	 * of Shared Terminal to the Manager born `done`, its result the text — so
+	 * the topic shows it as the Manager's, unread until seen — and nothing
+	 * claims it: no slot, no model, no session needed. Its own root (no chain
+	 * to spend), in the topic it was asked in while that topic is live, else
+	 * the Manager's direct chat. `clientId` makes a round cut after it find
+	 * this same row again.
+	 */
+	async writeReminder(m: {
+		ownerUserId: string;
+		manager: string;
+		projectId: string;
+		conversationId: string | null;
+		waitId: number;
+		clientId: string;
+		text: string;
+		waitJson: string;
+	}): Promise<MessageRow> {
+		const r = await dbQuery<MessageRow>(
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, client_id,
+				conversation_id, wait_id, wait_json, result_text, started_at, finished_at)
+			 SELECT ?1, 'system', ?2, 'request', 'Recordatorio', 'done', ?3, ?4,
+				(SELECT cv.id FROM conversations cv WHERE cv.id = ?5 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL),
+				?6, ?7, ?8, ${NOW}, ${NOW}
+			 RETURNING *`,
+			[
+				m.ownerUserId,
+				m.manager,
+				m.projectId,
+				m.clientId,
+				m.conversationId,
+				m.waitId,
+				m.waitJson,
+				m.text,
+			],
+		);
+		if (r.results[0]) return this.published(r.results[0]) as MessageRow;
+		const prior = await dbQuery<MessageRow>(
+			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
+			[m.ownerUserId, m.clientId, m.manager],
+		);
+		if (!prior.results[0]) throw new Error("reminder message insert returned nothing");
+		return prior.results[0];
 	}
 
 	/**
