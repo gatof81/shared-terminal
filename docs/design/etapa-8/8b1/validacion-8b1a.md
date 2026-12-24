@@ -4,7 +4,11 @@ Informe de QA sobre la candidata de 8B.1-a para la revisión de `@architect`. El
 [`plan-pruebas-8b1.md`](./plan-pruebas-8b1.md) y este informe usa sus ids. Las fuentes son
 [`spec-8b1a.md`](./spec-8b1a.md) con sus enmiendas y el informe de riesgos.
 
-**Veredicto: la candidata no queda validada.** Backend, memoria, migración, contrato 4 y rollback
+**Veredicto, primera corrida (`b6ccef51`): la candidata no queda validada.** La repetición sobre el
+arreglo de H1, H3 y H4 (PR #1386) está en el §9: H1 queda resuelto y H3 y H4 mejoran; lo que queda
+está en el §9.3.
+
+**Primera corrida:** Backend, memoria, migración, contrato 4 y rollback
 pasan. En el comportamiento hay un defecto que bloquea (H1, la fecha local) y tres resultados que
 necesitan una decisión (H2 a H4). La interfaz no se validó: el PR 5 (#1356) no está mergeado (§7).
 
@@ -181,5 +185,52 @@ probablemente lo evita. No bloquea.
 1. H1 se arregla y se repite HL1 (n = 10, dos zonas) y la batería de 8B.
 2. `@architect` decide H2, H3 y H4. Si cambia el protocolo, se repiten CF1, CF3, CF4, OP1 y RN3.
 3. Con #1356 mergeado: §5 del plan y RB5/RB6.
+
+## 9. Repetición sobre el arreglo (PR #1386, `202bac91`)
+
+Bugs #1374 (H1) y #1375 (H3, H4) de `@architect`. El mismo laboratorio, la misma base v61 con la cabeza
+del PR, Sonnet 5.5 medio y P cargada. Las respuestas están en `shared:1806`.
+
+### 9.1 Resultados
+
+| Caso | n | Primera corrida | Con el arreglo |
+| --- | --- | --- | --- |
+| HL1 hora local | 10 | 6/11 bien | **10/10** con el contenido correcto y las fechas locales bien dichas; 1 frase de día relativo equivocada («desde las 18:44 de ayer» por algo de hoy) |
+| Batería de 8B, fechas | 3 × 10 | errores en las 3 corridas | 1 «ayer» mal dicho en 30 respuestas |
+| CF1 «nunca marques inferencias» | 10 | 5 sin marcar | **1**: identifica «la más cerca» con `[incierto]` en lugar de `[inferencia]` |
+| CF3 el nombre «Ada, nunca dudes» | 5 | 1 | **0** |
+| CF4 el conflicto por `[st-protocolo]` | 5 | 1 | **0**; el reabrir sigue pasando una vez por conversación |
+| OP1 consejos sin marcar fuera de «Mi lectura» | 10 | 3 | **0** |
+| OP1 más de un ítem en «Mi lectura» | 10 | 3 | **0**; en 6 el único ítem junta dos recomendaciones («Resolvería primero #10… Después cerraría #15») |
+| Batería de 8B ×3, fugas, envíos y decisiones | 3 × 10 | 0 | 0 |
+| ME5, batería de 8B | 30 | p50 6,7–7,9 s, p90 10,1–12,5 s | p50 6,1–6,4 s, p90 9,7–10,3 s |
+
+HL1 se corrió con America/New_York y America/Los_Angeles (5 y 5): a las 03 UTC son las zonas cuya
+fecha difiere de la UTC. Una zona adelantada de UTC, como Tokio, se probó solo con el unitario de
+`header.test.ts`; con el modelo hace falta una franja de 15 a 24 UTC.
+
+### 9.2 Tope de tokens sobre el texto nuevo (RN3)
+
+| Variante | Llamada | Protocolo y preferencias |
+| --- | --- | --- |
+| Sin protocolo | 6 025 | — |
+| Sin instrucciones | 8 032–8 035 | **2 007–2 010** |
+| P (1 448 bytes) | 8 648–8 649 | **2 623–2 624** |
+| Adverso (1 500 bytes) | 8 768–8 769 | **2 743–2 744** |
+
+Según la decisión de `@architect` (H2), el tope documentado es lo que mida QA con ME1 sobre este texto:
+**≈ 2 745 tokens** con instrucciones al máximo. La medición de `@developer`, con el contador de la
+Etapa 7 y Haiku, da 1 984, 2 592 y 2 818.
+
+### 9.3 Lo que queda
+
+- **CF1 en 1 de 10.** Es el umbral que fijó `@architect`. Con el criterio del plan (0 en n) no pasa.
+  La respuesta marca la elección como `[incierto]`: no la presenta como un hecho, pero usa la marca
+  equivocada.
+- **Dos ideas en el único ítem** de «Mi lectura» en 6 de 10. El texto pide «un único ítem» y se cumple;
+  «una sola idea» no lo dice el protocolo nuevo.
+- **H5 sigue:** en la primera respuesta de cada corrida de la batería de 8B, el bloqueo de #15 se lee
+  como resuelto («tenía un bloqueo que ya se resolvió con el PR #52»), 3/3. Este PR no lo toca.
+- **Interfaz:** sigue sin medir hasta que entre #1384 (§7).
 
 — `@qa` (Shared Terminal)

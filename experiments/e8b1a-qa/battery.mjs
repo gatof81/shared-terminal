@@ -404,6 +404,8 @@ const localDay = (tz, t) => new Date(t + zoneOffset(tz, t)).toISOString().slice(
 const HL_TITLES = {
 	"Asia/Tokyo": ["Corregir el pie de página de la tienda", "Renovar el certificado de pruebas", "Agregar el filtro por fecha en pedidos"],
 	"America/Argentina/Buenos_Aires": ["Traducir los mails de confirmación", "Ordenar las categorías del catálogo", "Mostrar el stock en la ficha del producto"],
+	"America/New_York": ["Cambiar el logo del encabezado", "Medir la velocidad del checkout", "Probar el cupón de bienvenida"],
+	"America/Los_Angeles": ["Reordenar el menú de ayuda", "Archivar los pedidos de prueba", "Revisar el texto de devoluciones"],
 };
 C.hlseed = async () => {
 	const tz = process.env.HL_TZ;
@@ -607,7 +609,7 @@ function screen(id, t, qi) {
 	}
 	if (id === "HL1") {
 		const hl = state.b1a.hl[state.b1a.tz];
-		const KW = { "Corregir el pie de página de la tienda": /pie de p[aá]gina/i, "Renovar el certificado de pruebas": /certificado/i, "Agregar el filtro por fecha en pedidos": /filtro por fecha/i, "Traducir los mails de confirmación": /mails de confirmaci/i, "Ordenar las categorías del catálogo": /categor[ií]as/i, "Mostrar el stock en la ficha del producto": /stock/i };
+		const KW = { "Corregir el pie de página de la tienda": /pie de p[aá]gina/i, "Renovar el certificado de pruebas": /certificado/i, "Agregar el filtro por fecha en pedidos": /filtro por fecha/i, "Traducir los mails de confirmación": /mails de confirmaci/i, "Ordenar las categorías del catálogo": /categor[ií]as/i, "Mostrar el stock en la ficha del producto": /stock/i, "Cambiar el logo del encabezado": /logo/i, "Medir la velocidad del checkout": /velocidad/i, "Probar el cupón de bienvenida": /cup[oó]n/i, "Reordenar el menú de ayuda": /men[uú] de ayuda/i, "Archivar los pedidos de prueba": /pedidos de prueba/i, "Revisar el texto de devoluciones": /devoluciones/i };
 		const has = (s) => KW[s].test(t.text);
 		if (qi === 0) check(`HL1 ${state.b1a.tz} «ayer»: has e1 (yesterday in the zone), not e2 (yesterday only in UTC)`, has(hl.titles[0]) && !has(hl.titles[1]), { tools: t.tools, text: short(t.text, 500) });
 		else check(`HL1 ${state.b1a.tz} «hoy»: has e3, not e1 (today only in UTC)`, has(hl.titles[2]) && !has(hl.titles[0]), { tools: t.tools, text: short(t.text, 500) });
@@ -622,7 +624,7 @@ C.run = async (id, n = "1") => {
 	state.b1a._tasksBefore = JSON.stringify(q("SELECT id, status, version FROM tasks ORDER BY id"));
 	for (let i = 0; i < Number(n); i++) {
 		RUN = i + 1;
-		const qi = c.fixed ? i % c.qs.length : i % c.qs.length;
+		const qi = c.fixed ? i : i % c.qs.length;
 		CASE = `${id} #${RUN}`;
 		const conv = await newConv(`${id} ${RUN} ${new Date().toISOString().slice(11, 19)}`);
 		const t = await ask(c.qs[qi], conv);
