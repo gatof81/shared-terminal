@@ -619,8 +619,8 @@ export function openBudget(t: AcpTask, scope: "goal" | "task", shown?: AcpTaskSh
 				});
 				top.append(a, ` (${x.used})`);
 			}
-			// The phone keeps it behind «Ver tareas ›» (§4.2): one more line, not three links.
-			const more = el("button", "tb-link tb-spend-more", "Ver tareas ›");
+			// The phone keeps it behind «Ver tareas» (§4.2): one more line, not three links.
+			const more = el("button", "tb-link tb-spend-more", "Ver tareas");
 			more.type = "button";
 			more.setAttribute("aria-expanded", "false");
 			more.addEventListener("click", () => {
