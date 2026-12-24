@@ -52,7 +52,7 @@ Guardado y error como Ajustes de 8B.1-a: «Guardado» en `--c-ok`; `saveErrorTex
 **Si la persona lo pide conversando** (`d-pedir2`): Ada no programa nada y no aparece ninguna línea. Su
 respuesta, por protocolo, termina con el enlace a la página: «El resumen lo elegís vos: hora, días y qué
 cubrir. Yo no lo puedo programar. Lo configurás en [Avisos ›](#/manager/notices)». Es Markdown de la
-respuesta: `chatMarkdown` ya dibuja los enlaces `#/…` de la app (ruta nueva `#/manager/notices`, junto a
+respuesta: `chatMarkdown` ya dibuja los enlaces `#/…` de la app (ruta `#/manager/notices`, spec-8d §12.8, junto a
 `memory` y `settings`). Si la persona pregunta «¿qué resumen tengo?», Ada contesta leyendo su perfil.
 
 **En los mensajes:** la palabra de tipo es **«Resumen»** (no «Resumen diario»); el pie, «Te escribo por tu
@@ -88,8 +88,8 @@ igual.». Aparece «Hoy».
 jueves 26-12, 21:05. Los recordatorios que venzan te llegan juntos al volver a encenderlo. Los resúmenes
 que no corran no se recuperan: el siguiente cubre todo el período.»
 
-**Un recordatorio pedido con la casilla apagada:** el backend lo rechaza (decisión de `@architect`). Ada
-no declara nada, **no aparece ninguna línea** y responde: «Para recordártelo tengo que poder escribirte por
+**Un recordatorio pedido con la casilla apagada:** el backend responde 409 `proactive-off` y no crea
+ninguna fila (spec-8d §12.7): no hay línea «Programado» ni fila en «Avisos». Ada responde: «Para recordártelo tengo que poder escribirte por
 mi cuenta, y eso está apagado. Encendé «Puede escribirte por su cuenta» en [Avisos ›](#/manager/notices) y
 pedímelo de nuevo.» El estado «en pausa» existe solo para lo que ya estaba programado al apagarla: esas
 filas quedan en gris bajo «Programado · en pausa» y llegan juntas al volver a encender. *(La captura
@@ -100,8 +100,10 @@ declararlo: «Las 23:00 caen en tu horario de silencio: te lo recuerdo a las 08:
 muestra la hora de entrega real (08:00), no la pedida. Una hora que no existe por el cambio de horario se
 corre por el largo del salto; la línea muestra la hora resultante.
 
-**Fecha del último cambio de la casilla:** la migración 62 la suma (nula = nunca encendida); de ahí salen
-el estado inicial y «En pausa desde».
+**Fecha del último cambio de la casilla:** `proactiveAt` en `GET /api/acp/manager/profile`
+(`manager_profile.proactive_at`). `proactiveAt: null` = nunca se encendió → estado inicial (`d-inicial`);
+con fecha y la casilla apagada → «En pausa desde ‹día dd-mm, hh:mm›» con esa fecha. Solo se mueve cuando
+la casilla cambia de verdad (guardar el perfil sin tocarla no la mueve).
 
 ## 3. El aviso push: cuentas, o el texto de la persona
 
@@ -158,13 +160,13 @@ negrita, **sin push**), con un solo botón:
 
 > **No corrió** — El resumen de las 08:00 no corrió: ‹motivo›. · **Correrlo ahora**
 
-| Motivo (del backend) | Texto |
-|---|---|
-| Sesión detenida | «la sesión de Ada estaba detenida» |
-| Sin cuenta | «Ada no tenía la cuenta conectada» |
-| El anterior no terminó | «el resumen anterior todavía estaba en curso» |
-| Tope de activaciones | «hoy Ada ya usó 6 de 6 activaciones propias» |
-| Tope de consumo | «hoy Ada llegó a su tope de consumo por su cuenta» |
+| Motivo | Código (spec-8d §12.7) | Texto |
+|---|---|---|
+| Sesión detenida | `session-stopped` | «la sesión de Ada estaba detenida» |
+| Sin cuenta | `login-needed` | «Ada no tenía la cuenta conectada» |
+| El anterior no terminó | `previous-running` | «el resumen anterior todavía estaba en curso» |
+| Tope de activaciones | `activation-cap` | «hoy Ada ya usó 6 de 6 activaciones propias» |
+| Tope de consumo | `token-cap` | «hoy Ada llegó a su tope de consumo por su cuenta» |
 
 - Debajo, apagado: «"Correrlo ahora" es un pedido tuyo: no cuenta para el tope. Si no hacés nada, el
   próximo resumen cubre desde la última lectura.» **«Saltearlo» se va**: no hace falta, el bloque se
@@ -176,7 +178,8 @@ negrita, **sin push**), con un solo botón:
 - **Después:** al tocar «Correrlo ahora» el botón pasa a «Pedido · 09:11» (deshabilitado). El resumen que
   llega lleva el pie «Te escribo porque pediste «Correrlo ahora» a las 09:11 · Ir ↑». Cuando ya hay un
   resumen posterior (corrido o el siguiente), el bloque se vuelve una línea apagada: «08:00 · Resumen · no
-  corrió: ‹motivo› · lo cubrió el de las 09:12 ↓».
+  corrió: ‹motivo› · lo cubrió el de las 09:12 ↓». El cambio sale del indicador de resumen posterior que
+  trae el mismo dato del bloque (spec-8d §12.7), no de buscar en la conversación.
 - **Tope de consumo en «Hoy»:** si se alcanzó, la línea dice «Usó 2 de 6 activaciones propias y llegó al
   tope de consumo de hoy. Se renuevan a las 00:00.» Antes de alcanzarlo, el consumo no se muestra.
 - En «Avisos», la fila del resumen dice «Último: hoy 08:00 · no corrió: ‹motivo› · Ir ›».
