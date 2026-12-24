@@ -80,6 +80,8 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		// «ayer» is no longer the UTC day (amendment R1).
 		expect(t).not.toContain("día UTC");
 		expect(t).toContain("st changes --since ayer|hoy");
+		// «hoy» is the header's date, never the environment's (#1374).
+		expect(t).toContain("«hoy» es la fecha del encabezado, no la del entorno");
 	});
 
 	it("without a profile — or with values it does not know — uses the defaults", async () => {
