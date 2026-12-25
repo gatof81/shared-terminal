@@ -6022,7 +6022,7 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		expect((await patch(as("hdev"), t.id, { status: "doing" })).body.error).toBe("self-approval");
 	});
 
-	it("#1416: the assignee of a story or epic closes it when every child is done — at least one; never a task or a bug", async () => {
+	it("#1416: the assignee of a story or epic closes it when every child is closed — at least one approved as done; never a task or a bug", async () => {
 		const epic = await mk(owner, { title: "Contenedores", type: "epic", coordinator: "harq" });
 		const story = await mk(as("harq"), {
 			parentId: epic.id,
@@ -6032,15 +6032,19 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		});
 		const a = await mk(as("hdev"), { parentId: story.id, title: "A", assignee: "hqa" });
 		const b = await mk(as("hdev"), { parentId: story.id, title: "B", assignee: "hqa" });
+		// Nothing approved yet: the rule of every task.
 		expect((await patch(as("hdev"), story.id, { status: "done" })).body.error).toBe(
-			"open-children",
+			"self-approval",
 		);
 		await patch(as("hqa"), a.id, { status: "review" });
 		expect((await patch(as("hdev"), a.id, { status: "done" })).status).toBe(200);
+		expect((await patch(as("hdev"), story.id, { status: "done" })).body.error).toBe(
+			"open-children",
+		);
 		expect((await patch(as("hdev"), b.id, { status: "done", resolution: "wontdo" })).status).toBe(
 			200,
 		);
-		// Children closed any way count as done; its assignee closes the container
+		// One approved and one discarded: closable. Its assignee closes the container
 		// as done, not by discarding it (that is whoever controls it).
 		expect(
 			(await patch(as("hdev"), story.id, { status: "done", resolution: "wontdo" })).body.error,
@@ -6048,6 +6052,21 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		const closed = await patch(as("hdev"), story.id, { status: "done" });
 		expect(closed.status, JSON.stringify(closed.body)).toBe(200);
 		expect(closed.body).toMatchObject({ status: "done", doneBy: "hdev" });
+		// Only discards: nothing was approved — it creates a child, discards it, and
+		// that does not make its story done.
+		const hollow = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Hueca",
+			type: "story",
+			assignee: "hdev",
+		});
+		const h1 = await mk(as("hdev"), { parentId: hollow.id, title: "Para descartar" });
+		expect((await patch(as("hdev"), h1.id, { status: "done", resolution: "wontdo" })).status).toBe(
+			200,
+		);
+		expect((await patch(as("hdev"), hollow.id, { status: "done" })).body.error).toBe(
+			"self-approval",
+		);
 		// Without children it is not a container: the rule of every task.
 		const empty = await mk(as("harq"), {
 			parentId: epic.id,
@@ -6069,9 +6088,7 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		const root = await mk(owner, { title: "Épica", type: "epic", coordinator: "harq" });
 		expect((await patch(as("harq"), root.id, { assignee: "hdev" })).status).toBe(200);
 		const s1 = await mk(as("harq"), { parentId: root.id, title: "S", type: "story" });
-		expect((await patch(as("harq"), s1.id, { status: "done", resolution: "wontdo" })).status).toBe(
-			200,
-		);
+		expect((await patch(as("harq"), s1.id, { status: "done" })).status).toBe(200);
 		expect((await patch(as("hdev"), root.id, { status: "done" })).body).toMatchObject({
 			status: "done",
 			doneBy: "hdev",
@@ -6084,9 +6101,7 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 			assignee: "hdev",
 		});
 		const only = await mk(as("harq"), { parentId: lone.id, title: "Hija" });
-		expect(
-			(await patch(as("harq"), only.id, { status: "done", resolution: "wontdo" })).status,
-		).toBe(200);
+		expect((await patch(as("harq"), only.id, { status: "done" })).status).toBe(200);
 		const v = await ver(lone.id);
 		db.prepare("UPDATE tasks SET parent_id = ? WHERE id = ?").run(epic.id, only.id);
 		expect(

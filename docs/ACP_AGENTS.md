@@ -929,9 +929,11 @@ An agent writes (any route but `GET`) only with the credential of a session whos
     `closed-by-message` event keeps `{message, answer}` (its text through `redactSecrets`, ≤ 1000
     chars) — a second statement: a failure in between leaves the close without it, never the
     reverse;
-  - **a complete container**: the assignee of a `story` or `epic` closes it as `done` when it has at
-    least one child and every descendant is done (409 `open-children` otherwise); the closing
-    statement requires the child to still be there. Never a task or a bug, never automatic;
+  - **a complete container**: the assignee of a `story` or `epic` closes it as `done` when every
+    descendant is closed (409 `open-children` otherwise) and at least one child was closed as
+    `done` — discards alone do not count: the assignee controls its children, and could otherwise
+    create one, discard it and close the container with nothing approved (403 `self-approval`). The
+    closing statement requires that child to still be there. Never a task or a bug, never automatic;
   - **discarding** (`resolution` `wontdo` | `duplicate`): whoever controls it, even when it is or
     was its assignee (#408) — a discard claims no work. `done` as done keeps the rule above.
 

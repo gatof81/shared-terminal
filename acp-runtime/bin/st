@@ -1074,7 +1074,8 @@ function taskUsage(asked = false) {
                                                     cerrar, sin descendientes abiertos; limpia el bloqueo. La cierra su reviewer o
                                                     quien la controla, nunca quien fue su responsable; además:
                                                     · descartar (wontdo|duplicate): quien la controla, aunque haya sido su responsable;
-                                                    · historia o épica con todas sus hijas hechas (al menos una): su responsable;
+                                                    · historia o épica con todas sus hijas cerradas y al menos una hecha (done,
+                                                      no descartada): su responsable;
                                                     · --message <n>: su responsable, citando el mensaje de la persona que la da por
                                                       hecha (suyo, de este proyecto, que te llegó, posterior a la tarea; queda su texto)
   st task note <id> "texto" | st task note <id> -f archivo

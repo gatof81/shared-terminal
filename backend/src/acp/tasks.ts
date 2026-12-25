@@ -56,6 +56,8 @@ import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+/** A child `c` closed as done — approved, not discarded: what makes a container closable by its assignee. */
+const APPROVED_CHILD_SQL = "c.status = 'done' AND c.resolution = 'done'";
 export const TITLE_MAX = 200;
 export const DESCRIPTION_MAX = 8000;
 const REASON_MAX = 500;
@@ -616,10 +618,10 @@ export class AcpTasks {
 		return r.results;
 	}
 
-	/** `t` has at least one child (any status). */
-	private async hasChildren(t: TaskRow): Promise<boolean> {
+	/** `t` has a child closed as done (`APPROVED_CHILD_SQL`). */
+	private async hasApprovedChild(t: TaskRow): Promise<boolean> {
 		const r = await dbQuery(
-			"SELECT 1 FROM tasks WHERE owner_user_id = ? AND parent_id = ? LIMIT 1",
+			`SELECT 1 FROM tasks c WHERE c.owner_user_id = ? AND c.parent_id = ? AND ${APPROVED_CHILD_SQL} LIMIT 1`,
 			[t.owner_user_id, t.id],
 		);
 		return r.results.length > 0;
@@ -1365,11 +1367,13 @@ export class AcpTasks {
 						resolution === "done" &&
 						isAssignee &&
 						(t.type === "story" || t.type === "epic") &&
-						(await this.hasChildren(t))
+						(await this.hasApprovedChild(t))
 					) {
 						// A story or epic is its children's work, each approved on its own:
-						// its assignee closes it when they are all done (checkClose and the
-						// statement), never one without children (#1416).
+						// its assignee closes it when they are all closed (checkClose and the
+						// statement) and at least one was approved as done (#1416). Discards
+						// alone do not count: the assignee controls its children, so it could
+						// create one, discard it and close the container with nothing approved.
 						container = true;
 					} else {
 						// Approval (and its undoing): never the assignee — the one the task
@@ -1439,7 +1443,7 @@ export class AcpTasks {
 				${guard ? `AND ${ctlSql("tasks.parent_id", "COALESCE(tasks.root_id, tasks.id)", `?${n + 1}`, `?${n + 3}`)}` : ""}
 				${closing ? `AND NOT ${openBelowSql("tasks.id", `?${n + 3}`)}` : ""}
 				${closing && closingAsDone ? `AND NOT ${openDepSql("tasks.id", `?${n + 3}`)}` : ""}
-				${container ? `AND EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = ?${n + 3} AND c.parent_id = tasks.id)` : ""}
+				${container ? `AND EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = ?${n + 3} AND c.parent_id = tasks.id AND ${APPROVED_CHILD_SQL})` : ""}
 				${reopening ? "AND archived_at IS NULL AND (parent_id IS NULL OR (SELECT p.status FROM tasks p WHERE p.id = tasks.parent_id) != 'done')" : ""}
 				${type !== null ? `AND origin_key IS NULL AND (parent_id IS NULL OR ${RANK_SQL("(SELECT p.type FROM tasks p WHERE p.id = tasks.parent_id)")} > ${RANK_SQL(`?${n + 5}`)})` : ""}
 			 RETURNING *`,
@@ -1483,9 +1487,10 @@ export class AcpTasks {
 		if (now && now.version === version) {
 			if (type !== null) await this.checkType(now, type);
 			if (closing) await this.checkClose(now, closingAsDone);
-			if (container && !(await this.hasChildren(now)))
+			if (container && !(await this.hasApprovedChild(now)))
 				throw new TaskError(403, "self-approval", {
-					message: "ya no tiene hijas: la aprueba su reviewer, el coordinador o la persona",
+					message:
+						"ya no tiene una hija aprobada como done: la aprueba su reviewer, el coordinador o la persona",
 				});
 			if (reopening) {
 				if (now.archived_at !== null) throw new TaskError(409, "archived");
