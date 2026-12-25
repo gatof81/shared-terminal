@@ -194,15 +194,35 @@ describe("PortForwarder — only the authorised ports reach the agent's containe
 });
 
 // ── The real mux script, run with this machine's node ─────────────────────
-// Ports from this work's range (ST_PORT_BASE … +99) when there is one.
-const BASE = Number(process.env.ST_PORT_BASE ?? 0) || 40000;
+// Ports from this work's range (ST_PORT_BASE … +99) when there is one; else
+// from 20000, below Linux's ephemeral range (32768–60999). A port inside that
+// range can be taken at any moment by the source port of some other test's
+// connection (the suite runs files in parallel), and the mux swallows its
+// bind error: the test then waits on a listener that never comes (#1420).
+const BASE = Number(process.env.ST_PORT_BASE ?? 0) || 20000;
+
+/** A port in BASE+70 … BASE+99 nobody listens on or is bound to right now. */
+async function freePort(skip: number[] = []): Promise<number> {
+	for (let p = BASE + 70; p < BASE + 100; p++) {
+		if (skip.includes(p)) continue;
+		// Only 127.0.0.1: the test connects there; a taken ::1 changes nothing.
+		const free = await new Promise<boolean>((r) => {
+			const srv = net.createServer();
+			srv.once("error", () => r(false));
+			srv.listen(p, "127.0.0.1", () => srv.close(() => r(true)));
+		});
+		if (free) return p;
+	}
+	throw new Error(`no free port in ${BASE + 70}–${BASE + 99}`);
+}
 
 describe("muxScript (run for real)", () => {
 	let child: ReturnType<typeof spawn> | null = null;
 	afterEach(() => child?.kill());
 
 	it("listens only on the given ports and frames a connection both ways", async () => {
-		const [allowed, other] = [BASE + 70, BASE + 71];
+		const allowed = await freePort();
+		const other = await freePort([allowed]);
 		const [cmd, ...args] = muxScript([allowed]);
 		child = spawn(cmd, args, { stdio: ["pipe", "pipe", "inherit"] });
 		const reader = new FrameReader();
