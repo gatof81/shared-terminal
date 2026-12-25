@@ -2386,6 +2386,13 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				["POST", "/api/acp/tasks", { projectId: PA, title: "intruso" }],
 				["POST", "/api/acp/tasks", { title: "en mi espacio" }],
 				["PATCH", `/api/acp/tasks/${A.task}`, { version, status: "doing" }],
+				// #1416: closing on the person's word is a write like any other.
+				[
+					"PATCH",
+					`/api/acp/tasks/${A.task}`,
+					{ version, status: "done", messageId: Number(A.message) },
+				],
+				["PATCH", `/api/acp/tasks/${A.task}`, { version, status: "done", resolution: "wontdo" }],
 				["POST", `/api/acp/tasks/${A.task}/note`, { version, note: "intruso" }],
 				["POST", `/api/acp/tasks/${A.task}/links`, { version, kind: "pr", ref: "12" }],
 				["POST", `/api/acp/tasks/${A.task}/archive`, { version, archived: true }],
