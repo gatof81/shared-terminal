@@ -1822,8 +1822,10 @@ period to ask for it. Each line carries where it came from, never an interpretat
 backend observed it), `[persona]` (the person did it), `[declarado @x]` (an agent says so), `[viejo, desde
 F]` (state shown as context). `[inferencia]`, `[contradicción]` and `[incierto]` are the Manager's to
 write. Every text passes through `redactSecrets`, and GitHub's through `externalText`. `st overview` is
-counts only: open questions, unreviewed interruptions, held results, topics with something unseen and
-the last change, per authorised project.
+counts — open questions, unreviewed interruptions, held results, topics with something unseen and the
+last change — plus the open blocked tasks by name with their reason (at most 100, and the total), per
+authorised project: with no event since the last read, the board was the read the Manager skipped before
+answering «nada te espera» (#1432).
 
 **Dates are UTC; the person's days are their zone's.** The backend takes `since=last` or an ISO
 instant in UTC; the CLI resolves the names: `ayer` is the previous day, whole, and `hoy` today until
