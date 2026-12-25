@@ -92,7 +92,10 @@ for (const port of ports) for (const host of ["127.0.0.1", "::1"]) {
 		s.on("close", () => { if (socks.delete(id)) send(${F_CLOSE}, id); });
 		s.on("error", () => s.destroy());
 	});
-	srv.on("error", () => {});
+	// The page just gets a refused connection on this port; the reason (an
+	// authorised port already taken in the browser container, say) goes to
+	// stderr, which the backend logs (index.ts), and the other ports go on.
+	srv.on("error", (e) => process.stderr.write("st-forward: port " + port + " on " + host + ": " + (e.code || e.message) + "\\n"));
 	srv.listen(port, host);
 }
 let buf = Buffer.alloc(0);
