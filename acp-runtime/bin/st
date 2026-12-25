@@ -266,7 +266,7 @@ function usage(asked = false) {
                                                   tus mensajes, uno, y los agentes del proyecto
   st changes <proyecto> [--since last|ayer|hoy|<N>d|<N>h|<desde>..<hasta>]
                                                   (el Manager) qué cambió en un proyecto autorizado; por defecto desde tu última consulta
-  st overview                                     (el Manager) en qué está cada proyecto autorizado: solo cuentas
+  st overview                                     (el Manager) en qué está cada proyecto autorizado: cuentas y tareas bloqueadas
   st page <id> <n>                                la parte n de una lectura larga (la que termina en «parte 1 de N»)
   st status                                       qué corre cada sesión tuya y del proyecto: tarea, trabajo, PRs, cola, esperas
   st work new @agente <id> [--base <ref>]         un trabajo aislado (worktree, rama work/<id>, puertos)
@@ -834,9 +834,10 @@ function changeLine(l) {
 	return `${label} ${l.label === "viejo" ? "" : `${utc(l.at)} `}${l.text}${events}${ref}`;
 }
 // What is waiting now (not a history): only the counts that are not zero.
-function pendingText(p, unseen) {
+function pendingText(p, unseen, blocked = 0) {
 	const n = (k, one, many) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
 	const all = [
+		...n(blocked, "tarea bloqueada", "tareas bloqueadas"),
 		...n(p.questions, "pregunta abierta a la persona", "preguntas abiertas a la persona"),
 		...n(p.interrupted, "ejecución interrumpida sin revisar", "ejecuciones interrumpidas sin revisar"),
 		...n(p.held, "resultado retenido", "resultados retenidos"),
@@ -873,8 +874,16 @@ async function overview() {
 		console.log("no tenés proyectos autorizados: los elige la persona en los ajustes del Manager");
 		return;
 	}
-	console.log(`proyectos autorizados (${r.projects.length}); solo cuentas: el detalle, con st changes <proyecto>`);
-	for (const p of r.projects) console.log(`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics)}`);
+	console.log(`proyectos autorizados (${r.projects.length}); cuentas y tareas bloqueadas: el detalle, con st changes <proyecto>`);
+	for (const p of r.projects) {
+		// A backend older than this st has no `blocked`: the counts alone, as before.
+		const blocked = p.blocked ?? { total: 0, tasks: [] };
+		console.log(`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, blocked.total)}`);
+		// Named with their reason, which says whether it waits for the person (#1432).
+		for (const t of blocked.tasks) console.log(`  bloqueada #${t.id} «${t.title}»${t.assignee ? ` (@${t.assignee})` : ""}: ${t.reason}`);
+		const more = blocked.total - blocked.tasks.length;
+		if (more > 0) console.log(`  … ${more} bloqueadas más: st task tree --project ${p.id}`);
+	}
 }
 // --project on a read by id (8B, plan C6): the id or exact name of a project
 // this agent may read — the Manager's authorised ones, anyone's own —, or the
