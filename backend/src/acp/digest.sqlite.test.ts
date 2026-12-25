@@ -486,3 +486,96 @@ describe("held, never queued (§4, §12.3) and the caps (rule 7)", () => {
 		});
 	});
 });
+
+describe("the push (8D·4: rule 8, adenda §3)", () => {
+	async function pushes(run: () => Promise<unknown>) {
+		const { startAcpPush } = await import("./push.js");
+		const sent: Array<{ title: string; body: string; kind?: string; url?: string }> = [];
+		const stop = startAcpPush(acp, async (_u, p) => void sent.push(p));
+		try {
+			await run();
+			for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5));
+		} finally {
+			stop();
+		}
+		return sent;
+	}
+	/** The digest's turn ends with the model's report (anything it wrote). */
+	const finish = (id: number, report: string) => {
+		const row = db
+			.prepare(
+				"UPDATE agent_messages SET state = 'done', result_text = ?, finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? RETURNING *",
+			)
+			.get(report, id) as import("./agents.js").MessageRow;
+		acp.emit(OWNER, { type: "message", message: row });
+	};
+
+	it("when its turn is done: «‹Nombre› · Resumen» with the backend's counts only — no report, no project — once", async () => {
+		await call("PUT", "/manager/profile", { displayName: "Ada" });
+		markersNow();
+		await call("POST", "/tasks", { projectId: PA, title: "SECRETO-de-proyecto uno" });
+		await call("POST", "/tasks", { projectId: PA, title: "dos" });
+		await call("POST", "/tasks", { projectId: PB, title: "tres" });
+		const sentAtDelivery = await pushes(async () => {
+			dueNow();
+			await round();
+		});
+		// Delivered, not yet answered: nothing (the report is not there).
+		expect(sentAtDelivery).toEqual([]);
+		const [m] = toManager();
+		const sent = await pushes(async () => {
+			finish(Number(m.id), "Informe del modelo: hacé X ya. SECRETO-de-proyecto");
+			finish(Number(m.id), "otra vez");
+		});
+		expect(sent).toEqual([
+			{
+				title: "Ada · Resumen",
+				body: "3 novedades en 2 proyectos",
+				kind: "digest",
+				url: `#/projects/${SPACE}/c/${topicId()}`,
+				tag: expect.stringMatching(/^acp-digest-\d+$/),
+			},
+		]);
+		// A restart (a new process) and the same frame: still once.
+		expect(await pushes(async () => finish(Number(m.id), "x"))).toEqual([]);
+		// A digest without the backend's counts (sent before this push existed): no notice.
+		db.prepare("UPDATE external_waits SET notified_at = NULL WHERE id = ?").run(
+			JSON.parse(String(m.wait_json)).waitId,
+		);
+		db.prepare(
+			"UPDATE agent_messages SET wait_json = json_remove(wait_json, '$.counts') WHERE id = ?",
+		).run(m.id);
+		expect(await pushes(async () => finish(Number(m.id), "x"))).toEqual([]);
+	});
+
+	it("singular, and what waits: «1 novedad en 1 proyecto · 1 te espera»; «te esperan» from 2", async () => {
+		const { digestBody } = await import("./push.js");
+		expect(digestBody({ news: 1, projects: 1, waiting: 1 })).toBe(
+			"1 novedad en 1 proyecto · 1 te espera",
+		);
+		expect(digestBody({ news: 4, projects: 2, waiting: 2 })).toBe(
+			"4 novedades en 2 proyectos · 2 te esperan",
+		);
+		expect(digestBody({ news: 2, projects: 1, waiting: 0 })).toBe("2 novedades en 1 proyecto");
+	});
+
+	it("no push for the quiet line, a «No corrió» block or «Correrlo ahora»", async () => {
+		markersNow();
+		const quiet = await pushes(async () => {
+			dueNow();
+			await round();
+		});
+		expect(quiet).toEqual([]);
+		await call("POST", "/tasks", { projectId: PA, title: "algo" });
+		db.prepare("UPDATE sessions SET status = 'stopped'").run();
+		const held = await pushes(async () => {
+			dueNow();
+			await round();
+		});
+		expect(held).toEqual([]);
+		db.prepare("UPDATE sessions SET status = 'running'").run();
+		const run = await call("POST", "/manager/digest/run", { clientId: "c0ffee00-push-1" });
+		const manual = await pushes(async () => finish(Number(run.json.messageId), "informe"));
+		expect(manual).toEqual([]);
+	});
+});

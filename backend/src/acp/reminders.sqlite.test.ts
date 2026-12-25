@@ -566,6 +566,125 @@ describe("the Manager's side after the declaration (architect's review of #1400)
 	});
 });
 
+describe("the push (8D·4: rule 8, adenda §3)", () => {
+	beforeEach(quietAway);
+	/** Push notices as startAcpPush sends them, from the real events. */
+	async function pushes(run: () => Promise<unknown>) {
+		const { startAcpPush } = await import("./push.js");
+		const sent: Array<{ title: string; body: string; kind?: string; url?: string }> = [];
+		const stop = startAcpPush(acp, async (_u, p) => void sent.push(p));
+		try {
+			await run();
+			for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 5));
+		} finally {
+			stop();
+		}
+		return sent;
+	}
+	async function dueAgo(agoMs: number, text: string) {
+		const m = run();
+		const r = await declare({ at: localAt(2, "12:00"), text });
+		end(m);
+		const w = reminders().find((x) => x.id === r.json.id) as Record<string, unknown>;
+		const at = new Date(Date.now() - agoMs).toISOString().slice(0, 16);
+		db.prepare("UPDATE external_waits SET ref = ? WHERE id = ?").run(
+			`${at}Z${String(w.ref).slice(17)}`,
+			w.id,
+		);
+		return Number(w.id);
+	}
+
+	it("on time: «‹Nombre› · Recordatorio» with the person's text, to its topic; once, also across a restart", async () => {
+		await setProfile({ displayName: "Ada" });
+		await dueAgo(60_000, "Pagar la luz");
+		const sent = await pushes(() => new Reminders(acp).deliverDue());
+		expect(sent).toEqual([
+			{
+				title: "Ada · Recordatorio",
+				body: "Pagar la luz",
+				kind: "reminder",
+				url: `#/projects/${SPACE}/c/${conversation}`,
+				tag: expect.stringMatching(/^acp-reminder-\d+$/),
+			},
+		]);
+		// The same delivery's event again, in a new process (a restart): nothing.
+		const [w] = reminders();
+		const again = await pushes(async () =>
+			acp.emit(OWNER, {
+				type: "reminders-delivered",
+				reminders: [
+					{
+						waitId: Number(w.id),
+						messageId: Number(w.delivered_message_id),
+						text: "Pagar la luz",
+						dueAt: "",
+						late: false,
+						projectId: SPACE,
+						conversationId: conversation,
+					},
+				],
+			}),
+		);
+		expect(again).toEqual([]);
+		expect(reminders()[0].notified_at).toBeTruthy();
+	});
+
+	it("late: «Recordatorio atrasado» · «‹texto› · era para el ‹día›»; several together: one «N recordatorios»", async () => {
+		await dueAgo(3_600_000, "Llamar al contador");
+		const late = await pushes(() => new Reminders(acp).deliverDue());
+		expect(late).toHaveLength(1);
+		expect(late[0].title).toBe("Manager · Recordatorio atrasado");
+		expect(late[0].body).toMatch(
+			/^Llamar al contador · era para el (lun|mar|mié|jue|vie|sáb|dom) \d\d-\d\d, \d\d:\d\d$/,
+		);
+		db.prepare("DELETE FROM external_waits").run();
+		await setProfile({ proactive: false });
+		for (const t of ["Primero", "Segundo", "Tercero"]) {
+			await setProfile({ proactive: true });
+			await dueAgo(3_600_000, t);
+			await setProfile({ proactive: false });
+		}
+		await setProfile({ proactive: true });
+		const many = await pushes(() => new Reminders(acp).deliverDue());
+		expect(many).toEqual([
+			expect.objectContaining({ title: "Manager · 3 recordatorios", body: "Primero · y 2 más" }),
+		]);
+	});
+
+	it("two rounds at once notify once (the claim in the base)", async () => {
+		await dueAgo(60_000, "Una sola vez");
+		const sent = await pushes(() =>
+			Promise.all([new Reminders(acp).deliverDue(), new Reminders(acp).deliverDue()]),
+		);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("privacy: a secret added after the declaration is redacted in the push; the body is the text, nothing else", async () => {
+		await dueAgo(60_000, "Rotar zz-clave-nueva-9876");
+		expect(
+			(
+				await call("POST", `/projects/${PA}/secrets`, {
+					body: { name: "NUEVA", value: "zz-clave-nueva-9876" },
+				})
+			).status,
+		).toBeLessThan(300);
+		const [p] = await pushes(() => new Reminders(acp).deliverDue());
+		expect(p.body).not.toContain("zz-clave-nueva-9876");
+		expect(p.body.startsWith("Rotar ")).toBe(true);
+		await call("DELETE", `/projects/${PA}/secrets/NUEVA`);
+	});
+
+	it("a snooze is a new delivery: notified again", async () => {
+		const id = await dueAgo(60_000, "Otra vez");
+		expect(await pushes(() => new Reminders(acp).deliverDue())).toHaveLength(1);
+		expect(
+			(await call("POST", `/manager/reminders/${id}/snooze`, { body: { at: localAt(1, "12:00") } }))
+				.status,
+		).toBe(200);
+		expect(reminders()[0].notified_at).toBeNull();
+	});
+});
+
 describe("the person's routes", () => {
 	async function declared() {
 		const m = run();

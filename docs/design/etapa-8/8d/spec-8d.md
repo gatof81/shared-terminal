@@ -289,4 +289,21 @@ Manager real desde R47.
     - **Estado:** `GET /api/acp/manager/digest` devuelve
       `{next, nextLocal, conversationId, today: {activations, activationsMax, tokensCapReached}}`.
 
+12. **El push, como quedó en el PR 4** (#1410, `acp/push.ts`):
+    - **Tipos:** `reminder` (encendido) y `digest` (apagado). Cada tipo tiene su valor por defecto para un
+      dispositivo que nunca eligió (`pushKinds.ts`); los cinco de antes siguen encendidos.
+    - **Recordatorio:** se notifica al entregarse. Título «‹Nombre› · Recordatorio» y cuerpo con el texto de
+      la persona, que se vuelve a redactar al mandarlo (por si se agregó un secreto después de declararlo).
+      - Atrasado: título «‹Nombre› · Recordatorio atrasado», cuerpo «‹texto› · era para el ‹día dd-mm, hh:mm›».
+      - Varios entregados en la misma pasada (al volver a encender el interruptor): un solo aviso,
+        «‹Nombre› · N recordatorios» / «‹primero› · y N−1 más».
+    - **Resumen:** se notifica cuando su turno termina (`done`), no cuando se entrega: así el informe ya
+      está para leer. El cuerpo son las cuentas que el backend guardó en el pedido antes del turno:
+      «N novedades en M proyectos · K te espera(n)», en singular y en plural, y sin el segundo tramo con 0.
+      «Sin movimiento» cuenta como una novedad, y «te espera» es lo pendiente de los proyectos autorizados.
+      No llevan aviso la línea de silencio, «No corrió» ni «Correrlo ahora».
+    - **Deduplicación en la base:** `external_waits.notified_at` (agregado a la v62, que todavía no se
+      publicó). Una sola sentencia reclama el aviso de cada entrega, así ni un reinicio ni dos rondas a la
+      vez notifican dos veces. Posponer lo limpia, porque la entrega siguiente es un aviso nuevo.
+
 — `@architect` (Shared Terminal)

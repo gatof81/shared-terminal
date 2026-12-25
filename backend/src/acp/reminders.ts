@@ -381,7 +381,7 @@ export class Reminders {
 			const r = await dbQuery<ReminderRow>(
 				`UPDATE external_waits SET state = 'open', ref = ?3, expires_at = ?4, reason = NULL,
 					outcome = NULL, outcome_at = NULL, closed_at = NULL, delivery = NULL, delivery_note = NULL,
-					delivered_message_id = NULL, reviewed_at = NULL
+					delivered_message_id = NULL, reviewed_at = NULL, notified_at = NULL
 				 WHERE id = ?1 AND owner_user_id = ?2 AND kind = 'at' AND state IN ('open', 'met', 'cancelled')
 				 RETURNING ${COLS}`,
 				[id, ownerUserId, ref, new Date(at + EXPIRY_MS).toISOString()],
@@ -479,6 +479,27 @@ export class Reminders {
 				logger.warn(`[reminders] #${w.id}: ${(err as Error).message} (retried next round)`);
 			}
 		}
+		// One event per person: several delivered together (the switch turned on
+		// after a pause) are one grouped push (adenda §3).
+		const byOwner = new Map<string, typeof out>();
+		for (const d of out)
+			byOwner.set(d.row.owner_user_id, [...(byOwner.get(d.row.owner_user_id) ?? []), d]);
+		for (const [owner, ds] of byOwner)
+			this.acp.emit(owner, {
+				type: "reminders-delivered",
+				reminders: ds.map((d) => {
+					const j = JSON.parse(d.message.wait_json ?? "{}") as { dueAt?: string };
+					return {
+						waitId: d.row.id,
+						messageId: d.message.id,
+						text: d.row.label ?? "",
+						dueAt: j.dueAt ?? "",
+						late: d.late,
+						projectId: d.message.project_id ?? d.row.project_id,
+						conversationId: d.message.conversation_id,
+					};
+				}),
+			});
 		return out;
 	}
 }

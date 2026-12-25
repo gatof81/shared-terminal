@@ -273,6 +273,8 @@ export class Digests {
 				trigger: "scheduled",
 				waitId: w.id,
 				projects: withNews.map((n) => n.name),
+				// The push's counts (8D·4, rule 8): numbers the backend made, never text.
+				counts: digestCounts(news),
 			}),
 		});
 		if (topic) await this.acp.coverDigestBlocks(owner, topic, message.id);
@@ -402,6 +404,16 @@ export class Digests {
 			},
 		};
 	}
+}
+
+/** «N novedades en M proyectos · K te esperan» as numbers (a «sin movimiento» crossing is one). */
+export function digestCounts(news: Array<{ lines: number; still: boolean; waiting: number }>) {
+	const withNews = news.filter((n) => n.lines > 0 || n.still);
+	return {
+		news: withNews.reduce((a, n) => a + n.lines + (n.still ? 1 : 0), 0),
+		projects: withNews.length,
+		waiting: news.reduce((a, n) => a + n.waiting, 0),
+	};
 }
 
 /**

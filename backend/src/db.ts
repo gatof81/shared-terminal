@@ -1672,6 +1672,10 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("manager_profile", "quiet_from TEXT NOT NULL DEFAULT '22:00'");
 			await addColumnIfMissing("manager_profile", "quiet_to TEXT NOT NULL DEFAULT '08:00'");
 			await addColumnIfMissing("external_waits", "label TEXT");
+			// When a reminder's or a digest's push went out (8D·4, acp/push.ts): the
+			// deduplication in the base — claimed by one UPDATE, so neither a restart
+			// nor two rounds at once notify the same delivery twice. A snooze clears it.
+			await addColumnIfMissing("external_waits", "notified_at TEXT");
 			// One open digest per person, guaranteed by the base and not by the
 			// reconciliation that arms it (ExternalWaits.reconcileDigest): two
 			// rounds at once, or a round and a save, cannot leave two.

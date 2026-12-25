@@ -784,6 +784,7 @@ describe("db:migrate-check (release gate)", () => {
 			["manager_profile", "quiet_from"],
 			["manager_profile", "quiet_to"],
 			["external_waits", "label"],
+			["external_waits", "notified_at"],
 		];
 		await writeBackup(
 			{
