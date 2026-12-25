@@ -30,6 +30,18 @@ out=$(ST_CHECK_MARK='' chk "x" a b runner-log); expect_eq "chk id without a mark
 out=$(ST_CHECK_MARK='zz' chk "x" a a runner-log); expect_eq "chk id with a mark that is not hex: no id" "$out" "  ok: x (a)"
 out=$(ST_CHECK_MARK=$M chk "x" a a 'Bad]id'); expect_eq "chk with an id that is not plain: no id" "$out" "  ok: x (a)"
 out=$(ST_CHECK_MARK=$M chk "x" $'a\nb' $'a\nb'); expect_eq "chk without an id prints as before" "$out" $'  ok: x (a\nb)'
+# chk_tally (#1442): the FAIL lines chk printed against the times FAIL was marked.
+FAIL=0; CHK_FAILS=0; chk "x" a b >/dev/null; chk "y" a b >/dev/null
+expect_eq "chk counts each FAIL line and each mark" "$CHK_FAILS $FAIL" "2 2"
+out=$(ST_CHECK_MARK=$M chk_tally close); expect_eq "chk_tally: equal counts are ok" "$out" "  ok[close@$M]: failure lines printed = failures marked (2 printed, 2 marked)"
+FAIL=0; CHK_FAILS=0; out=$(ST_CHECK_MARK=$M chk_tally close); expect_eq "chk_tally: no failure is ok" "$out" "  ok[close@$M]: failure lines printed = failures marked (0 printed, 0 marked)"
+FAIL=0; CHK_FAILS=0; FAIL=1; out=$(ST_CHECK_MARK=$M chk_tally close)
+expect_eq "chk_tally: a FAIL=1 that printed no line fails, with its id" "$out" "  FAIL[close@$M]: failure lines printed = failures marked (got '0 printed, 1 marked', want '1 printed, 1 marked')"
+FAIL=0; CHK_FAILS=0; chk "x" a b >/dev/null; chk "y" a b >/dev/null; FAIL=1; out=$(ST_CHECK_MARK=$M chk_tally close)
+expect_eq "chk_tally: a FAIL=1 after two printed failures (reset) fails" "$out" "  FAIL[close@$M]: failure lines printed = failures marked (got '2 printed, 1 marked', want '1 printed, 1 marked')"
+FAIL=0; CHK_FAILS=0; FAIL=1; ST_CHECK_MARK=$M chk_tally close >/dev/null; expect_eq "chk_tally: its own failure is marked too" "$FAIL" 2
+(unset FAIL CHK_FAILS; set -u; chk "x" a b >/dev/null; echo "$CHK_FAILS $FAIL") >"$T/unset" 2>&1
+expect_eq "chk with FAIL and CHK_FAILS unset (set -u) starts both at 0" "$(cat "$T/unset")" "1 1"
 out=$( (stop "boom"); echo "rc=$?"); expect_eq "stop exits 1 with its reason" "$out" "STOP: boom
 rc=1"
 

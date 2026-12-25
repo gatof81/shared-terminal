@@ -568,6 +568,10 @@ for n, line in enumerate(raw.split(b"\n"), 1):
 both = sorted(required & entries.keys())
 if both:
     no("lista inválida: %s es respaldo y también entrada" % both[0])
+# The closing check of 05 (#1442): a failure that left no line, or lines that do not match the marks, is never acceptable.
+CLOSE = "verify-fail-count"
+if CLOSE in entries:
+    no("lista inválida: %s nunca es aceptable" % CLOSE)
 if not re.fullmatch(r"[0-9a-f]{32}", mark):
     no("sin marca de la corrida registrada (verify corrió antes de 7P·2): repetir verify")
 lines = open(out_path, "rb").read().split(b"\n")
@@ -599,6 +603,8 @@ if not fails:
 for i, states in sorted(seen.items()):
     if len(states) != 1:
         no("%s: aparece %d veces (cada identificador, exactamente una)" % (i, len(states)))
+if seen.get(CLOSE) != ["ok"]:
+    no("%s: la línea de cierre de 05 no está en ok (falta, o las fallas impresas no son las marcadas)" % CLOSE)
 for i, line in fails:
     if i not in entries:
         no(i + ": no está en la lista", line)

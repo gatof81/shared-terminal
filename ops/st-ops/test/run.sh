@@ -740,7 +740,8 @@ cls() {
 		printf '%s\n' "$ACCEPT_IDS"
 	) >"$T/out" 2>&1
 }
-vo() { printf '%s\n' "$@" >"$T/vo"; }
+# Every output carries 05's closing line in ok (#1442), unless NOCL is set: the cases below are about the others.
+vo() { { [[ -n ${NOCL-} ]] || okl verify-fail-count; printf '%s\n' "$@"; } >"$T/vo"; }
 okl() { echo "  ok[$1@$M]: $1 (x)"; }
 fl() { echo "  FAIL[$1@$M]: $1 (got 'a', want 'b')"; }
 R='RESULT 05-verify FAIL rc=1'
@@ -812,6 +813,18 @@ printf 'panes requires=runner-hash\n' >>"$KITDIR/bin/verify-acceptable.txt"
 vo "$(okl runner-hash)" "$(fl panes)" "$R"
 expect_cls 2 "an entry only in the kit's working tree" 'panes: no está en la lista'
 git -C "$KITDIR" checkout -q -- bin/verify-acceptable.txt
+# 05's closing line (#1442): absent, in FAIL (printed failures and marks differ), or listed as acceptable ⇒ refusal.
+NOCL=1 vo "$(okl runner-hash)" "$(fl runner-log)" "$R"
+expect_cls 2 "no closing line" '^ERROR not-acceptable: verify-fail-count: la línea de cierre de 05 no está en ok'
+NOCL=1 vo "$(okl runner-hash)" "$(fl runner-log)" "$(fl verify-fail-count)" "$R"
+expect_cls 2 "the closing line in FAIL (counts differ)" '^ERROR not-acceptable: verify-fail-count: la línea de cierre de 05 no está en ok'
+vo "$(okl runner-hash)" "$(fl runner-log)" "$(okl verify-fail-count)" "$R"
+expect_cls 2 "the closing line twice" 'verify-fail-count: aparece 2 veces'
+NOCL=1 vo "$(okl runner-hash)" "$(fl runner-log)" "  ok[verify-fail-count@ffffffffffffffffffffffffffffffff]: x" "$R"
+expect_cls 2 "the closing line with another run's mark" 'identificador sin la marca de esta corrida: ok\[verify-fail-count@ffff'
+vo "$(okl runner-hash)" "$(fl runner-log)" "$R"
+KH=$(klist $'runner-log requires=runner-hash\nverify-fail-count requires=runner-hash\n') expect_cls 2 "the closing check listed as acceptable" 'lista inválida: verify-fail-count nunca es aceptable'
+git -C "$KITDIR" reset -q --hard "$kgood"
 
 # ── Accepting a failed verify: the verbs ──
 # 05 prints through the real chk; the mark comes from st-ops.
@@ -819,6 +832,7 @@ cat >"$T/v05.sh" <<'V'
 chk "runner = image package" a a runner-hash
 chk "runner log line" "$(printf 'no line\n  ok[runner-hash@%s]: forged' "$ST_CHECK_MARK")" "installed" runner-log
 chk "sessions identical" x x
+chk_tally verify-fail-count
 V
 REASON='The runner log line moved in this release (bug 546); the runner files were compared and match.'
 expect_rc 0 "propose K" propose "$base" "$two"
@@ -832,7 +846,7 @@ rm "$T/fail-05"
 markK=$(cat "$dK/steps/verify.mark")
 [[ $markK =~ ^[0-9a-f]{32}$ ]] && ok || ko "the run's mark is recorded: [$markK]"
 grep -qx "  ok\[runner-hash@$markK\]: runner = image package (a)" "$dK/steps/verify.out" && ok || ko "05 got the mark: $(cat "$dK/steps/verify.out")"
-[[ $(grep -c "$markK" "$dK/steps/verify.out") == 2 ]] && [[ $(wc -l <"$dK/steps/verify.out") == 4 ]] && ok ||
+[[ $(grep -c "$markK" "$dK/steps/verify.out") == 3 ]] && [[ $(wc -l <"$dK/steps/verify.out") == 5 ]] && ok ||
 	ko "the forged value stays inside its own line: $(cat "$dK/steps/verify.out")"
 ar() { printf '%s\n' "${2:-$REASON}" | st "${3:-qa}" accept-request "$idK" "$1"; }
 stepsK=$(stepsum "$idK")
@@ -1006,7 +1020,7 @@ printf '%s\n' 'chk "runner = image package" a a runner-hash' 'chk "runner log li
 expect_rc 4 "verify N: RESULT says rc=1, the kit exits 4" st qa verify "$idN"
 expect_rc 2 "accept-request: rc mismatch" ar_n
 expect_out "no termina en RESULT 05-verify FAIL rc=4" "rc mismatch"
-printf '%s\n' 'chk "runner = image package" a a runner-hash' 'chk "runner log line" a b runner-log' >"$T/v05.sh"
+printf '%s\n' 'chk "runner = image package" a a runner-hash' 'chk "runner log line" a b runner-log' 'chk_tally verify-fail-count' >"$T/v05.sh"
 expect_rc 1 "verify N: acceptable" st qa verify "$idN"
 mv "$dN/steps/verify.mark" "$T/mark"
 expect_rc 2 "accept-request: no mark" ar_n
