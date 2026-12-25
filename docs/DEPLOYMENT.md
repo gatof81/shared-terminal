@@ -539,11 +539,14 @@ with no browser alive can remove it, and the feature then fails closed until it 
 
 Migrations are additive and are not undone: a rollback is of **code**, over the database already
 migrated to v60. The source is spec-8b §7 and spec-8b-ajustes §3; what the Manager is:
-[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). The kit on the host is private and
-rollback is not a verb of `st-ops` ([ops/README.md](../ops/README.md)): operation runs it, as root,
-like every rollback. What the repository gives is this procedure and the tested gate
-`manager_rollback_gate` (`ops/lib/checks.sh`, its cases in `ops/test/checks.test.sh`); having the kit
-call it is asked by OPS-REQUEST with the release proposal.
+[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). Rollback is not a verb of `st-ops`
+([ops/README.md](../ops/README.md)): operation runs it, as root, like every rollback. What the
+repository gives is this procedure, the tested gate `manager_rollback_gate` (`ops/lib/checks.sh`, its
+cases in `ops/test/checks.test.sh`) and the kit's `bin/rollback.sh <LOG>` (`ops/kit`), which runs the
+two reads below and that gate before it moves anything (steps 1 and 3), refuses when the gate does,
+then does the usual rollback (step 4) and checks the runner files (the first two checks of step 5).
+Stopping the Manager (step 2) is always a person's. With a backend that does not answer that script
+cannot read: the steps below, by hand.
 
 | What goes back | How | Data |
 |---|---|---|
