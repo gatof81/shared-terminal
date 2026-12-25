@@ -180,6 +180,26 @@ Tipos, todos con regex anclada:
 | `NAS_SSH_KEY`, `NAS_KNOWN_HOSTS`, `NAS_MANUAL_DIR` | Clave rrsync y known_hosts del nocturno, y el directorio del NAS para las copias de los deploys. |
 | `RECENT_SESSION_MINUTES`, `MIN_FREE_GIB` | Umbrales del gate de bootstrap y del disco. |
 
+## Registro de recursos
+
+`tools/resources-log.sh` no es parte del orden: lo corre cron, como root, y solo lee. En cada corrida agrega al
+archivo una línea `host` (carga, contadores acumulados de CPU de `/proc/stat`, memoria total y disponible, swap
+usada), una `df` por cada `--df` y una `ctr` por contenedor de Docker (de su cgroup v2: `memory.current`, `anon`,
+`memory.peak`, `oom_kill`, uso y throttling de CPU, `pids.current`, y el nombre según `docker ps`). Una vez por día
+UTC agrega además el `du` de cada entrada de primer nivel de los `--du`, con prioridad mínima de CPU y de disco.
+Los contadores son acumulados: el que lee resta dos líneas. Lo que no se puede leer sale `-`.
+
+Tope: cuando el archivo llega a `--max-bytes` (8 MiB si no se dice) pasa a `<archivo>.1` y empieza uno nuevo, así
+que nunca ocupa más del doble. Si la corrida anterior sigue (un `du` largo), la nueva no hace nada.
+
+Ejemplo de cron (`/etc/cron.d/`, rutas de ejemplo: las reales son del host y no van al repo):
+
+```
+*/15 * * * * root bash /srv/app/checkout/ops/kit/tools/resources-log.sh --out /var/log/st-resources.log --df /var/lib/docker --df /srv/workspaces --du /srv/workspaces >/dev/null 2>&1
+```
+
+Instalarlo es de operación, con la aprobación de la persona.
+
 ## Cómo se prepara una release
 
 1. **Release nueva:** `rNN.conf` copiando la anterior (fuera del árbol). FROM pasa a ser el TARGET anterior, `FROM_IMAGE` sale del `new-image.txt` de su LOG, y `P_DIST_*` es su `new-image-dist-all.txt` (`wc -l` y `sha256sum`). TARGET, marcadores y migración son los de esta release.
@@ -199,6 +219,7 @@ Un cambio en `host.conf` (una clave nueva en `.env`, otra sesión de prueba) se 
 - las reglas que cruzan claves;
 - el nombre del LOG;
 - `NAS_DEST`;
+- `tools/resources-log.sh` sobre un `/proc` y un cgroup falsos;
 - `bash -n` y shellcheck sobre todo el kit.
 
 Lo que necesita el host real (Docker, D1, NAS) se prueba en el primer run supervisado.
