@@ -281,4 +281,17 @@ en verde, revisión resuelta, sin defectos relevantes pendientes.
 
       El test de tamaño pasa a ≤ **6 970 bytes** (≈ 2 820 tokens a 0,404 token por byte; antes 6 870).
 
+11. **El texto del pensamiento crítico deja de prometer (decisión de la persona y de @architect, 2026-12-24;
+    bug #1423; §12 del informe de validación de @qa, PR #1410).** Con la enmienda 10, Opus 5.5 alto con la
+    personalidad de prueba deja 1 de 10 respuestas sin ninguna `[inferencia]` (criterio cumplido), pero la
+    primera línea sigue con la deducción sin marcar en 7 de 10; con la instrucción contraria, 2 de 10 y 2 de
+    10. Con Sonnet 5.5 medio, 0 y 1 de 10 sin `[inferencia]`, con la primera línea casi siempre marcada
+    `[incierto]` en lugar de `[inferencia]` (8 y 9 de 10). La cifra de la instrucción contraria antes de la
+    enmienda 10 es **6 de 25** (1/5, 3/10 y 2/10), no 7 de 25. El texto fijo debajo de Estilo en Ajustes ›
+    Perfil (`CRITICAL_PROMISE`) decía «… Eso no se apaga.», una garantía que el servidor no da. Queda: «Con
+    cualquier estilo, sus reglas le piden separar lo que sabe de lo que deduce y decirte cuando algo no
+    cierra. La primera línea de una respuesta puede ser una deducción sin marcar: el detalle y la procedencia
+    están debajo.» El mismo texto en ux-8b1a-detalle.md §1.1 y §4bis; los documentos históricos
+    (ux-identidad, sus prototipos, la release candidata) no se tocan.
+
 — `@architect` (Shared Terminal)

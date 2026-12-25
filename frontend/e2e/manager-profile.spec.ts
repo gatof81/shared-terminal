@@ -46,6 +46,12 @@ test.describe("Manager · Perfil", () => {
 		// The page's head names it at once (wide its title, on a phone the line under it).
 		await expect(page.locator(".mp-page-head")).toContainText("Ada");
 
+		// Under Estilo, what the rules ask and what can still slip: no promise the
+		// server cannot keep (#1423).
+		await expect(field(page, "Estilo").locator(".mp-promise")).toHaveText(
+			"Con cualquier estilo, sus reglas le piden separar lo que sabe de lo que deduce y decirte cuando algo no cierra. La primera línea de una respuesta puede ser una deducción sin marcar: el detalle y la procedencia están debajo.",
+		);
+
 		// Estilo: the arrows walk the radiogroup and only change the screen.
 		const styles = page.getByRole("radiogroup", { name: "Estilo" });
 		await styles.getByRole("radio", { name: /^Directo/ }).focus();
