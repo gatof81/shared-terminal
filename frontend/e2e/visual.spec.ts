@@ -797,6 +797,60 @@ test.describe("visual", () => {
 		await shot(page, "manager-reset-memory");
 	});
 
+	// ── The Manager avisa (Etapa 8D, #1411): «Avisos» and its topics ──
+
+	test("Manager: Avisos, on", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", "#/manager/notices");
+		await expect(page.locator(".mp-page .mn-row").first()).toContainText("Último:");
+		await expect(page.locator(".mp-page")).toContainText("Lo pediste el 31-10 en «Proveedores»");
+		await shot(page, "manager-notices");
+	});
+
+	test("Manager: Avisos, never turned on", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices({ proactive: false, proactiveAt: null, digestOn: false });
+		backend.managerReminders = [];
+		await app.login("alice", "#/manager/notices");
+		await expect(page.locator(".mp-page .mn-explain")).toBeVisible();
+		await shot(page, "manager-notices-first");
+	});
+
+	test("Manager: Avisos, the digest's form", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", "#/manager/notices");
+		await page.getByRole("button", { name: "Editar el resumen" }).click();
+		await page.getByRole("button", { name: "Elegir" }).click();
+		await page.getByLabel(/^Hora · hora de/).fill("07:30");
+		await expect(page.locator(".mn-form [role=alert]")).toBeVisible();
+		await page.mouse.move(0, 0);
+		await shot(page, "manager-notices-form");
+	});
+
+	test("Manager: a reminder in its topic, «Programado» under the answer", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.suppliers}`);
+		await expect(page.locator(".mgr-sysline")).toHaveCount(2);
+		await expect(page.getByRole("button", { name: "Listo" })).toBeVisible();
+		await shot(page, "manager-reminder");
+	});
+
+	test("Manager: «Resúmenes», the quiet line and «No corrió»", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.digests}`);
+		await expect(page.locator(".mgr-held")).toBeVisible();
+		await expect(page.locator(".mgr-quiet-line")).toHaveCount(1);
+		await shot(page, "manager-digests");
+	});
+
 	test("Cuenta › «Pantalla inicial»", async ({ app, backend, page }) => {
 		backend.enableManager();
 		await app.login("alice");

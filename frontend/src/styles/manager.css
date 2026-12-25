@@ -741,3 +741,348 @@ p.mp-lead {
 .ps-home .mgr-noprojects {
   justify-content: center;
 }
+
+/* ── 8D · «Avisos» (managerNotices.ts, ux-8d §5, adenda §1–§3) ── */
+.mn-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-height: 36px;
+}
+.mn-switch input {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0.2rem 0 0;
+  accent-color: var(--c-accent);
+}
+.mn-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+.mn-switch-label {
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+/* What it would do: neutral (it waits for nothing of the person). */
+.mn-explain {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+  font-size: var(--fs-m);
+  line-height: var(--lh-read);
+}
+.mn-explain p,
+.mn-explain ul {
+  margin: 0;
+}
+.mn-explain ul {
+  padding-left: 1.25rem;
+}
+.mn-explain-lead {
+  font-weight: 600;
+}
+/* «En pausa»: it waits for the person to turn it on again — amber (COL-6). */
+.mn-paused {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid rgba(var(--c-warn-rgb), 0.5);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+  font-size: var(--fs-m);
+  line-height: var(--lh-read);
+}
+.mn-list {
+  display: flex;
+  flex-direction: column;
+}
+.mn-list.is-paused .mn-row {
+  color: var(--c-muted);
+}
+.mn-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--c-border-soft);
+}
+.mn-when {
+  flex: none;
+  width: 9rem;
+  display: flex;
+  flex-direction: column;
+}
+.mn-when-time {
+  font-size: var(--fs-base);
+  font-variant-numeric: tabular-nums;
+}
+.mn-when-kind,
+.mn-row-sub {
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.mn-row-body {
+  flex: 1;
+  min-width: 0;
+}
+.mn-row-text,
+.mn-row-sub {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mn-row-acts {
+  flex: none;
+  display: flex;
+  gap: var(--s-3);
+}
+.mn-said {
+  align-items: center;
+  font-size: var(--fs-m);
+  color: var(--c-text-2);
+}
+.mn-said .mn-row-text {
+  flex: 1;
+}
+.mn-prog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  margin-top: var(--s-2);
+}
+.mn-prog-foot .pset-help {
+  margin: 0;
+}
+.mn-past {
+  margin-top: var(--s-2);
+}
+.mn-past-body[hidden] {
+  display: none;
+}
+.mn-time {
+  width: 8rem;
+  flex: none;
+}
+.mn-quiet-label {
+  color: var(--c-text-2);
+}
+.mn-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  margin: var(--s-2) 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+}
+.mn-form-title {
+  margin: 0;
+  font-size: var(--fs-base);
+}
+.mn-days-seg.acp-inbox-tabs {
+  align-self: flex-start;
+}
+.mn-days-pick {
+  display: flex;
+  gap: var(--s-1);
+  margin-top: var(--s-1);
+}
+.mn-days-pick[hidden] {
+  display: none;
+}
+.mn-day {
+  min-width: 2.5rem;
+}
+.mn-day[aria-pressed="true"] {
+  background: var(--c-accent-bg);
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+  font-weight: 600;
+}
+.mn-summary {
+  margin: 0;
+}
+.mn-form-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+.mp-said:empty {
+  display: none;
+}
+@media (max-width: 768px) {
+  .mn-row {
+    flex-wrap: wrap;
+    gap: var(--s-1) var(--s-3);
+  }
+  .mn-when {
+    width: auto;
+    flex-direction: row;
+    gap: var(--s-2);
+    align-items: baseline;
+  }
+  .mn-row-body {
+    flex-basis: 100%;
+  }
+  /* The form is the page (adenda §1): «Cancelar» and «Guardar» stay over
+     the keyboard, 44 px. Its fields get 16 px from mobile.css (MOB-5). */
+  .mn-form.is-page {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    background: none;
+  }
+  .mn-days-pick {
+    justify-content: space-between;
+  }
+  .mn-day {
+    flex: 1 1 0;
+    min-width: 40px;
+    min-height: 44px;
+  }
+  .mn-form-acts {
+    position: sticky;
+    bottom: 0;
+    padding: var(--s-2) 0;
+    background: var(--c-bg);
+  }
+  .mn-form-acts .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+}
+
+/* ── 8D in its topics (managerThread.ts) ── */
+.acp-kind-word {
+  font-size: var(--fs-s);
+  font-weight: 600;
+  color: var(--c-text-2);
+}
+.acp-kind-word::before {
+  content: "· ";
+  font-weight: 400;
+  color: var(--c-muted);
+}
+.mgr-syslines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin-top: var(--s-2);
+}
+/* «Programado · …»: the system's line, written from the reminder's row. */
+.mgr-sysline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--c-border-soft);
+  border-radius: var(--radius-s);
+  background: var(--c-bg);
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.mgr-sysline b {
+  color: var(--c-text);
+  font-weight: 600;
+}
+.mgr-sysline-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mgr-sysline-acts {
+  display: inline-flex;
+  gap: var(--s-3);
+}
+.mgr-foot-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.mgr-rem-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.mgr-rem-said {
+  color: var(--c-text-2);
+  font-size: var(--fs-m);
+}
+.mgr-foot {
+  margin: var(--s-2) 0 0;
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--c-border-soft);
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.mgr-foot-box .mgr-foot {
+  margin-top: 0;
+}
+/* The quiet line and a covered «No corrió»: dim, one line, no bold. */
+.mgr-quiet {
+  align-self: center;
+  text-align: center;
+}
+.mgr-quiet-line {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+/* «No corrió»: it waits for the person — amber (COL-6), no push. */
+.mgr-held-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid rgba(var(--c-warn-rgb), 0.5);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+  font-size: var(--fs-m);
+}
+.mgr-held-text {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.mgr-held-word {
+  color: var(--c-warn);
+}
+.mgr-held-help {
+  margin: var(--s-1) 0 0;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+@media (max-width: 768px) and (pointer: coarse) {
+  /* A real 44 px box (MOB-4), as Ajustes' links: mobile.css's padding over
+     an inline link would overlap the line above. The actions go to a line
+     of their own. */
+  .mgr-sysline .acp-link,
+  .mgr-foot .acp-link,
+  .mgr-quiet-line .acp-link,
+  .mgr-rem-acts .acp-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding-block: 0;
+    margin-block: 0;
+  }
+  .mgr-sysline {
+    padding-bottom: 0;
+  }
+  .mgr-sysline-acts {
+    flex-basis: 100%;
+  }
+  .mgr-rem-acts .btn,
+  .mgr-held-box .btn {
+    min-height: 44px;
+  }
+}

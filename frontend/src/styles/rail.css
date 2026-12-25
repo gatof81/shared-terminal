@@ -126,6 +126,18 @@ body.ps-gone #project-rail {
   padding: var(--s-2);
   border-bottom: 1px solid var(--c-border-soft);
 }
+/* The Manager's three (Memoria · Avisos · Ajustes, ux-8d §5.1): one row,
+   without icons — at 288 px the three labels fit only without them. */
+.rail-pages.is-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rail-pages.is-three .rail-page {
+  justify-content: center;
+  padding: 0 var(--s-2);
+}
+.rail-pages.is-three .rail-page-icon {
+  display: none;
+}
 .rail-page {
   position: relative;
   display: flex;

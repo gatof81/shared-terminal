@@ -505,6 +505,12 @@ export class AcpThread {
 	resultBody: ((m: AcpMessage) => HTMLElement) | null = null;
 	/** What an empty topic shows instead of the line about mentioning an agent. */
 	emptyContent: (() => HTMLElement | null) | null = null;
+	/**
+	 * What the Manager's topics draw from 8D's data (managerThread.ts): its
+	 * reminders, digests and «Programado» lines, never from the text. Null:
+	 * any other topic.
+	 */
+	decor: ThreadDecor | null = null;
 
 	/**
 	 * A line over the field that says why an answer will wait (the Manager
@@ -834,6 +840,11 @@ export class AcpThread {
 	 * `unfold`: a message opened from elsewhere (a link, a search) is read
 	 * whole — its «Ver detalle» opened (#406).
 	 */
+	/** A message of the loaded pages (the decor's «lo cubrió el de las …»). */
+	messageById(id: number): AcpMessage | null {
+		return this.messages.find((m) => m.id === id) ?? null;
+	}
+
 	async revealMessage(
 		id: number,
 		opts: { result?: boolean; around?: boolean; top?: number; unfold?: boolean } = {},
@@ -1590,7 +1601,10 @@ export class AcpThread {
 		// since the mark this topic had when it was opened.
 		let dividerPlaced = this.dividerAt === undefined;
 		let afterDivider = false;
-		const timeline = topicTimeline(this.messages);
+		const decor = this.decor;
+		const timeline = topicTimeline(this.messages).filter(
+			(it) => !(decor && it.kind === "system" && decor.hidesSystem(it.message)),
+		);
 		const own = lastOwnPost(timeline);
 		this.own = own && { key: own.key, ms: own.messages };
 		const rows = timeline.map((it) => ({
@@ -2171,6 +2185,9 @@ export class AcpThread {
 				? it.consult && [it.consult.id, it.consult.state, it.consult.cancelled_at ?? null]
 				: null,
 			it.kind === "post" || it.kind === "consult" || it.kind === "result" ? this.menuSig(it) : null,
+			this.decor && (it.kind === "system" || it.kind === "result")
+				? this.decor.sig(it.message)
+				: null,
 			this.onOpenWork !== null,
 			this.onOpenTask !== null,
 		]);
@@ -2183,6 +2200,8 @@ export class AcpThread {
 			case "consult":
 				return this.consultEl(it.message, it.key);
 			case "system": {
+				const own = this.decor?.system(it.message);
+				if (own) return own;
 				// The variant is chosen by the structured field, never by the text (5C B2).
 				const c = deliveredContinuation(it.message);
 				if (c) return this.continuationNoteEl(it.message, c);
@@ -2631,6 +2650,9 @@ export class AcpThread {
 			forYou ? forYouWho(this.fixedRecipient !== null, agentId(m.to_id)) : agentId(m.to_id),
 		);
 		if (m.recovery_of) head.append(el("span", "acp-tag", "informe de interrupción"));
+		// The kind word (8D): it wrote by itself, said from the data.
+		const kind = this.decor?.resultTag(m);
+		if (kind) head.append(el("span", "acp-kind-word", kind));
 		head.append(...this.placeChips(m));
 		head.append(
 			el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
@@ -2642,6 +2664,8 @@ export class AcpThread {
 			head,
 			betweenAgents(m) ? this.agentFold(`r${m.id}`, res, m, m.result_text ?? "") : res,
 		);
+		const foot = this.decor?.resultFoot(m);
+		if (foot) said.append(foot);
 		art.append(said);
 		return art;
 	}
@@ -5000,4 +5024,18 @@ function extLink(href: string, text: string, label: string): HTMLAnchorElement {
 	a.rel = "noopener noreferrer";
 	a.setAttribute("aria-label", label);
 	return a;
+}
+
+/** What a topic's owner page adds to its messages from data of its own (the Manager's, 8D). */
+export interface ThreadDecor {
+	/** A `system` message drawn by the decor; null: the thread's own note. */
+	system(m: AcpMessage): HTMLElement | null;
+	/** A `system` message not shown (a request whose answer carries it). */
+	hidesSystem(m: AcpMessage): boolean;
+	/** The kind word beside the answerer's name. */
+	resultTag(m: AcpMessage): string | null;
+	/** Under an answer: «Programado», «Listo · Posponer», «Te escribo…». */
+	resultFoot(m: AcpMessage): HTMLElement | null;
+	/** What those depend on besides the message: part of its item's signature. */
+	sig(m: AcpMessage): unknown;
 }

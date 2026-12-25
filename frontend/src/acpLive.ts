@@ -55,6 +55,8 @@ export type AcpLiveEvent =
 	  }
 	/** Stage 5B: a wait changed (declared, read, met, expired, cancelled). */
 	| { type: "wait"; projectId: string; wait: ExternalWait }
+	/** 8D: one of the person's reminders changed (declared, delivered, done, snoozed, cancelled). */
+	| { type: "reminder"; projectId: string; id: number }
 	/** Stage 5B: a project's mode, repo or read state changed. */
 	| ({ type: "automation" } & ProjectAutomation)
 	| ({ type: "automation-access" } & ProjectAccess)
@@ -154,6 +156,7 @@ function connect(): void {
 			ev.type === "saved" ||
 			ev.type === "knowledge" ||
 			ev.type === "wait" ||
+			ev.type === "reminder" ||
 			ev.type === "automation" ||
 			ev.type === "automation-access" ||
 			ev.type === "automation-stop" ||

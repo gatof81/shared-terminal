@@ -83,6 +83,7 @@ import {
 } from "./managerTopic.js";
 import { resetMessageTemplates } from "./messageTemplates.js";
 import { repaintMetrics, resetMetrics, startMetrics } from "./metricsView.js";
+import { resetNotices } from "./noticesStore.js";
 import { repaintOverview, resetOverview, startOverview } from "./overviewView.js";
 import { isPersonalSpace, managerKnown, managerLabel } from "./personalSpace.js";
 import { resetPorts } from "./previewPorts.js";
@@ -354,7 +355,9 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	if (!pageEl) return;
 	// The Manager's Ajustes and Memoria (Etapa 8B) are its own pages, never a project's.
 	const mgrPage: ManagerPage | null =
-		isManagerRoute(r) && (page === "memory" || page === "settings") ? page : null;
+		isManagerRoute(r) && (page === "memory" || page === "notices" || page === "settings")
+			? page
+			: null;
 	// Before anything below hides it: its place is read as it leaves.
 	if (page !== "tasks") suspendBoard();
 	if (page !== "settings" || mgrPage) suspendSettings();
@@ -379,6 +382,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			page === "tasks" ||
 			page === "settings" ||
 			page === "memory" ||
+			page === "notices" ||
 			page === "shared" ||
 			page === "saved" ||
 			page === "knowledge",
@@ -595,7 +599,8 @@ function paintManagerHome(empty: boolean): void {
 	homeNew.hidden = !empty;
 	homeAddAgent.hidden = true;
 	document.body.classList.remove("ps-gone");
-	if (shownPage === "memory" || shownPage === "settings") setTitlePage(managerPageTitle(shownPage));
+	if (shownPage === "memory" || shownPage === "notices" || shownPage === "settings")
+		setTitlePage(managerPageTitle(shownPage));
 	else if (!shownTopic) setTitlePage(managerLabel());
 }
 
@@ -616,7 +621,8 @@ function placeSpace(): void {
 						? archiveHeader
 						: shownPage === "tasks"
 							? boardHeaderEl()
-							: (shownPage === "settings" || shownPage === "memory") && isPersonalSpace(shown)
+							: (shownPage === "settings" || shownPage === "memory" || shownPage === "notices") &&
+									isPersonalSpace(shown)
 								? managerHeader
 								: shownPage === "settings"
 									? settingsHeader
@@ -1069,6 +1075,7 @@ export function resetProjects(): void {
 	resetRail();
 	resetTopic();
 	resetManagerInfo();
+	resetNotices();
 	resetProfileSection();
 	resetArchive();
 	resetBoard();
