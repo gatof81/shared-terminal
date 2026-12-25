@@ -876,10 +876,12 @@ async function overview() {
 	}
 	console.log(`proyectos autorizados (${r.projects.length}); cuentas y tareas bloqueadas: el detalle, con st changes <proyecto>`);
 	for (const p of r.projects) {
-		console.log(`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, p.blocked.total)}`);
+		// A backend older than this st has no `blocked`: the counts alone, as before.
+		const blocked = p.blocked ?? { total: 0, tasks: [] };
+		console.log(`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, blocked.total)}`);
 		// Named with their reason, which says whether it waits for the person (#1432).
-		for (const t of p.blocked.tasks) console.log(`  bloqueada #${t.id} «${t.title}»${t.assignee ? ` (@${t.assignee})` : ""}: ${t.reason}`);
-		const more = p.blocked.total - p.blocked.tasks.length;
+		for (const t of blocked.tasks) console.log(`  bloqueada #${t.id} «${t.title}»${t.assignee ? ` (@${t.assignee})` : ""}: ${t.reason}`);
+		const more = blocked.total - blocked.tasks.length;
 		if (more > 0) console.log(`  … ${more} bloqueadas más: st task tree --project ${p.id}`);
 	}
 }
