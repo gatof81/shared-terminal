@@ -246,11 +246,14 @@ operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
   línea de falla lleva id y ese id está en la lista (es línea de falla toda línea anterior a `RESULT` que contenga
   `FAIL` en cualquier lugar, como `  WS: FAIL` o `12:00 FAIL: …`, y una `ok[…]` con `FAIL` en el valor se rechaza); cada respaldo (`requires`) de cada falla está como
   `ok[<id>@<marca>]` en esa misma salida; cada id aparece exactamente una vez; toda línea con forma de id lleva la
-  marca de esa corrida. Se rechaza (`ERROR not-acceptable: <id o motivo>: <línea>`, exit 2, sin tocar nada) una falla
+  marca de esa corrida; la línea de cierre de 05, `ok[verify-fail-count@<marca>]` (las líneas FAIL que `chk`
+  imprimió contra las veces que se marcó FAIL, `chk_tally`, #1442), está en `ok`. Se rechaza (`ERROR not-acceptable: <id o motivo>: <línea>`, exit 2, sin tocar nada) una falla
   sin id, un id fuera de la lista, una falla no aceptable entre varias, un `STOP:`, ninguna línea de falla, un
   respaldo ausente o en FAIL, un id repetido, otra marca o ninguna, un `verify` corrido antes de la marca, y la lista
   ausente, que no sea un archivo, con una línea mal formada (también un comentario no ASCII o un CRLF), un id
-  repetido o un respaldo que también es entrada.
+  repetido o un respaldo que también es entrada. La línea de cierre ausente o en FAIL (una falla que no dejó línea
+  o que se marcó a mano) es rechazo, y una lista que nombra `verify-fail-count` como entrada es inválida: nunca es
+  aceptable.
 - **La marca de la corrida**: `verify` (a mano o en la cadena) sortea 32 hex por corrida, los pasa al kit como
   `ST_CHECK_MARK` y los guarda en `steps/verify.mark`. `chk <etiqueta> <obtenido> <esperado> <id>`
   (`ops/lib/checks.sh`) los imprime dentro del id y en ningún otro lado, y con id reemplaza todo byte de control de
@@ -278,8 +281,8 @@ eso st-ops no acepta nada: falta la lista):
 1. `bin/verify-acceptable.txt` con las entradas aprobadas (la inicial, si el operador confirma que existe separada:
    `<id de la línea informativa del log del runner> requires=<id de «runner del host = paquete de la imagen»>`; si
    no, solo comentarios).
-2. En `05-verify.sh`, el id como cuarto argumento de `chk` en cada comprobación listada y en cada respaldo (hoy, 2
-   llamadas), con el `ops/lib/checks.sh` de este repo.
+2. En `05-verify.sh`, el id como cuarto argumento de `chk`: ya lo lleva cada comprobación de 05 (#1442;
+   la lista fija de ids está en `ops/kit/tests/verify.test.sh`), con el `ops/lib/checks.sh` de este repo.
 3. En `owner-approval.sh`, admitir además la forma larga del código (`r<NN>-<7 hex>-verify-fail-<12 hex>-bug<N>`) y
    nada más.
 4. Un test del kit: cada id de la lista aparece exactamente una vez en 05 (como cuarto argumento de `chk`); cada

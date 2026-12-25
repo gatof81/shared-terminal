@@ -172,17 +172,18 @@ ok "acp_runners_snapshot: one line per loop with its slot; the flock parent is n
 ok "acp_runner_procs: one line per runner with its slot; adapter and look-alikes are not runners" '[ "$(procs acp_runner_procs | tr "\n" ";")" = "st-aaaaaaaa-aaa runner 1;st-aaaaaaaa-aaa runner 2;" ]'
 
 # acp_slots_check (01 and 05): the same fixture; the database knows st-aaaaaaaa-aaa with two slots.
-slots() { # $1 = names docker lists, $2 = rows of the database
+slots() { # $1 = names docker lists, $2 = rows of the database, $3 = the id prefix (optional, as 05 passes it)
 	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"
 docker() { if [ "$1" = ps ]; then printf "%s\n" $NAMES; else while read -r pid rest; do grep -qE -- "$6" <<<"$rest" && echo "$pid $rest"; done <"$F"; fi; }
 q() { echo "$ROWS"; }; sleep() { :; }
-F=$2/cmdlines; NAMES=$3; ROWS=$4; FAIL=0; ACP_RUNNERS_TRIES=1; acp_runners_snapshot >"$2/loops"; acp_slots_check "$2/loops"; echo "FAIL=$FAIL"' _ "$HERE" "$T" "$1" "$2"
+F=$2/cmdlines; NAMES=$3; ROWS=$4; FAIL=0; ACP_RUNNERS_TRIES=1; acp_runners_snapshot >"$2/loops"; acp_slots_check "$2/loops" "$5"; echo "FAIL=$FAIL"' _ "$HERE" "$T" "$1" "$2" "${3:-}"
 }
 # shellcheck disable=SC2034 # used inside the single-quoted checks below
 ROW_A='{"session_id":"aaaaaaaa-aaa0-4000-8000-000000000000","max_concurrency":2}'
 ok "acp_slots_check: loops and runners as the database says → two ok, FAIL stays 0" 'out=$(slots "st-aaaaaaaa-aaa st-c1-dind" "[$ROW_A]"); [ "$(grep -c "^  ok: ACP runner" <<<"$out")" = 2 ] && grep -qx "FAIL=0" <<<"$out"'
-ok "acp_slots_check: a container with a session name the database does not know → both FAIL, its name in the line" 'out=$(slots "st-aaaaaaaa-aaa st-bbbbbbbb-bbb" "[$ROW_A]"); [ "$(grep -c "^  FAIL: ACP runner.*st-bbbbbbbb-bbb" <<<"$out")" = 2 ] && grep -qx "FAIL=1" <<<"$out"'
-ok "acp_slots_check: an agent capped at 1 with a second loop → both FAIL" 'out=$(slots "st-aaaaaaaa-aaa" "[${ROW_A/:2\}/:1\}}]"); [ "$(grep -c "^  FAIL: ACP runner" <<<"$out")" = 2 ] && grep -qx "FAIL=1" <<<"$out"'
+ok "acp_slots_check: a container with a session name the database does not know → both FAIL, its name in the line" 'out=$(slots "st-aaaaaaaa-aaa st-bbbbbbbb-bbb" "[$ROW_A]"); [ "$(grep -c "^  FAIL: ACP runner.*st-bbbbbbbb-bbb" <<<"$out")" = 2 ] && grep -qx "FAIL=2" <<<"$out"'
+ok "acp_slots_check: an agent capped at 1 with a second loop → both FAIL" 'out=$(slots "st-aaaaaaaa-aaa" "[${ROW_A/:2\}/:1\}}]"); [ "$(grep -c "^  FAIL: ACP runner" <<<"$out")" = 2 ] && grep -qx "FAIL=2" <<<"$out"'
+ok "acp_slots_check with an id: <id>.loops and <id>.runners" 'out=$(ST_CHECK_MARK=0123456789abcdef slots "st-aaaaaaaa-aaa" "[$ROW_A]" s); grep -q "^  ok\[s.loops@0123456789abcdef\]: ACP runner loops" <<<"$out" && grep -q "^  ok\[s.runners@0123456789abcdef\]: ACP runners" <<<"$out"'
 ok "01 and 05 both call acp_slots_check, and neither keeps a comparison of its own" '[ "$(grep -c "^acp_slots_check \"\$LOG/acp-runners-" "$HERE/bin/01-preflight.sh" "$HERE/bin/05-verify.sh" | paste -sd, | sed "s#$HERE/##g")" = "bin/01-preflight.sh:1,bin/05-verify.sh:1" ] && ! grep -q "acp_slots_expected" "$HERE"/bin/*.sh'
 
 # ── session containers: one predicate, an exact name (#546) ──
@@ -276,7 +277,7 @@ ok "build files: session-image/ and other files are not build files" 'grep -q "\
 
 printf 'A=1\nB=2\nC=3\n' >"$T/e0"
 edc() { printf '%b' "$1" >"$T/e1"; step "declare -A R=([COMPOSE_ENV_REMOVED]=\$'$2' [COMPOSE_ENV_ADDED]=\$'$3'); env_delta_check t '$T/e0' '$T/e1'"; }
-ok "env delta: identical, nothing declared → ok" 'grep -q "ok: t: 3 keys" <<<"$(edc "A=1\\nB=2\\nC=3\\n" "" "")"'
+ok "env delta: identical, nothing declared → ok" 'grep -qx "  ok: t (3 keys, identical to before)" <<<"$(edc "A=1\\nB=2\\nC=3\\n" "" "")"'
 ok "env delta: declared removals → ok" 'grep -q "removed 2, added 0" <<<"$(edc "A=1\\n" "B\\nC" "")"'
 ok "env delta: declared addition → ok" 'grep -q "added 1" <<<"$(edc "A=1\\nB=2\\nC=3\\nD=4\\n" "" "D")"'
 ok "env delta: an undeclared removal → FAIL" 'out=$(edc "A=1\\nB=2\\n" "" ""); [ $? = 1 ] && grep -q "C disappeared" <<<"$out"'
@@ -286,6 +287,10 @@ ok "env delta: declared removed but still there → FAIL" '! edc "A=1\\nB=2\\nC=
 ok "env delta: declared removed but never there → FAIL" 'grep -q "Z declared removed but not there before" <<<"$(edc "A=1\\nB=2\\nC=3\\n" "Z" "")"'
 ok "env delta: declared added but missing → FAIL" '! edc "A=1\\nB=2\\nC=3\\n" "" "D" >/dev/null'
 ok "env delta: an empty snapshot → FAIL (vacuous)" '! edc "" "" "" >/dev/null'
+# #1442: one chk line per call, every problem in it, and FAIL marked once — the caller adds no `|| FAIL=1`.
+ok "env delta: two problems → one FAIL line naming both, FAIL marked once" 'out=$(printf "A=9\nB=2\n" >"$T/e1"; step "trap - EXIT; FAIL=0; declare -A R=([COMPOSE_ENV_REMOVED]= [COMPOSE_ENV_ADDED]=); env_delta_check t $T/e0 $T/e1; echo FAIL=\$FAIL"); [ "$(grep -c FAIL <<<"$out")" = 2 ] && grep -qx "  FAIL: t (got .A changed value; C disappeared (not declared)., want .only the declared keys differ.)" <<<"$out" && grep -qx "FAIL=1" <<<"$out"'
+ok "env delta: with an id and a mark, the line carries it" 'out=$(printf "A=1\nB=2\nC=3\n" >"$T/e1"; ST_CHECK_MARK=0123456789abcdef step "trap - EXIT; declare -A R=([COMPOSE_ENV_REMOVED]= [COMPOSE_ENV_ADDED]=); env_delta_check t $T/e0 $T/e1 env-x"); [ "$out" = "  ok[env-x@0123456789abcdef]: t (3 keys, identical to before)" ]'
+ok "env delta: a snapshot that cannot be read → FAIL, never ok" 'out=$(step "trap - EXIT; declare -A R=([COMPOSE_ENV_REMOVED]= [COMPOSE_ENV_ADDED]=); env_delta_check t $T/nope $T/e0" 2>/dev/null); [ $? = 1 ] && grep -qx "  FAIL: t (got .the comparison did not run., want .only the declared keys differ.)" <<<"$out"'
 
 # sessions_changed: names what differs between two snapshots (name, never anything else of the container).
 printf '/st-a x i1 running t1\n/st-b y i1 running t1\n/st-c z i1 running t1\n' >"$T/sb.txt"

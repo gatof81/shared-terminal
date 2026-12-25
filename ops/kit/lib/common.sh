@@ -423,13 +423,14 @@ runner_package_sums() {
 	fi
 	if [ -n "$out" ] && [ "$(wc -l <<<"$out")" = "$(wc -l <<<"$names")" ]; then printf '%s\n' "$out"; else echo "ERR $1"; fi
 }
-# acp_slots_check <file with acp_runners_snapshot's lines> — the loops and the runner processes against the
+# acp_slots_check <file with acp_runners_snapshot's lines> [<id>] — the loops and the runner processes against the
 # database (acp_slots_expected), with chk: slot 1 for every agent, slot k only where max_concurrency >= k, and
 # nothing more (an agent capped at 1 must have no second loop and no `runner.mjs <k>` process). 01 runs it before
-# anything is written and 05 after the deploy, so the two can never compare different things.
+# anything is written and 05 after the deploy, so the two can never compare different things. With an <id>, the
+# two checks are <id>.loops and <id>.runners (05, #1442).
 acp_slots_check() {
 	local got="" want _
-	chk "ACP runner loops: exactly one per slot each agent may use" "$(tr '\n' ';' <"$1")" "$(acp_slots_expected slot | tr '\n' ';')"
+	chk "ACP runner loops: exactly one per slot each agent may use" "$(tr '\n' ';' <"$1")" "$(acp_slots_expected slot | tr '\n' ';')" "${2:+$2.loops}"
 	# A runner restarts itself into the new runner file while idle (its loop sleeps 3 s in between): a slot may be
 	# without its process for a moment, so this one waits, with a limit, for the exact set.
 	want=$(acp_slots_expected runner | tr '\n' ';')
@@ -438,7 +439,7 @@ acp_slots_check() {
 		[ "$got" = "$want" ] && break
 		sleep 2
 	done
-	chk "ACP runners: one process alive per expected slot, none more" "$got" "$want"
+	chk "ACP runners: one process alive per expected slot, none more" "$got" "$want" "${2:+$2.runners}"
 }
 # acp_slots_expected <word> — the lines the two above must give, from D1: every RUNNING session that is an agent's,
 # slots 1..max_concurrency. "ERR …" when the query fails, so it never equals a snapshot.
@@ -506,24 +507,27 @@ build_files_check() {
 	echo "  ok: build/config files changed between FROM and TARGET = the declared ones: [${got% }]"
 }
 
-# env_delta_check <label> <before file> <after file> — two KEY=sha256 snapshots differ EXACTLY by the release's
-# COMPOSE_ENV_REMOVED (in before, gone after) and COMPOSE_ENV_ADDED (absent before, present after); every
-# other key in both with the same hash. Prints one line per problem; returns 1 if any.
+# env_delta_check <label> <before file> <after file> [<id>] — two KEY=sha256 snapshots differ EXACTLY by the
+# release's COMPOSE_ENV_REMOVED (in before, gone after) and COMPOSE_ENV_ADDED (absent before, present after); every
+# other key in both with the same hash. One chk line (with the <id>, if given) that names every problem; returns 1
+# if any. Through chk so that 05 counts it and can give it an id (#1442): its own FAIL lines plus the caller's
+# `|| FAIL=1` were reports chk never saw.
 env_delta_check() {
-	python3 -I - "$1" "$2" "$3" "$(lst R COMPOSE_ENV_REMOVED | tr '\n' ' ')" "$(lst R COMPOSE_ENV_ADDED | tr '\n' ' ')" <<'PY'
+	local out
+	if out=$(python3 -I - "$2" "$3" "$(lst R COMPOSE_ENV_REMOVED | tr '\n' ' ')" "$(lst R COMPOSE_ENV_ADDED | tr '\n' ' ')" <<'PY'
 import sys
-label, bf, af, removed, added = sys.argv[1:6]
+bf, af, removed, added = sys.argv[1:5]
 def snap(p):
     d = {}
     for l in open(p, encoding="ascii"):
         l = l.rstrip("\n")
         if not l: continue
         k, sep, v = l.partition("=")
-        if not sep or k in d: print(f"  FAIL: {label}: malformed or duplicated line in {p}"); sys.exit(1)
+        if not sep or k in d: print(f"malformed or duplicated line in {p}"); sys.exit(1)
         d[k] = v
     return d
 b, a = snap(bf), snap(af)
-if not b or not a: print(f"  FAIL: {label}: an empty snapshot (the comparison would be vacuous)"); sys.exit(1)
+if not b or not a: print("an empty snapshot (the comparison would be vacuous)"); sys.exit(1)
 rem, add = set(removed.split()), set(added.split())
 bad = []
 for k in sorted(rem):
@@ -536,11 +540,16 @@ for k in sorted((set(b) | set(a)) - rem - add):
     if k not in a: bad.append(f"{k} disappeared (not declared)")
     elif k not in b: bad.append(f"{k} appeared (not declared)")
     elif a[k] != b[k]: bad.append(f"{k} changed value")
-for x in bad: print(f"  FAIL: {label}: {x}")
-if bad: sys.exit(1)
+if bad: print("; ".join(bad)); sys.exit(1)
 d = f" (removed {len(rem)}, added {len(add)} as declared)" if rem or add else ""
-print(f"  ok: {label}: {len(a)} keys, identical to before{d}")
+print(f"{len(a)} keys, identical to before{d}")
 PY
+	); then
+		chk "$1" "$out" "$out" "${4:-}"
+		return 0
+	fi
+	chk "$1" "${out:-the comparison did not run}" "only the declared keys differ" "${4:-}"
+	return 1
 }
 
 # schema_snapshot — every object of the schema, one per line: type, name, sql hashed, table it belongs to.

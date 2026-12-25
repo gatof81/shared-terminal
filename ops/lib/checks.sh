@@ -10,11 +10,11 @@
 #   - a compose key forwarded EMPTY (since #591) is not the same as an absent one.
 # No host-specific value (paths, domains, ids) lives here: callers pass everything in.
 #
-# Usage: source this file; set FAIL=0 before using chk; `stop` exits 1.
+# Usage: source this file; set FAIL=0 (and CHK_FAILS=0) before using chk; `stop` exits 1.
 
 # ── Reporting ────────────────────────────────────────────────────────────────
 
-# chk <label> <got> <want> [<id>] — prints ok/FAIL and sets FAIL=1 on a mismatch (never exits).
+# chk <label> <got> <want> [<id>] — prints ok/FAIL and, on a mismatch, adds 1 to FAIL (never exits).
 # With an <id> and the run's mark in ST_CHECK_MARK (st-ops sets it for 05-verify, 7P·2), the line is
 # `  ok[<id>@<mark>]: …` / `  FAIL[<id>@<mark>]: …`: st-ops' accept-request reads only those lines to decide
 # whether a failed verify may be accepted. Two things keep a value from forging one:
@@ -35,9 +35,22 @@ chk() {
 		echo "  ok$tag: $l ($g)"
 	else
 		echo "  FAIL$tag: $l (got '$g', want '$w')"
-		# shellcheck disable=SC2034 # read by the sourcing script
-		FAIL=1
+		# Two counts, kept apart on purpose: CHK_FAILS moves only here, next to the line it counts; FAIL is the
+		# sourcing script's, which may also set it by hand. chk_tally compares them (#1442).
+		CHK_FAILS=$((${CHK_FAILS:-0} + 1))
+		FAIL=$((${FAIL:-0} + 1))
 	fi
+}
+
+# chk_tally <id> — the closing check of a step whose failures must all be printed (05-verify, #1442): the FAIL
+# lines chk printed against the times FAIL was marked. A `FAIL=1` (or `|| FAIL=1`) outside chk marks a failure
+# that left no line, or resets the count of those that did: either way the two differ and this check fails, under
+# its own id, which never goes on the list of acceptable failures. It must run in the step's own shell (a chk
+# inside `$(…)` or a pipe counts in a subshell and is lost) and be the step's last check.
+chk_tally() {
+	local p=${CHK_FAILS:-0} m=${FAIL:-0}
+	# No "FAIL" in the label: st-ops refuses an ok line that contains the word (#1184).
+	chk "failure lines printed = failures marked" "$p printed, $m marked" "$m printed, $m marked" "$1"
 }
 
 # stop <message> — a gate failed: say why and exit 1 (callers never continue past it).
