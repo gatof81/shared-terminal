@@ -609,7 +609,9 @@ export class ManagerChanges {
 	async news(
 		ownerUserId: string,
 		previousDigestAt: string | null,
-	): Promise<Array<{ projectId: string; name: string; lines: number; still: boolean }>> {
+	): Promise<
+		Array<{ projectId: string; name: string; lines: number; still: boolean; waiting: number }>
+	> {
 		const projects = await this.acp.managerProjects(ownerUserId);
 		if (!projects.length) return [];
 		const bound = await this.bound();
@@ -649,7 +651,10 @@ export class ManagerChanges {
 					last !== null &&
 					last > stillFrom &&
 					last <= stillUntil;
-				return { projectId: p.projectId, name: p.name, lines, still };
+				// What waits for the person there now (Pendientes): the push's «te espera» (8D·4).
+				const pend = await this.pending(ownerUserId, p.projectId);
+				const waiting = pend.questions + pend.interrupted + pend.held;
+				return { projectId: p.projectId, name: p.name, lines, still, waiting };
 			}),
 		);
 	}

@@ -16,6 +16,8 @@ import { logger } from "../logger.js";
 import type { PushPayload } from "../webPush.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
 import { BUDGET_WARN_PERCENT } from "./budgets.js";
+import { redactSecrets } from "./projectSecrets.js";
+import { localText } from "./reminders.js";
 
 const BODY_MAX = 140;
 const SEEN_MAX = 10_000;
@@ -72,6 +74,27 @@ function waitWhat(kind: unknown, ref: unknown): string {
 	}
 }
 
+/** `s` clipped so that `suffix` still fits after it (a reminder's «· era para …»). */
+function clipBefore(s: string, suffix: string): string {
+	const room = BODY_MAX - [...suffix].length;
+	const t = s.replace(/\s+/g, " ").trim();
+	return [...t].length > room ? `${[...t].slice(0, Math.max(room - 1, 1)).join("")}…` : t;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The digest's body (8D·4, rule 8, adenda §3): numbers the backend counted
+ * before the turn — «3 novedades en 2 proyectos · 1 te espera» — never a
+ * word of the report, a project's name or anything the model wrote.
+ */
+export function digestBody(c: { news: number; projects: number; waiting: number }): string {
+	const head = `${plural(c.news, "novedad", "novedades")} en ${plural(c.projects, "proyecto", "proyectos")}`;
+	return c.waiting > 0
+		? `${head} · ${c.waiting} ${c.waiting === 1 ? "te espera" : "te esperan"}`
+		: head;
+}
+
 /** Starts the notices; returns the unsubscribe. */
 export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 	const seen = new Set<string>();
@@ -87,6 +110,62 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 		);
 
 	return acp.onEvent((owner, ev) => {
+		// 8D·4: a reminder's text is the person's (redacted again now: a secret
+		// added after it was declared); one push for several delivered together.
+		if (ev.type === "reminders-delivered") {
+			void (async () => {
+				const claimed: typeof ev.reminders = [];
+				for (const r of ev.reminders)
+					if (await acp.claimNotice(owner, r.waitId).catch(() => false)) claimed.push(r);
+				const first = claimed[0];
+				if (!first) return;
+				const [p, text] = await Promise.all([
+					acp.managerProfile(owner),
+					redactSecrets(owner, first.text),
+				]);
+				const tz = p.timezone;
+				const when = first.dueAt ? localText(Date.parse(first.dueAt), tz) : "";
+				const more = claimed.length > 1 ? ` · y ${claimed.length - 1} más` : "";
+				const late = claimed.length === 1 && first.late && when ? ` · era para el ${when}` : "";
+				await deliver(owner, {
+					title:
+						claimed.length > 1
+							? `${p.displayName} · ${claimed.length} recordatorios`
+							: `${p.displayName} · ${first.late ? "Recordatorio atrasado" : "Recordatorio"}`,
+					body: `${clipBefore(text, more || late)}${more || late}`,
+					url: placeOf({ project_id: first.projectId, conversation_id: first.conversationId }),
+					tag: `acp-reminder-${first.waitId}`,
+					kind: "reminder",
+				});
+			})();
+			return;
+		}
+		// 8D·4: the digest, when its turn is done — the report is there to read.
+		// Its counts were made by the backend before the turn (acp/digest.ts).
+		if (ev.type === "message" && ev.message.state === "done" && ev.message.from_id === "system") {
+			const m = ev.message;
+			let j: { kind?: unknown; trigger?: unknown; waitId?: unknown; counts?: unknown } = {};
+			try {
+				j = JSON.parse(m.wait_json ?? "{}");
+			} catch {}
+			if (j.kind !== "digest" || j.trigger !== "scheduled" || typeof j.waitId !== "number") return;
+			const c = j.counts as { news?: unknown; projects?: unknown; waiting?: unknown } | undefined;
+			const n = (v: unknown) =>
+				typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+			const waitId = j.waitId;
+			void (async () => {
+				if (!(await acp.claimNotice(owner, waitId).catch(() => false))) return;
+				const p = await acp.managerProfile(owner);
+				await deliver(owner, {
+					title: `${p.displayName} · Resumen`,
+					body: digestBody({ news: n(c?.news), projects: n(c?.projects), waiting: n(c?.waiting) }),
+					url: placeOf(m),
+					tag: `acp-digest-${waitId}`,
+					kind: "digest",
+				});
+			})();
+			return;
+		}
 		if (ev.type === "question" && ev.question.state === "open") {
 			const q = ev.question;
 			if (!once(`question:${q.id}`)) return;

@@ -139,8 +139,8 @@ Web Push needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see 
 | GET    | /api/push/status | `{enabled, subscribed}` |
 | POST   | /api/push/subscribe | Store the browser's subscription `{endpoint, keys: {p256dh, auth}}` (400 `endpoint-not-allowed`) |
 | DELETE | /api/push/subscribe | `{endpoint}` — delete the caller's own row (always 204) |
-| POST   | /api/push/preferences | `{endpoint}` — read the notice kinds THAT subscription receives |
-| PATCH  | /api/push/preferences | `{endpoint, question?, uncertain?, goal?, session?, wait?}` — change them (booleans, partial; 404 `subscription-not-found`) |
+| POST   | /api/push/preferences | `{endpoint}` — read the notice kinds THAT subscription receives; a kind never chosen is its default: all on, except `digest` (8D) |
+| PATCH  | /api/push/preferences | `{endpoint, question?, uncertain?, goal?, session?, wait?, reminder?, digest?}` — change them (booleans, partial; 404 `subscription-not-found`) |
 
 ## Projects
 

@@ -351,6 +351,23 @@ export type AcpEvent =
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
 	/** A Manager's reminder changed (8D, acp/reminders.ts): «Avisos» reloads it. */
 	| { type: "reminder"; projectId: string; id: number }
+	/**
+	 * Reminders delivered in one pass for one person (8D·4): the push's
+	 * input. Each carries its wait (to claim `notified_at`), the person's
+	 * text and its hours; nothing of a model or a project.
+	 */
+	| {
+			type: "reminders-delivered";
+			reminders: Array<{
+				waitId: number;
+				messageId: number;
+				text: string;
+				dueAt: string;
+				late: boolean;
+				projectId: string;
+				conversationId: string | null;
+			}>;
+	  }
 	/** A project's access diagnosis changed or started (#335, externalWaits.ts `ProjectAccess`). */
 	| {
 			type: "automation-access";
@@ -1562,6 +1579,22 @@ export class AcpAgents {
 		);
 		if (!prior.results[0]) throw new Error("message insert returned nothing");
 		return prior.results[0];
+	}
+
+	/**
+	 * Claims a reminder's or a digest's push (8D·4): true for exactly one
+	 * caller per delivery — the UPDATE is the deduplication, in the base, so
+	 * neither a restart nor two rounds at once notify twice. A snooze clears
+	 * the mark (acp/reminders.ts): its next delivery is a new notice.
+	 */
+	async claimNotice(ownerUserId: string, waitId: number): Promise<boolean> {
+		const r = await dbQuery<{ id: number }>(
+			`UPDATE external_waits SET notified_at = ${NOW}
+			 WHERE id = ? AND owner_user_id = ? AND kind IN ('at', 'digest') AND notified_at IS NULL
+				AND delivery = 'delivered' RETURNING id`,
+			[waitId, ownerUserId],
+		);
+		return r.results.length > 0;
 	}
 
 	/**
