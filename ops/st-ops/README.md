@@ -240,7 +240,7 @@ operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
 
 - **El código** ata release y commit (como el de `approve`) y 12 hex de sha256(`sha256 de verify.out`, bug, `sha256
   del motivo`): si cambia la salida, el motivo o el bug, cambia el código. `verify-fail` y el bug quedan a la vista:
-  no se confunde con una aprobación de deploy (`owner-approval.sh` del kit tiene que admitir esta forma larga).
+  no se confunde con una aprobación de deploy (`owner-approval.sh` del kit admite esta forma larga).
 - **La clasificación** (`classify_verify`, en `accept-request` y otra vez en `accept`): la última línea es
   `RESULT 05-verify FAIL rc=<n>` con `n` = el código registrado; hay al menos una línea `FAIL[<id>@<marca>]`; toda
   línea de falla lleva id y ese id está en la lista (es línea de falla toda línea anterior a `RESULT` que contenga
@@ -276,19 +276,19 @@ operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
 - Con `acceptance` FAIL el pedido cierra `closed failed acceptance`; con `cancel` o la aprobación vencida, como
   siempre. El registro `accepted/` se conserva y `release-data` no cuenta esos pedidos.
 
-**Lo que tiene que agregar el kit** (host, con su revisión y el OK de la persona, aparte de reinstalar st-ops; sin
-eso st-ops no acepta nada: falta la lista):
-1. `bin/verify-acceptable.txt` con las entradas aprobadas (la inicial, si el operador confirma que existe separada:
-   `<id de la línea informativa del log del runner> requires=<id de «runner del host = paquete de la imagen»>`; si
-   no, solo comentarios).
-2. En `05-verify.sh`, el id como cuarto argumento de `chk`: ya lo lleva cada comprobación de 05 (#1442;
-   la lista fija de ids está en `ops/kit/tests/verify.test.sh`), con el `ops/lib/checks.sh` de este repo.
-3. En `owner-approval.sh`, admitir además la forma larga del código (`r<NN>-<7 hex>-verify-fail-<12 hex>-bug<N>`) y
-   nada más.
-4. Un test del kit: cada id de la lista aparece exactamente una vez en 05 (como cuarto argumento de `chk`); cada
-   respaldo existe; ids únicos; ningún respaldo es también entrada; la lista completa comparada contra una copia fija
-   en el test (agregar una entrada obliga a tocar el test); `owner-approval.sh` admite las dos formas del código y
-   rechaza cualquier otra.
+**Lo que trae el kit para esto** (ya en `main`; en el host, con su revisión y el OK de la persona, aparte de
+reinstalar st-ops: un kit instalado sin la lista no acepta nada):
+1. `bin/verify-acceptable.txt` con la entrada inicial: `runner-log requires=runner-hash` (la línea informativa del
+   log del runner, respaldada por «runner del host = paquete de la imagen»; dos comprobaciones separadas de 05).
+2. En `05-verify.sh`, el id como cuarto argumento de `chk`: lo lleva cada comprobación de 05 (#1442; la lista fija
+   de ids está en `ops/kit/tests/verify.test.sh`), con el `ops/lib/checks.sh` de este repo.
+3. `owner-approval.sh` admite las dos formas del código y nada más (`approval_code_ok`, `ops/kit/lib/common.sh`):
+   `r<NN>-<7 hex>` y `r<NN>-<7 hex>-verify-fail-<12 hex>-bug<N>`.
+4. `ops/kit/tests/acceptable.test.sh`: cada id de la lista aparece exactamente una vez en 05 (como cuarto argumento
+   de `chk`); cada respaldo existe; ids únicos; ningún respaldo es también entrada; la lista completa comparada
+   contra una copia fija en el test (agregar una entrada obliga a tocar el test); `owner-approval.sh` admite las
+   dos formas del código y rechaza cualquier otra. Que `verify-fail-count` nunca esté en la lista lo comprueba
+   `verify.test.sh`.
 
 ## Instalación (owner, como root, en dos etapas)
 
