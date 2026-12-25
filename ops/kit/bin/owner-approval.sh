@@ -11,7 +11,9 @@
 # message text is read or printed here.
 #
 # Usage: bash bin/owner-approval.sh <message id> <agent name> <approval code>
-#   <approval code> = r<RELEASE>-<sha7 of TARGET>, as st-ops prints it. The message must be ONLY the approval:
+#   <approval code> = r<RELEASE>-<sha7 of TARGET>, as st-ops prints it for a deploy, or
+#   r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N> for accepting a failed verify (7P·2); nothing else
+#   (approval_code_ok, lib/common.sh). The message must be ONLY the approval:
 #   "ok <code>" (any case, surrounding whitespace ignored), or "@<agent> ok <code>" — the leading mention Project
 #   Chat adds. Never a substring: "todavía no le des OK r16-…" or a quoted agent question that holds the code
 #   (Chat's "send the decision as a message" prefills the agent's own words) must not approve.
@@ -37,7 +39,7 @@ kit_begin owner-approval
 [ $# = 3 ] || usage "owner-approval.sh <message id> <agent name> <approval code>"
 conf_check_value uint "$1" || usage "message id [$1] is not a number"
 conf_check_value name "$2" || usage "agent name [$2] is not a valid name"
-[[ $3 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}$ ]] || usage "approval code [$3] is not r<RELEASE>-<sha7>"
+approval_code_ok "$3" || usage "approval code [$3] is not r<RELEASE>-<sha7> nor r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>"
 conf_file_safe "$KIT_ETC/host.conf" || usage "$KIT_ETC/host.conf must be root's and not writable by group/others"
 conf_load "$KIT_ETC/host.conf" HOST_SCHEMA || usage "invalid $KIT_ETC/host.conf"
 conf_into H

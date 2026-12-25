@@ -264,6 +264,14 @@ process.stdout.write(jwt.sign({sub:u.results[0].id,username:u.results[0].usernam
 .catch(()=>process.exit(1));' 2>/dev/null </dev/null
 }
 
+# approval_code_ok <code> — the two codes st-ops asks the owner to write (owner-approval.sh): a deploy's
+# `r<RELEASE>-<sha7>` and an accepted failed verify's `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (7P·2,
+# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it). Nothing else: the
+# code goes into the SELECT's comparison as a parameter, but a loose shape would let one code pass for the other.
+approval_code_ok() {
+	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-verify-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5})?$ ]]
+}
+
 # ── Session containers ───────────────────────────────────────────────────────
 # A session container is named st-<first 12 characters of its session id>: "st-", 8 hex, a dash, 3 hex — and
 # nothing else is one. Docker's own `--filter name=^/st-` is a prefix: on R42 it took a lab container named

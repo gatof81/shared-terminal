@@ -1,0 +1,13 @@
+# bin/verify-acceptable.txt - the checks of 05-verify.sh whose FAIL the owner may accept (st-ops accept-request,
+# 7P-2, ops/st-ops/README.md "Aceptar un verify en FAIL"). st-ops reads it from git at the request's commit,
+# never from the working tree, and never runs it. Nothing outside this list is ever acceptable.
+# ASCII only (comments too) and no CRLF: st-ops refuses the whole list otherwise.
+#
+# One line per check: <id> requires=<id>[,<id>...] - the id 05 gives that check (4th argument of chk), and the
+# checks that must be ok in the same run because they verify what it only announces. A backup is never also an
+# entry, and verify-fail-count (05's closing check) is never one.
+# Adding an entry: only the classes approved in #1246 (c.7924288794, corrected in c.7924469737), and
+# tests/acceptable.test.sh holds a fixed copy of this list, so it has to change too.
+#
+# The boot log's runner line only says the install step ran; runner-hash proves what it left on the host.
+runner-log requires=runner-hash

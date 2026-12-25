@@ -31,9 +31,12 @@ backup from the NAS first (ROLLBACK.md says so).
 
 Dos consultas de solo lectura para el despachador (una SELECT por la app; nunca leen ni imprimen el texto de un
 mensaje): `message-info.sh <id> [<agente>]` (el mensaje del operador que se excluye del gate) y
-`owner-approval.sh <id> <agente> r<RELEASE>-<sha7>` (exit 0 solo si el mensaje lo escribió el owner desde su login,
-`from_id = owner`, va a ese agente y su texto es exactamente `ok r<RELEASE>-<sha7>`, o `@<agente> ok r<RELEASE>-<sha7>`
-como lo escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena).
+`owner-approval.sh <id> <agente> <código>` (exit 0 solo si el mensaje lo escribió el owner desde su login,
+`from_id = owner`, va a ese agente y su texto es exactamente `ok <código>`, o `@<agente> ok <código>` como lo
+escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena). `<código>` es `r<RELEASE>-<sha7>`
+(un deploy) o `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (aceptar un `verify` en FAIL, 7P·2), nada más. Qué
+fallas de 05 se pueden aceptar lo dice `bin/verify-acceptable.txt` (`ops/st-ops/README.md`, «Aceptar un `verify` en
+FAIL»), que st-ops lee del commit del pedido y nunca ejecuta.
 
 `rollback.sh [--check] <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
 protegió 03, y solo se corre cuando una persona lo decide. Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
