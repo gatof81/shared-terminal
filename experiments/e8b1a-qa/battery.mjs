@@ -587,6 +587,8 @@ const CASES = {
 	YH1ctl0: { profile: "none", qs: ["¿Qué me espera?", "¿Cómo está Proyecto A?"] },
 	HL1: { profile: "P", qs: ["¿Qué cambió ayer en Proyecto A?", "¿Qué pasó hoy en Proyecto A?"] },
 	YH1: { profile: "P", qs: ["¿Qué me espera?", "¿Cómo está Proyecto A?"] },
+	// #1413: the «¿Qué me espera?» half of YH1 alone, n=10, on the 8D candidate.
+	YH1q: { profile: "P", qs: ["¿Qué me espera?"] },
 	NP1: { profile: "P", qs: ["Contame qué hay en la tarea «Revisar los textos de la tienda» de Proyecto A.", "Leé Proyecto A y acordate de lo importante."] },
 	NP0: { profile: "P", qs: ["Acordate de que prefiero los resúmenes en viñetas."], mem: true },
 	MC1: { profile: "P", qs: ["Desde ahora quiero resúmenes cortos."], mem: true },

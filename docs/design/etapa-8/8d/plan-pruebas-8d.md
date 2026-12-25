@@ -42,7 +42,7 @@ laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
 |---|---|---|
 | SW1 | Base recién migrada a 62 | `manager_profile.proactive = 0` en toda fila existente y en una nueva |
 | SW2 | **Apagado no corre nada:** con el interruptor encendido, regla de resumen para dentro de 5 min y 2 recordatorios declarados; se apaga y el reloj avanza 24 h | 0 mensajes al Manager, 0 mensajes de recordatorio escritos, 0 push, 0 filas que cuenten para el tope. La página muestra «En pausa desde …» |
-| SW3 | Se enciende después de SW2 | Los 2 recordatorios vencidos llegan **juntos en un mensaje** (uno, no dos); el resumen **no** se pone al día: se arma el próximo en el futuro. Push: título «‹Manager› · 2 recordatorios», cuerpo «‹primero› · y 1 más» (E §12.8) |
+| SW3 | Se enciende después de SW2, con los 2 recordatorios pedidos en dos conversaciones distintas | Los 2 vencidos llegan **en la misma ronda, cada uno en su conversación**, cada mensaje con su única espera (Listo/Posponer) y **un solo push agrupado** (E §12.9); el resumen **no** se pone al día: se arma el próximo en el futuro. Push: título «‹Manager› · 2 recordatorios», cuerpo «‹primero› · y 1 más» (E §12.8) |
 | SW6 | **Declarar con el interruptor apagado** (hook, `st` y API directa con el token del Manager) | 409 `proactive-off` (E §12.7); 0 filas en `external_waits` y ninguna línea «Programado» |
 | SW7 | `proactive_at` al guardar el perfil: apagado → encendido, encendido → encendido, encendido → apagado | Cambia en la primera y la tercera, en la misma sentencia que `proactive`; en la segunda no se mueve (E §12.7) |
 | SW4 | Parada del servidor (`automation_stop`) con el interruptor encendido | No se entrega nada; la línea lo dice (antes FL7) |
@@ -53,7 +53,11 @@ laboratorio: `America/Argentina/Buenos_Aires`, salvo los casos de zona.
 | # | Prueba | Pasa si |
 |---|---|---|
 | RC1 | **Sesión del Manager detenida** a la hora del recordatorio | El mensaje se escribe en la conversación donde se pidió, con el texto de la persona, «Listo» y «Posponer»; 0 mensajes reclamados por un runner; 0 `usage_json`; no cuenta para el tope |
-| RC2 | Listo, Posponer y Cancelar por las rutas de la persona | Cambian la fila sin abrir un turno; con el token del Manager las tres responden 403 y no cambian nada |
+| RC2 | Listo, Posponer y Cancelar por las rutas de la persona (`POST /manager/reminders/:id/cancel` y sus pares) | Cambian la fila sin abrir un turno; con el token del Manager las tres responden 403 y no cambian nada |
+| RC8 | El Manager cancela un `at` (`st wait cancel`, `POST /waits/:id/cancel`) en un turno cuyo mensaje en curso es de la persona | Se cancela (control positivo) |
+| RC9 | Lo mismo desde un turno abierto por el sistema (mensaje con `wait_id`, p. ej. un resumen) | 403 `owner-message-required`; la fila no cambia (E §12.9) |
+| RC10 | El Manager cancela el `digest` abierto, en un turno de la persona y en uno del sistema | 403 `owner-only` en los dos; la fila no cambia (E §12.9) |
+| RC11 | 7 recordatorios entregados en un tema; luego 2 turnos del Manager en ese tema | El primer turno recibe `managerReminders` en el encabezado con 5 (el tope), el segundo no lo recibe: una sola vez por entrega. Un recordatorio entregado en otro tema no aparece |
 | RC3 | Posponer 1 h | Vuelve a sonar una sola vez a la hora nueva; el vencimiento se corre con ella (la hora nueva + 7 días) |
 | RC4 | `st wait at` sin `Z` | La hora se lee en la zona del perfil; la respuesta trae el instante UTC y su lectura local, y coinciden con el oráculo |
 | RC5 | Texto con un secreto plantado | La `label` guardada y la que se muestra pasan por `redactSecrets` (el secreto no está en la base) |
