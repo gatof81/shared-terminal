@@ -2727,6 +2727,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				name: `Proyecto ${PA}`,
 				pending: expect.any(Object),
 				unseenTopics: expect.any(Number),
+				blocked: { total: expect.any(Number), tasks: expect.any(Array) },
 				lastEventAt: expect.any(String),
 			});
 			expect(o.text).not.toContain(PB);
@@ -3253,15 +3254,40 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				)
 				.run(OWNER, `${SA} ¿sigo?`).lastInsertRowid,
 		];
+		// A blocked task in each (#1432): A's is named, with its reason; B's, not even counted.
+		const block = (id: number | string, reason: string | null) =>
+			db.prepare("UPDATE tasks SET blocked_reason = ? WHERE id = ?").run(reason, Number(id));
+		const aTask = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, title, assignee, created_by, updated_by) VALUES (?, ?, 'Elegir proveedor', 'arq-a', 'owner', 'owner')",
+				)
+				.run(OWNER, PA).lastInsertRowid,
+		);
+		block(aTask, "espera que la persona elija el proveedor");
+		block(B.task, `${SENT} espera a la persona`);
 		try {
 			const o = await asManager("/api/acp/changes");
 			expect(o.status).toBe(200);
 			const projects = o.json.projects as Array<Record<string, unknown>>;
 			expect(projects.map((p) => p.id)).toEqual([PA]);
 			expect(projects[0]).toMatchObject({ pending: { questions: 1 } });
+			expect(projects[0].blocked).toEqual({
+				total: 1,
+				tasks: [
+					{
+						id: aTask,
+						title: "Elegir proveedor",
+						assignee: "arq-a",
+						reason: "espera que la persona elija el proveedor",
+					},
+				],
+			});
 			expect(o.text).not.toMatch(new RegExp(`${SENT}|${SA}|${PB}|${PC}|Proyecto p-b|Proyecto p-c`));
 		} finally {
 			for (const id of qs) db.prepare("DELETE FROM agent_questions WHERE id = ?").run(Number(id));
+			block(B.task, null);
+			db.prepare("UPDATE tasks SET status = 'done', blocked_reason = NULL WHERE id = ?").run(aTask);
 		}
 	});
 });
@@ -3886,10 +3912,22 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 		expect(range.out).not.toContain("cuando se entregue");
 		for (const since of ["ayer", "hoy", "7d", "12h", "2026-11-20T06:00:00Z.."])
 			expect((await st("manager", "changes", PA, "--since", since)).code, since).toBe(0);
+		// A blocked task is named under its project, with its reason (#1432).
+		const blocked = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, title, assignee, blocked_reason, created_by, updated_by) VALUES (?, ?, 'Elegir proveedor', 'arq-a', 'espera tu decisión', 'owner', 'owner')",
+				)
+				.run(OWNER, PA).lastInsertRowid,
+		);
 		const o = await st("manager", "overview");
+		db.prepare("UPDATE tasks SET status = 'done', blocked_reason = NULL WHERE id = ?").run(blocked);
 		expect(o.code, o.err).toBe(0);
-		expect(o.out).toMatch(/^proyectos autorizados \(1\); solo cuentas/);
-		expect(o.out).toMatch(/^Proyecto p-a · último cambio \S+ \S+ UTC · /m);
+		expect(o.out).toMatch(/^proyectos autorizados \(1\); cuentas y tareas bloqueadas/);
+		expect(o.out).toMatch(/^Proyecto p-a · último cambio \S+ \S+ UTC · \d+ tareas? bloqueadas?/m);
+		expect(o.out).toContain(
+			`\n  bloqueada #${blocked} «Elegir proveedor» (@arq-a): espera tu decisión\n`,
+		);
 		expect(o.out).not.toContain(PB);
 		expect(markerRow()).toBe(before);
 		for (const since of ["mañana", "2026-13-01", "2026-11-21..2026-11-20", "1..2..3"]) {

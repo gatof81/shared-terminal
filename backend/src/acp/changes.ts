@@ -673,7 +673,42 @@ export class ManagerChanges {
 		return r.results[0]?.at || null;
 	}
 
-	/** `st overview`: per authorised project, its counts and its last event; no lines, no marker. */
+	/**
+	 * The project's open tasks that are blocked, as of now (not a history): by
+	 * name, with their reason, because the reason is what says whether it waits
+	 * for the person (#1432). With no event since its last read, the Manager
+	 * answered «¿Qué me espera?» from these counts alone and said «nada te
+	 * espera» while a task waited for a decision — the board was one more read
+	 * it did not always open. At most SECTION_MAX, the oldest ids first, and the
+	 * total. By the open-tasks index.
+	 */
+	private async blocked(owner: string, pid: string) {
+		const r = await dbQuery<{
+			id: number;
+			title: string;
+			assignee: string | null;
+			blocked_reason: string;
+			total: number;
+		}>(
+			`SELECT id, title, assignee, blocked_reason, COUNT(*) OVER () AS total
+			 FROM tasks INDEXED BY idx_tasks_open
+			 WHERE owner_user_id = ? AND project_id = ? AND status != 'done' AND blocked_reason IS NOT NULL
+			 ORDER BY id LIMIT ?`,
+			[owner, pid, SECTION_MAX],
+		);
+		const redact = await redactorFor(owner);
+		return {
+			total: Number(r.results[0]?.total ?? 0),
+			tasks: r.results.map((t) => ({
+				id: t.id,
+				title: redact(t.title),
+				assignee: t.assignee,
+				reason: redact(excerpt(t.blocked_reason)),
+			})),
+		};
+	}
+
+	/** `st overview`: per authorised project, its counts, its blocked tasks and its last event; no lines, no marker. */
 	private async overview(manager: AgentRow) {
 		const owner = manager.owner_user_id;
 		const projects = await this.acp.managerProjects(owner);
@@ -682,12 +717,13 @@ export class ManagerChanges {
 				projects.map(async (p) => {
 					// Each by its project index: open tasks by `idx_tasks_open`, done ones by
 					// `idx_tasks_done` (a done task's last change is its close).
-					const [pending, unseenTopics, lastEventAt] = await Promise.all([
+					const [pending, unseenTopics, blocked, lastEventAt] = await Promise.all([
 						this.pending(owner, p.projectId),
 						this.unseenTopics(owner, p.projectId),
+						this.blocked(owner, p.projectId),
 						this.lastEventAt(owner, p.projectId),
 					]);
-					return { id: p.projectId, name: p.name, pending, unseenTopics, lastEventAt };
+					return { id: p.projectId, name: p.name, pending, unseenTopics, blocked, lastEventAt };
 				}),
 			),
 		};
