@@ -158,7 +158,7 @@ export const STYLE_OPTIONS = [
 ] as const;
 
 export const CRITICAL_PROMISE =
-	"Con cualquier estilo, separa lo que sabe de lo que deduce y te dice cuando algo no cierra. Eso no se apaga.";
+	"Con cualquier estilo, sus reglas le piden separar lo que sabe de lo que deduce y decirte cuando algo no cierra. La primera línea de una respuesta puede ser una deducción sin marcar: el detalle y la procedencia están debajo.";
 
 export const DETAIL_OPTIONS = [
 	{ id: "breve", label: "Breve", help: "Lo esencial, en pocas líneas." },

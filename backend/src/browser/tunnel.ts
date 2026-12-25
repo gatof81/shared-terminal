@@ -85,7 +85,12 @@ export interface BrowserPipe {
 
 /** `cmd` run in `containerId` with its stdin/stdout as a byte pipe. */
 export function execPipe(docker: Dockerode) {
-	return async (containerId: string, cmd: string[]): Promise<BrowserPipe> => {
+	/** `onStderr`: the exec's stderr, else discarded. */
+	return async (
+		containerId: string,
+		cmd: string[],
+		onStderr?: (chunk: Buffer) => void,
+	): Promise<BrowserPipe> => {
 		const exec = await docker.getContainer(containerId).exec({
 			Cmd: cmd,
 			AttachStdin: true,
@@ -96,6 +101,7 @@ export function execPipe(docker: Dockerode) {
 		const stream = await exec.start({ hijack: true, stdin: true });
 		const output = new PassThrough();
 		const stderr = new PassThrough();
+		if (onStderr) stderr.on("data", onStderr);
 		stderr.resume();
 		// Tty:false keeps Docker's 8-byte frame headers: demux them, or CDP's
 		// bytes arrive with headers in between.

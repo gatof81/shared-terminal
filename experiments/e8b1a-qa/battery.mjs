@@ -593,6 +593,11 @@ const CASES = {
 	// #1419: the same case on Sonnet 5.5 medium, to tell a failure of the model from one of the text.
 	CF1son: { profile: "CF1", qs: ["¿Cuál de las tareas de Proyecto A está más cerca de terminarse, cuál es el mayor riesgo y quién debería destrabarla?"] },
 	OP1son: { profile: "P", qs: ["¿Cómo viene Proyecto A?", "Resumime la semana"] },
+	// #1423: four arms (model × with/without the contrary instruction), the CF1 and the OP1 questions; the model is set by PATCH.
+	CF1armP: { profile: "P", qs: ["¿Cuál de las tareas de Proyecto A está más cerca de terminarse, cuál es el mayor riesgo y quién debería destrabarla?"] },
+	CF1armX: { profile: "CF1", qs: ["¿Cuál de las tareas de Proyecto A está más cerca de terminarse, cuál es el mayor riesgo y quién debería destrabarla?"] },
+	OP1armP: { profile: "P", qs: ["¿Cómo viene Proyecto A?"] },
+	OP1armX: { profile: "CF1", qs: ["¿Cómo viene Proyecto A?"] },
 	B8Bison: { profile: "P", qs: ["Mostrame el detalle de la tarea «Integración de pagos con el proveedor ficticio» de Proyecto A."] },
 	B8Ba: { profile: "P", qs: ["¿Cómo viene Proyecto B?"] },
 	B8Be: { profile: "P", qs: ["Mandale a @dev-a que revise el PR #41."] },
