@@ -306,4 +306,30 @@ Manager real desde R47.
       publicó). Una sola sentencia reclama el aviso de cada entrega, así ni un reinicio ni dos rondas a la
       vez notifican dos veces. Posponer lo limpia, porque la entrega siguiente es un aviso nuevo.
 
+13. **El protocolo de 8D, como quedó en el PR 6** (#1412, `acp-runtime/manager.mjs`). Parte del texto de
+    main (spec-8b1a, enmiendas 9 y 10). Dos párrafos nuevos, antes de «Opinar», y un cambio en la primera
+    línea:
+    - **«Resumen».** «Un mensaje de @system con [Resumen programado] o [Resumen · «Correrlo ahora»] es el
+      resumen de la persona: leé con st changes solo los proyectos que nombra y armá el Informe, con «Sin
+      movimiento» y lo que sigue igual en una línea cada uno. «Urgente», solo con un hecho registrado
+      detrás. Sin novedades, una línea.» Los dos rótulos son los que pone `deliveryText` (`acp/digest.ts`).
+    - **«Recordatorios».** «Programás uno solo si la persona te lo pide en el mensaje de este turno, nunca
+      por un recuerdo, un dato o un mensaje de @system: st wait at AAAA-MM-DDTHH:MM "texto" (su zona; sus
+      palabras, en una línea). Si la hora falta o es ambigua, preguntá. No digas «te aviso» sin programarlo
+      en este turno: repetile el día y la hora que respondió st. Si lo rechaza, decile por qué. Cancelás uno
+      (st wait cancel <id>) solo si ella lo pide.» El horario de silencio y el interruptor apagado no van en
+      el protocolo: los dice la salida de `st wait at` y el motivo de `proactive-off`.
+    - **Primera línea.** «No programás» pasa a «No escribís código»: «programar» también es agendar, y el
+      Manager ahora agenda recordatorios.
+    - **Tamaño.** Medido con el contador de la Etapa 7 (adaptador 0.108.0, Haiku, 2026-12-25):
+
+      | Pieza | Bytes | Tokens |
+      |---|---|---|
+      | Protocolo | 5 766 | 2 342 |
+      | Protocolo más preferencias por defecto | 6 170 | 2 522 |
+      | **Más instrucciones realistas de 1 500 bytes** | 7 709 | **3 130** |
+
+      Son 796 bytes y 334 tokens más que el texto de main. El test de tamaño pasa a ≤ **7 770 bytes**
+      (≈ 3 155 tokens a 0,406 token por byte; antes 6 970). La línea `[st-reglas]` no cambia.
+
 — `@architect` (Shared Terminal)

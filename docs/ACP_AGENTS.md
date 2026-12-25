@@ -1872,7 +1872,8 @@ claim) and the runner (`acp-runtime/manager.mjs`) opens its ACP session with:
   Edit`, `strictMcpConfig`, claude.ai connectors and bundled skills off, the native memory pinned to
   one folder (`autoMemoryDirectory`), and a `PreToolUse` hook on every tool;
 - the hook (`acp-runtime/manager-hook.mjs`, on the read-only runtime mount): `Bash` only for `st
-  changes|overview|page|agents|status|get|list|task show|task tree|know search|know show|know add`, as plain
+  changes|overview|page|agents|status|get|list|task show|task tree|know search|know show|know add|wait
+  at|wait list|wait cancel` (8D: its reminders, never the GitHub waits), as plain
   words (no redirection, chaining, variables or globs), never `-f`/`--file`, never `--all`, `know add`
   only with `-t`; `Read`/`Write`/`Edit` only of a regular file inside the memory folder by its exact real
   path (no `..`, no link on the way); `Read`, and only `Read`, of an attachment the runner downloaded.
@@ -1964,6 +1965,30 @@ which sends the delete only when its wait ends.
 **Two closes.** The skills routes refuse the Manager for every method (403 `manager-no-skills`: it runs
 with none), and its `~/.claude/CLAUDE.md` takes at most 4 096 bytes (413 `too-large` `{max}`); a common
 agent stays at 1 MiB.
+
+### Writing first: the digest and reminders (8D)
+
+The Manager writes first only at an hour the person set ([spec-8d](./design/etapa-8/8d/spec-8d.md) §2;
+routes in [API.md](./API.md)). Everything below is the backend's, not the protocol's:
+
+- **The switch** «Puede escribirte por su cuenta» (`manager_profile.proactive`, off by default). Off,
+  nothing programmed runs and a new reminder is refused `proactive-off`.
+- **The digest** is the person's rule in the profile (hour, days, «qué cubrir»), never declared by the
+  model. Each round, `acp/digest.ts` checks for news without the model; without news it writes a dim
+  line in «Resúmenes» and opens no session; with news, a request of `system` that names the projects
+  to read. Caps per local day (6 own activations, 2 M tokens of `system` turns); the quiet window
+  postpones the whole activation.
+- **A reminder** is `st wait at <AAAA-MM-DDTHH:MM> "<texto>"`, accepted only while a message the person
+  wrote runs (`owner-message-required` otherwise; the same for `st wait cancel`). At its hour
+  `acp/reminders.ts` writes the message itself, with «Listo» and «Posponer», without waking the model;
+  the next header in that conversation names it once (`managerReminders`).
+- **Push** never carries model or project text: the digest's counts, or the person's own reminder
+  text (`acp/push.ts`).
+
+The protocol adds two paragraphs (`manager.mjs`): «Resumen» (read only the named projects, «Sin
+movimiento» and what stays the same in one line each, urgent only with a registered fact) and
+«Recordatorios» (only on the person's ask in this turn, never «te aviso» without `st wait at`, ask
+when the hour is missing or ambiguous).
 
 ### A new adapter version
 
