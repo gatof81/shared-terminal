@@ -10,6 +10,7 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 import { DIGEST_ACTIVATIONS_MAX, digestTopicKey, tokensOf } from "./digest.js";
+import { quietAwayWindow } from "./quietAway.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
@@ -105,12 +106,13 @@ const hhmmIn = (ms: number) =>
 	}).format(Date.now() + ms);
 /**
  * The quiet window moved off the clock (written past the profile's validation):
- * every case runs at whatever hour the suite does, never inside 22–08 by chance.
+ * every case runs at whatever hour the suite does, never inside 22–08 by chance,
+ * and the window itself never covers the clock or the 08:00 digest (#1435).
  */
 const quietAway = () =>
 	db
 		.prepare("UPDATE manager_profile SET quiet_from = ?, quiet_to = ? WHERE owner_user_id = ?")
-		.run(hhmmIn(3 * 3_600_000), hhmmIn(4 * 3_600_000), OWNER);
+		.run(...quietAwayWindow(TZ), OWNER);
 /** «Resúmenes» as the person's list shows it (pinned, unread). */
 const topicView = async () =>
 	(
