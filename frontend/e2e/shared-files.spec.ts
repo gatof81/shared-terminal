@@ -3,7 +3,7 @@
 // frames of fixed height, a strip, cards, the image and text viewers — and
 // that none of it touches a terminal. Seed: MockBackend.enableShared().
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS, solidPng } from "./mockBackend.js";
 
@@ -138,9 +138,14 @@ test.describe("shared files in a topic", () => {
 		await expect(text.locator(".st-pre")).toHaveCSS("white-space", "pre-wrap");
 		await page.keyboard.press("Escape");
 		await expect(text).toBeHidden();
-		// Download: the original name.
+		// Download: the original name. The button is the thread's last row:
+		// reaching it hides «Ir al final» a frame after the scroll, so the
+		// click waits for the thread to settle there (#1328).
+		const zip = a.getByRole("button", { name: "Descargar export.zip" });
+		await zip.scrollIntoViewIfNeeded();
+		await expect(page.locator(".chat-end")).toBeHidden();
 		const dl = page.waitForEvent("download");
-		await a.getByRole("button", { name: "Descargar export.zip" }).click();
+		await zip.click();
 		expect((await dl).suggestedFilename()).toBe("export.zip");
 	});
 
@@ -372,6 +377,40 @@ test.describe("shared files in a topic", () => {
 			);
 			expect(Math.abs(n0!.x - n1!.x)).toBeLessThanOrEqual(0.5);
 		}
+	});
+
+	test("«Ir al final» showing or hiding moves nothing under the pointer (#1328)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		seed(backend);
+		await app.login("alice");
+		await openTopic(page);
+		const thread = page.locator(THREAD);
+		const end = page.locator(".chat-end");
+		// Opened above the end: the pill is up.
+		await expect(end).toBeVisible();
+		// Scrolls the thread to its end or its top and says where `row` is in
+		// that same task: before the scroll's event, i.e. before the pill hides
+		// or shows (a second round trip would read it after).
+		const scrollAndMeasure = (row: Locator, to: "end" | "top") =>
+			row.evaluate((r, where) => {
+				const t = r.closest<HTMLElement>(".acp-chat-thread")!;
+				t.scrollTop = where === "end" ? t.scrollHeight : 0;
+				return r.getBoundingClientRect().y;
+			}, to);
+		const y = (row: Locator) => row.evaluate((r) => r.getBoundingClientRect().y);
+		// Reached the end: the pill hides on the scroll's event, a frame later.
+		const zip = answer(page).getByRole("button", { name: "Descargar export.zip" });
+		const reached = await scrollAndMeasure(zip, "end");
+		await expect(end).toBeHidden();
+		expect(await y(zip)).toBe(reached);
+		// Up again, far: the pill shows, and what is in view stays put.
+		const first = thread.locator(":scope > article").first();
+		const up = await scrollAndMeasure(first, "top");
+		await expect(end).toBeVisible();
+		expect(await y(first)).toBe(up);
 	});
 
 	test("viewers send nothing to a terminal", async ({ app, backend, page }) => {
