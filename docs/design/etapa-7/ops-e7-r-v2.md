@@ -96,7 +96,7 @@ sistema, de producto y ajenos, hardlinks, backups por nombre); el bloque de Pyth
 un árbol de cgroup falsos, con un contenedor sano, uno sin `memory.peak` ni `memory_stats`, uno que paró y uno cuya
 consulta falla, y con `/system/df` y la lista de contenedores caídos. No corrió contra un Docker real.
 
-<details><summary><code>e7r2.sh</code> (261 líneas, solo lectura)</summary>
+<details><summary><code>e7r2.sh</code> (281 líneas, solo lectura)</summary>
 
 ```bash
 #!/usr/bin/env bash
@@ -124,18 +124,28 @@ date -u +%FT%TZ; echo "arranque del host: $(uptime -s) (los contadores del kerne
 echo "mensajes ACP en running: (del contador de Resumen, a mano)"
 
 sec "1 · ¿Mismo volumen? (host y desde un contenedor de agente)"
-declare -A FS
-fsn() { local id=$1; [ -n "${FS[$id]:-}" ] || FS[$id]=fs#$((${#FS[@]} + 1)); echo "${FS[$id]}"; }
+# Ids de filesystem → fs#n, en orden de aparición. Una lista con espacios y no un arreglo asociativo: con `set -u`,
+# `${#FS[@]}` de un asociativo vacío es «unbound variable» (E7-DATOS v2, paso 1). Y fsn deja el resultado en FSN en
+# vez de imprimirlo: dentro de $(…) la numeración se perdía en cada llamada.
+FS_IDS=" "
+fsn() {
+	case "$FS_IDS" in *" $1 "*) ;; *) FS_IDS="$FS_IDS$1 " ;; esac
+	local n=0 x
+	for x in $FS_IDS; do n=$((n + 1)); [ "$x" = "$1" ] && break; done
+	FSN=fs#$n
+}
 for p in / "$WORKSPACE_ROOT" /var/lib/docker /var/lib/containerd /var/tmp /srv /root; do
 	[ -e "$p" ] || { echo "$p: no existe"; continue; }
 	l=$p; [ "$p" = "$WORKSPACE_ROOT" ] && l=WORKSPACE_ROOT
 	read -r id b s c t <<<"$(stat -fc '%i %b %S %c %T' "$p")"
 	read -r used iused <<<"$(df -B1 --output=used,iused "$p" | tail -1)"
-	echo "$l: $(fsn "$id") $t · tamaño $(gib $((b * s))) · usado $(gib "$used") · inodos $iused de $c"
+	fsn "$id"
+	echo "$l: $FSN $t · tamaño $(gib $((b * s))) · usado $(gib "$used") · inodos $iused de $c"
 done
 dev=${ST_AGENTS#*developer=}; dev=${dev%% *}
 read -r id b s c <<<"$(docker exec "$dev" stat -fc '%i %b %S %c' /home/developer/workspace)"
-echo "contenedor de @developer, workspace: $(fsn "$id") · tamaño $(gib $((b * s))) · inodos totales $c"
+fsn "$id"
+echo "contenedor de @developer, workspace: $FSN · tamaño $(gib $((b * s))) · inodos totales $c"
 docker exec "$dev" df -B1 --output=size,used,itotal,iused / /home/developer/workspace | tail -2 |
 	while read -r sz u it iu; do echo "  df en el contenedor: tamaño $(gib "$sz") · usado $(gib "$u") · inodos $iu de $it"; done
 
@@ -338,10 +348,18 @@ echo "resto de sesiones: no se entra a sus contenedores; su capa escribible agre
 sec "7 · Backups locales, logs y pins"
 for d in "$WORKSPACE_ROOT/.backups"; do
 	[ -d "$d" ] || continue
+	# Nightly es solo el nombre que pone st-backup-nas.sh (NAME_RE); el resto, por su prefijo. Las copias de control
+	# que deja cada deploy no son backups: se cuentan aparte. Una línea por tipo, no una por directorio.
 	find "$d" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort | while read -r b; do
-		k=nightly; case $b in pre-r*) k=pre-deploy ;; ondemand-*) k=a-pedido ;; esac
-		echo "  $k · $(echo "$b" | grep -oE '20[0-9]{2}-?[0-9]{2}-?[0-9]{2}' | head -1) · $(gib "$(du -sb "$d/$b" | cut -f1)")"
-	done
+		case $b in
+		[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9][0-9]Z) k=nightly ;;
+		pre-r*) k=pre-deploy ;;
+		ondemand-*) k=a-pedido ;;
+		*) k="otro (copias de control de deploy u otros)" ;;
+		esac
+		printf '%s\t%s\t%s\n' "$k" "$(echo "$b" | grep -oE '20[0-9]{2}-?[0-9]{2}-?[0-9]{2}' | head -1)" "$(du -sb "$d/$b" | cut -f1)"
+	done | awk -F'\t' '{n[$1]++; b[$1]+=$3; if ($2 != "") { if (!($1 in lo) || $2 < lo[$1]) lo[$1]=$2; if ($2 > hi[$1]) hi[$1]=$2 } }
+		END { for (k in n) printf "  %s: %d · %.2f GiB · más viejo %s · más nuevo %s\n", k, n[k], b[k]/2^30, (k in lo) ? lo[k] : "—", (k in hi) ? hi[k] : "—" }'
 done
 echo "backups en otros lugares: ver la columna «backups por nombre» del paso 2 (los detecta por el nombre, estén donde estén)"
 echo "archivos borrados que siguen abiertos (df los cuenta, la pasada del paso 2 no): $(lsof -nP +L1 2>/dev/null | awk 'NR>1 && $7 ~ /^[0-9]+$/ {s+=$7; n++} END{printf "%d · %.2f GiB", n, s/2^30}')"
@@ -350,7 +368,9 @@ echo "pins de imagen de sesión: correr «npm run images:pins» (sin prune) desd
 
 sec "8 · Series que ya existen"
 if ls /var/log/sysstat/sa[0-9]* >/dev/null 2>&1; then
-	echo "sysstat: $(ls /var/log/sysstat/sa[0-9]* | wc -l) días · XDISK: $(grep -hoE 'XDISK' /etc/default/sysstat /etc/sysstat/sysstat 2>/dev/null | head -1 || echo no)"
+	xd=no; grep -qsE '^[^#]*XDISK' /etc/default/sysstat /etc/sysstat/sysstat && xd=sí
+	echo "sysstat: $(ls /var/log/sysstat/sa[0-9]* | wc -l) días · recolecta disco (XDISK): $xd"
+	[ "$xd" = sí ] || echo "  sin XDISK, sysstat no guarda el uso de los filesystems: la columna de / queda vacía y la serie de disco sale solo del paso 2 y de los nightly"
 	f=$(ls -t /var/log/sysstat/sa[0-9]* | head -1)
 	echo "  columnas: $(sar -q -f "$f" | awk 'NR==3{$1="";print}') | $(sar -r -f "$f" | awk 'NR==3{$1="";print}') | $(sar -F MOUNT -f "$f" 2>/dev/null | awk 'NR==3{$1="";print}')"
 	for f in $(ls -tr /var/log/sysstat/sa[0-9]*); do
