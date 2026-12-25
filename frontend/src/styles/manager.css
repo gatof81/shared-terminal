@@ -887,6 +887,12 @@ p.mp-lead {
 }
 .mn-days-seg.acp-inbox-tabs {
   align-self: flex-start;
+  max-width: 100%;
+}
+/* .acp-inbox-tab grows and shrinks (flex: 1, nowrap): here each keeps its
+   whole label («Lunes a viernes» was cut). */
+.mn-days-seg .acp-inbox-tab {
+  flex: 1 0 auto;
 }
 .mn-days-pick {
   display: flex;

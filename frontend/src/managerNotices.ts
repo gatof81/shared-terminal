@@ -378,7 +378,7 @@ function digestRow(p: AcpManagerProfile): HTMLElement {
 	const conv = digestStatus()?.conversationId;
 	if (l?.messageId && conv) {
 		const m = managerRef();
-		const go = button("Ir ›", "acp-link", () => {
+		const go = button("Ir ›", "acp-link mp-origin", () => {
 			if (m)
 				navigateProject({
 					projectId: m.spaceId,
@@ -442,7 +442,7 @@ function reminderRow(r: AcpReminder): HTMLElement {
 		const m = managerRef();
 		const cid = r.conversationId;
 		const mid = r.messageId;
-		const go = button(`en «${title}» ›`, "acp-link", () => {
+		const go = button(`en «${title}» ›`, "acp-link mp-origin", () => {
 			if (m)
 				navigateProject({
 					projectId: m.spaceId,
@@ -883,7 +883,7 @@ function buildQuiet(p0: AcpManagerProfile): QuietBox {
 
 function deviceSection(): HTMLElement {
 	const line = el("p", "mp-line");
-	const open = button("", "acp-link", () => openNotifications(open));
+	const open = button("", "acp-link mp-origin", () => openNotifications(open));
 	open.dataset.ctl = "notifications";
 	if (push === undefined) line.append("…");
 	else if (push === null) {
