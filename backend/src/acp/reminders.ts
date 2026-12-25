@@ -442,7 +442,7 @@ export class Reminders {
 				const due = dueAt(at, p);
 				if (due > now || inQuietWindow(hhmmOf(now, p.timezone), p.quietFrom, p.quietTo)) continue;
 				const late = now - due > LATE_AFTER_MS;
-				const message = await this.acp.writeReminder({
+				const message = await this.acp.writeDone({
 					ownerUserId: w.owner_user_id,
 					manager: w.agent,
 					projectId: w.project_id,

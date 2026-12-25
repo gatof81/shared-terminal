@@ -252,4 +252,41 @@ Manager real desde R47.
      entienda. El dato va en el claim como `managerReminders` (hasta 5). El contrato del runner no cambia:
      un runner que no lo conoce lo ignora.
 
+10. **La sesión del Manager no tiene tiempo de inactividad** (decisión de `@architect`): para el barrido,
+    un turno ACP no es actividad (solo la terminal, un REST bajo `/sessions/:id` y la salida de exec lo
+    son). Con un TTL, la sesión se detendría todas las noches y el resumen de la mañana no correría nunca.
+    El alta de una sesión con agente de perfil `manager` rechaza `config.idleTtlSeconds` (400
+    `manager-no-idle-ttl`), y ninguna ruta lo pone después. Que un turno cuente como actividad queda fuera:
+    afectaría a todos los agentes.
+11. **El resumen, como quedó en el PR 3** (#1409, `acp/digest.ts`):
+    - **Pasada propia** en cada ronda del lector, como el recordatorio. No pasa por la entrega de las
+      esperas de GitHub (`WAIT_DELIVERY_GUARD`, que exige un proyecto `active`): el espacio personal
+      conserva el candado de v60, y esta pasada es su rama propia, con el interruptor como condición. Toda
+      espera `digest` se cierra con `delivery` puesto, así la entrega genérica nunca la ve. Un backend
+      anterior a 8D no lo entrega.
+    - **Orden:** interruptor apagado → `suppressed`/`proactive-off`, sin línea. Parada general →
+      `stopped`. Después el chequeo previo (`ManagerChanges.news`: las mismas lecturas de «qué cambió»
+      desde el marcador, sin la sección de contexto, más el cruce de «sin movimiento»). Sin novedades: la
+      línea apagada. Con novedades: los motivos para no correr y, si no hay ninguno, el pedido.
+    - **«Sin movimiento»:** un proyecto con trabajo en `doing`/`review` y ningún evento desde hace más de
+      24 h. Cuenta una vez, cuando el último evento cruza ese umbral entre el resumen anterior y este.
+      Todos los días.
+    - **Líneas en «Resúmenes»:** la crea el backend en el espacio personal, fijada; la encuentra por un
+      `client_request_id` derivado de la persona. Las líneas son mensajes de `system` al Manager que nacen
+      en `done`, con `wait_json`:
+      - `{kind: "digest", outcome: "quiet"}`: no pone la conversación en negrita (`UNREAD_SQL`);
+      - `{kind: "digest", outcome: "held", reason, coveredBy, ranBy}`: sí la pone.
+    - **El pedido:** va de `system` al Manager, en «Resúmenes», como su propia raíz, con
+      `wait_json {kind: "digest", trigger: "scheduled", waitId, projects}`. Su texto nombra los proyectos
+      con novedades, los que no tienen, los que cruzaron «sin movimiento» y «qué cubrir».
+    - **Topes**, por día calendario en la zona del perfil y contados desde la base: activaciones =
+      pedidos `scheduled` de hoy; tokens = `usage_json` de los turnos al Manager que abrió `system`. No
+      cuenta ningún `manual`.
+    - **«Correrlo ahora»:** `POST /api/acp/manager/digest/run {clientId, messageId?}`, solo con la sesión
+      de la persona. Pide `wait_json.trigger: "manual"`, no cuenta para los topes y corre aunque no haya
+      novedades. Marca `ranBy` en el bloque y `coveredBy` en los bloques anteriores. Cualquier resumen
+      posterior, también uno sin novedades, cubre los bloques «No corrió» anteriores.
+    - **Estado:** `GET /api/acp/manager/digest` devuelve
+      `{next, nextLocal, conversationId, today: {activations, activationsMax, tokensCapReached}}`.
+
 — `@architect` (Shared Terminal)

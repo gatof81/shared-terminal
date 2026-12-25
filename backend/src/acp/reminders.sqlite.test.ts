@@ -94,6 +94,26 @@ const localAt = (days: number, hhmm: string) => {
 	return `${day}T${hhmm}`;
 };
 
+/**
+ * The quiet window moved off the clock (written past the profile's
+ * validation): a delivery runs at whatever hour the suite does, never
+ * inside 22–08 by chance.
+ */
+const quietAway = () => {
+	const hhmm = (ms: number) =>
+		new Intl.DateTimeFormat("en-GB", {
+			timeZone: TZ,
+			hour: "2-digit",
+			minute: "2-digit",
+			hourCycle: "h23",
+		}).format(Date.now() + ms);
+	db.prepare("UPDATE manager_profile SET quiet_from = ?, quiet_to = ? WHERE owner_user_id = ?").run(
+		hhmm(3 * 3_600_000),
+		hhmm(4 * 3_600_000),
+		OWNER,
+	);
+};
+
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
 	testDb = await openTestDb();
@@ -368,6 +388,7 @@ describe("delivery without a turn (rule 5)", () => {
 		db.prepare("UPDATE external_waits SET ref = ? WHERE id = ?").run(ref, r.json.id);
 		return Number(r.json.id);
 	}
+	beforeEach(quietAway);
 	/** A clock at noon local, so the quiet window (22–08) is never in the way unless asked. */
 	const noon = () => instantOf(localAt(0, "12:00"), TZ) as number;
 
@@ -416,7 +437,7 @@ describe("delivery without a turn (rule 5)", () => {
 	it("a round cut after the message finds it again by its client id: one message", async () => {
 		const id = await due(60_000);
 		const [w] = reminders();
-		await acp.writeReminder({
+		await acp.writeDone({
 			ownerUserId: OWNER,
 			manager: "manager",
 			projectId: SPACE,
@@ -448,7 +469,7 @@ describe("delivery without a turn (rule 5)", () => {
 		await due(60_000);
 		await setProfile({ quietFrom: "00:00", quietTo: "23:59", digestTime: "23:59" });
 		expect(await new Reminders(acp, noon).deliverDue()).toEqual([]);
-		await setProfile({ quietFrom: "22:00", quietTo: "08:00", digestTime: "08:00" });
+		quietAway();
 		db.prepare("INSERT INTO automation_stop (id, stopped_by) VALUES (1, ?)").run(OWNER);
 		expect(await new Reminders(acp).deliverDue()).toEqual([]);
 		db.prepare("DELETE FROM automation_stop").run();
@@ -471,6 +492,7 @@ describe("delivery without a turn (rule 5)", () => {
 });
 
 describe("the Manager's side after the declaration (architect's review of #1400)", () => {
+	beforeEach(quietAway);
 	async function declared() {
 		const m = run();
 		const r = await declare({ at: localAt(2, "09:00"), text: "Pagar la luz" });

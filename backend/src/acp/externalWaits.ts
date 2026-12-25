@@ -74,6 +74,7 @@ const NOT_ACTIONABLE_SAID: Record<string, string> = {
 const CONTINUATION_LOOP = 3;
 
 import { continuationDestination } from "./continuationEngine.js";
+import { Digests } from "./digest.js";
 import { ProjectSecrets } from "./projectSecrets.js";
 import { Reminders } from "./reminders.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
@@ -2178,6 +2179,7 @@ export class WaitReader {
 	/** Deploy waits already compared with this process's build (once per process). */
 	private readonly deployRead = new Set<number>();
 	private readonly reminders: Reminders;
+	private readonly digests: Digests;
 
 	constructor(
 		private readonly acp: AcpAgents,
@@ -2186,6 +2188,7 @@ export class WaitReader {
 		private readonly now: () => number = Date.now,
 	) {
 		this.reminders = new Reminders(acp, now);
+		this.digests = new Digests(acp, now);
 	}
 
 	start(): void {
@@ -2209,11 +2212,17 @@ export class WaitReader {
 		this.running = true;
 		try {
 			await this.expire();
-			// 8D: reminders need no GitHub and no session (acp/reminders.ts).
+			// 8D: reminders need no GitHub and no session (acp/reminders.ts); the
+			// digest is armed and run by its own pass (acp/digest.ts).
 			try {
 				await this.reminders.deliverDue();
 			} catch (err) {
 				logger.warn(`[reminders] round failed: ${(err as Error).message}`);
+			}
+			try {
+				await this.digests.round();
+			} catch (err) {
+				logger.warn(`[digest] round failed: ${(err as Error).message}`);
 			}
 			const projects = await dbQuery<ProjectRow>(
 				`SELECT ${PROJECT_COLS.split(", ")
