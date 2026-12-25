@@ -675,6 +675,39 @@ adds one table, `manager_profile`, and contract 4 of the runner. Going back to t
 - **«Borrar» a memory** is the profile's backend too: during the rollback only «Reiniciar memoria
   completa» deletes memory.
 
+### Going back to a backend without 8D
+
+8D (the Manager writes first: digest and reminders; [spec-8d](./design/etapa-8/8d/spec-8d.md),
+[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b)) adds only columns in v62 (`manager_profile`'s
+switch, digest rule and quiet hours; `external_waits.label` and `notified_at`) and one index. The
+runner contract stays 4. Going back to R49 (v61) is a rollback of **code** only:
+
+- **No gate.** R49 knows the Manager. Nothing needs stopping: let a digest turn in course finish. A
+  digest request still `pending` when R49 starts runs under R49's protocol, which has no «Resumen»
+  paragraph: harmless (it reads, it cannot schedule anything on R49), but if the person prefers it not
+  to run, cancel it in «Resúmenes» first.
+- **The data stays and nothing reads it.** R49 ignores the new columns. Its reader skips the personal
+  space (`p.kind = 'project'`), so it neither delivers a reminder nor runs a digest: **while the
+  rollback lasts, nothing of 8D sounds**, and no push of either kind goes out.
+- **The 7-day limit of the reminders.** Each `at` wait expires at its hour + 7 days, a margin for R49,
+  which closes every open wait past its `expires_at`. In the personal space its delivery guard
+  (`automation = 'active'`) refuses, so the wait ends `expired`/`suppressed`: **a reminder due more
+  than 7 days before the way back is lost in silence**, with no message and no push. One due within
+  those 7 days is still open when 8D returns, and is delivered then, marked «atrasado». A `digest`
+  wait goes the same way: closed at its +7 days, and 8D arms the next one. Read the reminders that
+  would cross the limit beforehand (the same read-only connection as above):
+  `SELECT id, ref, label FROM external_waits WHERE kind = 'at' AND state = 'open' ORDER BY ref`.
+- **The runner files.** Each backend installs its own at boot, and both speak contract 4: there is no
+  period of 204s. The Manager's hook of R49 refuses `st wait at|list|cancel`, which R49 does not have
+  anyway.
+- **The 8D frontend over R49** happens on every deploy (Pages publishes on the merge to `main`, before
+  the backend), and in a rollback of the backend alone. It must show no «Avisos» page and no 8D line
+  where the backend does not answer `GET /api/acp/manager/digest` (spec-8d §6; checked in the
+  interface PR, #1411). The «Resúmenes» conversation and the messages already written stay: R49 shows
+  them as Shared Terminal notes and results.
+- **Recovery** is the usual deploy. On its first round the reader re-arms each digest from the
+  profile, and delivers the reminders still open, marked late when they are.
+
 ## Web Push (optional)
 
 Notifications (a question waiting, an interrupted run, a finished goal, a session's bell) need a VAPID
