@@ -152,6 +152,10 @@ export function startAcpPush(acp: AcpAgents, send: Send): () => void {
 			const c = j.counts as { news?: unknown; projects?: unknown; waiting?: unknown } | undefined;
 			const n = (v: unknown) =>
 				typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+			// Without the backend's counts (a digest sent by a backend of before
+			// this push, or anything malformed) there is no true body: no notice,
+			// never «0 novedades en 0 proyectos» (review bot on #1411).
+			if (n(c?.news) === 0) return;
 			const waitId = j.waitId;
 			void (async () => {
 				if (!(await acp.claimNotice(owner, waitId).catch(() => false))) return;

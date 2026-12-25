@@ -538,6 +538,14 @@ describe("the push (8D·4: rule 8, adenda §3)", () => {
 		]);
 		// A restart (a new process) and the same frame: still once.
 		expect(await pushes(async () => finish(Number(m.id), "x"))).toEqual([]);
+		// A digest without the backend's counts (sent before this push existed): no notice.
+		db.prepare("UPDATE external_waits SET notified_at = NULL WHERE id = ?").run(
+			JSON.parse(String(m.wait_json)).waitId,
+		);
+		db.prepare(
+			"UPDATE agent_messages SET wait_json = json_remove(wait_json, '$.counts') WHERE id = ?",
+		).run(m.id);
+		expect(await pushes(async () => finish(Number(m.id), "x"))).toEqual([]);
 	});
 
 	it("singular, and what waits: «1 novedad en 1 proyecto · 1 te espera»; «te esperan» from 2", async () => {
