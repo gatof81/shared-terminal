@@ -557,6 +557,35 @@ schema_snapshot() {
 # gone and every other object of the preflight to be still there.
 drops_tables() { lst R MIGRATION_DROPS | grep -vF . || true; }
 drops_columns() { lst R MIGRATION_DROPS | grep -F . || true; }
+# rollback_data_text <release> [<backup dir>] — the Schema and Database paragraphs of ROLLBACK.md. Only a
+# migration that DROPS (MIGRATION_DROPS) makes the backup the way back: after an additive one the old image runs
+# on the new schema (each release's operations request checks it), and restoring the pre-deploy backup would
+# only lose everything written since the deploy (#1393).
+rollback_data_text() {
+	local bk=${2:-the pre-deploy backup}
+	if [ "${R[MIGRATION]}" = none ]; then
+		echo "Schema: R$1 has no migration (ledger stays v${R[LEDGER_VERSION]}): the old image runs on the same schema."
+		echo "Database: the image tag does not touch it, and there is nothing to restore: do NOT restore the backup."
+	elif [ -z "$(lst R MIGRATION_DROPS)" ]; then
+		echo "Schema: R$1 MIGRATES v${R[LEDGER_VERSION]} -> v${R[MIGRATION]}, additively (no MIGRATION_DROPS). Migrations only go forward:
+  this rollback brings back the OLD CODE on the NEW schema, and the old image runs on v${R[MIGRATION]} (the release's
+  operations request checks it)."
+		echo "Database: the image tag does not touch it (the SQLite file under DB_DIR stays as the new build left it).
+  Do NOT restore the pre-deploy backup: nothing was deleted, and restoring would lose everything written since the
+  deploy. Restoring is only for a migration that deletes or transforms data, and only by the owner's decision."
+	else
+		echo "Schema: R$1 MIGRATES v${R[LEDGER_VERSION]} -> v${R[MIGRATION]}. Migrations only go forward: this rollback brings back the OLD CODE on the
+NEW schema. Do it only if the release's notes say the old code works on v${R[MIGRATION]}. Getting the old DATA back
+means restoring $bk (npm run restore -- <dir> --force):
+destructive, loses everything written since — owner decision only. Once the release has closed (06 OK) that
+directory is only on the NAS, under ./${H[NAS_MANUAL_DIR]}/ with the same name: download it first and check it
+against its .INVENTORY.sha256.
+This migration DELETES data ($(lst R MIGRATION_DROPS | tr '\n' ' ')): nothing of it exists after the deploy except in that backup."
+		echo "Database: the image tag does not touch it (the SQLite file under DB_DIR stays as the new build left it). If this
+  release applied migrations, going back to P's image ALSO needs the pre-deploy backup restored with
+  \`npm run restore\` and the backend stopped (destructive: owner decision only)."
+	fi
+}
 # image_declared_drops <image> <ledger-version> [<highest migration expected>] — what the image's migrations ABOVE
 # that version declare they drop, one `table` / `table.column` per line, sorted. Nothing, with status 0, for an
 # image whose migrations declare none; status 1 (reason on stderr) whenever the list could not be READ, or the

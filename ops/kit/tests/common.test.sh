@@ -343,5 +343,12 @@ gbk() { bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "
 ok "ops_gate: without BACKUP_SCRIPT only the backend's backup CLI is looked for" '[ "$(gbk "")" = "dist/backup\.js backup" ]'
 ok "ops_gate: every BACKUP_SCRIPT is looked for, dots literal" '[ "$(gbk "$(printf "a-b.sh\nold.sh")")" = "old\.sh|a-b\.sh|dist/backup\.js backup" ]'
 
+# ── rollback_data_text (#1393): the backup is the way back only after a migration that drops ──
+rdt() { step "R[LEDGER_VERSION]=60; R[MIGRATION]=$1; R[MIGRATION_DROPS]=\$'$2'; H[NAS_MANUAL_DIR]=manual; rollback_data_text 49 /bk/pre-r49" | sed '$d'; }
+ok "rollback text: no migration — same schema, nothing to restore" 'out=$(rdt none ""); grep -q "^Schema: R49 has no migration (ledger stays v60)" <<<"$out" && grep -q "do NOT restore the backup" <<<"$out" && ! grep -q "npm run restore" <<<"$out"'
+ok "rollback text: additive migration — old image on the new schema, do NOT restore" 'out=$(rdt 61 ""); grep -q "^Schema: R49 MIGRATES v60 -> v61, additively" <<<"$out" && grep -q "Do NOT restore the pre-deploy backup" <<<"$out" && grep -q "would lose everything written since" <<<"$out" && ! grep -qE "ALSO needs|npm run restore" <<<"$out"'
+ok "rollback text: a migration that drops — restore from that backup, owner decision" 'out=$(rdt 61 "t\nt.c"); grep -q "means restoring /bk/pre-r49 (npm run restore" <<<"$out" && grep -q "DELETES data (t t.c )" <<<"$out" && grep -q "ALSO needs the pre-deploy backup restored" <<<"$out" && grep -q "owner decision only" <<<"$out" && grep -q "under ./manual/" <<<"$out"'
+ok "rollback text: two paragraphs, Schema then Database" '(for a in "none \"\"" "61 \"\"" "61 t"; do eval "out=\$(rdt $a)"; [ "$(grep -c "^Schema: " <<<"$out") $(grep -c "^Database: " <<<"$out")" = "1 1" ] || exit 1; done)'
+
 echo "common tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]
