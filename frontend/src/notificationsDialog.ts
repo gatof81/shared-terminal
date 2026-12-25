@@ -13,6 +13,7 @@
 import { getPushPrefs, type PushKind, type PushPrefs, patchPushPrefs } from "./api.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { managerLabel } from "./personalSpace.js";
 import {
 	currentSubscription,
 	disablePush,
@@ -23,20 +24,28 @@ import {
 } from "./push.js";
 import { el } from "./ui.js";
 
-const KINDS: Array<[PushKind, string]> = [
-	["question", "Un agente te hace una pregunta"],
-	["uncertain", "Se interrumpe una ejecución y hay que revisarla"],
-	["goal", "Termina una épica"],
-	["session", "Una sesión de terminal pide atención"],
-	["wait", "Un resultado de GitHub necesita tu decisión"],
+const KINDS: Array<[PushKind, () => string]> = [
+	["question", () => "Un agente te hace una pregunta"],
+	["uncertain", () => "Se interrumpe una ejecución y hay que revisarla"],
+	["goal", () => "Termina una épica"],
+	["session", () => "Una sesión de terminal pide atención"],
+	["wait", () => "Un resultado de GitHub necesita tu decisión"],
+	// 8D (adenda §3): the Manager's, by the name the person gave it.
+	["reminder", () => `${managerLabel()} te recuerda algo que le pediste`],
+	["digest", () => `Llega un resumen de ${managerLabel()}`],
 ];
-const ALL_ON: PushPrefs = {
+/** What a device that never chose gets (the backend's pushKinds.ts: the digest starts off). */
+const DEFAULTS: PushPrefs = {
 	question: true,
 	uncertain: true,
 	goal: true,
 	session: true,
 	wait: true,
+	reminder: true,
+	digest: false,
 };
+/** Rows the server's answer names: a backend before 8D knows no `reminder`/`digest`. */
+let known = new Set<PushKind>(KINDS.slice(0, 5).map(([k]) => k));
 
 let dialog: Dialog | null = null;
 let stateEl: HTMLElement;
@@ -50,8 +59,9 @@ let gen = 0;
 
 let state: PushToggleState = "unsupported";
 let endpoint: string | null = null;
-let prefs: PushPrefs = { ...ALL_ON };
+let prefs: PushPrefs = { ...DEFAULTS };
 let busy = false;
+const rows = new Map<PushKind, { row: HTMLElement; label: HTMLElement }>();
 
 export function openNotifications(opener?: Element | null): void {
 	if (dialog?.isOpen()) return;
@@ -80,7 +90,8 @@ async function read(): Promise<void> {
 	// server's «subscribed» is about the account, any device.
 	state = s === "on" && !(sub && p) ? "off" : s;
 	endpoint = sub && p ? sub.endpoint : null;
-	prefs = p ?? { ...ALL_ON };
+	if (p) known = new Set(KINDS.map(([k]) => k).filter((k) => typeof p[k] === "boolean"));
+	prefs = { ...DEFAULTS, ...(p ?? {}) };
 	paint();
 }
 
@@ -120,9 +131,11 @@ function build(): void {
 		box.type = "checkbox";
 		box.name = k;
 		box.addEventListener("change", () => void saveKind(k, box.checked));
-		row.append(box, el("span", undefined, label));
+		const text = el("span", undefined, label());
+		row.append(box, text);
 		kindsBox.append(row);
 		boxes[k] = box;
+		rows.set(k, { row, label: text });
 	}
 	statusEl = el("p", "notif-status");
 	statusEl.setAttribute("role", "status");
@@ -141,7 +154,7 @@ function build(): void {
 
 function paint(): void {
 	const on = state === "on";
-	const none = on && KINDS.every(([k]) => !prefs[k]);
+	const none = on && KINDS.every(([k]) => !known.has(k) || !prefs[k]);
 	const words =
 		state === "on"
 			? none
@@ -161,10 +174,19 @@ function paint(): void {
 	actionBtn.disabled = busy;
 	// Blocked / iOS: no boxes. Off: shown disabled, with their values.
 	kindsBox.hidden = !(state === "on" || state === "off");
-	for (const [k] of KINDS) {
+	for (const [k, label] of KINDS) {
 		boxes[k].checked = prefs[k];
 		boxes[k].disabled = !on || busy;
+		rows.get(k)!.label.textContent = label();
 	}
+	// Only the kinds the server names are rows at all (not hidden ones): a
+	// backend before 8D has five.
+	const shownRows = KINDS.filter(([k]) => known.has(k)).map(([k]) => rows.get(k)!.row);
+	if (
+		shownRows.some((r, i) => kindsBox.children[i + 1] !== r) ||
+		kindsBox.childElementCount !== shownRows.length + 1
+	)
+		kindsBox.replaceChildren(kindsBox.querySelector("legend")!, ...shownRows);
 	const apple = endpoint !== null && isApplePush(endpoint);
 	noteEl.replaceChildren(
 		el(
@@ -217,7 +239,7 @@ async function saveKind(k: PushKind, on: boolean): Promise<void> {
 	try {
 		const p = await patchPushPrefs(endpoint, { [k]: on });
 		if (g !== gen) return;
-		prefs = p;
+		prefs = { ...DEFAULTS, ...p };
 		statusEl.textContent = "Guardado";
 	} catch (err) {
 		if (g !== gen) return;
@@ -239,5 +261,20 @@ export function resetNotifications(): void {
 	dialog?.close();
 	gen++;
 	endpoint = null;
-	prefs = { ...ALL_ON };
+	prefs = { ...DEFAULTS };
+}
+
+/**
+ * This device's choice for the Manager's two kinds («Avisos › Avisos en este
+ * dispositivo», adenda §3): null when it receives no notice at all (no
+ * permission, no subscription), or the backend knows neither kind.
+ */
+export async function managerPushChoice(): Promise<{ reminder: boolean; digest: boolean } | null> {
+	const s = await getPushToggleState().catch(() => "unsupported" as const);
+	if (s !== "on") return null;
+	const sub = await currentSubscription().catch(() => null);
+	if (!sub) return null;
+	const p = await getPushPrefs(sub.endpoint).catch(() => null);
+	if (!p || typeof p.reminder !== "boolean" || typeof p.digest !== "boolean") return null;
+	return { reminder: p.reminder, digest: p.digest };
 }

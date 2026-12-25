@@ -355,6 +355,30 @@ b, a = load(sys.argv[1]), load(sys.argv[2])
 print(sum(len(a[c] - b.get(c, set())) for c in a))
 PY
 }
+# ── The Manager gate's two reads (Etapa 8B) ──────────────────────────────────
+# MANAGER_SCHEMA — the migration that brought the Manager. An image whose migrations end below it predates 8B:
+# to that code a Manager is one more agent (docs/DEPLOYMENT.md → "Rolling back a release with the Manager").
+# shellcheck disable=SC2034 # read by bin/rollback.sh
+MANAGER_SCHEMA=60
+# manager_gate_reads <dir> — writes <dir>/managers.tsv (one `<name><TAB><session status>` per Manager, then
+# `end<TAB><count>`) and <dir>/running.txt (the count of the Managers' `running` messages): the two files
+# manager_rollback_gate (ops/lib/checks.sh) reads. Inside the app container, with Node's own read-only
+# connection — the queries of that section of DEPLOYMENT.md, literal. Its status says nothing on purpose: a read
+# that failed leaves a file without its `end` line, or without its one number, and the gate refuses those.
+manager_gate_reads() {
+	local app
+	app=$(app_id)
+	docker exec "${app:-none}" node --disable-warning=ExperimentalWarning -e '
+const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+const r = d.prepare("SELECT a.name, s.status FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE a.profile = ? ORDER BY a.name").all("manager");
+for (const x of r) console.log(`${x.name}\t${x.status}`);
+console.log(`end\t${r.length}`);' >"$1/managers.tsv" 2>/dev/null </dev/null
+	docker exec "${app:-none}" node --disable-warning=ExperimentalWarning -e '
+const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id WHERE a.profile = ? AND m.state = ?").all("manager", "running")[0].n);' >"$1/running.txt" 2>/dev/null </dev/null
+	return 0
+}
+
 # ── ACP runners, per slot ────────────────────────────────────────────────────
 # An agent's container runs one restart loop per slot it may use (slot 1 always; slot k only with
 # max_concurrency >= k), each with its own lock and runner process:

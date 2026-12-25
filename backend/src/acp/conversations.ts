@@ -47,7 +47,9 @@ const INBOX_MAX = 200;
 const UNSEEN_OTHERS = `m.created_at > COALESCE(c.read_at, '') AND m.from_id != 'owner'
 	AND (m.kind = 'request' OR NOT EXISTS (SELECT 1 FROM agent_messages o WHERE o.id = m.reply_to
 		AND o.owner_user_id = m.owner_user_id AND o.cancelled_at <= m.created_at))
-	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.kind') IS NOT 'continuation')`;
+	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.kind') IS NOT 'continuation')
+	-- 8D: the digest's «sin novedades» line is no news (rule 6: no bold, no push).
+	AND (m.wait_json IS NULL OR json_extract(m.wait_json, '$.outcome') IS NOT 'quiet')`;
 const UNSEEN_RESULT = `m.finished_at > COALESCE(c.read_at, '') AND m.from_id = 'owner' AND m.state = 'done' AND m.result_text IS NOT NULL`;
 // Exported for the Manager's «temas con novedades que no viste» (acp/changes.ts):
 // the same count the person's list shows, read and never written (ajustes §5, M1).
@@ -701,7 +703,9 @@ export class AcpConversations {
 	 * `budgets`: every spent budget of an open task of a live project, one row
 	 * per spent cap — a root's (`goal`) and a task's own (`task`), so a root can
 	 * have two — and each root at 80 % (`state: "warn"`, #964) not dismissed for
-	 * its limit in force. Only the person raises one; not in `count`, which stays the
+	 * its limit in force. Read a page of `INBOX_MAX` tasks, like the other lists;
+	 * past it `totals.budgets` counts that page only (hundreds of spent caps
+	 * at once is not a state this app reaches). Only the person raises one; not in `count`, which stays the
 	 * server's (push) — the app counts decisions itself (ux-e7-especificacion §3.3).
 	 */
 	async inbox(ownerUserId: string) {
@@ -768,8 +772,9 @@ export class AcpConversations {
 					OR t.requests_used >= COALESCE(t.requests_limit, ?3))
 				 AND EXISTS (SELECT 1 FROM projects p WHERE p.project_id = t.project_id
 					AND p.owner_user_id = t.owner_user_id AND p.archived_at IS NULL)
-				 ORDER BY t.project_id, t.id`,
-				[ownerUserId, cfg.goalBudget, cfg.taskBudget],
+				 ORDER BY t.project_id, t.id LIMIT ?4`,
+				// A page like every list here: INBOX_MAX tasks (each one or two rows).
+				[ownerUserId, cfg.goalBudget, cfg.taskBudget, INBOX_MAX],
 			),
 		]);
 		const ids = interrupted.results.map((m) => m.id);

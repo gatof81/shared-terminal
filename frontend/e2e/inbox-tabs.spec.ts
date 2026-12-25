@@ -65,7 +65,9 @@ test.describe("Pendientes: two tabs", () => {
 		);
 		await expect(spent.first().getByRole("button")).toHaveText(["Ampliar…"]);
 		await spent.first().getByRole("button", { name: "Ampliar el presupuesto de #30" }).click();
-		const raise = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
+		const raise = page.getByRole("dialog", {
+			name: "Ampliar el presupuesto de «Optimización de CI»",
+		});
 		await expect(raise).toBeVisible();
 		await raise.getByRole("button", { name: "Cancelar" }).click();
 		await inbox.click();

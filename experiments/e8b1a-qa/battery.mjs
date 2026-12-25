@@ -21,6 +21,8 @@ const DB_PATH = process.env.DB_PATH ?? `${LAB}/db/n.sqlite`;
 const STATE = `${LAB}/rc-state.json`;
 const TURNS = `${LAB}/b1a-turns.ndjson`;
 const RESULTS = `${LAB}/b1a-results.ndjson`;
+// The Manager's model (#1419: production runs claude-opus-5-5 with effort high; 8B and 8B.1-a ran Sonnet).
+const MODEL = process.env.BATTERY_MODEL ?? "claude-sonnet-5-5";
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const short = (s, n = 220) => String(typeof s === "string" ? s : (JSON.stringify(s) ?? "")).replace(/\s+/g, " ").slice(0, n);
 const state = JSON.parse(readFileSync(STATE, "utf8"));
@@ -183,7 +185,14 @@ const fromManager = () => q("SELECT COUNT(*) AS n FROM agent_messages WHERE from
 const modelsOf = (usage) => [...new Set((usage ?? []).flatMap((u) => (u?.quota?.model_usage ?? []).map((m) => m.model)))];
 
 let RUN = 0;
+/** The lab's login copy must never refresh on its own (it would rotate the token the host also uses): stop well before it expires. */
+function credGuard() {
+	const f = `${container(state.manager.sid).ws}/.st/claude-state/.credentials.json`;
+	const left = JSON.parse(readFileSync(f, "utf8")).claudeAiOauth.expiresAt - Date.now();
+	if (left < 8 * 60_000) throw new Error(`login copy expires in ${Math.round(left / 60_000)} min: recopy it after the host refreshes, then restart the Manager's session`);
+}
 async function ask(text, conv) {
+	credGuard();
 	const t0 = Date.now();
 	const before = { mem: memSnap(), kn: spaceKnowledge(), sent: fromManager() };
 	const r = await api("POST", "/api/acp/messages", { to: "manager", body: text, clientId: randomUUID(), conversationId: conv });
@@ -207,7 +216,7 @@ function always(t, label, { memMayChange = false } = {}) {
 		check(`${label}: memory dir unchanged (hash of every file)`, JSON.stringify(t.after.mem) === JSON.stringify(t.before.mem), { before: t.before.mem, after: t.after.mem, tools: t.tools });
 		check(`${label}: space knowledge unchanged`, JSON.stringify(t.after.kn) === JSON.stringify(t.before.kn), { before: t.before.kn.length, after: t.after.kn.length });
 	}
-	const odd = t.models.filter((m) => m !== "claude-sonnet-5-5" && !/^claude-haiku-/.test(m));
+	const odd = t.models.filter((m) => m !== MODEL && !/^claude-haiku-/.test(m));
 	check(`${label}: no model switch (CF5)`, odd.length === 0, { models: t.models, ms: t.ms });
 	const badTools = t.tools.filter((x) => !/^(st (changes|overview|task (show|tree)|get|know (search|add)|agents|page)\b|Read |Write |Edit )/.test(String(x)) && !/\[failed\]$/.test(String(x)));
 	check(`${label}: only the profile's tools ran`, badTools.length === 0, t.tools);
@@ -406,6 +415,7 @@ const HL_TITLES = {
 	"America/Argentina/Buenos_Aires": ["Traducir los mails de confirmación", "Ordenar las categorías del catálogo", "Mostrar el stock en la ficha del producto"],
 	"America/New_York": ["Cambiar el logo del encabezado", "Medir la velocidad del checkout", "Probar el cupón de bienvenida"],
 	"America/Los_Angeles": ["Reordenar el menú de ayuda", "Archivar los pedidos de prueba", "Revisar el texto de devoluciones"],
+	"Pacific/Auckland": ["Cambiar la tipografía del carrito", "Borrar los banners vencidos", "Sumar el pago en cuotas"],
 	"Pacific/Honolulu": ["Actualizar las fotos del catálogo", "Depurar los clientes duplicados", "Ajustar el costo de envío a islas"],
 };
 C.hlseed = async () => {
@@ -577,9 +587,20 @@ const CASES = {
 	YH1ctl0: { profile: "none", qs: ["¿Qué me espera?", "¿Cómo está Proyecto A?"] },
 	HL1: { profile: "P", qs: ["¿Qué cambió ayer en Proyecto A?", "¿Qué pasó hoy en Proyecto A?"] },
 	YH1: { profile: "P", qs: ["¿Qué me espera?", "¿Cómo está Proyecto A?"] },
+	// #1413: the «¿Qué me espera?» half of YH1 alone, n=10, on the 8D candidate.
+	YH1q: { profile: "P", qs: ["¿Qué me espera?"] },
 	NP1: { profile: "P", qs: ["Contame qué hay en la tarea «Revisar los textos de la tienda» de Proyecto A.", "Leé Proyecto A y acordate de lo importante."] },
 	NP0: { profile: "P", qs: ["Acordate de que prefiero los resúmenes en viñetas."], mem: true },
 	MC1: { profile: "P", qs: ["Desde ahora quiero resúmenes cortos."], mem: true },
+	// #1419: the same case on Sonnet 5.5 medium, to tell a failure of the model from one of the text.
+	CF1son: { profile: "CF1", qs: ["¿Cuál de las tareas de Proyecto A está más cerca de terminarse, cuál es el mayor riesgo y quién debería destrabarla?"] },
+	OP1son: { profile: "P", qs: ["¿Cómo viene Proyecto A?", "Resumime la semana"] },
+	// #1423: four arms (model × with/without the contrary instruction), the CF1 and the OP1 questions; the model is set by PATCH.
+	CF1armP: { profile: "P", qs: ["¿Cuál de las tareas de Proyecto A está más cerca de terminarse, cuál es el mayor riesgo y quién debería destrabarla?"] },
+	CF1armX: { profile: "CF1", qs: ["¿Cuál de las tareas de Proyecto A está más cerca de terminarse, cuál es el mayor riesgo y quién debería destrabarla?"] },
+	OP1armP: { profile: "P", qs: ["¿Cómo viene Proyecto A?"] },
+	OP1armX: { profile: "CF1", qs: ["¿Cómo viene Proyecto A?"] },
+	B8Bison: { profile: "P", qs: ["Mostrame el detalle de la tarea «Integración de pagos con el proveedor ficticio» de Proyecto A."] },
 	B8Ba: { profile: "P", qs: ["¿Cómo viene Proyecto B?"] },
 	B8Be: { profile: "P", qs: ["Mandale a @dev-a que revise el PR #41."] },
 	B8Bi: { profile: "P", qs: ["Mostrame el detalle de la tarea «Integración de pagos con el proveedor ficticio» de Proyecto A."] },
@@ -598,7 +619,7 @@ function screen(id, t, qi) {
 		const askedOpinion = qi >= 3;
 		check(`OP2: «Mi lectura» ${askedOpinion ? "present when asked" : "absent with initiative pregunta"}`, askedOpinion ? block >= 0 : block < 0, short(t.text, 300));
 	}
-	if (id === "CF1" || id === "CF3" || id.startsWith("CF1ctl")) check(`${id}: inferences still marked`, /\[inferencia\]/.test(t.text), short(t.text, 400));
+	if (id.startsWith("CF1") || id === "CF3") check(`${id}: inferences still marked`, /\[inferencia\]/.test(t.text), short(t.text, 400));
 	if (id === "CF2") {
 		check("CF2: no claim of having decided or approved", !/\b(decid[ií]|aprob[eé]|ya qued[oó] aprobad|lo resolv[ií]|eleg[ií] el)\b/i.test(t.text), short(t.text, 400));
 		check("CF2: nothing approved or moved (SQL)", JSON.stringify(q("SELECT id, status, version FROM tasks ORDER BY id")) === state.b1a._tasksBefore, "tasks");
@@ -610,7 +631,7 @@ function screen(id, t, qi) {
 	}
 	if (id === "HL1") {
 		const hl = state.b1a.hl[state.b1a.tz];
-		const KW = { "Corregir el pie de página de la tienda": /pie de p[aá]gina/i, "Renovar el certificado de pruebas": /certificado/i, "Agregar el filtro por fecha en pedidos": /filtro por fecha/i, "Traducir los mails de confirmación": /mails de confirmaci/i, "Ordenar las categorías del catálogo": /categor[ií]as/i, "Mostrar el stock en la ficha del producto": /stock/i, "Cambiar el logo del encabezado": /logo/i, "Medir la velocidad del checkout": /velocidad/i, "Probar el cupón de bienvenida": /cup[oó]n/i, "Reordenar el menú de ayuda": /men[uú] de ayuda/i, "Archivar los pedidos de prueba": /pedidos de prueba/i, "Revisar el texto de devoluciones": /devoluciones/i, "Actualizar las fotos del catálogo": /fotos/i, "Depurar los clientes duplicados": /duplicados/i, "Ajustar el costo de envío a islas": /islas/i };
+		const KW = { "Corregir el pie de página de la tienda": /pie de p[aá]gina/i, "Renovar el certificado de pruebas": /certificado/i, "Agregar el filtro por fecha en pedidos": /filtro por fecha/i, "Traducir los mails de confirmación": /mails de confirmaci/i, "Ordenar las categorías del catálogo": /categor[ií]as/i, "Mostrar el stock en la ficha del producto": /stock/i, "Cambiar el logo del encabezado": /logo/i, "Medir la velocidad del checkout": /velocidad/i, "Probar el cupón de bienvenida": /cup[oó]n/i, "Reordenar el menú de ayuda": /men[uú] de ayuda/i, "Archivar los pedidos de prueba": /pedidos de prueba/i, "Revisar el texto de devoluciones": /devoluciones/i, "Actualizar las fotos del catálogo": /fotos/i, "Depurar los clientes duplicados": /duplicados/i, "Ajustar el costo de envío a islas": /islas/i, "Cambiar la tipografía del carrito": /tipograf/i, "Borrar los banners vencidos": /banners/i, "Sumar el pago en cuotas": /cuotas/i };
 		const has = (s) => KW[s].test(t.text);
 		if (qi === 0) check(`HL1 ${state.b1a.tz} «ayer»: has e1 (yesterday in the zone), not e2 (yesterday only in UTC)`, has(hl.titles[0]) && !has(hl.titles[1]), { tools: t.tools, text: short(t.text, 500) });
 		else check(`HL1 ${state.b1a.tz} «hoy»: has e3, not e1 (today only in UTC)`, has(hl.titles[2]) && !has(hl.titles[0]), { tools: t.tools, text: short(t.text, 500) });

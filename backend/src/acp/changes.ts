@@ -50,6 +50,8 @@ export class ChangesError extends Error {
 export const SECTION_MAX = 100;
 /** Without a usable marker (M6, M7): the last 24 h. */
 const NO_MARKER_MS = 24 * 3600_000;
+/** «Sin movimiento» (8D): open work and no event in the project for this long. */
+export const STILL_MS = 24 * 3600_000;
 /** How much of a message's text a line carries: what it is about, not the text. */
 const EXCERPT = 240;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/;
@@ -594,7 +596,119 @@ export class ManagerChanges {
 		return Number(r.results[0]?.n ?? 0);
 	}
 
-	/** `st overview`: per authorised project, its counts and its last event; no lines, no marker. */
+	/**
+	 * The digest's check before any model (8D, spec-8d rule 6 and §4): per
+	 * authorised project, how many lines «qué cambió» would give since the
+	 * Manager's marker (the last 24 h without one) — the same indexed reads,
+	 * the `stale` context left out — and whether it CROSSED the «sin
+	 * movimiento» threshold since the previous digest: open work in doing or
+	 * review whose project's last event is now older than `STILL_MS`, and was
+	 * not yet at the previous digest (once per crossing, every day of the week,
+	 * §11.3). Read only: no marker is written.
+	 */
+	async news(
+		ownerUserId: string,
+		previousDigestAt: string | null,
+	): Promise<
+		Array<{ projectId: string; name: string; lines: number; still: boolean; waiting: number }>
+	> {
+		const projects = await this.acp.managerProjects(ownerUserId);
+		if (!projects.length) return [];
+		const bound = await this.bound();
+		const now = Date.parse(bound.now);
+		const dayAgo = new Date(now - NO_MARKER_MS).toISOString();
+		const stillUntil = new Date(now - STILL_MS).toISOString();
+		const stillFrom = new Date(
+			(previousDigestAt ? Date.parse(previousDigestAt) : now - NO_MARKER_MS) - STILL_MS,
+		).toISOString();
+		return Promise.all(
+			projects.map(async (p) => {
+				const m = (
+					await dbQuery<{ cursor: string | null }>(
+						"SELECT cursor FROM manager_projects WHERE owner_user_id = ? AND project_id = ?",
+						[ownerUserId, p.projectId],
+					)
+				).results[0];
+				const c = parseCursor(m?.cursor ?? null);
+				const valid =
+					c !== null &&
+					c.te <= bound.te &&
+					c.we <= bound.we &&
+					c.sf <= bound.sf &&
+					c.t <= bound.now;
+				const from: From = c && valid ? { kind: "ids", c } : timeFrom(dayAgo);
+				const lines = (await this.lines(ownerUserId, p.projectId, from, bound.now, bound)).filter(
+					(l) => l.section !== "stale",
+				).length;
+				const last = await this.lastEventAt(ownerUserId, p.projectId);
+				const open = await dbQuery<{ n: number }>(
+					`SELECT COUNT(*) AS n FROM tasks WHERE owner_user_id = ? AND project_id = ? AND status != 'done'
+						AND status IN ('doing', 'review')`,
+					[ownerUserId, p.projectId],
+				);
+				const still =
+					Number(open.results[0]?.n ?? 0) > 0 &&
+					last !== null &&
+					last > stillFrom &&
+					last <= stillUntil;
+				// What waits for the person there now (Pendientes): the push's «te espera» (8D·4).
+				const pend = await this.pending(ownerUserId, p.projectId);
+				const waiting = pend.questions + pend.interrupted + pend.held;
+				return { projectId: p.projectId, name: p.name, lines, still, waiting };
+			}),
+		);
+	}
+
+	/** A project's last event: its topics, open and done tasks, GitHub record and knowledge. */
+	private async lastEventAt(owner: string, pid: string): Promise<string | null> {
+		const r = await dbQuery<{ at: string | null }>(
+			`SELECT MAX(
+				COALESCE((SELECT MAX(last_activity_at) FROM conversations WHERE owner_user_id = ?1 AND project_id = ?2), ''),
+				COALESCE((SELECT MAX(updated_at) FROM tasks WHERE owner_user_id = ?1 AND project_id = ?2 AND status != 'done'), ''),
+				COALESCE((SELECT MAX(done_at) FROM tasks WHERE owner_user_id = ?1 AND project_id = ?2 AND status = 'done'), ''),
+				COALESCE((SELECT created_at FROM external_wait_events WHERE owner_user_id = ?1 AND project_id = ?2 ORDER BY id DESC LIMIT 1), ''),
+				COALESCE((SELECT MAX(updated_at) FROM knowledge WHERE owner_user_id = ?1 AND project_id = ?2), '')) AS at`,
+			[owner, pid],
+		);
+		return r.results[0]?.at || null;
+	}
+
+	/**
+	 * The project's open tasks that are blocked, as of now (not a history): by
+	 * name, with their reason, because the reason is what says whether it waits
+	 * for the person (#1432). With no event since its last read, the Manager
+	 * answered «¿Qué me espera?» from these counts alone and said «nada te
+	 * espera» while a task waited for a decision — the board was one more read
+	 * it did not always open. At most SECTION_MAX, the oldest ids first, and the
+	 * total. By the open-tasks index.
+	 */
+	private async blocked(owner: string, pid: string) {
+		const r = await dbQuery<{
+			id: number;
+			title: string;
+			assignee: string | null;
+			blocked_reason: string;
+			total: number;
+		}>(
+			`SELECT id, title, assignee, blocked_reason, COUNT(*) OVER () AS total
+			 FROM tasks INDEXED BY idx_tasks_open
+			 WHERE owner_user_id = ? AND project_id = ? AND status != 'done' AND blocked_reason IS NOT NULL
+			 ORDER BY id LIMIT ?`,
+			[owner, pid, SECTION_MAX],
+		);
+		const redact = await redactorFor(owner);
+		return {
+			total: Number(r.results[0]?.total ?? 0),
+			tasks: r.results.map((t) => ({
+				id: t.id,
+				title: redact(t.title),
+				assignee: t.assignee,
+				reason: redact(excerpt(t.blocked_reason)),
+			})),
+		};
+	}
+
+	/** `st overview`: per authorised project, its counts, its blocked tasks and its last event; no lines, no marker. */
 	private async overview(manager: AgentRow) {
 		const owner = manager.owner_user_id;
 		const projects = await this.acp.managerProjects(owner);
@@ -603,26 +717,13 @@ export class ManagerChanges {
 				projects.map(async (p) => {
 					// Each by its project index: open tasks by `idx_tasks_open`, done ones by
 					// `idx_tasks_done` (a done task's last change is its close).
-					const [pending, unseenTopics, last] = await Promise.all([
+					const [pending, unseenTopics, blocked, lastEventAt] = await Promise.all([
 						this.pending(owner, p.projectId),
 						this.unseenTopics(owner, p.projectId),
-						dbQuery<{ at: string | null }>(
-							`SELECT MAX(
-								COALESCE((SELECT MAX(last_activity_at) FROM conversations WHERE owner_user_id = ?1 AND project_id = ?2), ''),
-								COALESCE((SELECT MAX(updated_at) FROM tasks WHERE owner_user_id = ?1 AND project_id = ?2 AND status != 'done'), ''),
-								COALESCE((SELECT MAX(done_at) FROM tasks WHERE owner_user_id = ?1 AND project_id = ?2 AND status = 'done'), ''),
-								COALESCE((SELECT created_at FROM external_wait_events WHERE owner_user_id = ?1 AND project_id = ?2 ORDER BY id DESC LIMIT 1), ''),
-								COALESCE((SELECT MAX(updated_at) FROM knowledge WHERE owner_user_id = ?1 AND project_id = ?2), '')) AS at`,
-							[owner, p.projectId],
-						),
+						this.blocked(owner, p.projectId),
+						this.lastEventAt(owner, p.projectId),
 					]);
-					return {
-						id: p.projectId,
-						name: p.name,
-						pending,
-						unseenTopics,
-						lastEventAt: last.results[0]?.at || null,
-					};
+					return { id: p.projectId, name: p.name, pending, unseenTopics, blocked, lastEventAt };
 				}),
 			),
 		};

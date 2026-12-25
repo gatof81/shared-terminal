@@ -45,6 +45,7 @@ import { HOME_SCREEN_EVENT, homeScreenLabel } from "./homeScreen.js";
 import { openKnowledgeForm } from "./knowledgeForm.js";
 import { authorText, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
 import { sessions } from "./main.js";
+import { leaveNotices, noticesHead, noticesSections, openNotices } from "./managerNotices.js";
 import { openProfile } from "./managerProfileSection.js";
 import {
 	managerInfo,
@@ -78,7 +79,7 @@ import { navigateProject, routeHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
 import { button, el, errorState, stateBox } from "./ui.js";
 
-export type ManagerPage = "memory" | "settings";
+export type ManagerPage = "memory" | "notices" | "settings";
 
 // ── Elements ────────────────────────────────────────────────────────────────
 
@@ -171,12 +172,14 @@ export function managerPage(page: ManagerPage): HTMLElement {
 		resetSaid = "";
 		// Leaving Memoria for Ajustes sends what was waiting to be deleted.
 		if (page !== "memory") leaveMemory();
+		if (page !== "notices") leaveNotices();
 		// Read on every visit: another device may have changed it.
 		void readManagerInfo();
 		if (page === "memory") {
 			indexOpen = false;
 			void readMemory();
-		} else {
+		} else if (page === "notices") openNotices(repaint);
+		else {
 			void readAcpAgents();
 			profileEl = openProfile();
 		}
@@ -189,6 +192,7 @@ export function managerPage(page: ManagerPage): HTMLElement {
 export function suspendManagerPage(): void {
 	if (shown === null) return;
 	leaveMemory();
+	leaveNotices();
 	shown = null;
 	readGen++;
 	removed = null;
@@ -203,11 +207,17 @@ export function placeManagerHeader(inPage: boolean): void {
 	render();
 }
 
+const PAGE_WORD: Record<ManagerPage, string> = {
+	memory: "Memoria",
+	notices: "Avisos",
+	settings: "Ajustes",
+};
+
 /** The page's title for the document (projectsView's setTitlePage). */
 export function managerPageTitle(page: ManagerPage): string {
 	// «Ajustes de Manager» with the default name: accepted, so that no text
 	// carries an article tied to the name (ux-8b1a-detalle §1).
-	return `${page === "memory" ? "Memoria" : "Ajustes"} de ${managerLabel()}`;
+	return `${PAGE_WORD[page]} de ${managerLabel()}`;
 }
 
 const repaint = () => {
@@ -228,9 +238,10 @@ if (typeof window !== "undefined") {
 function render(): void {
 	if (!shown) return;
 	const wide = headerInPage;
-	titleEl.textContent = wide ? managerPageTitle(shown) : shown === "memory" ? "Memoria" : "Ajustes";
-	subEl.hidden = wide;
-	subEl.textContent = managerLabel();
+	const head = shown === "notices" ? noticesHead() : null;
+	titleEl.textContent = head?.title ?? (wide ? managerPageTitle(shown) : PAGE_WORD[shown]);
+	subEl.hidden = wide && !head;
+	subEl.textContent = head?.sub ?? managerLabel();
 	// The focus survives a re-render: it goes back to the same control.
 	const focused = document.activeElement as HTMLElement | null;
 	const which = focused && root.contains(focused) ? focused.dataset.ctl : undefined;
@@ -247,6 +258,7 @@ function render(): void {
 				]
 			: [stateBox("loading", "Cargando…")];
 	else if (shown === "settings") parts = settingsSections();
+	else if (shown === "notices") parts = noticesSections();
 	else parts = memorySections(info.nativeMemory);
 	// The Perfil is the same node across repaints (managerProfileSection.ts):
 	// kept in place, so what is being typed there keeps its focus and caret.

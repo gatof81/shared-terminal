@@ -255,6 +255,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 			// does not exist still proves the route answers no foreign data.
 			shared: "999999",
 			waits: "999999",
+			// 8D: a reminder of the person's Manager (POST /manager/reminders/:id/…).
+			reminders: "999999",
 			works: "nope",
 			questions: "999999",
 			"message-templates": "999999",
@@ -1206,6 +1208,37 @@ describe("8B · personal space and profile [#1081]", () => {
 		sessionsServer?.close();
 	});
 
+	it("8D the Manager's session never gets an idle TTL: refused at creation (no route sets one later), nothing created", async () => {
+		const u = "u-e8d-idle";
+		db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'x')").run(u, u);
+		const before = count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u);
+		expect(
+			await call(
+				"POST",
+				"/api/sessions",
+				{
+					user: u,
+					body: {
+						name: "manager",
+						config: { idleTtlSeconds: 3600 },
+						acpAgent: { name: "manager", profile: "manager" },
+					},
+				},
+				sessionsBase,
+			),
+		).toMatchObject({ status: 400, error: "manager-no-idle-ttl" });
+		expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u)).toBe(before);
+		expect(count("SELECT COUNT(*) AS n FROM acp_agents WHERE owner_user_id = ?", u)).toBe(0);
+		// A developer's session keeps it.
+		const dev = await call(
+			"POST",
+			"/api/sessions",
+			{ user: u, body: { name: "dev", config: { idleTtlSeconds: 3600 } } },
+			sessionsBase,
+		);
+		expect(dev.status).toBe(201);
+	});
+
 	it("F1 two concurrent creations → one agent, one space; a repeat creates nothing; a projectId is refused (AJ §9.2)", async () => {
 		const [a, b] = await Promise.all([createManager("manager"), createManager("manager")]);
 		expect([a.status, b.status].sort()).toEqual([200, 201]);
@@ -1955,6 +1988,14 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			initiative: "sugiere",
 			instructions: "",
 			timezone: "UTC",
+			proactive: false,
+			proactiveAt: null,
+			digestOn: false,
+			digestTime: "08:00",
+			digestDays: [1, 2, 3, 4, 5, 6, 7],
+			digestCover: "",
+			quietFrom: "22:00",
+			quietTo: "08:00",
 			updatedAt: null,
 		});
 		const seen: string[] = [];
@@ -2010,6 +2051,179 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect((await call("GET", "/api/acp/manager/profile", { user: "u-other" })).json).toMatchObject(
 			{ displayName: "Manager", updatedAt: null },
 		);
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+	});
+
+	it("8D profile: the switch, the digest rule and the quiet hours save per field; the digest never lands in the window, not even by two saves at once", async () => {
+		const get = () => call("GET", "/api/acp/manager/profile");
+		const put = (body: unknown) => call("PUT", "/api/acp/manager/profile", { body });
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		// A first save of «off» is not a change: never turned on, no date.
+		expect((await put({ proactive: false })).json).toMatchObject({
+			proactive: false,
+			proactiveAt: null,
+		});
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		// The first save of an 8D field inserts the row with every default.
+		const on = (await put({ proactive: true })).json;
+		expect(on).toMatchObject({
+			displayName: "Manager",
+			proactive: true,
+			proactiveAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/),
+			digestOn: false,
+			quietFrom: "22:00",
+		});
+		// The date moves only when the switch really changes.
+		db.prepare(
+			"UPDATE manager_profile SET proactive_at = '2026-12-20T10:00:00.000Z' WHERE owner_user_id = ?",
+		).run(OWNER);
+		expect((await put({ proactive: true, hue: 10 })).json).toMatchObject({
+			proactiveAt: "2026-12-20T10:00:00.000Z",
+		});
+		expect((await put({ digestCover: "x" })).json).toMatchObject({
+			proactiveAt: "2026-12-20T10:00:00.000Z",
+		});
+		const off = (await put({ proactive: false })).json;
+		expect(off.proactiveAt).not.toBe("2026-12-20T10:00:00.000Z");
+		expect(off).toMatchObject({ proactive: false });
+		// Not patchable: it is the save's.
+		expect(await put({ proactiveAt: "2026-01-01T00:00:00.000Z" })).toMatchObject({
+			status: 400,
+			error: "bad-profile",
+		});
+		expect((await put({ proactive: true })).json.proactive).toBe(true);
+		const r = await put({
+			digestOn: true,
+			digestTime: "07:30",
+			digestDays: [5, 1],
+			digestCover: "Lo que me espera",
+			quietFrom: "23:00",
+			quietTo: "07:00",
+		});
+		expect(r.status).toBe(200);
+		expect(r.json).toMatchObject({
+			proactive: true,
+			digestOn: true,
+			digestTime: "07:30",
+			digestDays: [1, 5],
+			digestCover: "Lo que me espera",
+			quietFrom: "23:00",
+			quietTo: "07:00",
+		});
+		expect(
+			db
+				.prepare("SELECT digest_days, proactive FROM manager_profile WHERE owner_user_id = ?")
+				.get(OWNER),
+		).toEqual({ digest_days: "15", proactive: 1 });
+		// Judged against what is saved: each refused, nothing written.
+		const cases: Array<[unknown, string]> = [
+			[{ digestTime: "06:59" }, "digest-in-quiet-hours"],
+			[{ quietTo: "08:00" }, "digest-in-quiet-hours"],
+			[{ quietFrom: "07:00" }, "bad-quiet-hours"],
+			[{ digestOn: false, digestTime: "23:30", digestCover: "x" }, "digest-in-quiet-hours"],
+			[{ digestDays: [] }, "bad-digest-days"],
+			[{ digestCover: "x".repeat(501) }, "bad-digest-cover"],
+			[{ proactive: "sí" }, "bad-proactive"],
+		];
+		for (const [body, error] of cases)
+			expect(await put(body), JSON.stringify(body)).toMatchObject({ status: 400, error });
+		// Both moved in one save: fine.
+		expect((await put({ digestTime: "09:30", quietTo: "09:00" })).json).toMatchObject({
+			digestTime: "09:30",
+			quietTo: "09:00",
+		});
+		expect((await get()).json).toMatchObject({ digestOn: true, digestCover: "Lo que me espera" });
+		// Two saves at once, each fine against what the route read: the write's own
+		// guard refuses the one that would put the digest in the window.
+		expect(await acp.setManagerProfile(OWNER, { quietTo: "10:00" })).toBeNull();
+		expect(await acp.setManagerProfile(OWNER, { quietFrom: "09:00" })).toBeNull();
+		expect((await get()).json).toMatchObject({
+			digestTime: "09:30",
+			quietFrom: "23:00",
+			quietTo: "09:00",
+		});
+		// The Manager's own token cannot turn its switch on.
+		expect(
+			await call("PUT", "/api/acp/manager/profile", {
+				agent: "manager",
+				body: { proactive: false },
+			}),
+		).toMatchObject({ status: 403 });
+		expect((await get()).json).toMatchObject({ proactive: true });
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+	});
+
+	it("8D digest: one open per person, guaranteed by the base — concurrent reconciliations arm one, a changed rule rewrites it in place, a stale round writes nothing back, off cancels", async () => {
+		const { ExternalWaits } = await import("./externalWaits.js");
+		const waits = new ExternalWaits(acp);
+		const TZ = "America/Argentina/Buenos_Aires";
+		const now = Date.parse("2026-12-24T10:00:00Z");
+		const open = () =>
+			db
+				.prepare(
+					"SELECT id, ref, expires_at, agent, project_id, root_id FROM external_waits WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open'",
+				)
+				.all(OWNER) as Array<{ id: number; ref: string; expires_at: string }>;
+		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
+		// Off by default: nothing armed.
+		expect(await waits.reconcileDigest(OWNER, now)).toBeNull();
+		await acp.setManagerProfile(OWNER, { digestOn: true, timezone: TZ });
+		const all = await Promise.all(
+			Array.from({ length: 6 }, () => waits.reconcileDigest(OWNER, now)),
+		);
+		expect(open()).toEqual([
+			{
+				id: expect.any(Number),
+				ref: `2026-12-24T11:00Z@08:00/1234567/${TZ}`,
+				expires_at: "2026-12-31T11:00:00.000Z",
+				agent: "manager",
+				project_id: SPACE,
+				// Its own root (spec-8d §4): it hangs from no message.
+				root_id: null,
+			},
+		]);
+		const id = open()[0].id;
+		expect(all.map((w) => w?.id)).toEqual(Array(6).fill(id));
+		// The base refuses a second open one, whatever writes it.
+		expect(() =>
+			db
+				.prepare(
+					"INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, expires_at) VALUES (?, ?, 'otro', 'otro', 'digest', 'x', '2099-01-01T00:00:00.000Z')",
+				)
+				.run(OWNER, SPACE),
+		).toThrow(/UNIQUE/);
+		// Overdue with the same rule (a long outage): kept, not pushed to tomorrow.
+		await waits.reconcileDigest(OWNER, Date.parse("2026-12-27T10:00:00Z"));
+		expect(open()).toMatchObject([{ id, ref: `2026-12-24T11:00Z@08:00/1234567/${TZ}` }]);
+		// A changed rule: the same row, the new instant, however many rounds at once.
+		const before = await acp.managerProfile(OWNER);
+		await acp.setManagerProfile(OWNER, { digestTime: "09:30", digestDays: [1, 2, 3, 4, 5] });
+		await Promise.all(Array.from({ length: 4 }, () => waits.reconcileDigest(OWNER, now)));
+		expect(open()).toMatchObject([{ id, ref: `2026-12-24T12:30Z@09:30/12345/${TZ}` }]);
+		// A round that read the profile before that save writes nothing back.
+		const spy = vi.spyOn(acp, "managerProfile").mockResolvedValueOnce(before);
+		try {
+			await waits.reconcileDigest(OWNER, now);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(open()).toMatchObject([{ id, ref: `2026-12-24T12:30Z@09:30/12345/${TZ}` }]);
+		// Off: cancelled, and a stale «on» round does not arm it again.
+		const on = await acp.managerProfile(OWNER);
+		await acp.setManagerProfile(OWNER, { digestOn: false });
+		await waits.reconcileDigest(OWNER, now);
+		const spy2 = vi.spyOn(acp, "managerProfile").mockResolvedValueOnce(on);
+		try {
+			expect(await waits.reconcileDigest(OWNER, now)).toBeNull();
+		} finally {
+			spy2.mockRestore();
+		}
+		expect(open()).toEqual([]);
+		expect(db.prepare("SELECT state, reason FROM external_waits WHERE id = ?").get(id)).toEqual({
+			state: "cancelled",
+			reason: "cancelled-by-owner",
+		});
+		db.prepare("DELETE FROM external_waits WHERE owner_user_id = ? AND kind = 'digest'").run(OWNER);
 		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 	});
 
@@ -2513,6 +2727,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				name: `Proyecto ${PA}`,
 				pending: expect.any(Object),
 				unseenTopics: expect.any(Number),
+				blocked: { total: expect.any(Number), tasks: expect.any(Array) },
 				lastEventAt: expect.any(String),
 			});
 			expect(o.text).not.toContain(PB);
@@ -2704,7 +2919,10 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		const first = (await (await claim()).json()) as {
 			id: number;
 			managerProfile: Record<string, unknown>;
+			managerReminders: unknown;
 		};
+		// 8D: no reminder delivered in its topic since its last turn there.
+		expect(first.managerReminders).toEqual([]);
 		expect(first.managerProfile).toEqual({
 			displayName: "Manager",
 			hue: 341,
@@ -2713,6 +2931,14 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			initiative: "sugiere",
 			instructions: "",
 			timezone: "UTC",
+			proactive: false,
+			proactiveAt: null,
+			digestOn: false,
+			digestTime: "08:00",
+			digestDays: [1, 2, 3, 4, 5, 6, 7],
+			digestCover: "",
+			quietFrom: "22:00",
+			quietTo: "08:00",
 			updatedAt: null,
 		});
 		endRun(first.id);
@@ -3028,15 +3254,40 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				)
 				.run(OWNER, `${SA} ¿sigo?`).lastInsertRowid,
 		];
+		// A blocked task in each (#1432): A's is named, with its reason; B's, not even counted.
+		const block = (id: number | string, reason: string | null) =>
+			db.prepare("UPDATE tasks SET blocked_reason = ? WHERE id = ?").run(reason, Number(id));
+		const aTask = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, title, assignee, created_by, updated_by) VALUES (?, ?, 'Elegir proveedor', 'arq-a', 'owner', 'owner')",
+				)
+				.run(OWNER, PA).lastInsertRowid,
+		);
+		block(aTask, "espera que la persona elija el proveedor");
+		block(B.task, `${SENT} espera a la persona`);
 		try {
 			const o = await asManager("/api/acp/changes");
 			expect(o.status).toBe(200);
 			const projects = o.json.projects as Array<Record<string, unknown>>;
 			expect(projects.map((p) => p.id)).toEqual([PA]);
 			expect(projects[0]).toMatchObject({ pending: { questions: 1 } });
+			expect(projects[0].blocked).toEqual({
+				total: 1,
+				tasks: [
+					{
+						id: aTask,
+						title: "Elegir proveedor",
+						assignee: "arq-a",
+						reason: "espera que la persona elija el proveedor",
+					},
+				],
+			});
 			expect(o.text).not.toMatch(new RegExp(`${SENT}|${SA}|${PB}|${PC}|Proyecto p-b|Proyecto p-c`));
 		} finally {
 			for (const id of qs) db.prepare("DELETE FROM agent_questions WHERE id = ?").run(Number(id));
+			block(B.task, null);
+			db.prepare("UPDATE tasks SET status = 'done', blocked_reason = NULL WHERE id = ?").run(aTask);
 		}
 	});
 });
@@ -3661,10 +3912,22 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 		expect(range.out).not.toContain("cuando se entregue");
 		for (const since of ["ayer", "hoy", "7d", "12h", "2026-11-20T06:00:00Z.."])
 			expect((await st("manager", "changes", PA, "--since", since)).code, since).toBe(0);
+		// A blocked task is named under its project, with its reason (#1432).
+		const blocked = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, title, assignee, blocked_reason, created_by, updated_by) VALUES (?, ?, 'Elegir proveedor', 'arq-a', 'espera tu decisión', 'owner', 'owner')",
+				)
+				.run(OWNER, PA).lastInsertRowid,
+		);
 		const o = await st("manager", "overview");
+		db.prepare("UPDATE tasks SET status = 'done', blocked_reason = NULL WHERE id = ?").run(blocked);
 		expect(o.code, o.err).toBe(0);
-		expect(o.out).toMatch(/^proyectos autorizados \(1\); solo cuentas/);
-		expect(o.out).toMatch(/^Proyecto p-a · último cambio \S+ \S+ UTC · /m);
+		expect(o.out).toMatch(/^proyectos autorizados \(1\); cuentas y tareas bloqueadas/);
+		expect(o.out).toMatch(/^Proyecto p-a · último cambio \S+ \S+ UTC · \d+ tareas? bloqueadas?/m);
+		expect(o.out).toContain(
+			`\n  bloqueada #${blocked} «Elegir proveedor» (@arq-a): espera tu decisión\n`,
+		);
 		expect(o.out).not.toContain(PB);
 		expect(markerRow()).toBe(before);
 		for (const since of ["mañana", "2026-13-01", "2026-11-21..2026-11-20", "1..2..3"]) {
@@ -3787,6 +4050,40 @@ describe("8B · CLI: st changes, st overview and reads with a project [#1085]", 
 			const p = await st("manager", ...args);
 			expect(p.code, args.join(" ")).not.toBe(0);
 			expect(p.out, args.join(" ")).toBe("");
+		}
+	});
+
+	it("8D st wait at | list | cancel: a reminder in a turn of the person's message, said in the profile's zone; refused in a line with the switch off", async () => {
+		const tz = "America/Argentina/Buenos_Aires";
+		await acp.setManagerProfile(OWNER, { proactive: false, timezone: tz });
+		const day = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(
+			new Date(Date.now() + 2 * 86_400_000),
+		);
+		const run = managerRun();
+		try {
+			const off = await st("manager", "wait", "at", `${day}T09:00`, "Llamar al contador");
+			expect(off.code).toBe(1);
+			expect(off.err).toContain("Avisos (#/manager/notices)");
+			await acp.setManagerProfile(OWNER, { proactive: true });
+			const r = await st("manager", "wait", "at", `${day}T23:30`, "Llamar al contador");
+			expect(r.code, r.err).toBe(0);
+			expect(r.out).toMatch(
+				/^recordatorio #\d+ · (lun|mar|mié|jue|vie|sáb|dom) \d\d-\d\d, 08:00 \(America\/Argentina\/Buenos_Aires\) · cae en el horario de silencio: llega al terminar la franja · «Llamar al contador»\n/,
+			);
+			const id = /#(\d+)/.exec(r.out)?.[1] as string;
+			const list = await st("manager", "wait", "list");
+			expect(list.out).toContain(`recordatorio #${id} · `);
+			expect(list.out).toContain("«Llamar al contador» · abierto");
+			const c = await st("manager", "wait", "cancel", id);
+			expect(c.out).toContain(`recordatorio #${id}`);
+			expect(c.out).toContain("cancelado");
+			const bad = await st("manager", "wait", "at", "mañana", "x");
+			expect(bad.code).toBe(1);
+			expect(bad.err).toContain("AAAA-MM-DDTHH:MM");
+		} finally {
+			deliver(run);
+			db.prepare("DELETE FROM external_waits WHERE kind = 'at'").run();
+			db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 		}
 	});
 

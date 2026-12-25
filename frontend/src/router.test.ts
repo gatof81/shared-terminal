@@ -467,4 +467,11 @@ describe("the Manager's routes (Etapa 8B)", () => {
 		for (const bad of ["#/manager/memory/", "#/manager/settings/x"])
 			expect(parseProjectRoute(bad)).toBeNull();
 	});
+
+	it("its Avisos is a page of its own (8D)", () => {
+		setManager({ name: "manager", sessionId: "s", spaceId: SPACE });
+		expect(parseProjectRoute("#/manager/notices")).toEqual({ projectId: SPACE, page: "notices" });
+		expect(projectRouteHash({ projectId: SPACE, page: "notices" })).toBe("#/manager/notices");
+		expect(parseProjectRoute("#/manager/notices/x")).toBeNull();
+	});
 });

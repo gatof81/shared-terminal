@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	CRITICAL_PROMISE,
 	indexLines,
 	instructionsRoom,
 	memoryDeleteFailed,
@@ -62,6 +63,15 @@ describe("managerPages words", () => {
 });
 
 describe("Perfil and Memoria words (8B.1-a)", () => {
+	it("the critical-thinking line says what the rules ask, and that the first line may be an unmarked deduction (#1423)", () => {
+		// With Opus, the first line kept a deduction unmarked in 7 of 10 even after the
+		// protocol asked for it there: the line no longer promises what only the model's
+		// rules ask (spec-8b1a amendment 11).
+		expect(CRITICAL_PROMISE).toBe(
+			"Con cualquier estilo, sus reglas le piden separar lo que sabe de lo que deduce y decirte cuando algo no cierra. La primera línea de una respuesta puede ser una deducción sin marcar: el detalle y la procedencia están debajo.",
+		);
+		expect(CRITICAL_PROMISE).not.toContain("no se apaga");
+	});
 	it("the room of the instructions: by UTF-8 bytes, never said as bytes", () => {
 		expect(utf8Bytes("ñ")).toBe(2);
 		expect(instructionsRoom(0)).toEqual({ text: "Queda el 100 % del espacio", over: false });

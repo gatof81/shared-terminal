@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_MANAGER_HUE,
+	DEFAULT_MANAGER_PROFILE,
 	displayNameOf,
 	nameKey,
+	profileConflict,
 	profilePatchOf,
 	timezoneOf,
 } from "./managerProfile.js";
@@ -147,5 +149,107 @@ describe("PUT body", () => {
 		let h = 0;
 		for (const c of "manager") h = (h * 31 + c.charCodeAt(0)) % 360;
 		expect(DEFAULT_MANAGER_HUE).toBe(h);
+	});
+});
+
+describe("8D fields (spec-8d §2–§3)", () => {
+	const patch = (b: unknown) => profilePatchOf(b, []);
+
+	it("the switch is off by default and the default digest sits outside the default quiet window", () => {
+		expect(DEFAULT_MANAGER_PROFILE).toMatchObject({
+			proactive: false,
+			digestOn: false,
+			digestTime: "08:00",
+			digestDays: [1, 2, 3, 4, 5, 6, 7],
+			digestCover: "",
+			quietFrom: "22:00",
+			quietTo: "08:00",
+		});
+		expect(
+			profileConflict(DEFAULT_MANAGER_PROFILE, { digestOn: true, digestTime: "08:00" }),
+		).toBeNull();
+	});
+
+	it("takes the switch, the digest rule and the quiet hours; days deduplicated and ascending", () => {
+		expect(
+			patch({
+				proactive: true,
+				digestOn: true,
+				digestTime: "07:45",
+				digestDays: [5, 1, 3, 1],
+				digestCover: "Lo que me espera\r\ny lo de la noche",
+				quietFrom: "23:00",
+				quietTo: "07:00",
+			}),
+		).toEqual({
+			patch: {
+				proactive: true,
+				digestOn: true,
+				digestTime: "07:45",
+				digestDays: [1, 3, 5],
+				digestCover: "Lo que me espera\ny lo de la noche",
+				quietFrom: "23:00",
+				quietTo: "07:00",
+			},
+		});
+		expect(patch({ digestTime: "00:00" })).toEqual({ patch: { digestTime: "00:00" } });
+		expect(patch({ quietTo: "23:59" })).toEqual({ patch: { quietTo: "23:59" } });
+		expect(patch({ digestCover: "a".repeat(500) })).toMatchObject({ patch: {} });
+		// 250 «ñ» are 500 bytes.
+		expect(patch({ digestCover: "ñ".repeat(250) })).toMatchObject({ patch: {} });
+	});
+
+	it("refuses each wrong field by its own error", () => {
+		const cases: Array<[unknown, string]> = [
+			[{ proactive: 1 }, "bad-proactive"],
+			[{ proactive: "true" }, "bad-proactive"],
+			[{ digestOn: null }, "bad-digest-on"],
+			[{ digestTime: "8:00" }, "bad-digest-time"],
+			[{ digestTime: "24:00" }, "bad-digest-time"],
+			[{ digestTime: "08:60" }, "bad-digest-time"],
+			[{ digestTime: "08:00:00" }, "bad-digest-time"],
+			[{ digestTime: 800 }, "bad-digest-time"],
+			[{ digestDays: [] }, "bad-digest-days"],
+			[{ digestDays: [0] }, "bad-digest-days"],
+			[{ digestDays: [8] }, "bad-digest-days"],
+			[{ digestDays: [1.5] }, "bad-digest-days"],
+			[{ digestDays: ["1"] }, "bad-digest-days"],
+			[{ digestDays: "12345" }, "bad-digest-days"],
+			[{ digestCover: "a".repeat(501) }, "bad-digest-cover"],
+			[{ digestCover: "ñ".repeat(251) }, "bad-digest-cover"],
+			[{ digestCover: "a\u0000b" }, "bad-digest-cover"],
+			[{ digestCover: null }, "bad-digest-cover"],
+			[{ quietFrom: "22" }, "bad-quiet-hours"],
+			[{ quietTo: "25:00" }, "bad-quiet-hours"],
+		];
+		for (const [b, error] of cases) expect(patch(b), JSON.stringify(b)).toEqual({ error });
+	});
+
+	it("judges the digest against the quiet window on the profile as it would be saved", () => {
+		const cur = DEFAULT_MANAGER_PROFILE;
+		// The time alone, the window alone, or both: each against the other's value.
+		expect(profileConflict(cur, { digestTime: "07:30" })).toEqual({
+			error: "digest-in-quiet-hours",
+		});
+		expect(profileConflict(cur, { digestTime: "22:00" })).toEqual({
+			error: "digest-in-quiet-hours",
+		});
+		expect(profileConflict(cur, { digestTime: "21:59" })).toBeNull();
+		expect(profileConflict(cur, { quietTo: "09:00" })).toEqual({ error: "digest-in-quiet-hours" });
+		expect(profileConflict(cur, { quietTo: "09:00", digestTime: "09:00" })).toBeNull();
+		// A window within the day.
+		expect(
+			profileConflict(cur, { quietFrom: "12:00", quietTo: "14:00", digestTime: "13:00" }),
+		).toEqual({
+			error: "digest-in-quiet-hours",
+		});
+		// A window that starts where it ends.
+		expect(profileConflict(cur, { quietFrom: "08:00" })).toEqual({ error: "bad-quiet-hours" });
+		// Even with the digest off: turning it on later meets no rule it cannot keep.
+		expect(profileConflict({ ...cur }, { digestOn: false, digestTime: "03:00" })).toEqual({
+			error: "digest-in-quiet-hours",
+		});
+		// A save that touches none of the three times is not judged.
+		expect(profileConflict(cur, { digestOn: true, digestDays: [1] })).toBeNull();
 	});
 });

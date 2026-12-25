@@ -25,6 +25,7 @@ import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js
 import { showToast } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
 import { provenanceBlock } from "./managerProvenance.js";
+import { managerDecor } from "./managerThread.js";
 import {
 	composerNote,
 	firstUse,
@@ -32,6 +33,7 @@ import {
 	onManagerInfo,
 	readManagerInfo,
 } from "./managerTopic.js";
+import { readNotices } from "./noticesStore.js";
 import { isManagerAgent, isPersonalSpace, managerLabel, managerRef } from "./personalSpace.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
@@ -212,6 +214,18 @@ function upToProject(projectId: string): void {
 	else navigateProject({ projectId }, { replace: true });
 }
 
+const decor = managerDecor({
+	repaint: () => {
+		if (thread.decor) thread.render();
+	},
+	message: (id) => thread.messageById(id),
+	reveal: (id, conversationId) => {
+		if (thread.messageById(id) || !conversationId || conversationId === cid)
+			void thread.revealMessage(id, { unfold: true });
+		else if (pid) revealInTopic(pid, conversationId, id, false);
+	},
+});
+
 /** The topic's page element, following topic `conversationId` of project `projectId`. */
 export function topicPage(
 	projectId: string,
@@ -236,6 +250,9 @@ export function topicPage(
 	thread.fixedRecipient = mgr ? { name: mgr.name } : null;
 	thread.resultBody = mgr ? (m) => provenanceBlock(m.result_text ?? "") : null;
 	thread.emptyContent = mgr ? firstUseEl : null;
+	// 8D: its reminders, digests and «Programado» lines, from the data.
+	thread.decor = mgr ? decor : null;
+	if (mgr) void readNotices();
 	const backLabel = mgr ? "Volver a las conversaciones" : "Volver al proyecto";
 	back.setAttribute("aria-label", backLabel);
 	back.title = backLabel;

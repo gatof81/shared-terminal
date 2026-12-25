@@ -38,6 +38,8 @@ const PATHS = {
 		"M8 2v2M8 12v2M2 8h2M12 8h2",
 		"M3.7 3.7l1.4 1.4M10.9 10.9l1.4 1.4M3.7 12.3l1.4-1.4M10.9 5.1l1.4-1.4",
 	],
+	// The Manager's «Avisos» (Etapa 8D): a bell.
+	bell: ["M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3z", "M6.5 14h3"],
 	// The composer's «Insertar plantilla» (#938 §3): a card of text over another.
 	template: ["M5.5 1.5h8v9.5h-8z", "M2.5 4.5V14.5h8", "M7.5 4.5h4", "M7.5 7h4", "M7.5 9h2"],
 } as const;

@@ -75,6 +75,21 @@ test.describe("visual", () => {
 		}
 	});
 
+	// «Objetivos abiertos» (I-16 §5.2), with Normal and «Muy grande» text.
+	for (const [label, size] of [
+		["Normal", null],
+		["Muy grande", "xlarge"],
+	] as const)
+		test(`Resumen: open goals, ${label}`, async ({ app, backend, page }) => {
+			if (size) await page.addInitScript((s) => localStorage.setItem("st:text-size", s), size);
+			backend.enableTasks();
+			await app.login("alice");
+			if (app.mobile) await page.locator("#session-list a.overview-row").click();
+			await expect(page.locator("section.ov-goals a.ov-goal")).toHaveCount(2);
+			await expect(page.locator(".ov-group-tasks").first()).not.toBeEmpty();
+			await shot(page, size ? "overview-goals-xlarge" : "overview-goals");
+		});
+
 	test("Métricas, by model open", async ({ app, page }) => {
 		await app.login("alice", "#/metrics?period=7d");
 		await page.locator(".mx-models-btn").first().click();
@@ -573,8 +588,9 @@ test.describe("visual", () => {
 		await expect(page.locator(".tb-child")).toHaveCount(2);
 		await detailSettled(page);
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
-		await page.getByRole("radio", { name: "+50 pedidos" }).check();
-		await expect(page.locator(".tb-budget-sum")).toContainText("200");
+		await page.getByRole("radio", { name: "+150 (×2)" }).check();
+		await expect(page.locator(".tb-budget-sum")).toContainText("300");
+		await expect(page.locator(".tb-spend-list")).toBeVisible();
 		await shot(page, "task-budget");
 	});
 
@@ -779,6 +795,60 @@ test.describe("visual", () => {
 		await expect(page.getByRole("alertdialog")).toBeVisible();
 		await page.getByRole("alertdialog").getByRole("textbox").fill("reiniciar");
 		await shot(page, "manager-reset-memory");
+	});
+
+	// ── The Manager avisa (Etapa 8D, #1411): «Avisos» and its topics ──
+
+	test("Manager: Avisos, on", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", "#/manager/notices");
+		await expect(page.locator(".mp-page .mn-row").first()).toContainText("Último:");
+		await expect(page.locator(".mp-page")).toContainText("Lo pediste el 31-10 en «Proveedores»");
+		await shot(page, "manager-notices");
+	});
+
+	test("Manager: Avisos, never turned on", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices({ proactive: false, proactiveAt: null, digestOn: false });
+		backend.managerReminders = [];
+		await app.login("alice", "#/manager/notices");
+		await expect(page.locator(".mp-page .mn-explain")).toBeVisible();
+		await shot(page, "manager-notices-first");
+	});
+
+	test("Manager: Avisos, the digest's form", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", "#/manager/notices");
+		await page.getByRole("button", { name: "Editar el resumen" }).click();
+		await page.getByRole("button", { name: "Elegir" }).click();
+		await page.getByLabel(/^Hora · hora de/).fill("07:30");
+		await expect(page.locator(".mn-form [role=alert]")).toBeVisible();
+		await page.mouse.move(0, 0);
+		await shot(page, "manager-notices-form");
+	});
+
+	test("Manager: a reminder in its topic, «Programado» under the answer", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.suppliers}`);
+		await expect(page.locator(".mgr-sysline")).toHaveCount(2);
+		await expect(page.getByRole("button", { name: "Listo" })).toBeVisible();
+		await shot(page, "manager-reminder");
+	});
+
+	test("Manager: «Resúmenes», the quiet line and «No corrió»", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 341 });
+		backend.enableNotices();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.digests}`);
+		await expect(page.locator(".mgr-held")).toBeVisible();
+		await expect(page.locator(".mgr-quiet-line")).toHaveCount(1);
+		await shot(page, "manager-digests");
 	});
 
 	test("Cuenta › «Pantalla inicial»", async ({ app, backend, page }) => {

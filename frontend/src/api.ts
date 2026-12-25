@@ -1148,7 +1148,15 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 
 /** The notice kinds a push subscription takes (#893 R-B); the server keeps them per subscription. */
 /** `wait` (5C): a GitHub result needs the person (held, expired deploy, unreadable project). */
-export type PushKind = "question" | "uncertain" | "goal" | "session" | "wait";
+/** `reminder` and `digest` (8D·4): the Manager's; absent from a backend before 8D. */
+export type PushKind =
+	| "question"
+	| "uncertain"
+	| "goal"
+	| "session"
+	| "wait"
+	| "reminder"
+	| "digest";
 export type PushPrefs = Record<PushKind, boolean>;
 
 async function pushPrefsRequest(method: string, body: unknown): Promise<PushPrefs> {
@@ -2441,7 +2449,7 @@ export interface AcpConversation {
 }
 
 /** GET /api/acp/inbox: the global attention (§4b Inbox). */
-/** A budget in Pendientes (I-15); `warn` (80 %) arrives with I-14. */
+/** A budget in Pendientes: spent (I-15), or a root at 80 % not dismissed (`warn`, I-14). */
 export interface AcpInboxBudget {
 	taskId: number;
 	projectId: string;
@@ -2563,6 +2571,19 @@ export interface TaskBudget {
 	used: number;
 	limit: number | null;
 	exhausted?: boolean;
+	/** At 80 % and not spent (I-14): the backend's, never computed here. Only in a read. */
+	warn?: boolean;
+}
+
+/** What a budget went on (I-14, GET /tasks/:id `spend`): a root's subtree, a task's own. */
+export interface TaskSpend {
+	work: number;
+	coordination: number;
+	waits: number;
+	/** Deleted rows, drift, the cancelled ones counted before v58: shown only when > 0. */
+	other: number;
+	/** Only on a root: the three tasks of its subtree that spent the most. */
+	top?: Array<{ id: number; title: string; used: number }>;
 }
 
 /**
@@ -2720,6 +2741,8 @@ export interface AcpTaskShow {
 		duplicatedBy: TaskBrief[];
 	};
 	tokens: TaskTokens;
+	/** I-14: what its budget went on (absent from a backend before v59). */
+	spend?: TaskSpend;
 	events: TaskEvent[];
 	/** Stage 5B: its external waits, open and closed in the last 30 days. */
 	waits?: ExternalWait[];
@@ -3772,9 +3795,29 @@ export const acpUnlinkTask = (id: number, version: number, kind: TaskLink["kind"
 		method: "POST",
 		body: JSON.stringify({ version, kind, ref }),
 	});
-/** Adds to a limit; no version — sent twice, it adds twice. */
-export const acpRaiseTaskBudget = (id: number, add: number, scope: "goal" | "task") =>
-	acpJson<AcpTask>(`/tasks/${id}/budget`, { method: "POST", body: JSON.stringify({ add, scope }) });
+export interface BudgetRaise {
+	id: number;
+	add: number;
+	scope: "goal" | "task";
+}
+/**
+ * Adds to a limit; no version — sent twice, it adds twice. `also`: other caps
+ * of the same root in the same decision, all or none (I-14); their views come
+ * back in `also`.
+ */
+export const acpRaiseTaskBudget = (
+	id: number,
+	add: number,
+	scope: "goal" | "task",
+	also: BudgetRaise[] = [],
+) =>
+	acpJson<AcpTask & { also?: AcpTask[] }>(`/tasks/${id}/budget`, {
+		method: "POST",
+		body: JSON.stringify(also.length ? { add, scope, also } : { add, scope }),
+	});
+/** «Está bien así» on a root's 80 % notice (I-14): for the limit in force, idempotent. */
+export const acpDismissBudgetWarning = (id: number) =>
+	acpJson<AcpTask>(`/tasks/${id}/budget-warning/dismiss`, { method: "POST", body: "{}" });
 /** A counter summed over the messages that reported it (`n`); absent = none did. */
 export interface MetricSum {
 	sum: number;
@@ -3822,6 +3865,20 @@ export const acpMetrics = (window: "24h" | "7d" | "30d", projectId: string | nul
 };
 export const acpTaskSummary = (projectId: string) =>
 	acpJson<AcpTaskSummary>(`/tasks/summary?project=${encodeURIComponent(projectId)}`);
+/** An open goal of a live project, for Resumen (GET /tasks/goals, I-16 §5.2). */
+export interface AcpGoal {
+	id: number;
+	projectId: string;
+	title: string;
+	/** Leaves of the subtree, as the board's progress. */
+	total: number;
+	done: number;
+	budget: { used: number; limit: number; exhausted: boolean; warn: boolean };
+	lastActivityAt: string;
+	/** What of the subtree waits for the person, per kind (waitsModel counts the decisions). */
+	waits: { questions: number; approvals: number; budgets: number; interrupted: number[] };
+}
+export const acpGoals = () => acpJson<{ goals: AcpGoal[]; total: number }>("/tasks/goals");
 export const acpSetProject = (name: string, projectId: string | null) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
@@ -3981,12 +4038,83 @@ export interface AcpManagerProfile {
 	initiative: "pregunta" | "sugiere";
 	instructions: string;
 	timezone: string;
+	/**
+	 * 8D (v62): «Puede escribirte por su cuenta», the digest rule and the quiet
+	 * window. Absent from a backend before 8D (Pages publishes first).
+	 */
+	proactive?: boolean;
+	/** When `proactive` last really changed; null = never turned on (Avisos' first state). */
+	proactiveAt?: string | null;
+	digestOn?: boolean;
+	/** «HH:MM» in `timezone`. */
+	digestTime?: string;
+	/** ISO weekdays, 1 = Monday … 7 = Sunday. */
+	digestDays?: number[];
+	digestCover?: string;
+	quietFrom?: string;
+	quietTo?: string;
 	/** Null while the person never saved one. */
 	updatedAt: string | null;
 }
 export const acpManagerProfile = () => acpJson<AcpManagerProfile>("/manager/profile");
-export const acpSetManagerProfile = (patch: Partial<Omit<AcpManagerProfile, "updatedAt">>) =>
-	acpJson<AcpManagerProfile>("/manager/profile", { method: "PUT", body: JSON.stringify(patch) });
+export const acpSetManagerProfile = (
+	patch: Partial<Omit<AcpManagerProfile, "updatedAt" | "proactiveAt">>,
+) => acpJson<AcpManagerProfile>("/manager/profile", { method: "PUT", body: JSON.stringify(patch) });
+/**
+ * A reminder of the person's (8D, spec-8d §12.9): `GET /manager/reminders`
+ * lists the open ones and the last 30 days'; done / snooze / cancel are the
+ * person's, none wakes the model. `local` is `dueAt` in the profile's zone.
+ */
+export interface AcpReminder {
+	id: number;
+	text: string;
+	/** The hour asked for. */
+	at: string;
+	/** When it really arrives (the quiet window's end when `at` falls in it). */
+	dueAt: string;
+	quiet: boolean;
+	/** «vie 27-12, 09:00». */
+	local: string;
+	timezone: string;
+	state: "open" | "met" | "expired" | "cancelled";
+	/** «Listo». */
+	done: boolean;
+	reason: string | null;
+	conversationId: string | null;
+	/** The person's message it was asked in. */
+	messageId: number | null;
+	deliveredMessageId: number | null;
+	createdAt: string;
+	closedAt: string | null;
+}
+export const acpManagerReminders = () => acpJson<AcpReminder[]>("/manager/reminders");
+export const acpReminderDone = (id: number, done: boolean) =>
+	acpJson<AcpReminder>(`/manager/reminders/${id}/done`, {
+		method: "POST",
+		body: JSON.stringify({ done }),
+	});
+/** `at`: «YYYY-MM-DDTHH:MM» in the profile's zone. Also the undo of a cancel. */
+export const acpReminderSnooze = (id: number, at: string) =>
+	acpJson<AcpReminder>(`/manager/reminders/${id}/snooze`, {
+		method: "POST",
+		body: JSON.stringify({ at }),
+	});
+export const acpReminderCancel = (id: number) =>
+	acpJson<AcpReminder>(`/manager/reminders/${id}/cancel`, { method: "POST" });
+/** `GET /manager/digest` (8D, §12.11): the next digest, «Resúmenes» and today's counts. */
+export interface AcpDigestStatus {
+	next: string | null;
+	nextLocal: string | null;
+	conversationId: string | null;
+	today: { activations: number; activationsMax: number; tokensCapReached: boolean };
+}
+export const acpManagerDigest = () => acpJson<AcpDigestStatus>("/manager/digest");
+/** «Correrlo ahora»: `messageId` = the «No corrió» block it was pressed on. */
+export const acpRunDigest = (clientId: string, messageId?: number) =>
+	acpJson<{ messageId: number; replayed: boolean }>("/manager/digest/run", {
+		method: "POST",
+		body: JSON.stringify(messageId ? { clientId, messageId } : { clientId }),
+	});
 /** Replaces the projects it may read (§9.3): 404 `project-not-found` writes nothing. */
 export const acpSetManagerProjects = (projectIds: string[]) =>
 	acpJson<{ projects: AcpManager["projects"] }>("/manager/projects", {

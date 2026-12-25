@@ -555,49 +555,102 @@ test.describe("task actions", () => {
 		).toHaveLength(1);
 	});
 
-	test("raise a goal's budget: chosen, confirmed, sent once, with its scope", async ({
+	test("raise a goal's budget: its spend, ×2 and its spent task in one send (I-14)", async ({
 		app,
 		backend,
 		page,
 	}) => {
+		backend.taskSpend.set(30, { work: 96, coordination: 18, waits: 35, other: 1 });
 		await open(app, backend, page);
 		// «Te esperan»: the fourth row, past «Ver N más» (two shown).
 		await page.locator(".tb-wait").getByRole("button", { name: "Ver 3 más" }).click();
 		await page.getByRole("button", { name: "Ampliar «Optimización de CI»" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
-		await expect(d).toContainText("Usados 150 de 150 pedidos entre agentes (agotado)");
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de «Optimización de CI»" });
+		await expect(d.locator(".tb-budget-sub")).toHaveText("#30 · agotado");
+		await expect(d.locator(".tb-budget-used")).toHaveText("Usados 150 de 150 pedidos");
+		const spend = d.locator(".tb-spend-list");
+		await expect(spend.locator("dt")).toHaveText([
+			"Trabajo pedido",
+			"Coordinación (avisos)",
+			"Esperas y CI",
+			"Sin detalle",
+		]);
+		await expect(spend.locator(".tb-spend-n")).toHaveText(["96", "18", "35", "1"]);
+		await expect(d).toContainText("Los reintentos no cuentan.");
 		await expect(d.getByRole("radio")).toHaveCount(3);
-		for (const r of await d.getByRole("radio").all()) await expect(r).not.toBeChecked();
+		for (const name of ["+75 (+50 %)", "+150 (×2)", "Otro…"])
+			await expect(d.getByRole("radio", { name })).not.toBeChecked();
 		await expect(d.getByRole("radio").first()).toBeFocused();
-		await expect(d.getByRole("button", { name: "Ampliar" })).toBeDisabled();
-		await expect(d).toContainText("#32 tiene además su propio tope agotado");
-		await d.getByRole("radio", { name: "+50 pedidos" }).check();
-		await expect(d).toContainText("Suma 50: el tope pasa de 150 a 200; quedan 50 pedidos.");
-		await d.getByRole("button", { name: "Ampliar +50" }).dblclick();
+		await expect(d.getByRole("button", { name: /^Ampliar/ })).toBeDisabled();
+		const tick = d.getByRole("checkbox", {
+			name: "#32 Dividir la suite e2e en shards: su tope propio también está agotado (40/40) → +40",
+		});
+		await expect(tick).toBeChecked();
+		await d.getByRole("radio", { name: "+150 (×2)" }).check();
+		await expect(d.locator(".tb-budget-sum")).toHaveText("El tope pasa de 150 a 300; quedan 150.");
+		await d.getByRole("button", { name: "Ampliar +150 y 1 tarea" }).dblclick();
 		await expect(d).toHaveCount(0);
-		await expect(app.toast("#30: tope 200, quedan 50 pedidos")).toBeVisible();
-		expect(backend.taskWrites).toEqual([{ id: 30, add: 50, scope: "goal" }]);
+		await expect(app.toast("#30: tope 300, quedan 150 pedidos · #32: tope 80")).toBeVisible();
+		expect(backend.taskWrites).toEqual([
+			{ id: 30, add: 150, scope: "goal", also: [{ id: 32, add: 40, scope: "task" }] },
+		]);
 		expect(sends(backend)).toBe(0);
+		// Both spent rows of «Te esperan» are gone.
+		await expect(page.getByRole("button", { name: "Ampliar «Optimización de CI»" })).toHaveCount(0);
+		await expect(page.locator(".tb-wait")).not.toContainText("se gastaron");
 	});
 
-	test("raise a task's own budget; its goal, spent too, is said", async ({
+	test("«Otro…»: out of range keeps the button off; 37 is said", async ({ app, backend, page }) => {
+		await open(app, backend, page, `${BOARD}/30`);
+		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de «Optimización de CI»" });
+		await d.getByRole("radio", { name: "Otro…" }).check();
+		const field = d.getByRole("textbox", { name: "Cuántos pedidos sumar" });
+		await expect(field).toBeFocused();
+		await expect(field).toHaveAttribute("inputmode", "numeric");
+		const ok = d.getByRole("button", { name: /^Ampliar/ });
+		for (const bad of ["0", "10001", "2.5"]) {
+			await field.fill(bad);
+			await expect(d).toContainText("Entre 1 y 10.000.");
+			await expect(ok).toBeDisabled();
+		}
+		await field.fill("37");
+		await expect(d).not.toContainText("Entre 1 y 10.000.");
+		await expect(d.locator(".tb-budget-sum")).toHaveText("El tope pasa de 150 a 187; quedan 37.");
+		// The spent task unticked: only the root.
+		await d.getByRole("checkbox").uncheck();
+		await ok.click();
+		await expect(d).toHaveCount(0);
+		expect(backend.taskWrites).toEqual([{ id: 30, add: 37, scope: "goal" }]);
+	});
+
+	test("raise a task's own budget; its goal, spent too, is ticked in the same decision", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		await open(app, backend, page, `${BOARD}/32`);
 		await page.locator(".tb-fields").getByRole("button", { name: "Ampliar" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la tarea" });
-		await expect(d).toContainText(
-			"«Optimización de CI» también está agotado (150/150): ampliar solo esta tarea no alcanza.",
-		);
-		await d.getByRole("radio", { name: "+20 pedidos" }).check();
+		const d = page.getByRole("dialog", {
+			name: "Ampliar los pedidos de «#32 Dividir la suite e2e en shards»",
+		});
+		const root = d.getByRole("checkbox", {
+			name: "#30 Optimización de CI: su presupuesto también está agotado (150/150) → +150",
+		});
+		await expect(root).toBeChecked();
+		await d.getByRole("radio", { name: "+20 (+50 %)" }).check();
+		await expect(d.getByRole("button", { name: "Ampliar +20 y la épica" })).toBeEnabled();
+		await root.uncheck();
 		await d.getByRole("button", { name: "Ampliar +20" }).click();
 		await expect(page.locator(".tb-fields")).toContainText("40 de 60 propios");
 		expect(backend.taskWrites).toEqual([{ id: 32, add: 20, scope: "task" }]);
 	});
 
-	test("nothing is sent until the limit was read again", async ({ app, backend, page }) => {
+	test("nothing is sent until the limit was read again; a spend that cannot be read hides only itself", async ({
+		app,
+		backend,
+		page,
+	}) => {
 		await open(app, backend, page, `${BOARD}/30`);
 		// Two open; the done one folded.
 		await expect(page.locator(".tb-child")).toHaveCount(2);
@@ -605,22 +658,25 @@ test.describe("task actions", () => {
 		const held = new Promise<void>((r) => {
 			release = r;
 		});
+		backend.spendFails = true;
 		backend.override = async (method, path) => {
 			if (method === "GET" && path === "/acp/tasks/30") await held;
 			return false;
 		};
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
-		await d.getByRole("radio", { name: "+25 pedidos" }).check();
-		const ok = d.getByRole("button", { name: "Ampliar +25" });
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de «Optimización de CI»" });
+		await expect(d).toContainText("Leyendo en qué se gastó…");
+		await d.getByRole("radio", { name: "+75 (+50 %)" }).check();
+		const ok = d.getByRole("button", { name: "Ampliar +75 y 1 tarea" });
 		await expect(ok).toBeDisabled();
 		release();
 		await expect(ok).toBeEnabled();
+		await expect(d).toContainText("No se pudo leer el detalle del gasto.");
 		await ok.click();
-		await expect(page.locator(".tb-budget-line")).toContainText("150 de 175");
+		await expect(page.locator(".tb-budget-line")).toContainText("150 de 225");
 	});
 
-	test("a budget whose answer is lost: the limit read again before another try", async ({
+	test("a budget whose answer is lost: every limit read again before another try", async ({
 		app,
 		backend,
 		page,
@@ -628,19 +684,23 @@ test.describe("task actions", () => {
 		await open(app, backend, page, `${BOARD}/30`);
 		backend.override = async (method, path, route) => {
 			if (method !== "POST" || path !== "/acp/tasks/30/budget") return false;
-			// It was added; the answer never arrives.
-			backend.acpTasks.find((t) => t.id === 30)!.budget!.limit += 25;
+			// Both were added; the answer never arrives.
+			const t = (id: number) => backend.acpTasks.find((x) => x.id === id)!;
+			t(30).budget!.limit += 75;
+			t(32).taskBudget.limit += 40;
 			backend.taskWrites.push({ lost: true });
 			await route.abort();
 			return true;
 		};
 		await page.locator(".tb-budget-line").getByRole("button", { name: "Ampliar" }).click();
-		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de la épica" });
-		await d.getByRole("radio", { name: "+25 pedidos" }).check();
-		await d.getByRole("button", { name: "Ampliar +25" }).click();
-		await expect(d).toContainText("No sabemos si se amplió: antes el tope era 150 y ahora es 175.");
-		await expect(d).toContainText("Usados 150 de 175");
-		await expect(d.getByRole("button", { name: "Ampliar" })).toBeDisabled();
+		const d = page.getByRole("dialog", { name: "Ampliar el presupuesto de «Optimización de CI»" });
+		await d.getByRole("radio", { name: "+75 (+50 %)" }).check();
+		await d.getByRole("button", { name: "Ampliar +75 y 1 tarea" }).click();
+		await expect(d).toContainText(
+			"No sabemos si se amplió (#30: antes era 150, ahora es 225; #32: antes era 40, ahora es 80). Si ya está, cancelá; repetirlo suma otra vez.",
+		);
+		await expect(d.locator(".tb-budget-used")).toHaveText("Usados 150 de 225 pedidos");
+		await expect(d.getByRole("button", { name: /^Ampliar/ })).toBeDisabled();
 		for (const r of await d.getByRole("radio").all()) await expect(r).not.toBeChecked();
 		await page.waitForTimeout(400);
 		expect(backend.taskWrites).toEqual([{ lost: true }]);

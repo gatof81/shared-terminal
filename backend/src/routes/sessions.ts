@@ -348,6 +348,15 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 			}
 			throw err;
 		}
+		// 8D (spec-8d §12.10): the Manager's session never has an idle TTL. A turn
+		// of ACP is no activity for the sweeper (idleSweeper.ts: only a terminal,
+		// a REST call under /sessions/:id or exec output bump it), so with one the
+		// session would stop every night and the morning digest would never run.
+		// The interface never sends it; this closes the API, and no route sets it later.
+		if (acpAgentManager && validatedConfig?.idleTtlSeconds !== undefined) {
+			res.status(400).json({ error: "manager-no-idle-ttl" });
+			return;
+		}
 		// #202 — per-user quotas. The CPU/RAM budget check runs here
 		// (read-then-insert; racy under concurrent creates by the same
 		// user, accepted for v1 — see userQuotas.ts header). The session-
