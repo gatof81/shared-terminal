@@ -5859,10 +5859,9 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		// It approves a child of its story that is not its own…
 		await patch(as("hqa"), t1.id, { status: "review" });
 		expect((await patch(as("hdev"), t1.id, { status: "done" })).status).toBe(200);
-		// …but never its own story.
+		// …and its own story only once every child is done (#1416): t2 is open.
 		const own = await patch(as("hdev"), story.id, { status: "done" });
-		expect(own.status).toBe(403);
-		expect(own.body.error).toBe("self-approval");
+		expect([own.status, own.body.error]).toEqual([409, "open-children"]);
 		// Reassigned: the subtree is not its own any more.
 		expect((await patch(as("harq"), story.id, { assignee: "hqa" })).status).toBe(200);
 		expect((await patch(as("hdev"), t2.id, { priority: "low" })).status).toBe(403);
@@ -5876,6 +5875,277 @@ describe("ACP tasks: hierarchy — epic / story / task / bug (v45)", () => {
 		expect((await call(as("hdev"), "POST", "/tasks", { parentId: t2.id, title: "b" })).status).toBe(
 			403,
 		);
+	});
+
+	// ── Closing what is finished (#1416) ──────────────────────────────────
+	const eventsOf = (id: number) =>
+		(
+			db
+				.prepare("SELECT kind, actor, data FROM task_events WHERE task_id = ? ORDER BY id")
+				.all(id) as {
+				kind: string;
+				actor: string;
+				data: string;
+			}[]
+		).map((e) => ({ ...e, data: JSON.parse(e.data) }));
+	let convH = "";
+	const toAgent = async (to: string, body: string) => {
+		if (!convH)
+			convH = (
+				await call(owner, "POST", "/conversations", {
+					projectId: PH,
+					title: "Cierres",
+					clientRequestId: "f0000000-0000-4000-8000-0000000014a1",
+				})
+			).body.id;
+		const r = await call(owner, "POST", "/messages", { to, body, conversationId: convH });
+		expect(r.status, JSON.stringify(r.body)).toBe(201);
+		return (r.body.messages?.[0] ?? r.body) as { id: number };
+	};
+
+	it("#1416: closing clears the block in the same write, whatever the resolution", async () => {
+		const epic = await mk(owner, { title: "Bloqueos", type: "epic", coordinator: "harq" });
+		const t = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Hecha y bloqueada",
+			assignee: "hdev",
+			reviewer: "hqa",
+		});
+		expect((await patch(as("hdev"), t.id, { blockedReason: "espera el OK" })).status).toBe(200);
+		expect((await patch(as("hdev"), t.id, { status: "review" })).status).toBe(200);
+		const done = await patch(as("hqa"), t.id, { status: "done" });
+		expect(done.body).toMatchObject({ status: "done", blockedReason: null });
+		expect(row(t.id).blocked_reason).toBeNull();
+		// One event, the close's, says it: no separate `unblocked`.
+		expect(lastEvent(t.id).kind).toBe("approved");
+		expect(JSON.parse(lastEvent(t.id).data).blockedReason).toEqual(["espera el OK", null]);
+		// Discarding too, and a block set in the closing write itself does not survive it.
+		const w = await mk(as("harq"), { parentId: epic.id, title: "Descartada", assignee: "hdev" });
+		expect((await patch(as("hdev"), w.id, { blockedReason: "x" })).status).toBe(200);
+		const gone = await patch(as("harq"), w.id, { status: "done", resolution: "wontdo" });
+		expect(gone.body).toMatchObject({ resolution: "wontdo", blockedReason: null });
+		expect(JSON.parse(lastEvent(w.id).data).blockedReason).toEqual(["x", null]);
+		const p = await mk(as("harq"), { parentId: epic.id, title: "De la persona" });
+		const both = await patch(owner, p.id, { status: "done", blockedReason: "y" });
+		expect(both.body).toMatchObject({ status: "done", blockedReason: null });
+	});
+
+	it("#1416: its assignee closes it citing the person's message — the person's, of the project, that reached it, newer than the task", async () => {
+		const epic = await mk(owner, { title: "Deploy R51", type: "epic", coordinator: "harq" });
+		const t = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Aprobación del deploy",
+			assignee: "hdev",
+			reviewer: "hqa",
+		});
+		const done = (who: Who, messageId: unknown, extra: Record<string, unknown> = {}) =>
+			patch(who, t.id, { status: "done", messageId, ...extra });
+		const refused = async (messageId: unknown, status: number, error: string) => {
+			const r = await done(as("hdev"), messageId);
+			expect([r.status, r.body.error], JSON.stringify(r.body)).toEqual([status, error]);
+		};
+		// Without the message it is still self-approval.
+		expect((await patch(as("hdev"), t.id, { status: "done" })).body.error).toBe("self-approval");
+		const ins = db.prepare(
+			`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, created_at)
+			 VALUES (?, ?, 'hdev', ?, 'OK, desplegá', 'done', ?, NULL, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')))`,
+		);
+		// Not the person's: system's, an agent's.
+		await refused(
+			Number(ins.run(OWNER, "system", "request", PH, null).lastInsertRowid),
+			409,
+			"message-not-person",
+		);
+		await refused(
+			Number(ins.run(OWNER, "hqa", "request", PH, null).lastInsertRowid),
+			409,
+			"message-not-person",
+		);
+		// Another project's, another owner's, a direct one, one to another agent, a missing one: 404.
+		await refused(
+			Number(ins.run(OWNER, "owner", "request", "p-2", null).lastInsertRowid),
+			404,
+			"message-not-found",
+		);
+		await refused(
+			Number(ins.run("u-otro", "owner", "request", PH, null).lastInsertRowid),
+			404,
+			"message-not-found",
+		);
+		const direct = await call(owner, "POST", "/messages", { to: "hdev", body: "OK" });
+		await refused((direct.body.messages?.[0] ?? direct.body).id, 404, "message-not-found");
+		await refused((await toAgent("hqa", "OK, desplegá")).id, 404, "message-not-found");
+		await refused(9_999_999, 404, "message-not-found");
+		for (const bad of ["12", 1.5, {}]) await refused(bad, 400, "bad-message");
+		// Older than the task: it cannot be the person's word about it.
+		const old = ins.run(OWNER, "owner", "request", PH, "2000-01-01T00:00:00.000Z").lastInsertRowid;
+		await refused(Number(old), 409, "message-before-task");
+
+		const SECRET = "s3cr3t-close-by-message";
+		expect(
+			(await call(owner, "POST", `/projects/${PH}/secrets`, { name: "DEPLOY_KEY", value: SECRET }))
+				.status,
+		).toBe(201);
+		const ok = await toAgent("hdev", `OK, desplegá con ${SECRET}`);
+		db.prepare(
+			"UPDATE agent_messages SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second') WHERE id = ?",
+		).run(ok.id);
+		// Only its assignee cites it; only to close.
+		expect((await done(as("hqa"), ok.id)).body).toMatchObject({
+			error: "not-allowed",
+			need: "assignee",
+		});
+		expect((await done(as("harq"), ok.id)).body).toMatchObject({ error: "not-allowed" });
+		expect((await patch(as("hdev"), t.id, { status: "review", messageId: ok.id })).body.error).toBe(
+			"message-needs-done",
+		);
+		// Still no open descendant.
+		const bug = await mk(as("harq"), { parentId: t.id, title: "Falta el changelog" });
+		await refused(ok.id, 409, "open-children");
+		expect((await patch(as("harq"), bug.id, { status: "done", resolution: "wontdo" })).status).toBe(
+			200,
+		);
+
+		const closed = await done(as("hdev"), ok.id);
+		expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+		expect(closed.body).toMatchObject({ status: "done", resolution: "done", doneBy: "hdev" });
+		const [approved, evidence] = eventsOf(t.id).slice(-2);
+		expect(approved).toMatchObject({ kind: "approved", actor: "hdev" });
+		expect(evidence).toEqual({
+			kind: "closed-by-message",
+			actor: "hdev",
+			data: { message: ok.id, answer: "OK, desplegá con [secreto:DEPLOY_KEY]" },
+		});
+		// Done already: the message changes nothing.
+		expect((await done(as("hdev"), ok.id)).body.error).toBe("already-done");
+		// And reopening is still not the assignee's.
+		expect((await patch(as("hdev"), t.id, { status: "doing" })).body.error).toBe("self-approval");
+	});
+
+	it("#1416: the assignee of a story or epic closes it when every child is closed — at least one approved as done; never a task or a bug", async () => {
+		const epic = await mk(owner, { title: "Contenedores", type: "epic", coordinator: "harq" });
+		const story = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Historia",
+			type: "story",
+			assignee: "hdev",
+		});
+		const a = await mk(as("hdev"), { parentId: story.id, title: "A", assignee: "hqa" });
+		const b = await mk(as("hdev"), { parentId: story.id, title: "B", assignee: "hqa" });
+		// Nothing approved yet: the rule of every task.
+		expect((await patch(as("hdev"), story.id, { status: "done" })).body.error).toBe(
+			"self-approval",
+		);
+		await patch(as("hqa"), a.id, { status: "review" });
+		expect((await patch(as("hdev"), a.id, { status: "done" })).status).toBe(200);
+		expect((await patch(as("hdev"), story.id, { status: "done" })).body.error).toBe(
+			"open-children",
+		);
+		expect((await patch(as("hdev"), b.id, { status: "done", resolution: "wontdo" })).status).toBe(
+			200,
+		);
+		// One approved and one discarded: closable. Its assignee closes the container
+		// as done, not by discarding it (that is whoever controls it).
+		expect(
+			(await patch(as("hdev"), story.id, { status: "done", resolution: "wontdo" })).body.error,
+		).toBe("self-approval");
+		const closed = await patch(as("hdev"), story.id, { status: "done" });
+		expect(closed.status, JSON.stringify(closed.body)).toBe(200);
+		expect(closed.body).toMatchObject({ status: "done", doneBy: "hdev" });
+		// Only discards: nothing was approved — it creates a child, discards it, and
+		// that does not make its story done.
+		const hollow = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Hueca",
+			type: "story",
+			assignee: "hdev",
+		});
+		const h1 = await mk(as("hdev"), { parentId: hollow.id, title: "Para descartar" });
+		expect((await patch(as("hdev"), h1.id, { status: "done", resolution: "wontdo" })).status).toBe(
+			200,
+		);
+		expect((await patch(as("hdev"), hollow.id, { status: "done" })).body.error).toBe(
+			"self-approval",
+		);
+		// Without children it is not a container: the rule of every task.
+		const empty = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Vacía",
+			type: "story",
+			assignee: "hdev",
+		});
+		expect((await patch(as("hdev"), empty.id, { status: "done" })).body.error).toBe(
+			"self-approval",
+		);
+		// A task with its bugs all done is a task: its reviewer closes it.
+		const task = await mk(as("harq"), { parentId: epic.id, title: "Tarea", assignee: "hdev" });
+		const tb = await mk(as("harq"), { parentId: task.id, title: "Bug", assignee: "hqa" });
+		expect((await patch(as("harq"), tb.id, { status: "done", resolution: "wontdo" })).status).toBe(
+			200,
+		);
+		expect((await patch(as("hdev"), task.id, { status: "done" })).body.error).toBe("self-approval");
+		// An epic root: its assignee too (the coordinator is someone else).
+		const root = await mk(owner, { title: "Épica", type: "epic", coordinator: "harq" });
+		expect((await patch(as("harq"), root.id, { assignee: "hdev" })).status).toBe(200);
+		const s1 = await mk(as("harq"), { parentId: root.id, title: "S", type: "story" });
+		expect((await patch(as("harq"), s1.id, { status: "done" })).status).toBe(200);
+		expect((await patch(as("hdev"), root.id, { status: "done" })).body).toMatchObject({
+			status: "done",
+			doneBy: "hdev",
+		});
+		// Its last child moved away: not a container any more.
+		const lone = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Una sola",
+			type: "story",
+			assignee: "hdev",
+		});
+		const only = await mk(as("harq"), { parentId: lone.id, title: "Hija" });
+		expect((await patch(as("harq"), only.id, { status: "done" })).status).toBe(200);
+		const v = await ver(lone.id);
+		db.prepare("UPDATE tasks SET parent_id = ? WHERE id = ?").run(epic.id, only.id);
+		expect(
+			(await call(as("hdev"), "PATCH", `/tasks/${lone.id}`, { version: v, status: "done" })).body
+				.error,
+		).toBe("self-approval");
+	});
+
+	it("#408: whoever controls it discards it even after having been its assignee; done keeps the rule", async () => {
+		const epic = await mk(owner, { title: "Descartes", type: "epic", coordinator: "harq" });
+		const t = await mk(as("harq"), { parentId: epic.id, title: "Fue mía", assignee: "harq" });
+		const dup = await mk(as("harq"), { parentId: epic.id, title: "Original" });
+		expect((await patch(as("harq"), t.id, { assignee: "hdev" })).status).toBe(200);
+		expect((await patch(as("harq"), t.id, { status: "done" })).body.error).toBe("self-approval");
+		const gone = await patch(as("harq"), t.id, {
+			status: "done",
+			resolution: "duplicate",
+			duplicateOf: dup.id,
+		});
+		expect(gone.body).toMatchObject({ status: "done", resolution: "duplicate", doneBy: "harq" });
+		// Reopening it is still an approver's undoing: not who was its assignee.
+		expect((await patch(as("harq"), t.id, { status: "todo" })).body.error).toBe("self-approval");
+		// The delegated assignee of a story discards inside it, its own task included.
+		const story = await mk(as("harq"), {
+			parentId: epic.id,
+			title: "Delegada",
+			type: "story",
+			assignee: "hdev",
+		});
+		const mine = await mk(as("hdev"), { parentId: story.id, title: "Mía", assignee: "hdev" });
+		expect((await patch(as("hdev"), mine.id, { status: "done" })).body.error).toBe("self-approval");
+		expect(
+			(await patch(as("hdev"), mine.id, { status: "done", resolution: "wontdo" })).status,
+		).toBe(200);
+		// Not controlling it: its assignee or reviewer does not discard on that ground.
+		const other = await mk(as("harq"), { parentId: epic.id, title: "Ajena", assignee: "hqa" });
+		expect(
+			(await patch(as("hqa"), other.id, { status: "done", resolution: "wontdo" })).body.error,
+		).toBe("self-approval");
+		expect(
+			(await patch(as("hdev"), other.id, { status: "done", resolution: "wontdo" })).body,
+		).toMatchObject({
+			error: "not-allowed",
+		});
 	});
 
 	it("closing as done with a dep still open: 409 open-dependencies, decided in the statement; wontdo/duplicate are not refused (#396)", async () => {

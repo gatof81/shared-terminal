@@ -56,6 +56,8 @@ import { redactorFor } from "./projectSecrets.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+/** A child `c` closed as done — approved, not discarded: what makes a container closable by its assignee. */
+const APPROVED_CHILD_SQL = "c.status = 'done' AND c.resolution = 'done'";
 export const TITLE_MAX = 200;
 export const DESCRIPTION_MAX = 8000;
 const REASON_MAX = 500;
@@ -614,6 +616,15 @@ export class AcpTasks {
 			[t.owner_user_id, t.id, OPEN_CHILDREN_MAX],
 		);
 		return r.results;
+	}
+
+	/** `t` has a child closed as done (`APPROVED_CHILD_SQL`). */
+	private async hasApprovedChild(t: TaskRow): Promise<boolean> {
+		const r = await dbQuery(
+			`SELECT 1 FROM tasks c WHERE c.owner_user_id = ? AND c.parent_id = ? AND ${APPROVED_CHILD_SQL} LIMIT 1`,
+			[t.owner_user_id, t.id],
+		);
+		return r.results.length > 0;
 	}
 
 	/** The parent of `t`, or null for a root. */
@@ -1304,12 +1315,13 @@ export class AcpTasks {
 				put("agent_note_message", (await this.acp.runningIn(actor.agent, actor.key))?.id ?? null);
 			}
 		}
+		// Closing clears the block in the same write (#1416): a done task waits for nothing.
+		const closing = has("status") && b.status === "done" && t.status !== "done";
 		if (has("blockedReason")) {
 			need(isAssignee, "blockedReason", "assignee");
-			put(
-				"blocked_reason",
-				b.blockedReason === null ? null : line(b.blockedReason, REASON_MAX, "invalid-reason"),
-			);
+			const reason =
+				b.blockedReason === null ? null : line(b.blockedReason, REASON_MAX, "invalid-reason");
+			put("blocked_reason", closing ? null : reason);
 		}
 		let type: TaskType | null = null;
 		if (has("type")) {
@@ -1323,31 +1335,73 @@ export class AcpTasks {
 		let to: TaskStatus | null = null;
 		// Closed with resolution done: also needs every dep done (#396).
 		let closingAsDone = false;
+		// Closed by its assignee on the person's word (`messageId`): only the
+		// closing write; the message is checked after the role, and its event is
+		// written with the close.
+		const byMessage = b.messageId !== undefined && b.messageId !== null;
+		let evidence: MessageRow | null = null;
+		// Closed by the assignee of a story or epic whose children are all done:
+		// the closing statement also requires it still has one.
+		let container = false;
 		if (has("resolution") || has("duplicateOf"))
 			if (b.status !== "done") throw new TaskError(400, "resolution-needs-done");
+		if (byMessage && b.status !== "done") throw new TaskError(400, "message-needs-done");
 		if (has("status")) {
 			to = oneOf(b.status, STATUSES, "bad-status");
 			if (to === "done" || t.status === "done") {
-				// Approval (and its undoing): never the assignee — the one the task
-				// has, the one this same write gives it, or any it had before (a
-				// coordinator could otherwise reassign its own task away and approve it).
+				const resolution = !closing
+					? null
+					: b.resolution === undefined || b.resolution === null
+						? "done"
+						: oneOf(b.resolution, RESOLUTIONS, "bad-resolution");
 				if (actor.kind === "agent") {
-					if (me === t.assignee || me === newAssignee || (await this.wasAssignee(t, me as string)))
-						throw new TaskError(403, "self-approval", {
-							message:
-								"el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona",
-						});
-					if (me !== t.reviewer && !ctl)
-						throw new TaskError(403, "not-allowed", {
-							field: "status",
-							need: "reviewer-or-coordinator",
-						});
+					if (byMessage) {
+						// The person decided, in a message the assignee cites (#1416): it is
+						// their approval, not the assignee's.
+						need(isAssignee, "messageId", "assignee");
+					} else if (closing && resolution !== "done" && ctl) {
+						// Discarding claims no work was done (#408): whoever controls it,
+						// even after having been its assignee.
+					} else if (
+						closing &&
+						resolution === "done" &&
+						isAssignee &&
+						(t.type === "story" || t.type === "epic") &&
+						(await this.hasApprovedChild(t))
+					) {
+						// A story or epic is its children's work, each approved on its own:
+						// its assignee closes it when they are all closed (checkClose and the
+						// statement) and at least one was approved as done (#1416). Discards
+						// alone do not count: the assignee controls its children, so it could
+						// create one, discard it and close the container with nothing approved.
+						container = true;
+					} else {
+						// Approval (and its undoing): never the assignee — the one the task
+						// has, the one this same write gives it, or any it had before (a
+						// coordinator could otherwise reassign its own task away and approve it).
+						if (
+							me === t.assignee ||
+							me === newAssignee ||
+							(await this.wasAssignee(t, me as string))
+						)
+							throw new TaskError(403, "self-approval", {
+								message:
+									"el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona",
+							});
+						if (me !== t.reviewer && !ctl)
+							throw new TaskError(403, "not-allowed", {
+								field: "status",
+								need: "reviewer-or-coordinator",
+							});
+					}
 				}
-				if (to === "done" && t.status !== "done") {
-					const resolution =
-						b.resolution === undefined || b.resolution === null
-							? "done"
-							: oneOf(b.resolution, RESOLUTIONS, "bad-resolution");
+				if (byMessage && closing) {
+					evidence = await this.personMessage(ownerUserId, actor, t, b.messageId);
+					// The person's word is about this task: never a message older than it.
+					if (evidence.created_at <= t.created_at)
+						throw new TaskError(409, "message-before-task", { message: evidence.id });
+				}
+				if (closing && resolution !== null) {
 					let duplicateOf: number | null = null;
 					if (resolution === "duplicate") {
 						const orig = await this.visible(ownerUserId, actor, b.duplicateOf);
@@ -1361,12 +1415,13 @@ export class AcpTasks {
 					await this.checkClose(t, closingAsDone);
 					set.push(`done_at = ${NOW}`, "done_by = ?", "resolution = ?", "duplicate_of = ?");
 					params.push(actorName(actor), resolution, duplicateOf);
+					if (!has("blockedReason")) set.push("blocked_reason = NULL");
 				} else if (to !== "done") {
 					if (t.archived_at !== null)
 						throw new TaskError(409, "archived", { message: "desarchivala primero" });
 					this.checkParentOpen(await this.parentOf(t));
 					set.push("done_at = NULL", "done_by = NULL", "resolution = NULL", "duplicate_of = NULL");
-				} else if (has("resolution") || has("duplicateOf"))
+				} else if (has("resolution") || has("duplicateOf") || byMessage)
 					throw new TaskError(409, "already-done", {
 						message: "reabrila para cerrarla de otra forma",
 					});
@@ -1379,7 +1434,6 @@ export class AcpTasks {
 		// still hold when the row is written (the root may have been handed
 		// over, a delegated story reassigned or the element moved).
 		const guard = actor.kind === "agent" && t.parent_id !== null && ctl;
-		const closing = to === "done" && t.status !== "done";
 		const reopening = to !== null && to !== "done" && t.status === "done";
 		const n = params.length;
 		const write = () =>
@@ -1389,6 +1443,7 @@ export class AcpTasks {
 				${guard ? `AND ${ctlSql("tasks.parent_id", "COALESCE(tasks.root_id, tasks.id)", `?${n + 1}`, `?${n + 3}`)}` : ""}
 				${closing ? `AND NOT ${openBelowSql("tasks.id", `?${n + 3}`)}` : ""}
 				${closing && closingAsDone ? `AND NOT ${openDepSql("tasks.id", `?${n + 3}`)}` : ""}
+				${container ? `AND EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = ?${n + 3} AND c.parent_id = tasks.id AND ${APPROVED_CHILD_SQL})` : ""}
 				${reopening ? "AND archived_at IS NULL AND (parent_id IS NULL OR (SELECT p.status FROM tasks p WHERE p.id = tasks.parent_id) != 'done')" : ""}
 				${type !== null ? `AND origin_key IS NULL AND (parent_id IS NULL OR ${RANK_SQL("(SELECT p.type FROM tasks p WHERE p.id = tasks.parent_id)")} > ${RANK_SQL(`?${n + 5}`)})` : ""}
 			 RETURNING *`,
@@ -1404,6 +1459,21 @@ export class AcpTasks {
 			: await write();
 		const row = r.results[0];
 		if (row) {
+			// The person's message the close stands on, after the close's own event.
+			// A second statement: an UPDATE cannot insert, and a failure between the
+			// two leaves a close without its evidence — never evidence without a close.
+			if (evidence)
+				await dbQuery(
+					`INSERT INTO task_events (owner_user_id, task_id, actor, kind, data)
+					 VALUES (?, ?, ?, 'closed-by-message', json_object('message', ?, 'answer', ?))`,
+					[
+						ownerUserId,
+						row.id,
+						actorName(actor),
+						evidence.id,
+						(await redactorFor(ownerUserId))(evidence.body).slice(0, 1000),
+					],
+				);
 			// Closing as a duplicate linked the original (a version later, by trigger).
 			const out =
 				closing && row.resolution === "duplicate"
@@ -1417,6 +1487,11 @@ export class AcpTasks {
 		if (now && now.version === version) {
 			if (type !== null) await this.checkType(now, type);
 			if (closing) await this.checkClose(now, closingAsDone);
+			if (container && !(await this.hasApprovedChild(now)))
+				throw new TaskError(403, "self-approval", {
+					message:
+						"ya no tiene una hija aprobada como done: la aprueba su reviewer, el coordinador o la persona",
+				});
 			if (reopening) {
 				if (now.archived_at !== null) throw new TaskError(409, "archived");
 				this.checkParentOpen(await this.parentOf(now));
@@ -1943,22 +2018,27 @@ export class AcpTasks {
 			throw new TaskError(403, "not-coordinator", { assignee: t.assignee });
 	}
 
-	private async scopeApprovedByMessage(
+	/**
+	 * A message of the person that `actor` cites about task `t` (scope-approved
+	 * and done `--message`): the person's own request, of the task's project. Who
+	 * may cite it is the caller's check; whether its text approves is the agent's
+	 * declaration, kept in the event with that text.
+	 */
+	private async personMessage(
 		ownerUserId: string,
 		actor: TaskActor,
 		t: TaskRow,
 		messageId: unknown,
-	) {
+	): Promise<MessageRow> {
 		if (typeof messageId !== "number" || !Number.isSafeInteger(messageId))
 			throw new TaskError(400, "bad-message");
-		if (actor.kind === "agent") await this.mayDeclareScope(t, actor.agent.name);
 		const m = await this.acp.message(ownerUserId, messageId);
 		// A direct message or another project's is the same 404 as a missing one:
 		// an agent does not learn what exists outside its project.
 		if (!m || m.project_id !== t.project_id) throw new TaskError(404, "message-not-found");
-		// The event keeps the message's text, which the coordinator then reads: an
-		// agent names only a post of the person that reached it (that row, or
-		// another row of the same post), never one sent to another agent (#295).
+		// The event keeps the message's text, which the agent then reads: an agent
+		// names only a post of the person that reached it (that row, or another row
+		// of the same post), never one sent to another agent (#295).
 		if (actor.kind === "agent" && m.to_id !== actor.agent.name) {
 			const mine = m.client_id
 				? await dbQuery<{ n: number }>(
@@ -1970,6 +2050,17 @@ export class AcpTasks {
 		}
 		if (m.from_id !== "owner" || m.kind !== "request")
 			throw new TaskError(409, "message-not-person", { message: m.id, from: m.from_id });
+		return m;
+	}
+
+	private async scopeApprovedByMessage(
+		ownerUserId: string,
+		actor: TaskActor,
+		t: TaskRow,
+		messageId: unknown,
+	) {
+		if (actor.kind === "agent") await this.mayDeclareScope(t, actor.agent.name);
+		const m = await this.personMessage(ownerUserId, actor, t, messageId);
 		if (t.conversation_id !== null && m.conversation_id !== t.conversation_id)
 			throw new TaskError(409, "message-other-conversation", { message: m.id });
 		const r = await dbQuery<EventRow>(

@@ -114,7 +114,7 @@ const REASONS = {
 	"bad-type": "tipo inválido: epic, story, task o bug",
 	"bad-resolution": "resolución inválida: done, wontdo o duplicate",
 	"link-not-found": "no hay ese enlace",
-	"self-approval": "el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona",
+	"self-approval": "el responsable de una tarea no la aprueba: la aprueba su reviewer, el coordinador o la persona (si la persona ya la dio por hecha en un mensaje: st task done <id> --message <n>)",
 	"not-in-project": "ese agente no es de este proyecto",
 	"not-a-root": "solo una raíz (un elemento sin padre) tiene coordinador",
 	"not-approvable": "el alcance se aprueba en el objetivo (la raíz) o en una historia, no en una tarea",
@@ -123,7 +123,9 @@ const REASONS = {
 	"question-not-accepted": "la persona no respondió esa pregunta (la declinó, la canceló o sigue abierta)",
 	"question-other-request": "esa pregunta es de otra solicitud que la de este objetivo",
 	"message-not-found": "no hay un mensaje con ese id en el proyecto del objetivo",
-	"message-not-person": "ese mensaje no es de la persona: solo un mensaje suyo aprueba el alcance",
+	"message-not-person": "ese mensaje no es de la persona: solo un mensaje suyo vale como su aprobación",
+	"message-before-task": "ese mensaje es anterior a la tarea: no puede ser la decisión de la persona sobre ella",
+	"message-needs-done": "--message va solo al cerrar (st task done <id> --message <n>)",
 	"message-other-conversation": "ese mensaje es de otra conversación que la del objetivo",
 	"goal-budget": "el objetivo usó su presupuesto de pedidos entre agentes: no se envió nada; informá el estado y esperá a la persona",
 	// Said per command below (NO_PROJECT): tasks, secrets and waits all answer it.
@@ -1068,7 +1070,14 @@ function taskUsage(asked = false) {
   st task unlink <id> <tipo de enlace> <ref>        quitar un enlace o una relación (los mismos permisos que agregarlo)
   st task parent <id> <padre|none>                  moverla (quien la controla a ella y al padre nuevo); none = sin padre
   st task type <id> epic|story|task|bug             cambiar el tipo (si el padre y los hijos lo permiten)
-  st task done <id> [--resolution wontdo|duplicate [--of <id>]]   (el reviewer o quien la controla; nunca el responsable; sin descendientes abiertos)
+  st task done <id> [--resolution wontdo|duplicate [--of <id>]] [--message <n>]
+                                                    cerrar, sin descendientes abiertos; limpia el bloqueo. La cierra su reviewer o
+                                                    quien la controla, nunca quien fue su responsable; además:
+                                                    · descartar (wontdo|duplicate): quien la controla, aunque haya sido su responsable;
+                                                    · historia o épica con todas sus hijas cerradas y al menos una hecha (done,
+                                                      no descartada): su responsable;
+                                                    · --message <n>: su responsable, citando el mensaje de la persona que la da por
+                                                      hecha (suyo, de este proyecto, que te llegó, posterior a la tarea; queda su texto)
   st task note <id> "texto" | st task note <id> -f archivo
                                                     tu nota de la tarea (≤ 2 KB, reemplaza la anterior), con tres apartados:
                                                     Decisiones · Descartado · Próximo paso (el responsable o quien la controla)
@@ -1253,13 +1262,16 @@ async function task(list) {
 	else if (sub === "done" && id) {
 		const [res, r1] = option(rest1, "--resolution");
 		const [of, r2] = option(r1, "--of");
-		if (r2.length !== 1 || (of && res !== "duplicate")) taskUsage();
+		const [mid, r3] = option(r2, "--message");
+		if (r3.length !== 1 || (of && res !== "duplicate")) taskUsage();
 		const ofId = of !== null ? idArg("--of", of) : null;
+		const messageId = mid !== null ? idArg("--message", mid) : null;
 		const t = await call("PATCH", `/tasks/${encodeURIComponent(id)}`, {
 			version: await versionOf(),
 			status: "done",
 			...(res ? { resolution: res } : {}),
 			...(ofId !== null ? { duplicateOf: ofId } : {}),
+			...(messageId !== null ? { messageId } : {}),
 		});
 		console.log(taskLine(t));
 		// Learning without a standing process (spec v2 §5): closing a bug or a story is when what was

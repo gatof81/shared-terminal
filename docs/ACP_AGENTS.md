@@ -874,7 +874,7 @@ is read with it (`state`, below) and never written over it.
 | `GET /api/acp/tasks?projectId=&openAfter=&doneBefore=` | the board: open tasks by id (150 a page, `nextOpen`), done ones newest first (50 a page, `nextDone`; the trees of archived epics left out) — ≤ 200 tasks a page, no cap per project —, with links, and `ancestors`: the elements above the page's that the page does not carry, so a tree has no false orphan; an agent: its project. `&archived=1[&archivedBefore=]`: the archived epics instead (`archived`, `nextArchived`) |
 | `GET /api/acp/tasks/:id` | the task with links, its `parent`, `ancestors` (root first: `{id, type, title, status}`), direct `children` (with `progress`), `relations` both ways (`blockedBy`, `blocks`, `relates`, `duplicates`, `duplicatedBy`), the subtree's `tokens` (as Métricas sums them; an interrupted run — still `uncertain`, or each requeued attempt, also of one cancelled afterwards — counts in `missing`; a cancelled message is out only if it never reached the agent, `attempts` = 0), the last 200 events, and `spend` (#964): what its budget went on — `{work, coordination, waits, other}` of a root's subtree against `budget_used` (with `top`: its three tasks that spent the most, `{id, title, used}`), of a task's own against `requests_used`. Each counted row in one category: `waits` (a delivery or a continuation, `wait_id`), `coordination` (a notice), `work` (any other agent request); a request cancelled before any attempt is out (v58 gives it back); `other` = used − the three, ≥ 0 (deleted rows, drift, the cancelled ones counted before v58) |
 | `GET /api/acp/tasks/:id/tree` | the element and its descendants, shallowest first (≤ 500, `truncated`), each with its derived state; `ancestors`; the subtree's `tokens` |
-| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, type?, blockedReason?, coordinator?, note?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s. An agent's hand-over (`coordinator`) carries its `note` (400 `note-required`), written as by `/note` in the same statement |
+| `PATCH /api/acp/tasks/:id {version, title?, description?, assignee?, reviewer?, priority?, status?, resolution?, duplicateOf?, messageId?, type?, blockedReason?, coordinator?, note?}` | a versioned change: 409 `stale` with the current row; see *Hierarchy* for `type`, `resolution` and the 409s; `messageId` only with `status: "done"` (400 `message-needs-done`; on a task already done, 409 `already-done`), see *Who may do what*. An agent's hand-over (`coordinator`) carries its `note` (400 `note-required`), written as by `/note` in the same statement |
 | `POST /api/acp/tasks/:id/note {note}` | **the agent's note** (v53, `st task note <id> "…" \| -f file`): what only the agent knows — decisions, what it discarded, the next step. ≤ 2 KB (413 `note-too-large`), three sections each a line starting with `Decisiones`, `Descartado` and `Próximo paso` (400 `note-sections`, `missing`), an agent's text through `redactSecrets`. Its assignee or whoever controls it, or the person. It replaces the one before and bumps no version (a note is no state change); its history is `task_events` kind `note` with the whole text (trigger `trg_task_note`). The task's view carries it as `note: {text, at, by, messageId} \| null`; `st task show` and `st status` print it marked unverified |
 | `POST /api/acp/tasks/:id/parent {version, parentId \| null}` | move it (*Hierarchy*); answers `{task, moved: {requests, from, to}}` |
 | `POST /api/acp/tasks/:id/archive {version, archived}` | an epic root `done` out of (or back into) the default view; the person or its coordinator (409 `not-archivable`) |
@@ -916,7 +916,30 @@ An agent writes (any route but `GET`) only with the credential of a session whos
   that. Checked in the INSERT like control;
 - `done`, and reopening a done task: an agent that is **not the assignee** (neither the current one,
   the one the same write sets, nor any it had before — its history says) and is the task's `reviewer` or controls it; the assignee
-  never (403 `self-approval`). A status grants nothing else (no deploy, no merge).
+  never (403 `self-approval`). A status grants nothing else (no deploy, no merge). Three ways out
+  for what is finished (#1416), each only to close, never to reopen:
+  - **on the person's word** (`messageId`, `st task done <id> --message <n>`): the current assignee
+    closes it citing a message of the person. The backend checks what `scope-approved --message`
+    checks — the person's own request (`system`'s or an agent's: 409 `message-not-person`), of the
+    task's project (another's, a direct one, another owner's or a missing one: 404
+    `message-not-found`), and one that reached the caller (its row or another row of the same post;
+    else the same 404, #295) — and that it is newer than the task (409 `message-before-task`).
+    Another agent naming it: 403 `not-allowed`, `need: "assignee"`. Any resolution; no open
+    descendant (and, as done, no open `dep`) as any close. After the close's own event, a
+    `closed-by-message` event keeps `{message, answer}` (its text through `redactSecrets`, ≤ 1000
+    chars) — a second statement: a failure in between leaves the close without it, never the
+    reverse;
+  - **a complete container**: the assignee of a `story` or `epic` closes it as `done` when every
+    descendant is closed (409 `open-children` otherwise) and at least one child was closed as
+    `done` — discards alone do not count: the assignee controls its children, and could otherwise
+    create one, discard it and close the container with nothing approved (403 `self-approval`). The
+    closing statement requires that child to still be there. Never a task or a bug, never automatic;
+  - **discarding** (`resolution` `wontdo` | `duplicate`): whoever controls it, even when it is or
+    was its assignee (#408) — a discard claims no work. `done` as done keeps the rule above.
+
+  Closing (any resolution, by anyone) clears `blockedReason` in the same write: the close's event
+  carries `blockedReason: [old, null]`; a `blockedReason` sent in the closing write itself is not
+  kept.
 
 Every write is `UPDATE … WHERE version = ?`; a write on a child allowed by controlling it also
 requires that control to still hold, in the same statement (the same SQL as the check: the root's
@@ -966,7 +989,7 @@ the token's identity.
 
 `task_events` is append-only, written by the v29 triggers in the statement that made the change:
 `created`, `status`, `assigned`, `coordinator`, `blocked`/`unblocked`, `approved`/`reopened`, `link`,
-`budget`, `updated`, `scope-approved`, and since v45 `resolution` (closed as wontdo/duplicate),
+`budget`, `updated`, `scope-approved`, `closed-by-message` (#1416), and since v45 `resolution` (closed as wontdo/duplicate),
 `reparented`, `type-changed`, `archived`/`unarchived`, `unlink` — with the actor and every changed field as `[old, new]`. Every write pushes
 `{type: "task", task}` over `/ws/acp` to the owner.
 
