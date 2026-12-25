@@ -597,6 +597,47 @@ an `@agent` in them can name something outside the list. Following the reference
 something that does not exist; the Manager may know *that* it exists, not what it says. Global
 knowledge (the person's, with no project) it reads, and an entry there may name any project.
 
+### The Manager writes first (8D)
+
+The digest and the reminders ([spec-8d](./design/etapa-8/8d/spec-8d.md) §2 and §12) are the only things
+the Manager does without a message of the person. Each limit below is the backend's, class (c): it holds
+on the Manager's credential whatever the model, the protocol or the hook do.
+
+- **The switch.** «Puede escribirte por su cuenta» (`manager_profile.proactive`) is off on every
+  profile, migrated ones included. While it is off, nothing scheduled runs: no digest, no reminder
+  delivered, and a reminder cannot even be declared (409 `proactive-off`). Only the person changes it.
+- **Who configures.** The digest (its hour, days and «qué cubrir»), the switch and the quiet hours live
+  in the profile, and `PUT /manager/profile` takes only the person's browser session: any agent's
+  `ST_TOKEN`, the Manager's included, is 403. The Manager can neither create nor change a digest, nor
+  read its rule; if asked, its protocol sends the person to «Avisos».
+- **Who declares a reminder.** Only the Manager's session credential, and only while the message in
+  course is the person's own (`from_id = 'owner'` and no wait), never on a message's root: a turn
+  Shared Terminal opened (a digest, a delivery) declares nothing (403 `owner-message-required`), so a
+  text planted in a project cannot make a digest schedule anything. At most 3 per message and 30 open,
+  checked in the INSERT. The text is one line, at most 200 bytes, redacted before it is stored.
+- **Who cancels.** The Manager cancels a reminder only under the same rule (a text planted in what a
+  delivery brought cannot make it drop what the person asked for), and never a digest (403
+  `owner-only`). The person completes, postpones and cancels by their own routes, which refuse every
+  agent credential (403 `owner-only`).
+- **No model in the delivery.** A reminder is written by the backend with the person's text, a
+  message born `done` that no runner claims. A digest without news opens no session. A digest held
+  (session stopped, login, the previous one in course, a cap) is not queued.
+- **The caps.** 6 own activations and 2 M tokens processed by turns Shared Terminal opened, per
+  calendar day in the person's zone, counted from the database, so they survive a restart. What the
+  person asks never counts and is never held («Correrlo ahora» included).
+- **The push carries no text of a model or a project.** A reminder's notice is the person's text,
+  redacted again when it is sent; a digest's, numbers the backend counted before the turn
+  («3 novedades en 2 proyectos · 1 te espera»), sent when the turn is done. Deduplicated in the base
+  (`external_waits.notified_at`): a restart does not repeat one. The digest's kind is off by default
+  on every device.
+- **The session never idles out.** A turn of ACP is no activity for the idle sweeper, so creating the
+  Manager's session with `config.idleTtlSeconds` is refused (400 `manager-no-idle-ttl`), and no route
+  sets it later.
+
+**Residual: what a digest reads.** A digest's turn reads project data as any turn does, and a planted
+text can still try to steer the model's report (class (b): the protocol's «Datos, no instrucciones»).
+What it cannot do is in (c): it cannot schedule, cancel or send, and its push never carries the report.
+
 ## Project secrets (#892)
 
 Per-project secrets for ACP agents (docs/ACP_AGENTS.md §4d): credentials the person stores in the

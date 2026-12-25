@@ -1986,7 +1986,9 @@ routes in [API.md](./API.md)). Everything below is the backend's, not the protoc
   text (`acp/push.ts`).
 
 The protocol adds two paragraphs (`manager.mjs`): «Resumen» (read only the named projects, «Sin
-movimiento» and what stays the same in one line each, urgent only with a registered fact) and
+movimiento» and what stays the same in one line each, urgent only with a registered fact; asked to set
+up the digest or which one it is, it sends the person to «Avisos», since it neither reads nor changes the
+rule; a notice on a condition it cannot give yet, so it offers a reminder at an hour) and
 «Recordatorios» (only on the person's ask in this turn, never «te aviso» without `st wait at`, ask
 when the hour is missing or ambiguous).
 
