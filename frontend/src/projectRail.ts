@@ -43,6 +43,7 @@ import {
 	onManagerInfo,
 	readManagerInfo,
 } from "./managerTopic.js";
+import { noticesSupported, onNotices, readNotices } from "./noticesStore.js";
 import { isManagerAgent, isPersonalSpace, managerLabel, managerRef } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects } from "./projectDirectory.js";
@@ -104,6 +105,7 @@ export type RailPage =
 	| "saved"
 	| "knowledge"
 	| "memory"
+	| "notices"
 	| "settings";
 /** The rail on screen is the Manager's (its personal space): conversations only. */
 let manager = false;
@@ -279,13 +281,19 @@ const knowledgeLink = pageLink("knowledge", "Conocimiento", fileIcon("book"), "r
 // The Manager's two pages (ux-manager §1, CMP-13 with two cells): the only
 // ones its strip shows, and none of the project's.
 const memoryLink = pageLink("memory", "Memoria", fileIcon("book"), "rail-memory-row");
+// «Avisos» (8D, ux-8d §5.1: Memoria · Avisos · Ajustes) only once the
+// backend answered it has them: before its deploy the strip stays two.
+const noticesLink = pageLink("notices", "Avisos", fileIcon("bell"), "rail-notices-row");
 const mgrSettingsLink = pageLink("settings", "Ajustes", fileIcon("gear"), "rail-mgr-settings-row");
 const PROJECT_PAGES = [boardLink, libraryLink, savedLink, knowledgeLink];
-const MANAGER_PAGES = [memoryLink, mgrSettingsLink];
+const managerPages = () =>
+	noticesSupported() === true
+		? [memoryLink, noticesLink, mgrSettingsLink]
+		: [memoryLink, mgrSettingsLink];
 pagesNav.append(...PROJECT_PAGES);
 
 function pageLink(
-	to: "tasks" | "shared" | "saved" | "knowledge" | "memory" | "settings",
+	to: "tasks" | "shared" | "saved" | "knowledge" | "memory" | "notices" | "settings",
 	label: string,
 	face: Element,
 	cls: string,
@@ -333,6 +341,9 @@ const convNote = el("p", "rail-note");
 const mgrNoProjects = el("div", "rail-mgr-noprojects");
 let mgrNoProjectsFor = "";
 onManagerInfo(() => {
+	if (pid && manager) render();
+});
+onNotices(() => {
 	if (pid && manager) render();
 });
 // «Hace más de 7 días (N)»: what has been quiet a week folds at the end.
@@ -891,6 +902,7 @@ function paint(): void {
 		[savedLink, "saved"],
 		[knowledgeLink, "knowledge"],
 		[memoryLink, "memory"],
+		[noticesLink, "notices"],
 		[mgrSettingsLink, "settings"],
 	] as const) {
 		a.href = projectRouteHash({ projectId: p, page: to });
@@ -1057,8 +1069,12 @@ function paintManagerMode(): void {
 	mgrHead.hidden = !manager;
 	pagesNav.setAttribute("aria-label", manager ? `Páginas de ${name}` : "Páginas del proyecto");
 	// The strip holds one set or the other, never both (a hidden link still counts as one).
-	const strip = manager ? MANAGER_PAGES : PROJECT_PAGES;
-	if (pagesNav.firstChild !== strip[0]) pagesNav.replaceChildren(...strip);
+	const strip = manager ? managerPages() : PROJECT_PAGES;
+	if (pagesNav.firstChild !== strip[0] || pagesNav.childElementCount !== strip.length)
+		pagesNav.replaceChildren(...strip);
+	pagesNav.classList.toggle("is-three", strip.length === 3);
+	// Asked once per app load (noticesStore.ts): a 404 is the answer, not a retry.
+	if (manager && noticesSupported() === null) void readNotices();
 	teamSection.hidden = manager;
 	archiveSection.hidden = manager;
 	if (manager && footNew.parentElement !== foot) foot.prepend(footNew);

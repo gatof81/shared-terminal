@@ -31,7 +31,8 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ALLOWED = new Set(["changes", "overview", "page", "agents", "status", "get", "list", "task show", "task tree", "know search", "know show", "know add"]);
+// 8D: `st wait at|list|cancel` (its reminders); never the GitHub waits (`st wait pr|run|deploy|comment`).
+const ALLOWED = new Set(["changes", "overview", "page", "agents", "status", "get", "list", "task show", "task tree", "know search", "know show", "know add", "wait at", "wait list", "wait cancel"]);
 const FILE_TOOLS = new Set(["Read", "Write", "Edit"]);
 
 /** Plain words of a command, or null when it holds anything a shell would interpret. */
@@ -66,7 +67,7 @@ export function bashRefusal(cmd) {
 	const w = words(cmd.trim());
 	if (!w) return "solo palabras simples: sin redirecciones, encadenados, variables ni comodines";
 	if (w[0] !== "st") return "solo se permite st";
-	const sub = w[1] === "task" || w[1] === "know" ? `${w[1]} ${w[2] ?? ""}` : (w[1] ?? "");
+	const sub = w[1] === "task" || w[1] === "know" || w[1] === "wait" ? `${w[1]} ${w[2] ?? ""}` : (w[1] ?? "");
 	if (!ALLOWED.has(sub)) return `st ${sub.trim() || "(nada)"} no está permitido`;
 	for (const a of w.slice(2)) {
 		if (a.startsWith("-f") || a === "--file" || a.startsWith("--file=")) return "-f no está permitido";

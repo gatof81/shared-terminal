@@ -155,7 +155,7 @@ export function agentNameError(name: unknown): string | null {
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 
-/** A `manager_profile` row (v61). */
+/** A `manager_profile` row (v61, 8D columns v62). */
 interface ManagerProfileRow {
 	owner_user_id: string;
 	display_name: string;
@@ -165,6 +165,15 @@ interface ManagerProfileRow {
 	initiative: ManagerProfile["initiative"];
 	instructions: string;
 	timezone: string;
+	proactive: number;
+	proactive_at: string | null;
+	digest_on: number;
+	digest_time: string;
+	/** ISO weekdays as digits, ascending: «12345» is Monday to Friday. */
+	digest_days: string;
+	digest_cover: string;
+	quiet_from: string;
+	quiet_to: string;
 	updated_at: string;
 }
 
@@ -177,6 +186,14 @@ function profileOf(r: ManagerProfileRow): ManagerProfile {
 		initiative: r.initiative,
 		instructions: r.instructions,
 		timezone: r.timezone,
+		proactive: Number(r.proactive) === 1,
+		proactiveAt: r.proactive_at,
+		digestOn: Number(r.digest_on) === 1,
+		digestTime: r.digest_time,
+		digestDays: [...r.digest_days].map(Number),
+		digestCover: r.digest_cover,
+		quietFrom: r.quiet_from,
+		quietTo: r.quiet_to,
 		updatedAt: r.updated_at,
 	};
 }
@@ -332,6 +349,25 @@ export type AcpEvent =
 	| { type: "deleted"; conversationId?: string; projectId?: string; agent?: string }
 	/** An external wait changed (externalWaits.ts `waitView`). */
 	| { type: "wait"; projectId: string; wait: Record<string, unknown> }
+	/** A Manager's reminder changed (8D, acp/reminders.ts): «Avisos» reloads it. */
+	| { type: "reminder"; projectId: string; id: number }
+	/**
+	 * Reminders delivered in one pass for one person (8D·4): the push's
+	 * input. Each carries its wait (to claim `notified_at`), the person's
+	 * text and its hours; nothing of a model or a project.
+	 */
+	| {
+			type: "reminders-delivered";
+			reminders: Array<{
+				waitId: number;
+				messageId: number;
+				text: string;
+				dueAt: string;
+				late: boolean;
+				projectId: string;
+				conversationId: string | null;
+			}>;
+	  }
 	/** A project's access diagnosis changed or started (#335, externalWaits.ts `ProjectAccess`). */
 	| {
 			type: "automation-access";
@@ -846,20 +882,52 @@ export class AcpAgents {
 	 * saves per field; the time zone saves itself) never undo each other, as a
 	 * read-merge-write would. The first save inserts the row with the defaults
 	 * for what it does not name.
+	 *
+	 * The route checks the digest against the quiet window on the profile it
+	 * read (`profileConflict`); the `WHERE` checks it again on the row being
+	 * updated, so two saves at once — the digest time and the window, each
+	 * fine alone — cannot leave a digest inside the window. Refused there, it
+	 * writes nothing and answers null. The insert needs no such guard: the
+	 * route judged it against the defaults, which is what a missing row is.
+	 *
+	 * `proactive_at` moves in the same statement, and only when the switch
+	 * really changes: saving «on» over «on» keeps the date «En pausa desde»
+	 * and Avisos' first state read. A first save of «off» leaves it NULL.
 	 */
-	async setManagerProfile(ownerUserId: string, patch: ProfilePatch): Promise<ManagerProfile> {
+	async setManagerProfile(
+		ownerUserId: string,
+		patch: ProfilePatch,
+	): Promise<ManagerProfile | null> {
 		const d = DEFAULT_MANAGER_PROFILE;
-		const v = (k: keyof ProfilePatch) => (patch[k] === undefined ? null : patch[k]);
+		const v = (k: keyof ProfilePatch) => {
+			const x = patch[k];
+			if (x === undefined) return null;
+			if (typeof x === "boolean") return x ? 1 : 0;
+			return Array.isArray(x) ? x.join("") : x;
+		};
+		const t = "COALESCE(?18, digest_time)";
+		const f = "COALESCE(?21, quiet_from)";
+		const e = "COALESCE(?22, quiet_to)";
 		const r = await dbQuery<ManagerProfileRow>(
-			`INSERT INTO manager_profile (owner_user_id, display_name, hue, style, detail, initiative, instructions, timezone)
+			`INSERT INTO manager_profile (owner_user_id, display_name, hue, style, detail, initiative, instructions, timezone,
+				proactive, proactive_at, digest_on, digest_time, digest_days, digest_cover, quiet_from, quiet_to)
 			 VALUES (?1, COALESCE(?2, ?9), COALESCE(?3, ?10), COALESCE(?4, ?11), COALESCE(?5, ?12),
-				COALESCE(?6, ?13), COALESCE(?7, ?14), COALESCE(?8, ?15))
+				COALESCE(?6, ?13), COALESCE(?7, ?14), COALESCE(?8, ?15),
+				COALESCE(?16, ?23), CASE WHEN COALESCE(?16, ?23) <> ?23 THEN ${NOW} END, COALESCE(?17, ?24), COALESCE(?18, ?25), COALESCE(?19, ?26),
+				COALESCE(?20, ?27), COALESCE(?21, ?28), COALESCE(?22, ?29))
 			 ON CONFLICT (owner_user_id) DO UPDATE SET
 				display_name = COALESCE(?2, display_name), hue = COALESCE(?3, hue),
 				style = COALESCE(?4, style), detail = COALESCE(?5, detail),
 				initiative = COALESCE(?6, initiative), instructions = COALESCE(?7, instructions),
 				timezone = COALESCE(?8, timezone),
+				proactive_at = CASE WHEN ?16 IS NOT NULL AND ?16 <> proactive THEN ${NOW} ELSE proactive_at END,
+				proactive = COALESCE(?16, proactive), digest_on = COALESCE(?17, digest_on),
+				digest_time = ${t}, digest_days = COALESCE(?19, digest_days),
+				digest_cover = COALESCE(?20, digest_cover),
+				quiet_from = ${f}, quiet_to = ${e},
 				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			 WHERE ${f} <> ${e} AND NOT (CASE WHEN ${f} < ${e}
+				THEN ${t} >= ${f} AND ${t} < ${e} ELSE ${t} >= ${f} OR ${t} < ${e} END)
 			 RETURNING *`,
 			[
 				ownerUserId,
@@ -877,8 +945,23 @@ export class AcpAgents {
 				d.initiative,
 				d.instructions,
 				d.timezone,
+				v("proactive"),
+				v("digestOn"),
+				v("digestTime"),
+				v("digestDays"),
+				v("digestCover"),
+				v("quietFrom"),
+				v("quietTo"),
+				d.proactive ? 1 : 0,
+				d.digestOn ? 1 : 0,
+				d.digestTime,
+				d.digestDays.join(""),
+				d.digestCover,
+				d.quietFrom,
+				d.quietTo,
 			],
 		);
+		if (!r.results[0]) return null;
 		// The name and the colour show wherever the Manager does: every open
 		// screen reloads them with the agents.
 		this.publish(ownerUserId, { type: "agents" });
@@ -1339,7 +1422,7 @@ export class AcpAgents {
 		 * written only while every condition of a delivery holds (WAIT_DELIVERY_GUARD).
 		 */
 		waitId?: number | null;
-		/** With `waitId`: the wait's summary (JSON) stored on the message for the UI. */
+		/** With `waitId`: the wait's summary (JSON) stored on the message for the UI; from `system`, also without one (8D digest). */
 		waitJson?: string | null;
 	}): Promise<{ message: MessageRow; replayed: boolean }> {
 		// An agent's (or Shared Terminal's) text, never the person's own post.
@@ -1397,7 +1480,9 @@ export class AcpAgents {
 				this.config.goalBudget,
 				m.notice ? 1 : 0,
 				waitId,
-				waitId === null ? null : (m.waitJson ?? null),
+				// A wait's summary, or (8D) Shared Terminal's own tag of a digest it
+				// sends with no GitHub wait (acp/digest.ts): never an agent's or the person's.
+				waitId === null && m.from !== "system" ? null : (m.waitJson ?? null),
 				this.config.maxChain,
 			],
 		);
@@ -1444,6 +1529,105 @@ export class AcpAgents {
 		)
 			throw new ClientIdConflictError(p.id);
 		return { message: p, replayed: true };
+	}
+
+	/**
+	 * What the backend writes for the Manager without a turn (8D): a reminder
+	 * at its hour (spec-8d rule 5, acp/reminders.ts) — its result the
+	 * person's text, so the topic shows it as the Manager's, unread until
+	 * seen — and the digest's lines in «Resúmenes» (acp/digest.ts: «sin
+	 * novedades», «No corrió»), a body and no result. A request of Shared
+	 * Terminal to the Manager born `done`: nothing claims it, no slot, no
+	 * model, no session needed. Its own root (no chain to spend), in its
+	 * topic while that topic is live, else the Manager's direct chat.
+	 * `clientId` makes a round cut after it find this same row again.
+	 */
+	async writeDone(m: {
+		ownerUserId: string;
+		manager: string;
+		projectId: string;
+		conversationId: string | null;
+		waitId: number | null;
+		clientId: string;
+		body?: string;
+		text: string | null;
+		waitJson: string;
+	}): Promise<MessageRow> {
+		const r = await dbQuery<MessageRow>(
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, client_id,
+				conversation_id, wait_id, wait_json, result_text, started_at, finished_at)
+			 SELECT ?1, 'system', ?2, 'request', ?9, 'done', ?3, ?4,
+				(SELECT cv.id FROM conversations cv WHERE cv.id = ?5 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL),
+				?6, ?7, ?8, ${NOW}, ${NOW}
+			 RETURNING *`,
+			[
+				m.ownerUserId,
+				m.manager,
+				m.projectId,
+				m.clientId,
+				m.conversationId,
+				m.waitId,
+				m.waitJson,
+				m.text,
+				m.body ?? "Recordatorio",
+			],
+		);
+		if (r.results[0]) return this.published(r.results[0]) as MessageRow;
+		const prior = await dbQuery<MessageRow>(
+			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
+			[m.ownerUserId, m.clientId, m.manager],
+		);
+		if (!prior.results[0]) throw new Error("message insert returned nothing");
+		return prior.results[0];
+	}
+
+	/**
+	 * Claims a reminder's or a digest's push (8D·4): true for exactly one
+	 * caller per delivery — the UPDATE is the deduplication, in the base, so
+	 * neither a restart nor two rounds at once notify twice. A snooze clears
+	 * the mark (acp/reminders.ts): its next delivery is a new notice.
+	 */
+	async claimNotice(ownerUserId: string, waitId: number): Promise<boolean> {
+		const r = await dbQuery<{ id: number }>(
+			`UPDATE external_waits SET notified_at = ${NOW}
+			 WHERE id = ? AND owner_user_id = ? AND kind IN ('at', 'digest') AND notified_at IS NULL
+				AND delivery = 'delivered' RETURNING id`,
+			[waitId, ownerUserId],
+		);
+		return r.results.length > 0;
+	}
+
+	/**
+	 * A later digest covers the «No corrió» blocks before it (8D, §12.8):
+	 * each gets `coveredBy`, the later message's id, so «Resúmenes» turns it
+	 * into the dim line «… · lo cubrió el de las 09:12 ↓». Once per block.
+	 */
+	async coverDigestBlocks(ownerUserId: string, conversationId: string, by: number): Promise<void> {
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET wait_json = json_set(wait_json, '$.coveredBy', ?3)
+			 WHERE owner_user_id = ?1 AND conversation_id = ?2 AND id < ?3 AND from_id = 'system'
+				AND json_extract(wait_json, '$.kind') = 'digest' AND json_extract(wait_json, '$.outcome') = 'held'
+				AND json_extract(wait_json, '$.coveredBy') IS NULL
+			 RETURNING *`,
+			[ownerUserId, conversationId, by],
+		);
+		for (const m of r.results) this.published(m);
+	}
+
+	/**
+	 * «Correrlo ahora» on a «No corrió» block: the message of the run it asked
+	 * for (`ranBy`), so the button reads «Pedido · 09:11». False: no such block.
+	 */
+	async markDigestRun(ownerUserId: string, blockId: number, by: number): Promise<boolean> {
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET wait_json = json_set(wait_json, '$.ranBy', ?3)
+			 WHERE owner_user_id = ?1 AND id = ?2 AND from_id = 'system'
+				AND json_extract(wait_json, '$.kind') = 'digest' AND json_extract(wait_json, '$.outcome') = 'held'
+			 RETURNING *`,
+			[ownerUserId, blockId, by],
+		);
+		for (const m of r.results) this.published(m);
+		return r.results.length > 0;
 	}
 
 	/**

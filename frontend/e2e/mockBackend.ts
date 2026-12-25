@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
-import type { Page, Route, WebSocketRoute } from "@playwright/test";
+import type { Page, Request as PwRequest, Route, WebSocketRoute } from "@playwright/test";
 
 // ── Seed data ───────────────────────────────────────────────────────────────
 
@@ -331,6 +331,9 @@ export const MANAGER_IDS = {
 	archived: "6b1f2c3d-0000-4000-8000-0000000000a9",
 	changes: "c0000000-0000-4000-8000-0000000000a1",
 	prefs: "c0000000-0000-4000-8000-0000000000a2",
+	/** 8D: «Resúmenes» (the backend's) and the topic a reminder was asked in. */
+	digests: "c0000000-0000-4000-8000-0000000000a3",
+	suppliers: "c0000000-0000-4000-8000-0000000000a4",
 };
 
 /**
@@ -607,6 +610,34 @@ interface MockManagerProfile {
 	instructions: string;
 	timezone: string;
 	updatedAt: string | null;
+	/** 8D (v62): only on a backend of 8D (`backend8d`). */
+	proactive?: boolean;
+	proactiveAt?: string | null;
+	digestOn?: boolean;
+	digestTime?: string;
+	digestDays?: number[];
+	digestCover?: string;
+	quietFrom?: string;
+	quietTo?: string;
+}
+
+/** A reminder as `GET /api/acp/manager/reminders` answers it (8D, reminderView). */
+export interface MockReminder {
+	id: number;
+	text: string;
+	at: string;
+	dueAt: string;
+	quiet: boolean;
+	local: string;
+	timezone: string;
+	state: "open" | "met" | "expired" | "cancelled";
+	done: boolean;
+	reason: string | null;
+	conversationId: string | null;
+	messageId: number | null;
+	deliveredMessageId: number | null;
+	createdAt: string;
+	closedAt: string | null;
 }
 
 export class MockBackend {
@@ -3524,6 +3555,16 @@ export class MockBackend {
 	backend8b = false;
 	/** Every request the frontend made to `/acp/manager/profile` (8B.1-a). */
 	managerProfileReads = 0;
+	/**
+	 * A backend of 8D (spec-8d): `/manager/digest`, `/manager/reminders` and
+	 * the profile's 8D fields. Off — every spec but 8D's — it is R49's: those
+	 * routes are the default 404 and the profile has none of the fields.
+	 */
+	backend8d = false;
+	managerReminders: MockReminder[] = [];
+	digestToday = { activations: 2, activationsMax: 6, tokensCapReached: false };
+	/** Every POST to a reminder (`done`/`snooze`/`cancel`) and to `/manager/digest/run`. */
+	noticeWrites: Array<{ path: string; body: unknown }> = [];
 	/** `DELETE /acp/manager/memory/:file` (8B.1-a): the files asked, and what it answers instead. */
 	managerMemoryDeletes: string[] = [];
 	managerMemoryDeleteFailure: "busy" | 500 | null = null;
@@ -3698,6 +3739,303 @@ export class MockBackend {
 			note(902, "El exportador va primero que la importación", "current", "owner"),
 			note(903, "Una idea que ya no vale", "invalidated", null),
 		);
+	}
+
+	/**
+	 * Etapa 8D on top of enableManager: its profile with the switch, the digest
+	 * (08:00, Monday to Friday) and the quiet window, in Madrid (the page's
+	 * clock reads Saturday 31-10, 11:30 there). «Proveedores»: a reminder
+	 * asked and still open, and one asked yesterday that arrived today at
+	 * 09:00. «Resúmenes»: a quiet line, yesterday's digest with its report,
+	 * and today's «No corrió» (session stopped).
+	 */
+	enableNotices(
+		opts: { proactive?: boolean; proactiveAt?: string | null; digestOn?: boolean } = {},
+	): void {
+		this.backend8d = true;
+		const proactive = opts.proactive ?? true;
+		this.managerProfile = {
+			...this.profileOrDefaults(),
+			timezone: "Europe/Madrid",
+			proactive,
+			proactiveAt: opts.proactiveAt !== undefined ? opts.proactiveAt : iso(-86400 * 5),
+			digestOn: opts.digestOn ?? true,
+			digestTime: "08:00",
+			digestDays: [1, 2, 3, 4, 5],
+			digestCover: "Lo que me espera y lo que pasó a la noche",
+			quietFrom: "22:00",
+			quietTo: "08:00",
+			updatedAt: iso(-86400 * 5),
+		};
+		const conv = (id: string, title: string, at: number): MockConversation => ({
+			id,
+			projectId: MANAGER_IDS.space,
+			title,
+			createdAt: iso(at),
+			archivedAt: null,
+			readAt: iso(1790),
+			recipients: { agents: ["manager"] },
+		});
+		this.acpConversations.push(
+			conv(MANAGER_IDS.digests, "Resúmenes", -86400 * 10),
+			conv(MANAGER_IDS.suppliers, "Proveedores", -86400 * 2),
+		);
+		const sys = (m: Partial<MockAcpMessage> & { body: string }) =>
+			this.addAcpMessage({
+				from_id: "system",
+				to_id: "manager",
+				state: "done",
+				project_id: MANAGER_IDS.space,
+				...m,
+			});
+		// «Resúmenes»: today's 08:00 in Madrid is 07:00Z = T0 − 3 h.
+		const today8 = -3 * 3600;
+		const day = 86400;
+		sys({
+			conversation_id: MANAGER_IDS.digests,
+			body: "08:00 · Resumen · sin novedades desde mié 28-10, 08:00",
+			created_at: iso(today8 - 2 * day),
+			finished_at: iso(today8 - 2 * day),
+			wait_id: 601,
+			wait_json: JSON.stringify({
+				kind: "digest",
+				at: iso(today8 - 2 * day),
+				time: "08:00",
+				since: iso(today8 - 3 * day),
+				outcome: "quiet",
+			}),
+		});
+		sys({
+			conversation_id: MANAGER_IDS.digests,
+			body: "[Resumen programado] Es el resumen de las 08:00 que la persona configuró en Avisos.",
+			created_at: iso(today8 - day),
+			started_at: iso(today8 - day + 5),
+			finished_at: iso(today8 - day + 90),
+			attempts: 1,
+			result_text:
+				"**Te espera 1 decisión; anoche se cerraron 3 tareas.**\n\n- **Plataforma web:** se cerraron #41, #42 y #43.",
+			wait_json: JSON.stringify({
+				kind: "digest",
+				at: iso(today8 - day),
+				time: "08:00",
+				trigger: "scheduled",
+				waitId: 602,
+				projects: ["Plataforma web"],
+			}),
+		});
+		sys({
+			conversation_id: MANAGER_IDS.digests,
+			body: "El resumen de las 08:00 no corrió: la sesión estaba detenida.",
+			created_at: iso(today8),
+			finished_at: iso(today8),
+			wait_id: 603,
+			wait_json: JSON.stringify({
+				kind: "digest",
+				at: iso(today8),
+				time: "08:00",
+				outcome: "held",
+				reason: "session-stopped",
+				coveredBy: null,
+				ranBy: null,
+			}),
+		});
+		// «Proveedores»: asked yesterday, arrived today at 09:00 (08:00Z).
+		const askedYesterday = this.addAcpMessage({
+			to_id: "manager",
+			body: "Recordame mañana a las 9 llamar a Marta.",
+			state: "done",
+			result_text: "Te lo recuerdo mañana sábado a las 09:00.",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.suppliers,
+			created_at: iso(-day),
+			started_at: iso(-day + 2),
+			finished_at: iso(-day + 20),
+			attempts: 1,
+		});
+		const delivered = sys({
+			conversation_id: MANAGER_IDS.suppliers,
+			body: "Recordatorio",
+			result_text: "Llamar a Marta",
+			created_at: iso(-7200),
+			finished_at: iso(-7200),
+			wait_id: 502,
+			wait_json: JSON.stringify({
+				kind: "at",
+				text: "Llamar a Marta",
+				at: iso(-7200),
+				dueAt: iso(-7200),
+				late: false,
+				askedIn: askedYesterday.id,
+			}),
+		});
+		const askedNow = this.addAcpMessage({
+			to_id: "manager",
+			body: "Recordame el viernes decidir lo del proveedor.",
+			state: "done",
+			result_text: "Te lo recuerdo el viernes 06-11 a las 09:00. Si preferís otra hora, decime.",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.suppliers,
+			created_at: iso(1500),
+			started_at: iso(1502),
+			finished_at: iso(1520),
+			attempts: 1,
+		});
+		const rem = (
+			r: Partial<MockReminder> & { id: number; text: string; at: string; local: string },
+		) => ({
+			dueAt: r.at,
+			quiet: false,
+			timezone: "Europe/Madrid",
+			state: "open" as const,
+			done: false,
+			reason: null,
+			conversationId: MANAGER_IDS.suppliers,
+			messageId: null,
+			deliveredMessageId: null,
+			createdAt: iso(-day),
+			closedAt: null,
+			...r,
+		});
+		this.managerReminders = [
+			rem({
+				id: 501,
+				text: "Decidir lo del proveedor",
+				at: "2026-11-06T08:00:00.000Z",
+				local: "vie 06-11, 09:00",
+				messageId: askedNow.id,
+				createdAt: iso(1510),
+			}),
+			rem({
+				id: 502,
+				text: "Llamar a Marta",
+				at: iso(-7200),
+				local: "sáb 31-10, 09:00",
+				state: "met",
+				messageId: askedYesterday.id,
+				deliveredMessageId: delivered.id,
+				createdAt: iso(-day + 10),
+				closedAt: iso(-7200),
+			}),
+			rem({
+				id: 503,
+				text: "Revisar el contrato",
+				at: iso(-day * 3),
+				local: "mié 28-10, 10:00",
+				state: "cancelled",
+				reason: "cancelled-by-owner",
+				createdAt: iso(-day * 4),
+				closedAt: iso(-day * 3.5),
+			}),
+		];
+	}
+
+	private reminderAt(r: MockReminder, at: string): MockReminder {
+		// The mock's wall time is Madrid's (UTC+1 in November): «2026-11-02T09:00» → 08:00Z.
+		const ms = at.endsWith("Z")
+			? Date.parse(`${at.slice(0, 16)}:00Z`)
+			: Date.parse(`${at}:00Z`) - 3600 * 1000;
+		const d = new Date(ms + 3600 * 1000);
+		const days = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+		const two = (n: number) => String(n).padStart(2, "0");
+		return {
+			...r,
+			at: new Date(ms).toISOString(),
+			dueAt: new Date(ms).toISOString(),
+			local: `${days[d.getUTCDay()]} ${two(d.getUTCDate())}-${two(d.getUTCMonth() + 1)}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`,
+			state: "open",
+			done: false,
+			reason: null,
+			deliveredMessageId: null,
+			closedAt: null,
+		};
+	}
+
+	/** 8D's routes (spec-8d §12.9, §12.11); false: not one of them, or a backend of R49. */
+	private async handleNotices(
+		method: string,
+		path: string,
+		req: PwRequest,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<boolean> {
+		if (!this.backend8d || !path.startsWith("/acp/manager/")) return false;
+		if (path === "/acp/manager/digest" && method === "GET") {
+			await json(200, {
+				next: "2026-11-02T07:00:00.000Z",
+				nextLocal: "lun 02-11, 08:00",
+				conversationId: MANAGER_IDS.digests,
+				today: this.digestToday,
+			});
+			return true;
+		}
+		if (path === "/acp/manager/reminders" && method === "GET") {
+			await json(200, this.managerReminders);
+			return true;
+		}
+		const act = /^\/acp\/manager\/reminders\/(\d+)\/(done|snooze|cancel)$/.exec(path);
+		if (act && method === "POST") {
+			const body = req.postDataJSON() ?? {};
+			this.noticeWrites.push({ path, body });
+			const i = this.managerReminders.findIndex((r) => r.id === Number(act[1]));
+			const r = this.managerReminders[i];
+			if (!r) {
+				await json(404, { error: "reminder-not-found" });
+				return true;
+			}
+			let next: MockReminder;
+			if (act[2] === "done") {
+				if (r.state !== "met") {
+					await json(409, { error: "reminder-not-delivered", state: r.state });
+					return true;
+				}
+				next = { ...r, done: (body as { done?: boolean }).done !== false };
+			} else if (act[2] === "cancel") {
+				if (r.state !== "open") {
+					await json(409, { error: "reminder-not-open", state: r.state });
+					return true;
+				}
+				next = { ...r, state: "cancelled", reason: "cancelled-by-owner", closedAt: iso(1800) };
+			} else {
+				const at = String((body as { at?: unknown }).at ?? "");
+				if (!/^\d{4}-\d\d-\d\dT\d\d:\d\dZ?$/.test(at)) {
+					await json(400, { error: "bad-at" });
+					return true;
+				}
+				next = this.reminderAt(r, at);
+			}
+			this.managerReminders[i] = next;
+			this.pushAcp({ type: "reminder", projectId: MANAGER_IDS.space, id: next.id });
+			await json(200, next);
+			return true;
+		}
+		if (path === "/acp/manager/digest/run" && method === "POST") {
+			const body = (req.postDataJSON() ?? {}) as { clientId?: string; messageId?: number };
+			this.noticeWrites.push({ path, body });
+			const run = this.addAcpMessage({
+				from_id: "system",
+				to_id: "manager",
+				body: "[Resumen · «Correrlo ahora»] La persona pidió el resumen ahora.",
+				state: "pending",
+				project_id: MANAGER_IDS.space,
+				conversation_id: MANAGER_IDS.digests,
+				created_at: iso(1800),
+				wait_json: JSON.stringify({
+					kind: "digest",
+					trigger: "manual",
+					at: iso(1800),
+					...(body.messageId ? { block: body.messageId } : {}),
+					projects: ["Plataforma web"],
+				}),
+			});
+			const block = this.acpMessages.find((m) => m.id === body.messageId);
+			if (block?.wait_json) {
+				block.wait_json = JSON.stringify({ ...JSON.parse(block.wait_json), ranBy: run.id });
+				this.pushAcp({ type: "message", message: { ...block } });
+			}
+			this.pushAcp({ type: "message", message: { ...run } });
+			await json(201, { messageId: run.id, replayed: false });
+			return true;
+		}
+		return false;
 	}
 
 	private projectSummary(p: MockProject) {
@@ -4595,6 +4933,7 @@ export class MockBackend {
 			await json(404, { error: "not-found" });
 			return true;
 		}
+		if (await this.handleNotices(method, path, req, json)) return true;
 		if (path === "/acp/manager/profile" && method === "GET") {
 			this.managerProfileReads++;
 			await json(200, this.profileOrDefaults());
@@ -4617,9 +4956,26 @@ export class MockBackend {
 					return true;
 				}
 			}
+			const before = this.profileOrDefaults();
+			if (this.backend8d) {
+				const from = (b.quietFrom as string | undefined) ?? before.quietFrom ?? "22:00";
+				const to = (b.quietTo as string | undefined) ?? before.quietTo ?? "08:00";
+				const t = (b.digestTime as string | undefined) ?? before.digestTime ?? "08:00";
+				const inQuiet = from < to ? t >= from && t < to : t >= from || t < to;
+				if (
+					(b.quietFrom !== undefined || b.quietTo !== undefined || b.digestTime !== undefined) &&
+					inQuiet
+				) {
+					await json(400, { error: "digest-in-quiet-hours" });
+					return true;
+				}
+			}
 			this.managerProfile = {
-				...this.profileOrDefaults(),
+				...before,
 				...(b as object),
+				...(this.backend8d && b.proactive !== undefined && b.proactive !== before.proactive
+					? { proactiveAt: iso(1800) }
+					: {}),
 				updatedAt: iso(0),
 			} as MockManagerProfile;
 			// As the backend: every screen showing the Manager reads its name again.
@@ -5511,9 +5867,16 @@ export class MockBackend {
 			}
 			return json(
 				200,
-				Object.fromEntries(
-					["question", "uncertain", "goal", "session", "wait"].map((k) => [k, row[k] !== false]),
-				),
+				Object.fromEntries([
+					...["question", "uncertain", "goal", "session", "wait"].map((k) => [k, row[k] !== false]),
+					// 8D·4: the digest starts off on a device that never chose.
+					...(this.backend8d
+						? [
+								["reminder", row.reminder !== false],
+								["digest", row.digest === true],
+							]
+						: []),
+				]),
 			);
 		}
 		if (path === "/quotas") {

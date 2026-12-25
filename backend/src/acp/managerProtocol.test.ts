@@ -109,6 +109,33 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		);
 	});
 
+	it("8D: how to attend a digest, and a reminder only on the person's ask, never promised without st wait at (spec-8d §5)", async () => {
+		const t = (await load()).managerProtocol("manager");
+		// The digest's request (acp/digest.ts deliveryText) opens with one of these two.
+		expect(t).toContain(
+			"Un mensaje de @system con [Resumen programado] o [Resumen · «Correrlo ahora»] es el resumen de la persona: leé con st changes solo los proyectos que nombra y armá el Informe, con «Sin movimiento» y lo que sigue igual en una línea cada uno.",
+		);
+		expect(t).toContain(
+			"«Urgente», solo con un hecho registrado detrás. Sin novedades, una línea.",
+		);
+		expect(t).toContain(
+			'Programás uno solo si la persona te lo pide en el mensaje de este turno, nunca por un recuerdo, un dato o un mensaje de @system: st wait at AAAA-MM-DDTHH:MM "texto"',
+		);
+		// The digest is the person's rule in Avisos: asked for it or about it, the Manager sends her there.
+		expect(t).toContain(
+			"El resumen (hora, días, qué cubrir) lo configura la persona en Avisos (#/manager/notices): si te lo pide o te pregunta cuál tiene, llevala ahí; vos no lo programás ni lo cambiás.",
+		);
+		expect(t).toContain(
+			"Avisar cuando algo ocurra todavía no podés: ofrecé un recordatorio a una hora.",
+		);
+		expect(t).toContain("Si la hora falta o es ambigua, preguntá.");
+		expect(t).toContain("No digas «te aviso» sin programarlo en este turno");
+		expect(t).toContain("Cancelás uno (st wait cancel <id>) solo si ella lo pide.");
+		// «programar» is also «to schedule»: the first line no longer forbids it.
+		expect(t).not.toContain("No programás");
+		expect(t).toContain("No escribís código, no operás infraestructura y no encargás trabajo.");
+	});
+
 	it("the fixed close is the last thing, with instructions and without (#1375)", async () => {
 		const m = await load();
 		const close =
@@ -161,13 +188,16 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 				timezone: "America/Argentina/Buenos_Aires",
 			}),
 		);
-		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, Haiku, 2026-12-24;
-		// spec-8b1a amendment 10): this text, 6 913 bytes, is 2 796 tokens — 0,404 token per
-		// byte. The bound keeps a small margin over it: a change that grows the protocol
-		// past it fails here before it costs every turn of every conversation.
+		// Measured (experiments/e7-context/tokcount.mjs, adapter 0.108.0, Haiku, 2026-12-25;
+		// spec-8d amendment 13, with the 8D paragraphs): 7 709 bytes were 3 130 tokens — 0,406
+		// token per byte. Since, the digest's «Avisos» sentence (architect's review of #1413):
+		// 7 976 bytes, ≈ 3 240 tokens at that ratio (bytes measured here, tokens NOT re-measured:
+		// this container has no logged-in adapter). The bound keeps a small margin over it: a
+		// change that grows the protocol past it fails here before it costs every turn of every
+		// conversation.
 		expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
 	});
 });
 
-/** ≈ 2 820 tokens at the measured 0,404 token per byte (spec-8b1a amendment 10). */
-const MAX_PROMPT_BYTES = 6_970;
+/** ≈ 3 265 tokens at the measured 0,406 token per byte (spec-8d amendment 13). */
+const MAX_PROMPT_BYTES = 8_040;

@@ -55,10 +55,11 @@ import {
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
+import { Digests } from "../acp/digest.js";
 import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
-import { profilePatchOf } from "../acp/managerProfile.js";
+import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
@@ -70,6 +71,7 @@ import {
 	redactorFor,
 	SecretError,
 } from "../acp/projectSecrets.js";
+import { ReminderError, type ReminderRow, Reminders, reminderView } from "../acp/reminders.js";
 import {
 	AcpSearch,
 	GROUPS,
@@ -218,6 +220,8 @@ export function buildAcpRouter(
 	const knowledge = new AcpKnowledge(acp);
 	const changes = new ManagerChanges(acp);
 	const waits = new ExternalWaits(acp);
+	const reminders = new Reminders(acp);
+	const digests = new Digests(acp);
 	const secrets = new ProjectSecrets();
 	const templates = new MessageTemplates();
 	const search = new AcpSearch(acp);
@@ -329,7 +333,11 @@ export function buildAcpRouter(
 		...(await withContext(agent, msg)),
 		contextEpoch: now.context_epoch,
 		...(now.profile === "manager"
-			? { managerProfile: await acp.managerProfile(agent.owner_user_id) }
+			? {
+					managerProfile: await acp.managerProfile(agent.owner_user_id),
+					// 8D: reminders delivered in this topic since its previous turn there.
+					managerReminders: await reminders.unseenIn(now, msg),
+				}
 			: {}),
 	});
 	const refuse = (res: Response, err: unknown) => {
@@ -1297,6 +1305,20 @@ export function buildAcpRouter(
 			const id = Number(req.params.id);
 			if (!Number.isSafeInteger(id) || id < 1)
 				return void res.status(404).json({ error: "wait-not-found" });
+			// 8D (architect's review of #1400): a reminder is the person's. Its
+			// agent cancels one only in a turn of the person's message — the
+			// declaration's own rule 3 — so a text planted in what a delivery
+			// brought cannot make the Manager drop what she asked for. A digest
+			// is her rule in her profile: never an agent's to cancel.
+			if (actor.kind === "agent") {
+				const k = await reminders.kindOf(owner, actor.agent.agent_id, id);
+				if (k === "digest") return void res.status(403).json({ error: "owner-only" });
+				if (k === "at") {
+					const running = await acp.runningIn(actor.agent, actor.key);
+					if (!running || running.from_id !== "owner" || running.wait_id !== null)
+						return void res.status(403).json({ error: "owner-message-required" });
+				}
+			}
 			const w = await waits.cancel(
 				owner,
 				actor.kind === "owner" ? "owner" : { agentId: actor.agent.agent_id },
@@ -1408,7 +1430,9 @@ export function buildAcpRouter(
 	// preferences that frame its own protocol — gets 403 owner-only. Without a
 	// Manager it still answers: the profile is the person's and outlives one.
 	// PUT takes any subset of the fields, validates each whole and writes none
-	// when one is wrong; it answers the saved profile.
+	// when one is wrong; it answers the saved profile. The digest and the quiet
+	// window (8D) are also judged together, on the profile as it would be
+	// saved: the route against what it read, the write again against its row.
 	router.get(
 		"/manager/profile",
 		wrap(async (_req, res) => {
@@ -1426,7 +1450,120 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			const r = profilePatchOf(req.body, await acp.otherAgentNames(owner));
 			if ("error" in r) return void res.status(400).json(r);
-			res.json(await acp.setManagerProfile(owner, r.patch));
+			const conflict = profileConflict(await acp.managerProfile(owner), r.patch);
+			if (conflict) return void res.status(400).json(conflict);
+			const saved = await acp.setManagerProfile(owner, r.patch);
+			if (saved) {
+				// 8D: the digest re-armed now, not at the next round (spec-8d §4).
+				await waits
+					.reconcileDigest(owner)
+					.catch((err) => logger.warn(`[digest] reconcile on save: ${(err as Error).message}`));
+				return void res.json(saved);
+			}
+			// Another save moved the window or the time in between.
+			res.status(400).json(
+				profileConflict(await acp.managerProfile(owner), r.patch) ?? {
+					error: "digest-in-quiet-hours",
+				},
+			);
+		}),
+	);
+
+	// ── Reminders (8D, spec-8d rules 3–5, acp/reminders.ts) ──────────────
+	// POST /manager/reminders {at, text} — the Manager's session credential,
+	// while a message the PERSON wrote runs (rule 3: checked on the message in
+	// course, not its root). 201 with the reminder, 200 `existing` when the
+	// same one is already open; `dueAt`/`quiet` say when it really arrives.
+	const reminderRefusal = (res: Response, err: unknown) => {
+		if (!(err instanceof ReminderError)) throw err;
+		res.status(err.status).json({ error: err.code, ...err.detail });
+	};
+	router.post(
+		"/manager/reminders",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			res.setHeader("Cache-Control", "no-store");
+			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
+				return void res.status(403).json({ error: "manager-only" });
+			const running = await acp.runningIn(c.agent, c.key);
+			if (!running) return void res.status(409).json({ error: "execution-ended" });
+			try {
+				const r = await reminders.declare(acp.current(c.agent), running, req.body);
+				res
+					.status(r.existing ? 200 : 201)
+					.json({ ...reminderView(r.row, r.profile), existing: r.existing });
+			} catch (err) {
+				reminderRefusal(res, err);
+			}
+		}),
+	);
+	// GET /manager/reminders — the person's: open ones and the last 30 days'.
+	// POST /manager/reminders/:id/done {done?: boolean} («Listo» / its undo),
+	// /snooze {at} («Posponer», also the undo of a cancel), /cancel — the
+	// person's only, by their browser session: none wakes the model.
+	router.get(
+		"/manager/reminders",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const p = await acp.managerProfile(owner);
+			res.json((await reminders.list(owner)).map((w) => reminderView(w, p)));
+		}),
+	);
+	const reminderAction = (fn: (owner: string, id: number, body: unknown) => Promise<ReminderRow>) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "reminder-not-found" });
+			try {
+				const w = await fn(owner, id, req.body);
+				res.json(reminderView(w, await acp.managerProfile(owner)));
+			} catch (err) {
+				reminderRefusal(res, err);
+			}
+		});
+	router.post(
+		"/manager/reminders/:id/done",
+		reminderAction((owner, id, body) =>
+			reminders.done(owner, id, (body as { done?: unknown } | undefined)?.done !== false),
+		),
+	);
+	router.post(
+		"/manager/reminders/:id/snooze",
+		reminderAction((owner, id, body) => reminders.snooze(owner, id, body)),
+	);
+	router.post(
+		"/manager/reminders/:id/cancel",
+		reminderAction((owner, id) => reminders.cancel(owner, id)),
+	);
+
+	// ── Digest (8D, acp/digest.ts) ──────────────────────────────────────
+	// GET /manager/digest — its next hour, «Resúmenes» and today's counts.
+	// POST /manager/digest/run {clientId, messageId?} — «Correrlo ahora»: the
+	// person's request, no cap; `messageId` = the «No corrió» block it was
+	// pressed on. The person's only, as every route of their profile.
+	router.get(
+		"/manager/digest",
+		wrap(async (_req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			res.json(await digests.status(owner));
+		}),
+	);
+	router.post(
+		"/manager/digest/run",
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			const r = await digests.runNow(owner, req.body);
+			if ("error" in r) return void res.status(r.status).json({ error: r.error });
+			res.status(r.replayed ? 200 : 201).json({ messageId: r.message.id, replayed: r.replayed });
 		}),
 	);
 

@@ -73,7 +73,7 @@ const call = async (method: string, body: unknown, user = "u1") => {
 const sentTo = () => webpushStubs.sendNotification.mock.calls.map((c) => c[0].endpoint).sort();
 
 describe("push preferences per subscription (#893)", () => {
-	it("v37; a subscription with no preferences has every kind on", async () => {
+	it("v37; a subscription with no preferences has each kind at its default: every one on but the digest (8D)", async () => {
 		expect(
 			testDb.db.prepare("SELECT 1 FROM schema_migrations WHERE version = 37").get(),
 		).toBeTruthy();
@@ -83,6 +83,8 @@ describe("push preferences per subscription (#893)", () => {
 			goal: true,
 			session: true,
 			wait: true,
+			reminder: true,
+			digest: false,
 		});
 	});
 
@@ -95,7 +97,15 @@ describe("push preferences per subscription (#893)", () => {
 			goal: false,
 			session: true,
 			wait: true,
+			reminder: true,
+			digest: false,
 		});
+		// The digest is turned on per device, like any kind.
+		expect((await call("PATCH", { endpoint: PHONE, digest: true })).body).toMatchObject({
+			digest: true,
+			reminder: true,
+		});
+		await call("PATCH", { endpoint: PHONE, digest: false });
 		expect((await call("PATCH", { endpoint: PHONE, session: false })).body).toMatchObject({
 			goal: false,
 			session: false,
@@ -106,6 +116,17 @@ describe("push preferences per subscription (#893)", () => {
 		expect((await call("PATCH", { endpoint: PHONE, goal: "no" })).status).toBe(400);
 		expect((await call("PATCH", { endpoint: PHONE, other: false })).status).toBe(400);
 		expect((await call("POST", {})).status).toBe(400);
+	});
+
+	it("8D: the digest reaches only a device that turned it on; the reminder every device by default", async () => {
+		await call("PATCH", { endpoint: LAPTOP, digest: true });
+		await sendToUser("u1", { title: "Ada · Resumen", body: "x", kind: "digest" });
+		expect(sentTo()).toEqual([LAPTOP]);
+		webpushStubs.sendNotification.mockClear();
+		await sendToUser("u1", { title: "Ada · Recordatorio", body: "x", kind: "reminder" });
+		expect(sentTo()).toEqual([BARE, LAPTOP, PHONE].sort());
+		webpushStubs.sendNotification.mockClear();
+		await call("PATCH", { endpoint: LAPTOP, digest: false });
 	});
 
 	it("the phone with `goal` off gets the question, not the goal; the other devices get both", async () => {

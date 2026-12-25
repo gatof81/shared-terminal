@@ -1375,6 +1375,20 @@ describe("delivery (5C, spec §7–§11)", () => {
 		}
 	});
 
+	// 8D (spec-8d §12.2): stored kinds the backend writes, never an agent's to declare.
+	it("digest and at: an agent's declaration is refused as bad-wait-kind, nothing written", async () => {
+		const t = task("e8d-kinds");
+		running("dev", { taskId: t });
+		for (const [kind, ref] of [
+			["digest", "2026-12-25T11:00Z@08:00/1234567/UTC"],
+			["at", "2026-12-25t11:00z"],
+		])
+			expect((await declare("dev", kind, ref)).body.error, kind).toBe("bad-wait-kind");
+		expect(
+			db.prepare("SELECT COUNT(*) AS n FROM external_waits WHERE kind IN ('digest', 'at')").get(),
+		).toEqual({ n: 0 });
+	});
+
 	// #522 / 19.16: an operator's result without a relay.
 	it("comment <issue>/<marca>: only a first line OPS-RESULT <marca> PASS|FAIL|PARTIAL meets it; delivered once, the text quoted as data", async () => {
 		const t = task("ops-522");

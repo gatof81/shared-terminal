@@ -485,6 +485,8 @@ export interface PromptOptions {
 	 * (e.g. "Use automatic title" = ""), through the same onConfirm path.
 	 */
 	alternate?: { label: string; value: string };
+	/** The field's type: a day and an hour (8D «Elegir día y hora…») opens the platform's picker. */
+	inputType?: "text" | "datetime-local";
 }
 
 let dialogSeq = 0;
@@ -709,7 +711,7 @@ export function promptDialog(opts: PromptOptions): Promise<string | null> {
 		const field = el("label", "modal-field");
 		if (opts.label) field.appendChild(el("span", undefined, opts.label));
 		const input = el("input");
-		input.type = "text";
+		input.type = opts.inputType ?? "text";
 		input.autocomplete = "off";
 		input.spellcheck = false;
 		if (opts.placeholder) input.placeholder = opts.placeholder;
