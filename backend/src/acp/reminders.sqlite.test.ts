@@ -10,6 +10,7 @@ import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
+import { quietAwayWindow } from "./quietAway.testutil.js";
 import { dueAt, instantOf, localText } from "./reminders.js";
 
 vi.mock("../auth.js", async (orig) => {
@@ -97,19 +98,12 @@ const localAt = (days: number, hhmm: string) => {
 /**
  * The quiet window moved off the clock (written past the profile's
  * validation): a delivery runs at whatever hour the suite does, never
- * inside 22–08 by chance.
+ * inside 22–08 by chance, and the window never covers the clock or the
+ * hours the cases aim at (#1435).
  */
 const quietAway = () => {
-	const hhmm = (ms: number) =>
-		new Intl.DateTimeFormat("en-GB", {
-			timeZone: TZ,
-			hour: "2-digit",
-			minute: "2-digit",
-			hourCycle: "h23",
-		}).format(Date.now() + ms);
 	db.prepare("UPDATE manager_profile SET quiet_from = ?, quiet_to = ? WHERE owner_user_id = ?").run(
-		hhmm(3 * 3_600_000),
-		hhmm(4 * 3_600_000),
+		...quietAwayWindow(TZ),
 		OWNER,
 	);
 };
