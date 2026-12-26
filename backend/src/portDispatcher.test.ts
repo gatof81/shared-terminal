@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	__resetDispatcherStatsForTests,
+	corsOriginsCoverDispatcher,
 	createPortDispatcher,
 	extractAuthToken,
 	getDispatcherStats,
@@ -123,6 +124,31 @@ describe("extractAuthToken", () => {
 });
 
 // ── PORT_PROXY_BASE_DOMAIN validation ────────────────────────────────────
+
+describe("corsOriginsCoverDispatcher", () => {
+	const base = "tunnel.example.com";
+
+	it("refuses a glob that covers the dispatcher's hosts", () => {
+		expect(corsOriginsCoverDispatcher(["https://*.tunnel.example.com"], base)).toMatch(
+			/CORS_ORIGINS accepts https:\/\/p8080-.*\.tunnel\.example\.com/,
+		);
+		expect(
+			corsOriginsCoverDispatcher(["https://app.example.com", "http://*.tunnel.example.com"], base),
+		).toMatch(/CORS_ORIGINS accepts http:\/\//);
+	});
+
+	it("accepts exact origins, a bare '*' and globs elsewhere", () => {
+		expect(
+			corsOriginsCoverDispatcher(["https://app.example.com", "https://*.st.pages.dev", "*"], base),
+		).toBeNull();
+		// `*` is a single label: it does not reach two levels down.
+		expect(corsOriginsCoverDispatcher(["https://*.example.com"], base)).toBeNull();
+	});
+
+	it("checks nothing with the dispatcher off", () => {
+		expect(corsOriginsCoverDispatcher(["https://*.tunnel.example.com"], null)).toBeNull();
+	});
+});
 
 describe("validatePortProxyBaseDomain", () => {
 	it("returns null for unset / empty / whitespace", () => {
