@@ -387,44 +387,56 @@ fi
 # symlink for a plain file in the container layer — the next stop+start
 # used to rm it and the change vanished without a trace. mv -T so a
 # same-second leftover target is an error, not a directory to nest into.
-# If the set-aside fails we still drop the local copy: the link below has
-# to land, or every later write keeps going to the container layer.
-CLAUDE_LOCAL_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-if [ -d "$CLAUDE_STATE_HOME" ] && [ ! -L "$CLAUDE_STATE_HOME" ]; then
-        if [ ! -d "$CLAUDE_STATE_WS" ]; then
-                cp -a "$CLAUDE_STATE_HOME" "$CLAUDE_STATE_WS" || \
-                        echo "[entrypoint] WARN: couldn't rescue container-layer ~/.claude into workspace; " \
-                             "existing Claude auth/transcripts will be lost on the symlink swap." >&2
-        else
-                kept="$ST_STATE_ROOT/claude-state.local-$CLAUDE_LOCAL_STAMP"
-                if mv -T "$CLAUDE_STATE_HOME" "$kept"; then
-                        echo "[entrypoint] WARN: ~/.claude was a real directory while workspace/.st/claude-state exists; " \
-                             "kept the container-layer copy as workspace/.st/${kept##*/} (not merged)." >&2
-                else
-                        echo "[entrypoint] WARN: ~/.claude was a real directory while workspace/.st/claude-state exists " \
-                             "and couldn't be set aside; its container-layer contents are lost on the symlink swap." >&2
-                fi
+#
+# The container-layer copy is dropped ONLY once it is safe in the
+# workspace (copied, or set aside). When both fail it stays where it is
+# and its link is skipped (#1479): that boot doesn't persist, but nothing
+# is lost — the old shape rm'd it anyway and an ssh key generated in the
+# session was gone for good. The link must be skipped, not attempted:
+# `ln -sfn` onto a real directory creates the link INSIDE it, and onto a
+# real file it replaces the file — the very loss this avoids.
+#
+# rescue_local_state <home path> <workspace path>: returns 0 when <home
+# path> is no longer a real file/dir (nothing there, already a link, or
+# rescued and removed), i.e. when the caller may link it.
+LOCAL_STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+rescue_local_state() {
+        local home="$1" ws="$2" kept
+        kept="$ws.local-$LOCAL_STAMP"
+        if [ -L "$home" ] || [ ! -e "$home" ]; then
+                return 0
         fi
-        rm -rf "$CLAUDE_STATE_HOME" || true
-fi
-if [ -f "$CLAUDE_JSON_HOME" ] && [ ! -L "$CLAUDE_JSON_HOME" ]; then
-        if [ ! -f "$CLAUDE_JSON_WS" ]; then
-                cp -a "$CLAUDE_JSON_HOME" "$CLAUDE_JSON_WS" || \
-                        echo "[entrypoint] WARN: couldn't rescue container-layer ~/.claude.json into workspace." >&2
-        else
-                kept="$ST_STATE_ROOT/claude.json.local-$CLAUDE_LOCAL_STAMP"
-                if mv -T "$CLAUDE_JSON_HOME" "$kept"; then
-                        echo "[entrypoint] WARN: ~/.claude.json was a real file (rewritten in place of its link?) while " \
-                             "workspace/.st/claude.json exists; kept it as workspace/.st/${kept##*/} (not merged)." >&2
-                else
-                        echo "[entrypoint] WARN: ~/.claude.json was a real file while workspace/.st/claude.json exists " \
-                             "and couldn't be set aside; its container-layer contents are lost on the symlink swap." >&2
+        if [ ! -e "$ws" ] && [ ! -L "$ws" ]; then
+                if cp -a "$home" "$ws"; then
+                        rm -rf "$home" || true
+                        return 0
                 fi
+                # Whatever the failed cp left at $ws is ours (it didn't exist
+                # a moment ago) and incomplete: it must not become the live
+                # copy the link points to.
+                rm -rf "$ws" 2>/dev/null || true
+                if mv -T "$home" "$kept"; then
+                        echo "[entrypoint] WARN: couldn't copy container-layer ${home/#\/home\/developer/\~} into" \
+                             "workspace/.st/${ws##*/}; kept it as workspace/.st/${kept##*/} instead." >&2
+                        return 0
+                fi
+                echo "[entrypoint] WARN: couldn't copy or set aside container-layer ${home/#\/home\/developer/\~}" \
+                     "into the workspace; left it in place, unlinked — it won't persist across a recreate." >&2
+                return 1
         fi
-        rm -f "$CLAUDE_JSON_HOME" || true
-fi
+        if mv -T "$home" "$kept"; then
+                echo "[entrypoint] WARN: ${home/#\/home\/developer/\~} was a real path while workspace/.st/${ws##*/}" \
+                     "exists; kept the container-layer copy as workspace/.st/${kept##*/} (not merged)." >&2
+                return 0
+        fi
+        echo "[entrypoint] WARN: ${home/#\/home\/developer/\~} was a real path while workspace/.st/${ws##*/} exists" \
+             "and couldn't be set aside; left it in place, unlinked — it won't persist across a recreate." >&2
+        return 1
+}
 
-if ! mkdir -p "$CLAUDE_STATE_WS"; then
+if ! rescue_local_state "$CLAUDE_STATE_HOME" "$CLAUDE_STATE_WS"; then
+        :
+elif ! mkdir -p "$CLAUDE_STATE_WS"; then
         echo "[entrypoint] WARN: couldn't create workspace .st/claude-state dir " \
              "(uid=$(id -u), workspace owner=$(stat -c '%u:%g' /home/developer/workspace 2>/dev/null || echo '?')). " \
              "Claude auth and session transcripts won't persist across restarts." >&2
@@ -437,7 +449,8 @@ fi
 # dangling link on first write (verified), so a pre-seeded empty file
 # would only add a second content shape ("empty" vs "absent" vs "real
 # config") for the CLI and this script to reason about.
-if ! ln -sfn "$CLAUDE_JSON_WS" "$CLAUDE_JSON_HOME"; then
+if rescue_local_state "$CLAUDE_JSON_HOME" "$CLAUDE_JSON_WS" &&
+        ! ln -sfn "$CLAUDE_JSON_WS" "$CLAUDE_JSON_HOME"; then
         echo "[entrypoint] WARN: couldn't symlink ~/.claude.json into workspace; " \
              "Claude onboarding/project state won't persist across restarts." >&2
 fi
@@ -477,23 +490,19 @@ fi
 # NOT the rm-first shape of the gh/vscode blocks: a real ~/.ssh in the
 # container layer holds keys that are unrecoverable (unlike gh/vscode
 # tokens, which a device-code flow re-mints), so the workspace copy is
-# seeded from it BEFORE the real dir is dropped. A fresh image has no
+# seeded from it BEFORE the real dir is dropped — through the same
+# rescue_local_state as ~/.claude, so a workspace copy that already exists
+# gets the container-layer one set aside as .st/ssh.local-<stamp>, and a
+# rescue that can't land leaves ~/.ssh untouched. A fresh image has no
 # ~/.ssh at all — nothing runs ssh at build time — so this rescue only
 # ever fires on the stop+start-after-failed-ln path, exactly like the
 # ~/.claude block; that's why there's no rename-then-restore dance.
 SSH_STATE_HOME=/home/developer/.ssh
 SSH_STATE_WS="$ST_STATE_ROOT/ssh"
 
-if [ -d "$SSH_STATE_HOME" ] && [ ! -L "$SSH_STATE_HOME" ]; then
-        if [ ! -d "$SSH_STATE_WS" ]; then
-                cp -a "$SSH_STATE_HOME" "$SSH_STATE_WS" || \
-                        echo "[entrypoint] WARN: couldn't rescue container-layer ~/.ssh into workspace; " \
-                             "existing SSH keys and known_hosts will be lost on the symlink swap." >&2
-        fi
-        rm -rf "$SSH_STATE_HOME" || true
-fi
-
-if ! mkdir -p "$SSH_STATE_WS"; then
+if ! rescue_local_state "$SSH_STATE_HOME" "$SSH_STATE_WS"; then
+        :
+elif ! mkdir -p "$SSH_STATE_WS"; then
         echo "[entrypoint] WARN: couldn't create workspace .st/ssh dir " \
              "(uid=$(id -u), workspace owner=$(stat -c '%u:%g' /home/developer/workspace 2>/dev/null || echo '?')). " \
              "SSH keys and known_hosts won't persist across restarts." >&2
