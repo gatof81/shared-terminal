@@ -15,14 +15,14 @@
  */
 
 import { dbQuery } from "../db.js";
+import { intFromEnv } from "../envInt.js";
 
 export type ContinuationMode = "off" | "observe" | "active";
 export const CONTINUATION_MODES: readonly ContinuationMode[] = ["off", "observe", "active"];
 
 /** Continuations per agent and day (spec v2 §1.1): past it, held (#521). */
 export function maxContinuationsFromEnv(env: NodeJS.ProcessEnv = process.env): number {
-	const n = Number(env.ACP_MAX_CONTINUATIONS ?? 20);
-	return Number.isSafeInteger(n) && n >= 0 ? n : 20;
+	return intFromEnv(env, "ACP_MAX_CONTINUATIONS", 20, 0);
 }
 
 /**
