@@ -5,8 +5,9 @@ Kit estable desde R13. Los scripts no se copian ni se editan por release: cada r
 en este árbol**: viven en el directorio de configuración del kit (`<kit-etc>`, de root, fuera del clon).
 
 - **Dónde vive:** `ops/kit/` de un clon de este repo, de root. Cada script comprueba al arrancar que `ops/kit` y `ops/lib` estén exactamente como en el commit (sin cambios, sin archivos sin versionar ni ignorados) y que no haya ningún `*.conf` dentro del árbol.
-- **Cómo se ejecuta:** como root en el host, desde la raíz del kit.
-- **Qué controla:** ni el CI ni la aprobación del pedido. Eso le corresponde al despachador.
+- **Cómo se ejecuta:** como root en el host, desde la raíz del kit. En producción lo llama st-ops
+  ([`ops/st-ops/README.md`](../st-ops/README.md)), un verbo por paso; a mano, solo root (un laboratorio, un rollback).
+- **Qué controla:** ni el CI ni la aprobación del pedido. Eso le corresponde al despachador (st-ops).
 
 ## Orden
 
@@ -18,8 +19,15 @@ bash bin/03-rollback-proof.sh <LOG>
 bash bin/04-deploy.sh --detach <LOG> [--exclude-message <id>]...           # esperar <LOG>/04-deploy.result
 bash bin/05-verify.sh <LOG> | tee <LOG>/verify.txt
 bash bin/06-acp-acceptance.sh <LOG>
-bash bin/07-mint-ui-token.sh <LOG> | node experiments/acp-agents/acp-ui-check.mjs <capturas>   # check de navegador
 ```
+
+Por st-ops, cada línea es un verbo: `preflight` (01, con `--release-file` y los datos del pedido), `step … backup`
+(02), `offhost` (02b), `rollback-proof` (03), `deploy` (04), y la cadena que `deploy` deja corriendo hace `verify`
+(05, su salida en `steps/verify.out` del pedido, no en el LOG) y `acceptance` (06).
+
+`07-mint-ui-token.sh <LOG> | node experiments/acp-agents/acp-ui-check.mjs <capturas>` (el check de navegador
+contra producción) no es parte del orden y **st-ops no lo alcanza**: ningún verbo resuelve a 07 (sus tests lo
+comprueban). Solo lo puede correr root, a mano.
 
 **Retention (end of 06, only when it passed).** No pre-deploy backup stays on the host and the NAS keeps the latest
 one: `lib/retention.sh` removes from the host every `pre-r<N>-<sha7>-<ts>` backup the NAS holds identical (checksums
@@ -52,13 +60,13 @@ manifiesto ya había pasado.
 | Paso | Efecto | Qué hace |
 |---|---|---|
 | 01 | solo lectura (escribe el LOG) | Prueba que lo que corre es exactamente FROM y que el host está como dice `host.conf`. Toma las fotos que comparan 04 y 05. Corre el gate de operaciones. Congela `host.conf` y la release en el LOG. |
-| 02 | escribe un backup | Fetch del TARGET por sha, herramienta de backup construida desde ese árbol, backup de D1 y workspaces, manifiesto verificado, `M-dist-all.txt`, copia de `.st-control`. |
+| 02 | escribe un backup | Fetch del TARGET por sha, herramienta de backup construida desde ese árbol, backup de la base y los workspaces hecho por el backend que corre, manifiesto verificado, `M-dist-all.txt`, el paso de migración (`<LOG>/migrate-check.txt`: versión del backup y del TARGET, y lo que borra = `MIGRATION_DROPS`), copia de `.st-control`. |
 | 02b | escribe en el NAS | Copia el backup a `<NAS>/manual/<backup>/`, compara checksums en el NAS, lo vuelve a descargar con sha256 de cada archivo y prueba restaurar `RESTORE_TEST_SESSION`. |
 | 03 | agrega una etiqueta | `rollback-<FROM7>` en la imagen que corre. Lo prueba en un proyecto compose aislado y escribe `<LOG>/ROLLBACK.md`. |
 | 04 | **cambia producción** | Gates, cambios de build/config = los declarados, checkout de TARGET, build con `ST_BUILD_SHA=<TARGET>` y verificación (dist = M, marcadores, migración, pins; si la imagen declara `ST_BUILD_SHA`, tiene que ser el TARGET, y 05 exige lo mismo de `GET /api/version`). Después, `up --no-deps --no-build` solo de la app. |
 | 05 | solo lectura | Compara con las fotos de 01 y con los datos de la release. |
 | 06 | datos de prueba | Aceptación ACP por la API con `st-test-agent`. Al final borra sus dos sesiones y archiva su proyecto. |
-| 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. |
+| 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. Sin verbo de st-ops: solo root. |
 | rollback | **cambia producción** | Solo por decisión de una persona. Gates (operaciones, Manager), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
 
 ## Códigos de salida y última línea
@@ -139,7 +147,7 @@ Tipos, todos con regex anclada:
 | `imagechange` | `must-differ` o `may-equal` |
 | `hex12list` | `none` o ids de 12 hex separados por comas |
 
-### `rNN.conf` (una por release; forma en `release.conf.example`)
+### `rNN.conf` (una por release; las claves y sus tipos, en `RELEASE_SCHEMA` de `lib/conf.sh`)
 
 | Clave | Tipo | Qué es |
 |---|---|---|
@@ -149,7 +157,7 @@ Tipos, todos con regex anclada:
 | `FROM_IMAGE` | imageid | Imagen que corre ahora. Es el `new-image.txt` de la release anterior. |
 | `NEW_IMAGE` | imagechange | `must-differ`, o `may-equal` si la release no cambia el backend. |
 | `P_DIST_FILE`, `P_DIST_LINES`, `P_DIST_SHA256` | abspath, uint, sha256 | El manifiesto del dist que corre (el `new-image-dist-all.txt` de la release anterior), con su cantidad de líneas y su sha256. |
-| `LEDGER_VERSION` | uint | Versión del ledger de D1 antes del deploy. |
+| `LEDGER_VERSION` | uint | Versión de la base (`max(version)` de `schema_migrations`) antes del deploy. |
 | `MIGRATION` | migration | `none`, o la versión que deja la release. Tiene que ser mayor que `LEDGER_VERSION`. |
 | `MIGRATION_DROPS` * | dropped | Lo que la migración **borra**: una línea por tabla (`tabla`) o columna (`tabla.columna`). 02 exige que sea exactamente lo que declaran las migraciones pendientes del TARGET (`drops` en `dist/db.js`): si la release no lo declara, o declara de más, no se despliega nada. 05 exige que eso ya no esté y que todo lo demás del esquema del preflight siga. Necesita `MIGRATION`. |
 | `BACKEND_FILE` * | imagepath | Archivos que la imagen nueva (y la herramienta de 02) tienen que tener. |
@@ -205,10 +213,22 @@ Instalarlo es de operación, con la aprobación de la persona.
 
 ## Cómo se prepara una release
 
-1. **Release nueva:** `rNN.conf` copiando la anterior (fuera del árbol). FROM pasa a ser el TARGET anterior, `FROM_IMAGE` sale del `new-image.txt` de su LOG, y `P_DIST_*` es su `new-image-dist-all.txt` (`wc -l` y `sha256sum`). TARGET, marcadores y migración son los de esta release.
-2. **Tests:** `bash tests/run.sh` tiene que dar `ALL: PASS`. Valida los datos, los scripts y shellcheck.
-3. **Cambios del kit:** por PR en este repo; el kit instalado es un commit de `main`.
-4. **Ejecutar:** los pasos en orden. Nada del kit se edita durante un run: los pasos 02 a 07 se niegan si el HEAD del kit cambió desde 01.
+1. **Datos que lee el host:** `ssh st-ops release-data` imprime el bloque de los datos que salen del host, listo
+   para pegar: `FROM` (el TARGET del último pedido `closed done`, si es lo que corre), `FROM_IMAGE`, `P_DIST_*` (el
+   `new-image-dist-all.txt` del LOG de ese pedido), `LEDGER_VERSION` y `PINS_*`. Nada de eso se copia del LOG a
+   mano: el LOG es de root. Un dato que sale `unknown` frena la release; no se completa ni se adivina.
+2. **Datos de esta release:** se agregan `KIT_CONF_VERSION=1`, `RELEASE`, `TARGET`, `NEW_IMAGE`, `MIGRATION` (y
+   `MIGRATION_DROPS` si borra algo), los marcadores (`BACKEND_*`, `PAGES_*`, `ACP_*`) y los cambios de build/config
+   (`BUILD_FILE_CHANGED`, `COMPOSE_ENV_*`) de FROM..TARGET. Los marcadores son los de esta release: los de releases
+   anteriores no se arrastran (`propose` acepta hasta 16 KiB). Solo ASCII.
+3. **Pedido:** `ssh st-ops propose < rNN.conf`, después `preflight` y la aprobación del owner
+   ([`ops/st-ops/README.md`](../st-ops/README.md), «Un deploy, paso a paso»). Los datos quedan en el pedido de
+   st-ops, nunca en el kit.
+4. **Tests:** `bash tests/run.sh` tiene que dar `ALL: PASS`. Valida el parser, los tipos, los scripts y shellcheck
+   (no los datos de una release: esos los valida 01).
+5. **Cambios del kit:** por PR en este repo; el kit instalado es un commit de `main` con CI verde, y avanzar el clon
+   es de root (sin verbo de st-ops).
+6. **Ejecutar:** los pasos en orden. Nada del kit se edita durante un run: los pasos 02 a 07 se niegan si el HEAD del kit cambió desde 01.
 
 Un cambio en `host.conf` (una clave nueva en `.env`, otra sesión de prueba) se hace en `<kit-etc>`, antes de la release.
 

@@ -1,11 +1,16 @@
 # ops/
 
-This folder holds the generic, tested building blocks of the host's deploy and activation scripts.
+What operation runs on the production host, versioned and tested here:
 
-Un laboratorio armado en el host para un ensayo se cierra con el pedido que lo creó, y su resultado lista lo que quedó con su tamaño (skill `coordinar` → Operación). En diciembre de 2026 quedaron ≈ 270 GiB de laboratorios sin cerrar.
+| Folder | What it is |
+|---|---|
+| `kit/` | The backend's deploy kit: steps `01-preflight` … `07-mint-ui-token`, `rollback.sh`, their libraries and tests. |
+| `st-ops/` | The restricted SSH account an operator agent uses to run the kit without root. |
+| `backup/` | The nightly backup, with its history on the NAS. |
+| `lib/checks.sh` | The checks the kit and the backup scripts source. |
 
 `lib/checks.sh` contains the checks those scripts depend on. Each one is a function with tests
-(`test/checks.test.sh`), and CI runs the tests and `shellcheck` on every PR that touches `ops/`.
+(`test/checks.test.sh`), and CI runs the tests and `shellcheck` on every PR.
 Every function exists because an inline version of it was wrong during the project-conversation rollout (2026-11-12):
 
 - an ID query failed, so the route checks after it passed against an empty ID;
@@ -14,20 +19,30 @@ Every function exists because an inline version of it was wrong during the proje
 - a `docker run --rm` was still being removed when the image removal ran;
 - a compose key forwarded empty was treated as absent.
 
-## The host-specific scripts are not in this repository
+Un laboratorio armado en el host para un ensayo se cierra con el pedido que lo creó, y su resultado lista lo que quedó con su tamaño (skill `coordinar` → Operación). En diciembre de 2026 quedaron ≈ 270 GiB de laboratorios sin cerrar.
 
-The scripts that run on the production host (`01-preflight` … `08-deactivate`, rollback notes, dist
-manifests) hard-code the deployment: paths, the public hostname, image and session ids, groups. They are
-versioned in a private git repository on the host (root, 0700); the real values (host, paths, network,
-backup window) live in its `host.conf`, never here. That repository keeps:
+## What is on the host and not here
 
-- the exact scripts as executed in each release;
-- every later change, as its own commit;
-- `lib/checks.sh`, a copy of this repository's file, which the scripts source.
+The scripts are here; the host's values are not. On the host:
 
-The host scripts must use these functions, not their own inline versions. When a check needs new
-logic, it lands here first, with a test. The copy on the host is then updated from it, and
-`SHA256SUMS` is regenerated.
+- **The kit** is `ops/kit` of a clone of this repository owned by root (`KIT_CLONE` in st-ops's
+  configuration), checked out at a commit of `main` with CI green (st-ops calls it `kit-head`). The steps
+  source `ops/lib/checks.sh` from that same clone: there is no copy of the library and no `SHA256SUMS`.
+  Every step starts with `kit_tree_clean` (below): `ops/kit` and `ops/lib` exactly as the commit, and no
+  host data inside the tree.
+- **The host's data for the kit** — `host.conf` (paths, the public hostname, image and session ids, groups,
+  backup window) and the release files — live in the kit's configuration directory, root's, outside the
+  clone (`/etc/st-deploy-kit`, `KIT_ETC` in `kit/lib/common.sh`). Their keys are in `kit/host.conf.example`
+  and `kit/README.md`.
+- **st-ops** is installed from a reviewed checkout of `main` with `ops/st-ops/install.sh`; its
+  configuration is `/etc/st-ops/st-ops.conf` (`st-ops/etc/st-ops/st-ops.conf.example`), which `install.sh`
+  creates once and never overwrites.
+- **The nightly backup** runs the host's copy of `backup/st-backup-nas.sh` with `/etc/st-backup-nas.conf`.
+
+A change to the kit or to a check lands here first, by PR, with its test. The host takes it when root
+moves the clone to that commit of `main` (`ssh st-ops status` then shows the new `kit-head`), or reinstalls
+st-ops; neither has a verb of st-ops. Changing a host value is a change of `host.conf` or `st-ops.conf`
+on the host, never of this tree.
 
 ## `backup/` — the nightly backup, with its history on the NAS
 
@@ -50,11 +65,13 @@ holds every host-specific value; the script's header lists the keys.
 ## `st-ops/` — the restricted account that runs the deploy kit
 
 `st-ops/` lets an operator session run the host's deploy kit (`<kit>`) over SSH without root, the
-docker group or another session's key; every writing step needs the owner's signature. See `st-ops/README.md`.
+docker group or another session's key. Every writing step needs the owner's approval: a Chat message
+`OK <code>` written from the owner's login to the operator agent (no signature since 2026-11-23). Rollback,
+the session image, `.env`, flags and kit changes have no verb. See `st-ops/README.md`.
 
 ## `kit/` — the deploy kit and its leak controls
 
-The host's deploy kit moves here, sanitised and with a new history (#1246, 7P·1). The host's values
+The host's deploy kit lives here since #1246 (7P·1), sanitised and with a new history. The host's values
 stay in its configuration directory, outside the repository. Three controls keep them out:
 
 1. **By name** — `kit_tree_clean` (`lib/checks.sh`): the kit is exactly a commit (nothing modified,
@@ -70,11 +87,15 @@ CI runs after a push, and in a public repository a push is a publication: 2 is t
 
 ## Run the tests
 
+The same tests CI's `ops` and `kit` jobs run (`.github/workflows/ci.yml`):
+
 ```bash
 bash ops/test/checks.test.sh   # no network, no Docker (a stub stands in for `docker`)
 bash ops/test/retention.test.sh
 bash ops/test/backup-nas.test.sh   # needs rsync; a local directory stands in for the NAS
 bash ops/st-ops/test/run.sh        # needs ssh-keygen, git, python3
-for t in ops/kit/tests/*.test.sh; do bash "$t"; done
-shellcheck -x ops/lib/checks.sh ops/test/checks.test.sh ops/backup/st-backup-nas.sh ops/test/*.test.sh
+bash ops/kit/tests/run.sh          # every kit test, bash -n and shellcheck on the kit
+shellcheck -x ops/lib/checks.sh ops/test/*.test.sh ops/backup/st-backup-nas.sh \
+  ops/st-ops/bin/st-ops-dispatch ops/st-ops/bin/st-ops-root ops/st-ops/lib/st-ops-lib.sh \
+  ops/st-ops/install.sh ops/st-ops/uninstall.sh ops/st-ops/test/run.sh
 ```
