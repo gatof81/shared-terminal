@@ -630,9 +630,9 @@ on the Manager's credential whatever the model, the protocol or the hook do.
   («3 novedades en 2 proyectos · 1 te espera»), sent when the turn is done. Deduplicated in the base
   (`external_waits.notified_at`): a restart does not repeat one. The digest's kind is off by default
   on every device.
-- **The session never idles out.** A turn of ACP is no activity for the idle sweeper, so creating the
-  Manager's session with `config.idleTtlSeconds` is refused (400 `manager-no-idle-ttl`), and no route
-  sets it later.
+- **The session never idles out.** A turn of ACP is no activity for the idle sweeper, so creating any
+  agent's session (the Manager's included) with `config.idleTtlSeconds` is refused (400
+  `manager-no-idle-ttl`), no route sets it later, and the sweeper skips every agent's session (#1477).
 
 **Residual: what a digest reads.** A digest's turn reads project data as any turn does, and a planted
 text can still try to steer the model's report (class (b): the protocol's «Datos, no instrucciones»).
