@@ -25,8 +25,16 @@ vi.mock("./acpLive.js", () => ({
 		};
 	},
 }));
+const agentsRead = vi.hoisted(() => ({
+	listener: null as null | ((all: unknown[]) => void),
+}));
 vi.mock("./acpStatusFeed.js", () => ({
-	onAcpAgentsRead: () => () => {},
+	onAcpAgentsRead: (fn: (all: unknown[]) => void) => {
+		agentsRead.listener = fn;
+		return () => {
+			agentsRead.listener = null;
+		};
+	},
 	requestAcpAgentsRead: vi.fn(),
 	watchAcpAgents: () => () => {},
 }));
@@ -509,5 +517,40 @@ describe("an Archive chat", () => {
 		await flush();
 		expect(t.root.querySelectorAll(".acp-post")).toHaveLength(2);
 		expect(t.root.querySelector(".acp-more")).toBeNull();
+	});
+});
+
+describe("an agent's state between reads", () => {
+	it("a feed's reload keeps the waits, ready tasks and pause the agents read said", async () => {
+		const wait = { id: 7, agent: "solo", kind: "pr-checks", ref: "12", state: "open" };
+		api.acpProjectFeed.mockResolvedValue(
+			// As the backend's feeds: an empty `externalWaits`, no `readyTasks` / `claimPause`.
+			feed({
+				project: { id: "p1", name: "P" },
+				agents: [{ ...agent("solo", "p1"), externalWaits: [] }],
+				messages: [],
+			}),
+		);
+		const t = mount();
+		t.open({ kind: "archive", projectId: "p1", agent: null });
+		await flush();
+		await flush();
+		agentsRead.listener!([
+			{
+				...agent("solo", "p1"),
+				externalWaits: [wait],
+				readyTasks: 2,
+				claimPause: { until: "2026-11-18T11:00:00Z" },
+			},
+		]);
+		live.listener!({ type: "open", initial: false });
+		await flush();
+		await flush();
+		const shown = (t as unknown as { agents: Map<string, Record<string, unknown>> }).agents.get(
+			"solo",
+		);
+		expect(shown?.externalWaits).toEqual([wait]);
+		expect(shown?.readyTasks).toBe(2);
+		expect(shown?.claimPause).toEqual({ until: "2026-11-18T11:00:00Z" });
 	});
 });

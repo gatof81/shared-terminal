@@ -2720,6 +2720,16 @@ export class MockBackend {
 		return false;
 	}
 
+	/**
+	 * An agent as the backend's feeds carry it (`agentView` without its
+	 * extras): `externalWaits` empty, no `readyTasks` / `claimPause` — only
+	 * `GET /acp/agents` reads those.
+	 */
+	private feedAgent(a: MockAcpAgent): MockAcpAgent {
+		const { readyTasks: _r, claimPause: _p, ...rest } = a as MockAcpAgent & Record<string, unknown>;
+		return { ...rest, externalWaits: [] } as MockAcpAgent;
+	}
+
 	private convView(c: MockConversation) {
 		const rows = this.acpMessages.filter((m) => m.conversation_id === c.id);
 		const times = [c.createdAt, ...rows.flatMap((m) => [m.created_at, m.finished_at ?? ""])];
@@ -3016,7 +3026,9 @@ export class MockBackend {
 			}
 			await json(200, {
 				conversation: this.convView(c),
-				agents: this.acpAgents.filter((a) => a.projectId === c.projectId),
+				agents: this.acpAgents
+					.filter((a) => a.projectId === c.projectId)
+					.map((a) => this.feedAgent(a)),
 				maxMessageBytes: 262144,
 				messages,
 				saved: messages.filter((m) => this.savedMessages.has(m.id)).map((m) => m.id),
@@ -5314,7 +5326,7 @@ export class MockBackend {
 				return true;
 			}
 			await json(200, {
-				agent: a,
+				agent: this.feedAgent(a),
 				maxMessageBytes: 262144,
 				// The Archive's (backend `archive: true`): everything to or from the
 				// agent outside any topic, in any scope.
@@ -5343,7 +5355,7 @@ export class MockBackend {
 			}
 			await json(200, {
 				project: { id: p.projectId, name: p.name },
-				agents: this.acpAgents.filter((a) => a.projectId === pid),
+				agents: this.acpAgents.filter((a) => a.projectId === pid).map((a) => this.feedAgent(a)),
 				maxMessageBytes: 262144,
 				// The previous Project Chat: the project's scope, outside any topic.
 				messages: page(this.acpMessages.filter((m) => m.project_id === pid && !m.conversation_id)),
