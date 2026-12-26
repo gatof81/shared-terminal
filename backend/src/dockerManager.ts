@@ -111,6 +111,11 @@ export class SpawnPersistError extends Error {
 // `http://<containerName>:<containerPort>`). Must match the network the
 // backend `app` service is attached to in docker-compose.yml; the operator
 // creates it once with `docker network create <name>`. Default `sessions-net`.
+// #1480 — backoff for re-inspecting the sessions a boot reconcile could not
+// reach Docker for (the daemon restarting alongside the backend is the
+// usual cause and takes seconds to a minute).
+export const RECONCILE_RETRY_DELAYS_MS: readonly number[] = [10_000, 30_000, 60_000];
+
 const SESSIONS_NETWORK = process.env.SESSIONS_NETWORK ?? "sessions-net";
 
 // Resource defaults applied at `docker run` when no per-session override
@@ -519,6 +524,11 @@ export class DockerManager {
 	private reconcileLastRunAt: number | null = null;
 	private reconcileSessionsCheckedSinceBoot = 0;
 	private reconcileErrorsSinceBoot = 0;
+	// #1480 — the rows a reconcile pass could not inspect (daemon
+	// unreachable) are re-checked on a short backoff instead of being
+	// marked stopped. Cancelled by stopReconcileRetry() at shutdown.
+	private reconcileRetryTimer: NodeJS.Timeout | null = null;
+	private reconcileRetryStopped = false;
 
 	// Runtime-readiness positive cache (#393): container ids whose
 	// sentinel probe already succeeded. Readiness is monotonic within
@@ -3521,8 +3531,63 @@ export class DockerManager {
 		const result = await dbQuery<{ session_id: string; container_id: string | null }>(
 			"SELECT session_id, container_id FROM sessions WHERE status = 'running'",
 		);
+		const unreachable = await this.reconcileRows(result.results);
+		this.scheduleReconcileRetry(unreachable, 0);
+		logger.info("[docker] reconciliation complete");
+	}
 
-		for (const row of result.results) {
+	/**
+	 * Re-checks, on RECONCILE_RETRY_DELAYS_MS, the sessions a pass could not
+	 * inspect. Only those rows, and only while they are still `running`: a
+	 * /stop or /start in between already settled them. Exhausting the
+	 * retries leaves them `running` (their containers are `unless-stopped`
+	 * and most likely alive) and says so; the next boot or /start decides.
+	 */
+	private scheduleReconcileRetry(sessionIds: ReadonlySet<string>, attempt: number): void {
+		if (sessionIds.size === 0 || this.reconcileRetryStopped) return;
+		const delay = RECONCILE_RETRY_DELAYS_MS[attempt];
+		if (delay === undefined) {
+			logger.error(
+				`[docker] reconcile: Docker still unreachable after ${attempt} retries; ${sessionIds.size} session(s) left running unverified: ${[...sessionIds].join(", ")}`,
+			);
+			return;
+		}
+		logger.warn(
+			`[docker] reconcile: retrying ${sessionIds.size} uninspectable session(s) in ${delay / 1000}s (attempt ${attempt + 1}/${RECONCILE_RETRY_DELAYS_MS.length})`,
+		);
+		this.reconcileRetryTimer = setTimeout(() => {
+			this.reconcileRetryTimer = null;
+			void (async () => {
+				const r = await dbQuery<{ session_id: string; container_id: string | null }>(
+					"SELECT session_id, container_id FROM sessions WHERE status = 'running'",
+				);
+				const rows = r.results.filter((row) => sessionIds.has(row.session_id));
+				const still = await this.reconcileRows(rows);
+				this.scheduleReconcileRetry(still, attempt + 1);
+			})().catch((err: Error) => {
+				// A database failure here ends the retries: same outcome as
+				// exhausting them (rows stay running, next boot decides).
+				logger.warn(`[docker] reconcile retry failed: ${err.message}`);
+			});
+		}, delay);
+		this.reconcileRetryTimer.unref();
+	}
+
+	/** Shutdown: no reconcile retry fires (or schedules another) mid-teardown. */
+	stopReconcileRetry(): void {
+		this.reconcileRetryStopped = true;
+		if (this.reconcileRetryTimer !== null) clearTimeout(this.reconcileRetryTimer);
+		this.reconcileRetryTimer = null;
+	}
+
+	/** One reconcile pass over these rows; returns the ids Docker could not answer for. */
+	private async reconcileRows(
+		rows: ReadonlyArray<{ session_id: string; container_id: string | null }>,
+	): Promise<Set<string>> {
+		const unreachable = new Set<string>();
+		for (const row of rows) {
+			// A retry pass that shutdown overtook writes nothing more.
+			if (this.reconcileRetryStopped) break;
 			this.reconcileSessionsCheckedSinceBoot++;
 			if (!row.container_id) {
 				await this.sessions.updateStatus(row.session_id, "stopped");
@@ -3621,7 +3686,13 @@ export class DockerManager {
 					logger.warn(
 						`[docker] reconcile inspect failed for session ${row.session_id}: ${(err as Error).message}`,
 					);
-					await this.sessions.updateStatus(row.session_id, "stopped");
+					// The status is NOT touched (#1480): the container is
+					// `unless-stopped` and most likely alive. Marking it
+					// stopped took it out of the ACP runner supervision and
+					// the idle sweeper (both read `running`), and the next
+					// /start re-ran postStart on top of its live daemons.
+					// It is re-inspected by scheduleReconcileRetry.
+					unreachable.add(row.session_id);
 					// Daemon is unreachable, so we can't be sure of the
 					// container's state — the safe move is to drop the
 					// mappings (dispatcher 404s are recoverable; routing
@@ -3636,7 +3707,7 @@ export class DockerManager {
 				}
 			}
 		}
-		logger.info("[docker] reconciliation complete");
+		return unreachable;
 	}
 
 	/**
