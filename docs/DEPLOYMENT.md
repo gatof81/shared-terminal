@@ -189,7 +189,8 @@ docker network create sessions-net
 docker compose build app
 docker compose run --rm app npm run -s db:init
 
-# Build and start the backend
+# Build and start the backend (first install only: every later release goes
+# through the deploy kit, below)
 docker compose up -d --build
 ```
 
@@ -235,6 +236,72 @@ The backend will be available at `http://localhost:3001`.
 > a soft delete + start. Security implications of transcripts living on the
 > host: [docs/SECURITY.md → Claude CLI state at
 > rest](./SECURITY.md#claude-cli-state-at-rest).
+
+### Deploying a release (the kit, through st-ops)
+
+Once production runs, a backend release is never a `docker compose up -d --build` by hand. It is the deploy
+kit ([`ops/kit`](../ops/kit/README.md)), run as root on the host by the steps of
+[`ops/st-ops`](../ops/st-ops/README.md), which an operator agent calls over SSH without root; every step that
+writes needs the owner's approval in Chat. The frontend is not part of it: Pages publishes `main` on every
+merge.
+
+1. **Prepare** (operator). `ssh st-ops release-data` gives what comes from the host (`FROM`, `FROM_IMAGE`, the
+   running dist, the ledger version, the image pins); the operator adds `TARGET`, the migration and the markers
+   ([`ops/kit/README.md`](../ops/kit/README.md) → «Cómo se prepara una release»), then `propose` and `preflight`
+   (01). `propose` refuses a `TARGET` or a kit commit (`kit-head`) that is not on `main`'s first-parent chain
+   with the push run of `ci.yml` green in every check of `REQUIRED_CHECKS`; it prints the approval code
+   `r<NN>-<sha7>`.
+2. **Approve** (owner). A Chat message to the operator that is only `OK r<NN>-<sha7>`, from the owner's login,
+   within 24 h of the `propose`. No file is signed.
+3. **Deploy** (operator, in the turn of that message). `approve`, then `step` `backup` (02: backup by the running
+   backend, manifest, the migration step), `offhost` (02b: copy to the NAS, re-download, a workspace restored
+   from it), `rollback-proof` (03: the rollback tag and `<LOG>/ROLLBACK.md`) and, only if the three are OK,
+   `deploy` (04). `deploy` restarts the backend and leaves a chain running that does `verify` (05) and then
+   `acceptance` (06) by itself; it stops at the first result that is not OK and never retries or rolls back.
+   `result <id>` tells where it is.
+4. **A release with a migration.** 02 checks the versions and that what the migration drops is exactly
+   `MIGRATION_DROPS`; it does not run the migration on the real rows: that is the
+   [release gate below](#release-gate-a-migration-against-the-real-data-on-the-host), done before by operation
+   in a lab. The owner's rule: after `rollback-proof` the operator stops and `deploy` waits until the owner
+   confirms the backup was reviewed.
+
+BUSY (exit 3) changed nothing and the step is asked again later (at most three times); FAIL or an unknown result
+closes the request, and nothing is retried. A `verify` in FAIL can be repeated, rolled back, or accepted by the
+owner when every failure is in `ops/kit/bin/verify-acceptable.txt`. The detail of each verb and each refusal:
+[`ops/st-ops/README.md`](../ops/st-ops/README.md).
+
+Without a verb of st-ops, done by operation as root on the host: rolling back (below), building the session
+image (`scripts/build-session-image.sh`), `.env` and `host.conf`, the browser check against production (07), and
+moving the kit's clone or reinstalling st-ops.
+
+### Rolling back a release
+
+Never automatic, and not a verb of st-ops: a person decides it, operation runs it as root. 03 proved the way back
+for each run and wrote it in `<LOG>/ROLLBACK.md`; `bin/rollback.sh` is that order with its gates in front
+(`<kit>` is `ops/kit` of root's clone on the host):
+
+```bash
+bash <kit>/bin/rollback.sh --check <LOG>   # every gate and nothing else: may this run be rolled back now?
+bash <kit>/bin/rollback.sh <LOG>           # checkout FROM, :latest back to the rollback tag, up of the app only
+```
+
+- **Gates:** 04 restarted the app for this LOG, the rollback tag is still the old image, `HEAD` is the target,
+  the operations gate is clear and, going back to a backend without the Manager, the Manager gate
+  ([Rolling back a release with the Manager](#rolling-back-a-release-with-the-manager-etapa-8b)). A refused gate
+  moves nothing.
+- **Checks after the `up`:** the app runs exactly the old image, its dist is the release's `P_DIST`, health, and
+  the runner files on the host are the old image's (contract included). It never retries and puts nothing back.
+- **The data stays.** Migrations are additive and are not undone: the rollback brings back the old **code** over
+  the database as the new build left it, and `ROLLBACK.md` says *do NOT restore the backup* for a release without
+  migration or with an additive one — restoring would lose everything written since the deploy. Only a migration
+  that drops (`MIGRATION_DROPS`) makes the pre-deploy backup the way back to the old data, by the owner's decision
+  ([Backup & restore](#backup--restore-240)). Once 06 passed, that backup is only on the NAS (the kit's retention
+  removes the host copy): download it first and check it against its `.INVENTORY.sha256`.
+- **The backend does not answer:** `rollback.sh` reads through it and refuses; `ROLLBACK.md` by hand, with the
+  Manager gate run first when it applies. While the backend is down no agent can be woken (the runners claim
+  their messages from it) and the owner's interface is down too: this takes root on the host.
+- **The frontend** is not rolled back by this: Pages serves `main`, and a frontend change goes back with a revert
+  PR.
 
 ### Frontend (Cloudflare Pages)
 
@@ -418,7 +485,9 @@ created from a rebuilt image has no relay.
 ## Release gate: a migration against the real data, on the host
 
 Before deploying a release that adds a migration, prove it on a copy of
-production's rows without them leaving the host and without touching the live database:
+production's rows without them leaving the host and without touching the live database. The kit's 02
+does not do this (it checks versions and declared drops only): operation runs it, as root, before the
+release:
 
 1. `docker compose exec app npm run backup` (the running backend, still at
    the previous schema) — a directory `<WORKSPACE_ROOT>/.backups/<timestamp>/`.
@@ -540,7 +609,7 @@ with no browser alive can remove it, and the feature then fails closed until it 
 Migrations are additive and are not undone: a rollback is of **code**, over the database already
 migrated to v60. The source is spec-8b §7 and spec-8b-ajustes §3; what the Manager is:
 [ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). Rollback is not a verb of `st-ops`
-([ops/README.md](../ops/README.md)): operation runs it, as root, like every rollback. What the
+([Rolling back a release](#rolling-back-a-release)): operation runs it, as root, like every rollback. What the
 repository gives is this procedure, the tested gate `manager_rollback_gate` (`ops/lib/checks.sh`, its
 cases in `ops/test/checks.test.sh`) and the kit's `bin/rollback.sh <LOG>` (`ops/kit`), which runs the
 two reads below and that gate before it moves anything (steps 1 and 3), refuses when the gate does,
