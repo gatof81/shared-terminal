@@ -1498,7 +1498,7 @@ only in an `active` project with the server not stopped (5C, below).
     and expired deploys not reviewed; `unreadable` only with open waits: nothing else would ever read
     the project again) and `totals.automation`, counted in `count` since 5C.
   - `/ws/acp`: `{type: "wait", projectId, wait}` on every change of a wait, `{type: "automation",
-    projectId, automation, repo, read}` when a project's mode, repo or read state changes.
+    projectId, automation, continuation, repo, deploy, read}` (`continuation`: the bare mode, not the page's block) when a project's mode, repo or read state changes.
 
 ### Configuring and reading waits — the operator's view (#336)
 

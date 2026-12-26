@@ -17,6 +17,7 @@ import type {
 	AcpMessage,
 	AcpQuestion,
 	AcpTask,
+	AutomationMode,
 	ExternalWait,
 	KnowledgeEntry,
 	ProjectAccess,
@@ -58,7 +59,8 @@ export type AcpLiveEvent =
 	/** 8D: one of the person's reminders changed (declared, delivered, done, snoozed, cancelled). */
 	| { type: "reminder"; projectId: string; id: number }
 	/** Stage 5B: a project's mode, repo or read state changed. */
-	| ({ type: "automation" } & ProjectAutomation)
+	/** `continuation` is the bare mode here; only the page's is the block with the cap. */
+	| ({ type: "automation"; continuation?: AutomationMode } & ProjectAutomation)
 	| ({ type: "automation-access" } & ProjectAccess)
 	/** I-14: a root crossed 80 % of its budget (once per root and limit). */
 	| {

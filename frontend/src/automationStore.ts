@@ -33,10 +33,11 @@ export function ensureAutomation(projectId: string): void {
 }
 
 export function landAutomation(
-	p: ProjectAutomation & { continuation?: { dailyCap: number } },
+	p: ProjectAutomation & { continuation?: { dailyCap: number } | string },
 ): void {
-	// A frame carries no continuity block: the last page's cap stays.
-	if (p.continuation) caps.set(p.projectId, p.continuation.dailyCap);
+	// Only the page's `continuation` is the block with the cap; an `automation`
+	// frame carries the bare mode (`projectView`), and the last page's cap stays.
+	if (typeof p.continuation === "object") caps.set(p.projectId, p.continuation.dailyCap);
 	known.set(p.projectId, {
 		projectId: p.projectId,
 		automation: p.automation,
