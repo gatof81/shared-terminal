@@ -13,9 +13,32 @@ test.describe("permissions", () => {
 		await expect(page.locator('[role="menu"].action-menu [role="menuitem"]')).toHaveText([
 			/Plantillas/,
 			/Salir/,
+			/Salir en todos los dispositivos/,
 		]);
 		await app.escape();
 		await expect(page.locator("#observable-section")).toHaveClass(/hidden/);
+	});
+
+	test("«Salir en todos los dispositivos» asks first, then ends the sessions and shows the login", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		await app.login("alice");
+		await app.openUserMenu();
+		await page.getByRole("menuitem", { name: /Salir en todos los dispositivos/ }).click();
+		const dialog = page.getByRole("alertdialog", { name: "Salir en todos los dispositivos" });
+		await expect(dialog).toBeVisible();
+		// Cancel first: nothing is sent.
+		await dialog.getByRole("button", { name: "Cancelar" }).click();
+		await expect(dialog).toBeHidden();
+		expect(backend.requests.filter((r) => r.path.endsWith("/auth/logout-all"))).toEqual([]);
+		await app.openUserMenu();
+		await page.getByRole("menuitem", { name: /Salir en todos los dispositivos/ }).click();
+		await dialog.getByRole("button", { name: "Salir en todos" }).click();
+		await expect(app.toast("Se cerraron todas las sesiones")).toBeVisible();
+		await expect(page.locator("#auth-view")).toBeVisible();
+		expect(backend.requests.filter((r) => r.path.endsWith("/auth/logout-all"))).toHaveLength(1);
 	});
 
 	test("a deep link to a foreign session is 'not found' and sends no request for it", async ({

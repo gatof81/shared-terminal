@@ -5784,6 +5784,10 @@ export class MockBackend {
 		}
 		if (!this.current) return json(401, { error: "Unauthorized" });
 		const me = this.current;
+		if (path === "/auth/logout-all" && method === "POST") {
+			this.current = null;
+			return route.fulfill({ status: 204 });
+		}
 
 		// ── misc shell endpoints ──
 		if (path === "/push/status")
