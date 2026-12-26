@@ -1,0 +1,7 @@
+# Cloudflare Pages response headers (Vite copies public/ into dist/).
+# frame-ancestors only works as a header: the browser ignores it in the
+# <meta> CSP of index.html. This header CSP carries no other directive, so
+# it does not narrow the meta policy (browsers intersect both).
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY
