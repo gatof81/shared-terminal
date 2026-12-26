@@ -7,7 +7,7 @@ import type { Duplex } from "node:stream";
 import { v4 as uuidv4 } from "uuid";
 import { WebSocket, type WebSocketServer } from "ws";
 import type { AcpWsHub } from "./acp/ws.js";
-import { verifyWsToken } from "./auth.js";
+import { trackUserSocket, verifyWsToken } from "./auth.js";
 import type { BootstrapBroadcaster, BootstrapMessage } from "./bootstrap.js";
 import { BROWSER_WS_PREFIX } from "./browser/tunnel.js";
 import type { DockerManager } from "./dockerManager.js";
@@ -49,7 +49,7 @@ export function endUpgradeSocketWithReply(socket: Duplex, reply: string): void {
 	}, 500).unref();
 }
 
-export function handleWsConnection(
+export async function handleWsConnection(
 	ws: WebSocket,
 	req: IncomingMessage,
 	sessions: SessionManager,
@@ -65,7 +65,7 @@ export function handleWsConnection(
 	acpWs?: AcpWsHub,
 	// The agents' isolated browsers (#576) — `/ws/browser/<id>`; absent ⇒ refused.
 	browserTunnel?: { serve(ws: WebSocket, req: IncomingMessage): void },
-): void {
+): Promise<void> {
 	// #376 — capture the upgrade's correlation id into an explicit child
 	// logger. The ambient pino mixin can't cover a long-lived connection:
 	// socket-event callbacks ('close', 'error', 'message') run in the TCP
@@ -117,13 +117,21 @@ export function handleWsConnection(
 		browserTunnel.serve(ws, req);
 		return;
 	}
-	const payload = verifyWsToken(req.headers.cookie);
+	// Only the terminal path reads client frames, and it attaches its
+	// listener after its own awaits: nothing the client sends is lost to
+	// this await.
+	const payload = await verifyWsToken(req.headers.cookie);
 	if (!payload) {
 		sendError(ws, "Unauthorized");
 		ws.close(1008, "Unauthorized");
 		return;
 	}
 	const userId = payload.sub;
+	// «Cerrar todas las sesiones» closes it: the cookie is not checked again.
+	ws.on(
+		"close",
+		trackUserSocket(userId, () => ws.close(1008, "Session ended")),
+	);
 
 	// PR 185b2b: `/ws/bootstrap/<sessionId>` is the live-tail channel
 	// for the postCreate hook. Authed identically to the terminal-attach

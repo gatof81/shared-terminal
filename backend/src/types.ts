@@ -53,6 +53,8 @@ export interface CreateSessionOpts {
 export interface JwtPayload {
 	sub: string; // userId
 	username: string;
+	/** `users.token_version` at signing; a token whose `tv` is not the current one is refused. */
+	tv: number;
 	iat?: number;
 	exp?: number;
 }

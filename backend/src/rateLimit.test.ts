@@ -49,6 +49,7 @@ const authStubs = vi.hoisted(() => ({
 	}),
 	extractTokenFromCookieHeader: vi.fn(() => null),
 	verifyJwt: vi.fn(() => null),
+	verifySession: vi.fn(async () => null),
 	// The route handler checks `err instanceof InvalidCredentialsError` where
 	// `InvalidCredentialsError` is imported from `./auth.js`. Because we
 	// `vi.mock` the whole module, both the handler's import and the stub's

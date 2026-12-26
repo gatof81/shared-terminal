@@ -18,9 +18,10 @@ import {
 	loginUser,
 	registerUser,
 	requireAuth,
+	revokeAllSessions,
 	setAuthCookie,
 	UsernameTakenError,
-	verifyJwt,
+	verifySession,
 } from "../auth.js";
 import { dbQuery } from "../db.js";
 import * as groups from "../groups.js";
@@ -66,7 +67,9 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			reqWithCookies.cookies?.[AUTH_COOKIE_NAME] ??
 			extractTokenFromCookieHeader(req.headers.cookie) ??
 			undefined;
-		const payload = verifyJwt(token);
+		// A lookup failure reads as signed out, like a bad token: this
+		// endpoint never 4xx/5xx-es on the cookie.
+		const payload = await verifySession(token).catch(() => null);
 		const authenticated = payload !== null;
 		// Run all three lookups in parallel — they have no data
 		// dependency, and this is a hot path. Admin + lead lookups catch
@@ -330,6 +333,22 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 	// matter for CSRF (POST/DELETE/PATCH with JSON bodies) are
 	// preflight-gated by the CORS middleware in index.ts.
 	router.post("/auth/logout", logoutIp, (_req: Request, res: Response) => {
+		clearAuthCookie(res);
+		res.status(204).send();
+	});
+
+	// «Cerrar todas las sesiones»: every cookie issued so far stops working,
+	// this one included, and the account's open WebSockets close. Auth-gated
+	// (unlike logout): it changes the account. A cross-site form POST is
+	// stopped by `requireAllowedOrigin`, mounted before every route.
+	router.post("/auth/logout-all", logoutIp, requireAuth, async (req: Request, res: Response) => {
+		try {
+			await revokeAllSessions((req as AuthedRequest).userId);
+		} catch (err) {
+			logger.error(`[auth] logout-all failed: ${(err as Error).message}`);
+			res.status(500).json({ error: "Internal server error" });
+			return;
+		}
 		clearAuthCookie(res);
 		res.status(204).send();
 	});

@@ -1685,6 +1685,17 @@ export const MIGRATIONS: readonly Migration[] = [
 			);
 		},
 	},
+	{
+		// Etapa 9 (S1, #1483). The `tv` claim every session cookie carries:
+		// `requireAuth`, the WebSocket and the port dispatcher reject a token whose
+		// `tv` is not this value, and «cerrar todas las sesiones» adds one — the
+		// only way to cut a cookie before it expires short of rotating JWT_SECRET.
+		version: 63,
+		description: "users.token_version: cut every signed-in session (E9·S1)",
+		apply: async () => {
+			await addColumnIfMissing("users", "token_version INTEGER NOT NULL DEFAULT 0");
+		},
+	},
 ];
 
 /**

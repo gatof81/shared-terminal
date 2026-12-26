@@ -9,6 +9,11 @@ const observeLogStubs = vi.hoisted(() => ({
 	recordObserveEnd: vi.fn(async () => undefined),
 }));
 vi.mock("./observeLog.js", () => observeLogStubs);
+// The cookie's token version (E9·S1): every user is at 0.
+vi.mock("./db.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./db.js")>()),
+	dbQuery: vi.fn(async () => ({ results: [{ token_version: 0 }], meta: { changes: 0 } })),
+}));
 
 import { __resetJwtSecretForTests, validateJwtSecret } from "./auth.js";
 import type { DockerManager } from "./dockerManager.js";
@@ -59,7 +64,7 @@ function makeReq(
 } {
 	const headers: Record<string, string | undefined> = {};
 	if (withToken) {
-		const token = jwt.sign({ sub: "user-1" }, TEST_SECRET);
+		const token = jwt.sign({ sub: "user-1", tv: 0 }, TEST_SECRET);
 		// Cookie-based auth (#18): browsers send the auth cookie on the
 		// WS upgrade automatically; tests inject the same shape.
 		headers.cookie = `st_token=${token}`;
@@ -80,11 +85,11 @@ const fakeDocker = {} as DockerManager;
 // silently restore the oracle without these tests.
 
 describe("handleWsConnection auth-first ordering", () => {
-	it("unauthenticated caller on a structurally valid path gets Unauthorized", () => {
+	it("unauthenticated caller on a structurally valid path gets Unauthorized", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/ws/sessions/abc?tab=tab-1", false);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
 
 		expect(ws.close).toHaveBeenCalledTimes(1);
 		expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized");
@@ -95,44 +100,44 @@ describe("handleWsConnection auth-first ordering", () => {
 		expect(errPayloads.some((p) => p.includes("Missing tab"))).toBe(false);
 	});
 
-	it("unauthenticated caller on an invalid path gets Unauthorized, not 'Invalid path'", () => {
+	it("unauthenticated caller on an invalid path gets Unauthorized, not 'Invalid path'", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/totally-bogus-route", false);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
 
 		expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized");
 		const errPayloads = ws.send.mock.calls.map((c) => c[0] as string);
 		expect(errPayloads.some((p) => p.includes("Invalid WebSocket path"))).toBe(false);
 	});
 
-	it("unauthenticated caller missing the tab param still gets Unauthorized", () => {
+	it("unauthenticated caller missing the tab param still gets Unauthorized", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/ws/sessions/abc", false);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
 
 		expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized");
 		const errPayloads = ws.send.mock.calls.map((c) => c[0] as string);
 		expect(errPayloads.some((p) => p.includes("Missing tab"))).toBe(false);
 	});
 
-	it("unauthenticated caller with a malformed tab still gets Unauthorized", () => {
+	it("unauthenticated caller with a malformed tab still gets Unauthorized", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/ws/sessions/abc?tab=evil%20tab", false);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
 
 		expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized");
 		const errPayloads = ws.send.mock.calls.map((c) => c[0] as string);
 		expect(errPayloads.some((p) => p.includes("Invalid tab id"))).toBe(false);
 	});
 
-	it("authenticated caller still receives the specific path error", () => {
+	it("authenticated caller still receives the specific path error", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/totally-bogus-route", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
 
 		expect(ws.close).toHaveBeenCalledWith(1008, "Invalid path");
 		const errPayloads = ws.send.mock.calls.map((c) => c[0] as string);
@@ -141,11 +146,11 @@ describe("handleWsConnection auth-first ordering", () => {
 		);
 	});
 
-	it("authenticated caller missing the tab param receives 'Missing tab'", () => {
+	it("authenticated caller missing the tab param receives 'Missing tab'", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/ws/sessions/abc", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
 
 		expect(ws.close).toHaveBeenCalledWith(1008, "Missing tab");
 		const errPayloads = ws.send.mock.calls.map((c) => c[0] as string);
@@ -157,13 +162,13 @@ describe("handleWsConnection auth-first ordering", () => {
 	// propagates out of the wss connection emit and (with no
 	// uncaughtException handler) terminates the entire backend,
 	// dropping every other attached session.
-	it("authenticated caller with an undecodable tab gets 'Invalid tab', does not throw", () => {
+	it("authenticated caller with an undecodable tab gets 'Invalid tab', does not throw", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/ws/sessions/abc?tab=%G%", true);
-		expect(() => {
-			// eslint-disable-next-line @typescript-eslint/no-explicit-any
-			handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
-		}).not.toThrow();
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		await expect(
+			handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker),
+		).resolves.toBeUndefined();
 
 		expect(ws.close).toHaveBeenCalledWith(1008, "Invalid tab");
 		const errPayloads = ws.send.mock.calls.map((c) => c[0] as string);
@@ -205,7 +210,7 @@ describe("handleWsConnection geometry from URL", () => {
 		const { sessions, docker } = makeMocks();
 		const req = makeReq("/ws/sessions/abc?tab=tab-1&cols=200&rows=60", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		// Wait for the async IIFE (assertOwnership → docker.attach chain) to
 		// reach attach. waitFor polls until the assertion holds, robust
 		// against any number of intermediate awaits in the handler.
@@ -233,7 +238,7 @@ describe("handleWsConnection geometry from URL", () => {
 		const { sessions, docker } = makeMocks(120, 40);
 		const req = makeReq("/ws/sessions/abc?tab=tab-1", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		// Wait for the async IIFE (assertOwnership → docker.attach chain) to
 		// reach attach. waitFor polls until the assertion holds, robust
 		// against any number of intermediate awaits in the handler.
@@ -258,7 +263,7 @@ describe("handleWsConnection geometry from URL", () => {
 		// 0 fails the >=1 guard, 9999 fails the <=1024 guard.
 		const req = makeReq("/ws/sessions/abc?tab=tab-1&cols=0&rows=9999", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		// Wait for the async IIFE (assertOwnership → docker.attach chain) to
 		// reach attach. waitFor polls until the assertion holds, robust
 		// against any number of intermediate awaits in the handler.
@@ -309,17 +314,17 @@ describe("handleWsConnection close-during-attach (#298)", () => {
 		} as unknown as DockerManager;
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(docker.attach).toHaveBeenCalled();
 		});
 
-		// Socket closes mid-attach: invoke the only 'close' listener
-		// registered so far (the setup-phase flag-setter) and flip
-		// readyState as the real transport would.
-		const earlyClose = ws.on.mock.calls.find((c) => c[0] === "close");
-		expect(earlyClose).toBeDefined();
-		(earlyClose![1] as () => void)();
+		// Socket closes mid-attach: invoke every 'close' listener
+		// registered so far (the session-cut tracking and the setup-phase
+		// flag-setter) and flip readyState as the real transport would.
+		const earlyCloses = ws.on.mock.calls.filter((c) => c[0] === "close");
+		expect(earlyCloses.length).toBeGreaterThan(0);
+		for (const c of earlyCloses) (c[1] as () => void)();
 		ws.readyState = 3; // WebSocket.CLOSED
 
 		resolveAttach({ replay: null, flushTail: () => {} });
@@ -388,7 +393,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(docker.attach).toHaveBeenCalled();
 		});
@@ -403,7 +408,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(docker.attach).toHaveBeenCalled();
 		});
@@ -425,7 +430,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "user-1" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(docker.attach).toHaveBeenCalled();
 		});
@@ -439,7 +444,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(observeLogStubs.recordObserveStart).toHaveBeenCalled();
 		});
@@ -474,7 +479,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(ws.close).toHaveBeenCalled();
 		});
@@ -494,7 +499,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(observeLogStubs.recordObserveStart).toHaveBeenCalled();
 		});
@@ -515,7 +520,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1&observe=true", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(observeLogStubs.recordObserveStart).toHaveBeenCalled();
 		});
@@ -534,7 +539,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "user-1" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(docker.attach).toHaveBeenCalled();
 		});
@@ -556,7 +561,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1", true); // no observe flag
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(observeLogStubs.recordObserveStart).toHaveBeenCalled();
 		});
@@ -577,9 +582,10 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "owner-bob" });
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
+		// The message listener is wired after attach resolves.
 		await vi.waitFor(() => {
-			expect(docker.attach).toHaveBeenCalled();
+			expect(ws.on.mock.calls.some((c) => c[0] === "message")).toBe(true);
 		});
 		const onMessage = ws.on.mock.calls.find((c) => c[0] === "message")![1] as (
 			raw: unknown,
@@ -596,7 +602,7 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		const { sessions, docker } = makeMocks({ ownerId: "user-1" }); // owner == caller
 		const req = makeReq("/ws/sessions/s-1?tab=tab-1", true);
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
-		handleWsConnection(ws as any, req as any, sessions, docker);
+		await handleWsConnection(ws as any, req as any, sessions, docker);
 		await vi.waitFor(() => {
 			expect(docker.attach).toHaveBeenCalled();
 		});

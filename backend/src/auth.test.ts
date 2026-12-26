@@ -14,6 +14,7 @@ vi.mock("./db.js", () => dbStubs);
 
 import {
 	__resetJwtSecretForTests,
+	__resetTokenVersionsForTests,
 	AUTH_COOKIE_NAME,
 	extractTokenFromCookieHeader,
 	isAllowedWsOrigin,
@@ -23,6 +24,8 @@ import {
 	requireAdmin,
 	requireAuth,
 	resolveCookieDomain,
+	revokeAllSessions,
+	trackUserSocket,
 	validateJwtSecret,
 	warnIfWildcardCorsInProduction,
 } from "./auth.js";
@@ -494,6 +497,13 @@ describe("requireAuth", () => {
 		process.env.JWT_SECRET = TEST_SECRET;
 		__resetJwtSecretForTests();
 		validateJwtSecret();
+		__resetTokenVersionsForTests();
+		// Every user exists at token_version 0 unless a test says otherwise.
+		dbStubs.dbQuery.mockReset();
+		dbStubs.dbQuery.mockImplementation(async () => ({
+			results: [{ token_version: 0 }],
+			meta: { changes: 0 },
+		}));
 	});
 
 	afterEach(() => {
@@ -525,37 +535,37 @@ describe("requireAuth", () => {
 		};
 	}
 
-	it("401s when no cookie is present anywhere", () => {
+	it("401s when no cookie is present anywhere", async () => {
 		const req = makeReq({});
 		const { res, status, json } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
-		requireAuth(req, res, next);
+		await requireAuth(req, res, next);
 
 		expect(status).toHaveBeenCalledWith(401);
 		expect(json).toHaveBeenCalledWith({ error: "Missing or invalid auth cookie" });
 		expect(next).not.toHaveBeenCalled();
 	});
 
-	it("401s when the cookie carries a malformed JWT", () => {
+	it("401s when the cookie carries a malformed JWT", async () => {
 		const req = makeReq({ cookies: { [AUTH_COOKIE_NAME]: "not-a-jwt" } });
 		const { res, status, json } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
-		requireAuth(req, res, next);
+		await requireAuth(req, res, next);
 
 		expect(status).toHaveBeenCalledWith(401);
 		expect(json).toHaveBeenCalledWith({ error: "Missing or invalid auth cookie" });
 		expect(next).not.toHaveBeenCalled();
 	});
 
-	it("populates userId/username from a valid cookie via cookie-parser path", () => {
-		const token = jwt.sign({ sub: "u-1", username: "alice" }, TEST_SECRET);
+	it("populates userId/username from a valid cookie via cookie-parser path", async () => {
+		const token = jwt.sign({ sub: "u-1", username: "alice", tv: 0 }, TEST_SECRET);
 		const req = makeReq({ cookies: { [AUTH_COOKIE_NAME]: token } });
 		const { res } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
-		requireAuth(req, res, next);
+		await requireAuth(req, res, next);
 
 		const reqWithIdent = req as unknown as { userId: string; username: string };
 		expect(reqWithIdent.userId).toBe("u-1");
@@ -563,28 +573,28 @@ describe("requireAuth", () => {
 		expect(next).toHaveBeenCalled();
 	});
 
-	it("falls back to the raw Cookie header when req.cookies is absent", () => {
+	it("falls back to the raw Cookie header when req.cookies is absent", async () => {
 		// Simulates a path that bypassed cookie-parser. The fallback exists
 		// strictly for defence in depth — if the middleware is wired
 		// correctly the bypass never fires, but a future test stubbing
 		// the express stack should still authenticate.
-		const token = jwt.sign({ sub: "u-2", username: "bob" }, TEST_SECRET);
+		const token = jwt.sign({ sub: "u-2", username: "bob", tv: 0 }, TEST_SECRET);
 		const req = makeReq({ cookieHeader: `other=x; ${AUTH_COOKIE_NAME}=${token}` });
 		const { res } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
-		requireAuth(req, res, next);
+		await requireAuth(req, res, next);
 
 		const reqWithIdent = req as unknown as { userId: string; username: string };
 		expect(reqWithIdent.userId).toBe("u-2");
 		expect(next).toHaveBeenCalled();
 	});
 
-	it("prefers req.cookies over the raw Cookie header (cookie-parser is authoritative)", () => {
+	it("prefers req.cookies over the raw Cookie header (cookie-parser is authoritative)", async () => {
 		// If both somehow exist, the parsed map wins so behaviour matches
 		// the rest of the app, which trusts cookie-parser.
-		const tokenA = jwt.sign({ sub: "from-cookies", username: "a" }, TEST_SECRET);
-		const tokenB = jwt.sign({ sub: "from-header", username: "b" }, TEST_SECRET);
+		const tokenA = jwt.sign({ sub: "from-cookies", username: "a", tv: 0 }, TEST_SECRET);
+		const tokenB = jwt.sign({ sub: "from-header", username: "b", tv: 0 }, TEST_SECRET);
 		const req = makeReq({
 			cookies: { [AUTH_COOKIE_NAME]: tokenA },
 			cookieHeader: `${AUTH_COOKIE_NAME}=${tokenB}`,
@@ -592,10 +602,106 @@ describe("requireAuth", () => {
 		const { res } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
-		requireAuth(req, res, next);
+		await requireAuth(req, res, next);
 
 		expect((req as unknown as { userId: string }).userId).toBe("from-cookies");
 		expect(next).toHaveBeenCalled();
+	});
+
+	// ── Cutting every session (E9·S1) ──
+	function authed(
+		token: string,
+	): Promise<{ next: ReturnType<typeof vi.fn>; status: ReturnType<typeof vi.fn> }> {
+		const req = makeReq({ cookies: { [AUTH_COOKIE_NAME]: token } });
+		const { res, status } = makeRes();
+		const next = vi.fn();
+		return requireAuth(req, res, next as unknown as NextFunction).then(() => ({ next, status }));
+	}
+
+	it("401s a token signed without `tv` (before the column existed)", async () => {
+		const { next, status } = await authed(jwt.sign({ sub: "u-1", username: "a" }, TEST_SECRET));
+		expect(status).toHaveBeenCalledWith(401);
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("401s a token of a deleted account", async () => {
+		dbStubs.dbQuery.mockImplementation(async () => ({ results: [], meta: { changes: 0 } }));
+		const { status } = await authed(jwt.sign({ sub: "gone", username: "g", tv: 0 }, TEST_SECRET));
+		expect(status).toHaveBeenCalledWith(401);
+	});
+
+	it("reads the version once per user, not once per request", async () => {
+		const token = jwt.sign({ sub: "u-1", username: "a", tv: 0 }, TEST_SECRET);
+		for (let i = 0; i < 5; i++) expect((await authed(token)).next).toHaveBeenCalled();
+		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
+	});
+
+	it("500s (never next) when the version lookup fails", async () => {
+		dbStubs.dbQuery.mockImplementation(async () => {
+			throw new Error("db down");
+		});
+		const { next, status } = await authed(
+			jwt.sign({ sub: "u-1", username: "a", tv: 0 }, TEST_SECRET),
+		);
+		expect(status).toHaveBeenCalledWith(500);
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("revokeAllSessions: the old cookie stops working, a new one at the new version works, the user's sockets close", async () => {
+		const old = jwt.sign({ sub: "u-1", username: "a", tv: 0 }, TEST_SECRET);
+		expect((await authed(old)).next).toHaveBeenCalled();
+		const mine = vi.fn();
+		const other = vi.fn();
+		trackUserSocket("u-1", mine);
+		const untrack = trackUserSocket("u-2", other);
+		dbStubs.dbQuery.mockImplementation(async () => ({
+			results: [{ token_version: 1 }],
+			meta: { changes: 1 },
+		}));
+		await revokeAllSessions("u-1");
+		expect(dbStubs.dbQuery).toHaveBeenLastCalledWith(
+			expect.stringContaining("token_version = token_version + 1"),
+			["u-1"],
+		);
+		expect(mine).toHaveBeenCalledTimes(1);
+		expect(other).not.toHaveBeenCalled();
+		expect((await authed(old)).status).toHaveBeenCalledWith(401);
+		const fresh = jwt.sign({ sub: "u-1", username: "a", tv: 1 }, TEST_SECRET);
+		expect((await authed(fresh)).next).toHaveBeenCalled();
+		untrack();
+	});
+
+	it("revokeAllSessions: a failed UPDATE keeps the sessions (cache and sockets untouched)", async () => {
+		const token = jwt.sign({ sub: "u-1", username: "a", tv: 0 }, TEST_SECRET);
+		expect((await authed(token)).next).toHaveBeenCalled();
+		const close = vi.fn();
+		trackUserSocket("u-1", close);
+		dbStubs.dbQuery.mockImplementation(async () => {
+			throw new Error("db down");
+		});
+		await expect(revokeAllSessions("u-1")).rejects.toThrow("db down");
+		expect(close).not.toHaveBeenCalled();
+		expect((await authed(token)).next).toHaveBeenCalled();
+	});
+
+	it("a version read in flight during a cut never overwrites the cut's value", async () => {
+		let release: (v: unknown) => void = () => {};
+		dbStubs.dbQuery.mockImplementationOnce(
+			() =>
+				new Promise((r) => {
+					release = r;
+				}),
+		);
+		const stale = jwt.sign({ sub: "u-1", username: "a", tv: 0 }, TEST_SECRET);
+		const inFlight = authed(stale);
+		dbStubs.dbQuery.mockImplementationOnce(async () => ({
+			results: [{ token_version: 1 }],
+			meta: { changes: 1 },
+		}));
+		await revokeAllSessions("u-1");
+		release({ results: [{ token_version: 0 }], meta: { changes: 0 } });
+		expect((await inFlight).status).toHaveBeenCalledWith(401);
+		expect((await authed(stale)).status).toHaveBeenCalledWith(401);
 	});
 });
 
