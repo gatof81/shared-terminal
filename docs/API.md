@@ -10,6 +10,7 @@ Auth is via the httpOnly cookie `st_token` set by `POST /api/auth/login` and `PO
 | POST   | /api/auth/register | Create account (invite code required after first user)   |
 | POST   | /api/auth/login    | Set the auth cookie                                      |
 | POST   | /api/auth/logout   | Clear the auth cookie                                    |
+| POST   | /api/auth/logout-all | Signed in: end every signed-in session of the account (this one too) — bumps `users.token_version` and closes its open WebSockets; 204 and the cookie cleared |
 | PUT    | /api/auth/home-screen | Signed in: `{homeScreen: "overview" \| "manager"}` — the account's start screen (8B), returned as `homeScreen` by `/api/auth/status`. 400 `bad-home-screen`, 409 `no-manager` (`manager` without a Manager) |
 
 ## Sessions (cookie-authed)
