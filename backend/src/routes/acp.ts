@@ -101,6 +101,7 @@ import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
 import type { BrowserManager } from "../browser/manager.js";
 import { registerBrowserRoutes } from "../browser/routes.js";
+import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
@@ -1966,7 +1967,7 @@ export function buildAcpRouter(
 		});
 	const instructionsLimit = diskLimit(
 		"instructions",
-		Number(process.env.ACP_INSTRUCTIONS_PER_MINUTE ?? INSTRUCTIONS_PER_MINUTE),
+		intFromEnv(process.env, "ACP_INSTRUCTIONS_PER_MINUTE", INSTRUCTIONS_PER_MINUTE),
 	);
 	const ownerGate = (_req: Request, res: Response, next: NextFunction) => {
 		if (ownerOnly(res)) next();
@@ -2044,7 +2045,7 @@ export function buildAcpRouter(
 	// Each call is a docker exec; an install, two fetches from GitHub.
 	const skillsLimit = diskLimit(
 		"skills",
-		Number(process.env.ACP_SKILLS_PER_MINUTE ?? INSTRUCTIONS_PER_MINUTE),
+		intFromEnv(process.env, "ACP_SKILLS_PER_MINUTE", INSTRUCTIONS_PER_MINUTE),
 	);
 	router.use("/agents/:name/skills", ownerGate, skillsLimit);
 	router.get(
@@ -2793,7 +2794,7 @@ export function buildAcpRouter(
 				message: { error: "rate-limited", scope: what },
 			});
 		const shareLimit = perCaller(
-			Number(process.env.ACP_SHARE_PER_MINUTE ?? SHARE_PER_MINUTE),
+			intFromEnv(process.env, "ACP_SHARE_PER_MINUTE", SHARE_PER_MINUTE),
 			"share",
 		);
 		const sharedReadLimit = perCaller(SHARED_READS_PER_MINUTE, "shared-read");

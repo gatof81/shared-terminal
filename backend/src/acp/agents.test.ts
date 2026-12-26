@@ -393,3 +393,26 @@ describe("installRunnerFiles", () => {
 		}
 	});
 });
+
+describe("acpConfigFromEnv", () => {
+	it("a mistyped numeric cap stops the boot instead of turning into no cap (#1482)", () => {
+		// `depth > NaN` is always false: ACP_MAX_DEPTH=6x used to remove the loop guard.
+		expect(() => acpConfigFromEnv("/ws", 3001, { ACP_MAX_DEPTH: "6x" })).toThrow(
+			"ACP_MAX_DEPTH must be an integer ≥ 1",
+		);
+		expect(() => acpConfigFromEnv("/ws", 3001, { ACP_MAX_RUNNING: "0" })).toThrow(
+			"ACP_MAX_RUNNING",
+		);
+		expect(() => acpConfigFromEnv("/ws", 3001, { ACP_MAX_CONTINUATIONS: "-1" })).toThrow(
+			"ACP_MAX_CONTINUATIONS must be an integer ≥ 0",
+		);
+	});
+
+	it("unset or empty ⇒ the defaults; 0 where it means something", () => {
+		const c = acpConfigFromEnv("/ws", 3001, { ACP_MAX_DEPTH: "", ACP_TASK_BUDGET: "0" });
+		expect(c.maxDepth).toBe(6);
+		expect(c.maxRunning).toBe(6);
+		expect(c.taskBudget).toBe(0);
+		expect(c.maxContinuations).toBe(20);
+	});
+});
