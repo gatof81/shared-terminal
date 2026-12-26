@@ -40,7 +40,7 @@ import type {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import httpProxy from "http-proxy";
-import { AUTH_COOKIE_NAME, isAllowedWsOrigin, verifyJwt } from "./auth.js";
+import { AUTH_COOKIE_NAME, isAllowedWsOrigin, trackUserSocket, verifySession } from "./auth.js";
 import { logger } from "./logger.js";
 import { lookupDispatchTarget } from "./portMappings.js";
 import type { JwtPayload } from "./types.js";
@@ -648,13 +648,13 @@ export interface DispatcherDeps {
 	/** Test seam: target lookup. Defaults to database-backed `lookupDispatchTarget`. */
 	lookupTarget?: typeof lookupDispatchTarget;
 	/**
-	 * Test seam: cookie verifier. Defaults to JWT `verifyJwt`. Typed
+	 * Test seam: cookie verifier. Defaults to `verifySession`. Typed
 	 * with the same `JwtPayload | null` shape so a stub can't silently
 	 * narrow the contract — `authorize()` only reads `payload.sub`
 	 * today, but matching the production return type keeps the seam
 	 * honest if a future check reads `username` (PR #223 round 3 NIT).
 	 */
-	verifyToken?: (token: string | undefined) => JwtPayload | null;
+	verifyToken?: (token: string | undefined) => Promise<JwtPayload | null> | JwtPayload | null;
 	/** Test seam: pre-built proxy (so tests can spy without binding sockets). */
 	proxy?: httpProxy;
 }
@@ -697,7 +697,7 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 
 	const parseHost = deps.parseHost ?? makeHostParser(deps.baseDomain);
 	const lookup = deps.lookupTarget ?? lookupDispatchTarget;
-	const verify = deps.verifyToken ?? verifyJwt;
+	const verify = deps.verifyToken ?? verifySession;
 	const proxy = deps.proxy ?? buildProxy();
 
 	async function authorize(
@@ -705,7 +705,8 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 		cookieHeader: string | undefined,
 		secFetchSite: string | undefined,
 	): Promise<
-		{ status: 200; containerName: string; isPublic: boolean } | { status: 401 | 403 | 404 }
+		| { status: 200; containerName: string; isPublic: boolean; userId?: string }
+		| { status: 401 | 403 | 404 }
 	> {
 		const target = await lookup(parsed.sessionId, parsed.containerPort);
 		if (!target) return { status: 404 };
@@ -731,10 +732,15 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 		if (secFetchSite === "cross-site") return { status: 403 };
 		// Private port: cookie required.
 		const token = extractAuthToken(cookieHeader);
-		const payload = verify(token ?? undefined);
+		const payload = await verify(token ?? undefined);
 		if (!payload) return { status: 401 };
 		if (payload.sub !== target.ownerUserId) return { status: 403 };
-		return { status: 200, containerName: target.containerName, isPublic: false };
+		return {
+			status: 200,
+			containerName: target.containerName,
+			isPublic: false,
+			userId: payload.sub,
+		};
 	}
 
 	// `Sec-Fetch-Site` is single-valued, but Node types header values as
@@ -920,6 +926,14 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 				// path above — container WS handlers (Vite HMR, etc.)
 				// host-check the upgrade request and reject mismatches.
 				withoutAuthCookie(req);
+				// A private port's socket is the user's session too: «cerrar
+				// todas las sesiones» tears it down.
+				if (result.userId !== undefined) {
+					socket.once(
+						"close",
+						trackUserSocket(result.userId, () => socket.destroy()),
+					);
+				}
 				proxy.ws(req, socket, head, {
 					target: `http://${result.containerName}:${parsed.containerPort}`,
 					changeOrigin: true,

@@ -1,6 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// «Cerrar todas las sesiones» (E9·S1) bumps the version through the database.
+vi.mock("./db.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./db.js")>()),
+	dbQuery: vi.fn(async () => ({ results: [{ token_version: 1 }], meta: { changes: 1 } })),
+}));
+
+import { revokeAllSessions } from "./auth.js";
 import {
 	__resetDispatcherStatsForTests,
 	createPortDispatcher,
@@ -303,7 +311,7 @@ describe("createPortDispatcher (HTTP middleware)", () => {
 			verifyToken: vi.fn(() =>
 				opts.token === undefined || opts.token === null
 					? null
-					: { sub: opts.token, username: "test-user" },
+					: { sub: opts.token, username: "test-user", tv: 0 },
 			),
 			proxy: fakeProxy,
 		});
@@ -667,6 +675,7 @@ describe("createPortDispatcher (WS upgrade)", () => {
 			destroy() {
 				destroyed = true;
 			},
+			once: vi.fn(),
 		} as unknown as Duplex;
 		return {
 			socket,
@@ -698,7 +707,7 @@ describe("createPortDispatcher (WS upgrade)", () => {
 			nodeEnv: opts?.nodeEnv,
 			lookupTarget: vi.fn(async () => target),
 			verifyToken: vi.fn(() =>
-				token === undefined || token === null ? null : { sub: token, username: "test-user" },
+				token === undefined || token === null ? null : { sub: token, username: "test-user", tv: 0 },
 			),
 			proxy: { web: vi.fn(), ws: wsSpy, on: vi.fn() } as unknown as Parameters<
 				typeof createPortDispatcher
@@ -758,6 +767,24 @@ describe("createPortDispatcher (WS upgrade)", () => {
 			target: "http://st-sess:3000",
 			changeOrigin: true,
 		});
+	});
+
+	it("«cerrar todas las sesiones» destroys a forwarded private-port socket of that user", async () => {
+		const { handleUpgrade, wsSpy } = makeDispatcherWith(
+			{ containerName: "st-sess", isPublic: false, ownerUserId: "u-cut" },
+			"u-cut",
+		);
+		const s = makeSocket();
+		handleUpgrade(
+			makeReq(`p3000-${SID}.tunnel.example.com`, "st_token=jwt"),
+			s.socket,
+			Buffer.alloc(0),
+		);
+		await new Promise((r) => setImmediate(r));
+		expect(wsSpy).toHaveBeenCalledTimes(1);
+		expect(s.destroyed).toBe(false);
+		await revokeAllSessions("u-cut");
+		expect(s.destroyed).toBe(true);
 	});
 
 	it("404s a missing target on WS too", async () => {

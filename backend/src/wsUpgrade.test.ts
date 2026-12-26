@@ -16,6 +16,13 @@ import type { AddressInfo } from "node:net";
 import jwt from "jsonwebtoken";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+
+// The cookie's token version (E9·S1): every user is at 0.
+vi.mock("./db.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./db.js")>()),
+	dbQuery: vi.fn(async () => ({ results: [{ token_version: 0 }], meta: { changes: 0 } })),
+}));
+
 import type { AcpWsHub } from "./acp/ws.js";
 import { __resetJwtSecretForTests, validateJwtSecret } from "./auth.js";
 import { BootstrapBroadcaster } from "./bootstrap.js";
@@ -49,7 +56,7 @@ afterAll(() => {
 	__resetJwtSecretForTests();
 });
 
-const cookieFor = (userId: string) => `st_token=${jwt.sign({ sub: userId }, TEST_SECRET)}`;
+const cookieFor = (userId: string) => `st_token=${jwt.sign({ sub: userId, tv: 0 }, TEST_SECRET)}`;
 
 // Controlled sessions: OWNED belongs to OWNER, FOREIGN to someone else,
 // everything else does not exist. The owner-only checks are the real

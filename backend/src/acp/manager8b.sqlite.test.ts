@@ -35,13 +35,13 @@ import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
-	const realVerify = real.verifyJwt as (t: string | undefined) => unknown;
+	const realVerify = real.verifySession as (t: string | undefined) => Promise<unknown>;
 	return {
 		...real,
 		// /auth/status reads the cookie itself: `test:<user>` stands for a signed-in one.
-		verifyJwt: (t: string | undefined) =>
+		verifySession: async (t: string | undefined) =>
 			typeof t === "string" && t.startsWith("test:")
-				? { sub: t.slice(5), username: t.slice(5) }
+				? { sub: t.slice(5), username: t.slice(5), tv: 0 }
 				: realVerify(t),
 		requireAuth: (
 			req: { headers: Record<string, string | undefined>; userId?: string },
@@ -1701,7 +1701,7 @@ describe("8B · personal space and profile [#1081]", () => {
 		try {
 			// Positive control: the person's cookie is served by the hub.
 			const owner = await open("/ws/acp", {
-				cookie: `st_token=${jwt.sign({ sub: OWNER }, secret)}`,
+				cookie: `st_token=${jwt.sign({ sub: OWNER, tv: 0 }, secret)}`,
 			});
 			expect(owner.frames).toEqual([{ type: "hello" }]);
 			const manager = agentId.manager;

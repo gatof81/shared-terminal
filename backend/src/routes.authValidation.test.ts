@@ -34,6 +34,8 @@ const authStubs = vi.hoisted(() => ({
 	clearAuthCookie: vi.fn(),
 	extractTokenFromCookieHeader: vi.fn(() => null),
 	verifyJwt: vi.fn(() => null),
+	verifySession: vi.fn(async () => null),
+	revokeAllSessions: vi.fn(async () => undefined),
 	hasAnyUsers: vi.fn(async () => true),
 	registerUser: vi.fn(),
 	loginUser: vi.fn(),
@@ -355,5 +357,26 @@ describe("non-string credentials", () => {
 		}
 		expect(authStubs.registerUser).not.toHaveBeenCalled();
 		expect(authStubs.loginUser).not.toHaveBeenCalled();
+	});
+});
+
+describe("POST /auth/logout-all (E9·S1)", () => {
+	it("cuts the caller's sessions and clears this cookie", async () => {
+		await spinUp();
+		authStubs.revokeAllSessions.mockClear();
+		authStubs.clearAuthCookie.mockClear();
+		const res = await post("/auth/logout-all", {});
+		expect(res.status).toBe(204);
+		expect(authStubs.revokeAllSessions).toHaveBeenCalledWith("u1");
+		expect(authStubs.clearAuthCookie).toHaveBeenCalledTimes(1);
+	});
+
+	it("500s and keeps the cookie when the cut fails", async () => {
+		await spinUp();
+		authStubs.clearAuthCookie.mockClear();
+		authStubs.revokeAllSessions.mockRejectedValueOnce(new Error("db down"));
+		const res = await post("/auth/logout-all", {});
+		expect(res.status).toBe(500);
+		expect(authStubs.clearAuthCookie).not.toHaveBeenCalled();
 	});
 });

@@ -478,7 +478,12 @@ wss.on("connection", (ws, req) => {
 		idleSweeper,
 		acpWs,
 		browserTunnel,
-	);
+	).catch((err: unknown) => {
+		// The auth lookup failed (database): close rather than leave the
+		// socket open and unauthenticated.
+		logger.error(`[ws] connection setup failed: ${(err as Error).message}`);
+		ws.close(1011, "internal error");
+	});
 });
 
 // ── Startup ───────────────────────────────────────────────────────────────────

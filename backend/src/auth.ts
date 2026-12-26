@@ -146,7 +146,7 @@ export async function registerUser(
 			[userId, username, bootstrapHash],
 		);
 		if (insert.meta.changes === 1) {
-			return { userId, token: signToken(userId, username), isAdmin: true, isLead: false };
+			return { userId, token: signToken(userId, username, 0), isAdmin: true, isLead: false };
 		}
 		// Race loser: a concurrent bootstrap got there first and we have
 		// no invite to fall back on. Match the steady-state response so
@@ -224,7 +224,7 @@ export async function registerUser(
 	// `isLead` is always false here — a brand-new user has just been
 	// inserted into `users`; no one's added them to a group yet, so by
 	// definition they can't lead one.
-	return { userId, token: signToken(userId, username), isAdmin: false, isLead: false };
+	return { userId, token: signToken(userId, username, 0), isAdmin: false, isLead: false };
 }
 
 // ── Invites ────────────────────────────────────────────────────────────────
@@ -454,10 +454,12 @@ export interface LoginResult {
 }
 
 export async function loginUser(username: string, password: string): Promise<LoginResult> {
-	const result = await dbQuery<{ id: string; password_hash: string; is_admin: number }>(
-		"SELECT id, password_hash, is_admin FROM users WHERE username = ?",
-		[username],
-	);
+	const result = await dbQuery<{
+		id: string;
+		password_hash: string;
+		is_admin: number;
+		token_version: number;
+	}>("SELECT id, password_hash, is_admin, token_version FROM users WHERE username = ?", [username]);
 
 	const row = result.results[0];
 	// Always run a bcrypt compare, even if the user doesn't exist, so an
@@ -472,7 +474,7 @@ export async function loginUser(username: string, password: string): Promise<Log
 		throw new InvalidCredentialsError();
 	}
 
-	const token = signToken(row.id, username);
+	const token = signToken(row.id, username, row.token_version);
 	// `isLead` is fetched after the credentials check rather than
 	// folded into the row SELECT above — it's a separate table and
 	// the JOIN would burn an index hit on every failed-credentials
@@ -483,8 +485,8 @@ export async function loginUser(username: string, password: string): Promise<Log
 	return { userId: row.id, token, isAdmin: row.is_admin === 1, isLead };
 }
 
-function signToken(userId: string, username: string): string {
-	const payload: JwtPayload = { sub: userId, username };
+function signToken(userId: string, username: string, tokenVersion: number): string {
+	const payload: JwtPayload = { sub: userId, username, tv: tokenVersion };
 	// Cast narrows to the library's own option-field type instead of `any`
 	// to handle the env-string vs `ms`-template-literal mismatch.
 	const options: jwt.SignOptions = { expiresIn: JWT_EXPIRES_IN as jwt.SignOptions["expiresIn"] };
@@ -647,16 +649,108 @@ export function extractTokenFromCookieHeader(
 	return null;
 }
 
+// ── Cutting every session (E9·S1) ───────────────────────────────────────────
+
+// `users.token_version` by user, read on the first token seen for a user and
+// kept for the life of the process. Why a cache: every REST request, every
+// WebSocket and every private-port request goes through this check, and
+// before it the check cost no database call; a lookup per request would add a
+// worker round-trip to the 5 s session poll and to every file/terminal call.
+// Why it is correct: the backend is one process, and the only writer of the
+// column is `revokeAllSessions` below, which updates the entry after its
+// UPDATE commits.
+const tokenVersions = new Map<string, number>();
+
+async function currentTokenVersion(userId: string): Promise<number | null> {
+	const cached = tokenVersions.get(userId);
+	if (cached !== undefined) return cached;
+	const r = await dbQuery<{ token_version: number }>(
+		"SELECT token_version FROM users WHERE id = ?",
+		[userId],
+	);
+	const v = r.results[0]?.token_version;
+	// No row (a deleted account): refused, and not cached.
+	if (v === undefined) return null;
+	// A cut that committed while this SELECT was in flight already stored the
+	// newer value; never overwrite it with what this read saw.
+	if (!tokenVersions.has(userId)) tokenVersions.set(userId, v);
+	return tokenVersions.get(userId) ?? v;
+}
+
+/**
+ * `verifyJwt` plus the token-version check: the one verifier for the person's
+ * cookie (REST, WebSocket, port dispatcher, `/auth/status`). A token without
+ * `tv` (signed before the column existed) is refused: one more sign-in.
+ */
+export async function verifySession(token: string | undefined): Promise<JwtPayload | null> {
+	const payload = verifyJwt(token);
+	if (!payload || typeof payload.tv !== "number") return null;
+	const current = await currentTokenVersion(payload.sub);
+	return current === payload.tv ? payload : null;
+}
+
+// Open WebSockets (terminal, bootstrap, `/ws/acp`, proxied private ports) by
+// user: the cookie is checked only at the upgrade, so a cut has to close them
+// itself or they outlive it.
+const userSockets = new Map<string, Set<() => void>>();
+
+/** Register an open socket of `userId`; returns its unregister. */
+export function trackUserSocket(userId: string, close: () => void): () => void {
+	let set = userSockets.get(userId);
+	if (!set) {
+		set = new Set();
+		userSockets.set(userId, set);
+	}
+	set.add(close);
+	return () => {
+		set.delete(close);
+		if (set.size === 0 && userSockets.get(userId) === set) userSockets.delete(userId);
+	};
+}
+
+/**
+ * Cut every signed-in session of `userId`: bump `token_version` (every cookie
+ * issued so far stops verifying) and close the user's open WebSockets. The
+ * cache is updated only after the UPDATE commits, so a failed write leaves the
+ * sessions as they were and the caller sees the error.
+ */
+export async function revokeAllSessions(userId: string): Promise<void> {
+	const r = await dbQuery<{ token_version: number }>(
+		"UPDATE users SET token_version = token_version + 1 WHERE id = ? RETURNING token_version",
+		[userId],
+	);
+	const v = r.results[0]?.token_version;
+	if (v === undefined) throw new Error("user not found");
+	tokenVersions.set(userId, v);
+	const set = userSockets.get(userId);
+	userSockets.delete(userId);
+	for (const close of set ?? []) close();
+}
+
+/** Test seam: forget the cached versions (a test that rewrites `users`). */
+export function __resetTokenVersionsForTests(): void {
+	tokenVersions.clear();
+	userSockets.clear();
+}
+
 // ── Express middleware ──────────────────────────────────────────────────────
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
 	// `cookie-parser` is wired in index.ts and populates req.cookies. The
 	// header-fallback below only runs if the middleware is somehow absent
 	// (e.g. a future test bypassing express). It's not load-bearing —
 	// strictly defence-in-depth.
 	const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
 	const token = cookies?.[AUTH_COOKIE_NAME] ?? extractTokenFromCookieHeader(req.headers.cookie);
-	const payload = verifyJwt(token);
+	let payload: JwtPayload | null;
+	try {
+		payload = await verifySession(token);
+	} catch (err) {
+		// Express 4 does not route an async middleware's rejection anywhere.
+		logger.error(`[auth] session check failed: ${(err as Error).message}`);
+		res.status(500).json({ error: "Internal server error" });
+		return;
+	}
 	if (!payload) {
 		res.status(401).json({ error: "Missing or invalid auth cookie" });
 		return;
@@ -736,20 +830,28 @@ export async function requireAdmin(req: Request, res: Response, next: NextFuncti
  * REST `requireAuth` path stays quiet because it's exposed to unauthenticated
  * probing and the same logging there would be a flood.
  */
-export function verifyWsToken(cookieHeader: string | string[] | undefined): JwtPayload | null {
+export async function verifyWsToken(
+	cookieHeader: string | string[] | undefined,
+): Promise<JwtPayload | null> {
 	const token = extractTokenFromCookieHeader(cookieHeader);
 	if (!token) {
 		logger.error("[verifyWsToken] no auth cookie on upgrade request");
 		return null;
 	}
+	let payload: JwtPayload;
 	try {
-		return jwt.verify(token, jwtSecret()) as JwtPayload;
+		payload = jwt.verify(token, jwtSecret()) as JwtPayload;
 	} catch (err) {
 		logger.error(
 			`[verifyWsToken] jwt verify failed: ${(err as Error).name}: ${(err as Error).message}`,
 		);
 		return null;
 	}
+	if (typeof payload.tv !== "number" || (await currentTokenVersion(payload.sub)) !== payload.tv) {
+		logger.error("[verifyWsToken] token version is not current (sessions cut)");
+		return null;
+	}
+	return payload;
 }
 
 /**
