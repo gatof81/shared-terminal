@@ -8,7 +8,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
 import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
-import { SUBPIXEL } from "./px.js";
+import { expectMinPx, SUBPIXEL } from "./px.js";
 
 const WEB = PROJECT_IDS.web;
 const RAIL = `#/projects/${WEB}`;
@@ -787,6 +787,22 @@ test.describe("project rail and topics", () => {
 		await expect(page.locator(".ps-home-title")).toHaveText("Proyecto no encontrado");
 		await expect(page.locator(".rail-body")).toBeHidden();
 		await expect(page.getByRole("button", { name: "Conversación nueva" })).toBeHidden();
+	});
+
+	test("a topic that is not there says so, off the screen's edge (#1445)", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", topic("6b1f2c3d-0000-4000-8000-00000000c999"));
+		await expect(page.locator("#ps-topic-title")).toHaveText("Conversación no encontrada");
+		const note = page.locator(".ps-topic > .pv-status");
+		await expect(note).toHaveText("Esta conversación no existe o ya no está en este proyecto.");
+		// The phone's .ps-topic has no side padding: the line keeps its own (--s-3).
+		const box = await note.boundingBox();
+		const width = page.viewportSize()!.width;
+		expectMinPx(box?.x, 12, "left inset");
+		expectMinPx(width - (box!.x + box!.width), 12, "right inset");
+		expect(app.errors).toEqual([]);
 	});
 
 	test("phone: Back follows the stack project → topic", async ({ app, page }) => {
