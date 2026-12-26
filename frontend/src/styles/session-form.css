@@ -199,6 +199,11 @@
      the help's code widened it past the dialog at 360 px / 125 %. */
   min-width: 0;
 }
+/* The idle TTL's wrapper (hidden in agent mode, #1494) adds no box: its hint and
+   row stay items of the fieldset's flex column, with its gap. */
+#resources-idle-field:not([hidden]) {
+  display: contents;
+}
 .advanced-section legend {
   font-size: var(--fs-xs);
   color: var(--c-text);
