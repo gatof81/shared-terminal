@@ -166,7 +166,7 @@ test.describe("Notificaciones en este dispositivo", () => {
 	test("the server cannot push: the menu has no «Notificaciones…»", async ({ app, page }) => {
 		await app.login("alice");
 		await app.openUserMenu();
-		await expect(page.getByRole("menuitem", { name: "Salir" })).toBeVisible();
+		await expect(page.getByRole("menuitem", { name: "Salir", exact: true })).toBeVisible();
 		await expect(page.getByRole("menuitem", { name: "Notificaciones…" })).toHaveCount(0);
 	});
 });

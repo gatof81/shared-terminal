@@ -14,6 +14,7 @@ interface Api {
 	register: typeof import("./api.js").register;
 	login: typeof import("./api.js").login;
 	logout: typeof import("./api.js").logout;
+	logoutAll: typeof import("./api.js").logoutAll;
 	createSession: typeof import("./api.js").createSession;
 	listSessions: typeof import("./api.js").listSessions;
 	deleteTab: typeof import("./api.js").deleteTab;
@@ -126,6 +127,17 @@ describe("login state", () => {
 		const last = calls[calls.length - 1];
 		expect(last[0]).toBe("http://localhost:3001/api/auth/logout");
 		expect(last[1].method).toBe("POST");
+	});
+
+	it("logoutAll POSTs /auth/logout-all and throws unless the server confirms it", async () => {
+		const api = await loadApi();
+		fetchSpy.mockResolvedValueOnce(mockFetchResponse({ status: 204 }));
+		await api.logoutAll();
+		const last = fetchSpy.mock.calls[fetchSpy.mock.calls.length - 1];
+		expect(last[0]).toBe("http://localhost:3001/api/auth/logout-all");
+		expect(last[1].method).toBe("POST");
+		fetchSpy.mockResolvedValueOnce(mockFetchResponse({ status: 500, ok: false }));
+		await expect(api.logoutAll()).rejects.toThrow("HTTP 500");
 	});
 });
 
