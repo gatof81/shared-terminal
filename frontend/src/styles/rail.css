@@ -953,6 +953,12 @@ a.rail-row:focus-visible,
   .ps-topic > .ps-link-note {
     margin: var(--s-2) 10px;
   }
+  /* «Conversación no encontrada», «Este agente ya no existe», solo lectura:
+     with no side padding on .ps-topic the line would touch the screen's edge
+     (#1445); it takes the inset the thread's own words have. */
+  .ps-topic > .pv-status {
+    margin: var(--s-1) var(--s-3);
+  }
   /* A topic: ‹ is the way back up (to the rail); the ☰ beside it would be a
      second, heavier way out. The header keeps its height (44-px controls). */
   body.ps-on-topic header #sidebar-toggle {
