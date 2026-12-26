@@ -8,8 +8,14 @@ export interface RateLimitConfig {
 	login: {
 		ipMax: number;
 		ipWindowMs: number;
+		// Failed attempts per username|IP: what one client may try against one account.
 		usernameMax: number;
 		usernameWindowMs: number;
+		// Failed attempts per username from every IP together, in the same window.
+		// Every client shares it, so it sits far above usernameMax: it is there for
+		// guesses spread over many IPs.
+		// Optional so test fixtures that predate it keep type-checking.
+		accountMax?: number;
 	};
 	register: {
 		ipMax: number;
@@ -166,7 +172,8 @@ export interface RateLimitConfig {
 	};
 }
 
-// Defaults match issue #10: login 10/15min, register 5/1h, per-username 10/15min.
+// Defaults match issue #10: login 10/15min, register 5/1h, per-username|IP 10/15min;
+// per-username across all IPs 200/15min (DEFAULT_LOGIN_ACCOUNT_MAX).
 // Invites: create 10/h, list 120/h, revoke 60/h. List is cheapest (a single
 // SELECT, capped at INVITE_LIST_LIMIT = 100 owned rows) so it has the most
 // generous default — 120/h ≈ 2/min sustained, plenty for a UI that
@@ -188,6 +195,9 @@ const DEFAULT_GIT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
 const DEFAULT_FILE_WRITE_LIMIT = { ipMax: 60, ipWindowMs: 60 * 1000 };
 // A directory page polls one list every few seconds; each hit is ≤ 2 database reads.
 const DEFAULT_PROJECT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
+// 20× the per-client budget: a single IP already stops at ipMax failures,
+// so reaching this takes twenty addresses inside one window.
+export const DEFAULT_LOGIN_ACCOUNT_MAX = 200;
 
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 	login: {
@@ -195,6 +205,7 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 		ipWindowMs: 15 * 60 * 1000,
 		usernameMax: 10,
 		usernameWindowMs: 15 * 60 * 1000,
+		accountMax: DEFAULT_LOGIN_ACCOUNT_MAX,
 	},
 	register: {
 		ipMax: 5,
@@ -453,8 +464,8 @@ interface FailedAttempts {
 // map unbounded. FIFO eviction (Map preserves insertion order).
 const DEFAULT_MAX_TRACKED_USERNAMES = 10_000;
 
-// Keyed on the literal username string because auth.ts looks users up with the
-// same literal (case-sensitive). If auth.ts ever normalizes, this class must
+// Keyed on the literal username string (alone, or as `username|IP`) because
+// auth.ts looks users up with the same literal (case-sensitive). If auth.ts ever normalizes, this class must
 // mirror the normalization or the two layers diverge.
 export class UsernameRateLimiter {
 	private attempts = new Map<string, FailedAttempts>();

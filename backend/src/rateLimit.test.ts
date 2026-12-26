@@ -416,7 +416,13 @@ describe("auth route rate limiting", () => {
 	});
 
 	async function spinUp(cfg: {
-		login: { ipMax: number; ipWindowMs: number; usernameMax: number; usernameWindowMs: number };
+		login: {
+			ipMax: number;
+			ipWindowMs: number;
+			usernameMax: number;
+			usernameWindowMs: number;
+			accountMax?: number;
+		};
 		register: { ipMax: number; ipWindowMs: number };
 		invitesCreate?: { ipMax: number; ipWindowMs: number };
 		invitesList?: { ipMax: number; ipWindowMs: number };
@@ -445,6 +451,10 @@ describe("auth route rate limiting", () => {
 		// stub object satisfies the now-required parameter (PR #208).
 		const router = buildRouter(fakeSessions, fakeDocker, {} as never, fullCfg);
 		const app = express();
+		// Lets a test pick the client address with X-Forwarded-For, as
+		// TRUST_PROXY does behind the tunnel; without the header req.ip is
+		// the socket address, so the other tests see no difference.
+		app.set("trust proxy", "loopback");
 		app.use(express.json());
 		app.use("/api", router);
 
@@ -459,6 +469,16 @@ describe("auth route rate limiting", () => {
 		return fetch(`${baseUrl}/api/auth/login`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	}
+	async function postLoginFrom(
+		ip: string,
+		body: { username: string; password: string },
+	): Promise<Response> {
+		return fetch(`${baseUrl}/api/auth/login`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "X-Forwarded-For": ip },
 			body: JSON.stringify(body),
 		});
 	}
@@ -599,6 +619,93 @@ describe("auth route rate limiting", () => {
 
 		// loginUser is called exactly twice — bcrypt is skipped on the 3rd.
 		expect(authStubs.loginUser).toHaveBeenCalledTimes(2);
+	});
+
+	it("failures from one IP don't lock the account for another IP", async () => {
+		await spinUp({
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 50,
+			},
+			register: { ipMax: 100, ipWindowMs: 60_000 },
+		});
+		authStubs.loginUser.mockImplementation(async (_u: string, p: string) => {
+			if (p !== "good") throw new authStubs.InvalidCredentialsError();
+			return { userId: "u1", token: "tok", isAdmin: false };
+		});
+
+		expect(
+			(await postLoginFrom("203.0.113.1", { username: "alice", password: "bad" })).status,
+		).toBe(401);
+		expect(
+			(await postLoginFrom("203.0.113.1", { username: "alice", password: "bad" })).status,
+		).toBe(401);
+		const blocked = await postLoginFrom("203.0.113.1", { username: "alice", password: "good" });
+		expect(blocked.status).toBe(429);
+		expect(await blocked.json()).toMatchObject({ scope: "username" });
+
+		const owner = await postLoginFrom("198.51.100.7", { username: "alice", password: "good" });
+		expect(owner.status).toBe(200);
+	});
+
+	it("the account ceiling stops failures spread across many IPs", async () => {
+		await spinUp({
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 3,
+			},
+			register: { ipMax: 100, ipWindowMs: 60_000 },
+		});
+		authStubs.loginUser.mockImplementation(async () => {
+			throw new authStubs.InvalidCredentialsError();
+		});
+
+		for (const ip of ["203.0.113.1", "203.0.113.2", "203.0.113.3"]) {
+			expect((await postLoginFrom(ip, { username: "alice", password: "bad" })).status).toBe(401);
+		}
+		const fresh = await postLoginFrom("203.0.113.4", { username: "alice", password: "bad" });
+		expect(fresh.status).toBe(429);
+		expect(fresh.headers.get("ratelimit-policy")).toBe("3;w=60");
+		// bcrypt is skipped once the ceiling is reached.
+		expect(authStubs.loginUser).toHaveBeenCalledTimes(3);
+		// Another account is untouched.
+		expect((await postLoginFrom("203.0.113.4", { username: "bob", password: "bad" })).status).toBe(
+			401,
+		);
+	});
+
+	it("a refusal by the account ceiling releases the per-IP slot", async () => {
+		await spinUp({
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 1,
+			},
+			register: { ipMax: 100, ipWindowMs: 60_000 },
+		});
+		authStubs.loginUser.mockImplementation(async () => {
+			throw new authStubs.InvalidCredentialsError();
+		});
+		expect(
+			(await postLoginFrom("203.0.113.1", { username: "alice", password: "bad" })).status,
+		).toBe(401);
+		// Refused by the ceiling: neither request may leave an in-flight
+		// slot behind in the 203.0.113.2 pair (a leak would hold it forever).
+		expect(
+			(await postLoginFrom("203.0.113.2", { username: "alice", password: "bad" })).status,
+		).toBe(429);
+		expect(
+			(await postLoginFrom("203.0.113.2", { username: "alice", password: "bad" })).status,
+		).toBe(429);
+		expect(authStubs.loginUser).toHaveBeenCalledTimes(1);
 	});
 
 	it("a successful login resets the per-username counter", async () => {
