@@ -7,6 +7,7 @@
  */
 
 import type { Request, Response, Router } from "express";
+import { ipKeyGenerator } from "express-rate-limit";
 import {
 	AUTH_COOKIE_NAME,
 	type AuthedRequest,
@@ -25,11 +26,12 @@ import {
 import { dbQuery } from "../db.js";
 import * as groups from "../groups.js";
 import { logger } from "../logger.js";
+import { DEFAULT_LOGIN_ACCOUNT_MAX } from "../rateLimit.js";
 import { EFFECTIVE_CPU_NANO_MAX, EFFECTIVE_MEM_BYTES_MAX } from "../sessionConfig.js";
 import type { RouteContext } from "./shared.js";
 
 export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
-	const { usernameLimiter, rateLimitConfig } = ctx;
+	const { usernameLimiter, accountLimiter, rateLimitConfig } = ctx;
 	const { loginIp, registerIp, logoutIp, authStatusIp } = ctx.limiters;
 	// Cap username length at the request boundary so huge strings can't
 	// land in the limiter map or the database.
@@ -258,25 +260,36 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			return;
 		}
 
-		// Per-username gate runs before bcrypt. `scope` distinguishes an
+		// Per-username gates run before bcrypt. `scope` distinguishes an
 		// account lockout from the IP-layer 429 above. Emits the same
 		// draft-7 RateLimit-* headers as express-rate-limit does on the
 		// IP 429 so clients parsing them see a consistent shape.
+		//
+		// Two buckets: `username|IP` with the tight budget, and the username
+		// alone with a much higher ceiling, so one client's failures use up
+		// only its own pair while guesses spread over many IPs still stop.
+		// `req.ip` follows TRUST_PROXY, and ipKeyGenerator groups an IPv6
+		// address by its /56 like the IP limiter above, so rotating addresses
+		// inside one allocation doesn't buy a fresh pair.
 		//
 		// beginAttempt reserves an in-flight slot atomically — important
 		// now that loginUser uses async bcrypt.compare (no longer blocks
 		// the event loop). Without the reservation, a burst of N requests
 		// against the same username could all pass check() and all start
 		// bcrypt before any recordFailure lands, breaking the bound.
-		const check = usernameLimiter.beginAttempt(trimmedUsername);
+		const clientKey = `${trimmedUsername}|${ipKeyGenerator(req.ip ?? "")}`;
+		let check = usernameLimiter.beginAttempt(clientKey);
+		let limit = rateLimitConfig.login.usernameMax;
+		if (check.allowed) {
+			check = accountLimiter.beginAttempt(trimmedUsername);
+			limit = rateLimitConfig.login.accountMax ?? DEFAULT_LOGIN_ACCOUNT_MAX;
+			if (!check.allowed) usernameLimiter.endAttempt(clientKey);
+		}
 		if (!check.allowed) {
 			const windowSeconds = Math.ceil(rateLimitConfig.login.usernameWindowMs / 1000);
 			res.setHeader("Retry-After", String(check.retryAfterSeconds));
-			res.setHeader("RateLimit-Policy", `${rateLimitConfig.login.usernameMax};w=${windowSeconds}`);
-			res.setHeader(
-				"RateLimit",
-				`limit=${rateLimitConfig.login.usernameMax}, remaining=0, reset=${check.retryAfterSeconds}`,
-			);
+			res.setHeader("RateLimit-Policy", `${limit};w=${windowSeconds}`);
+			res.setHeader("RateLimit", `limit=${limit}, remaining=0, reset=${check.retryAfterSeconds}`);
 			res.status(429).json({
 				error: "Too many failed login attempts for this account, try again later",
 				scope: "username",
@@ -291,7 +304,8 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			} catch (err) {
 				if (err instanceof InvalidCredentialsError) {
 					// Only bad creds count — infra errors must not lock real users out.
-					usernameLimiter.recordFailure(trimmedUsername);
+					usernameLimiter.recordFailure(clientKey);
+					accountLimiter.recordFailure(trimmedUsername);
 					res.status(401).json({ error: err.message });
 					return;
 				}
@@ -300,7 +314,8 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 				res.status(500).json({ error: "Internal server error" });
 				return;
 			}
-			usernameLimiter.reset(trimmedUsername);
+			usernameLimiter.reset(clientKey);
+			accountLimiter.reset(trimmedUsername);
 			setAuthCookie(res, result.token);
 			res.json({
 				userId: result.userId,
@@ -313,7 +328,8 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 			// counter but not this slot; pairing it with endAttempt keeps
 			// the invariant that every beginAttempt has exactly one
 			// endAttempt.
-			usernameLimiter.endAttempt(trimmedUsername);
+			usernameLimiter.endAttempt(clientKey);
+			accountLimiter.endAttempt(trimmedUsername);
 		}
 	});
 

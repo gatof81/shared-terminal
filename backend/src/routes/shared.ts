@@ -44,7 +44,10 @@ export interface RouteContext {
 	idleSweeper?: RouteIdleSweeper;
 	rateLimitConfig: RateLimitConfig;
 	limiters: ReturnType<typeof createAuthRateLimiters>;
+	/** Failed logins per `username|IP` (rateLimitConfig.login.usernameMax). */
 	usernameLimiter: UsernameRateLimiter;
+	/** Failed logins per username across all IPs (rateLimitConfig.login.accountMax). */
+	accountLimiter: UsernameRateLimiter;
 	// #381 — per-router so tests get isolation for free; production has
 	// exactly one router, so this is effectively the process singleton.
 	execRegistry: ExecRegistry;
