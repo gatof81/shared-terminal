@@ -124,6 +124,40 @@ describe("works: the cleaning's checks", () => {
 		expect(execFileSync("ls", ["-a", wt("sucio")]).toString()).toContain(".env");
 	});
 
+	it("a detached HEAD with a commit of its own holds it; the commit keeps its ref", () => {
+		run(CREATE, "suelto", sha);
+		git("-C", wt("suelto"), "checkout", "-q", "--detach");
+		git("-C", wt("suelto"), "commit", "-q", "--allow-empty", "-m", "fuera de la rama");
+		const head = git("-C", wt("suelto"), "rev-parse", "--short", "HEAD");
+		expect(reasons("suelto")).toEqual([`reason=HEAD no está en work/suelto: detached en ${head}`]);
+		expect(clean("suelto")).not.toContain("removed");
+		expect(git("-C", wt("suelto"), "rev-parse", "--short", "HEAD")).toBe(head);
+	});
+
+	it("a rebase stopped half-way holds it", () => {
+		run(CREATE, "rebase", sha);
+		writeFileSync(path.join(wt("rebase"), "f.txt"), "a\n");
+		git("-C", wt("rebase"), "add", "f.txt");
+		git("-C", wt("rebase"), "commit", "-q", "-m", "a");
+		git("-C", wt("rebase"), "push", "-q", "origin", "HEAD:refs/pull/2/head");
+		git("-C", wt("rebase"), "checkout", "-q", "-b", "otra", sha);
+		writeFileSync(path.join(wt("rebase"), "f.txt"), "b\n");
+		git("-C", wt("rebase"), "add", "f.txt");
+		git("-C", wt("rebase"), "commit", "-q", "-m", "b");
+		git("-C", wt("rebase"), "checkout", "-q", "work/rebase");
+		const r = spawnSync("git", ["-C", wt("rebase"), "rebase", "-q", "otra"], { env });
+		expect(r.status).not.toBe(0);
+		// Resolved and staged, not continued: the status is clean, the branch tip
+		// untouched — only the stopped rebase (and its detached HEAD) tells.
+		writeFileSync(path.join(wt("rebase"), "f.txt"), "b\n");
+		git("-C", wt("rebase"), "add", "f.txt");
+		expect(reasons("rebase")).toEqual([
+			expect.stringMatching(/^reason=HEAD no está en work\/rebase: detached en /),
+			"reason=operación de git a medias en el trabajo: rebase-merge",
+		]);
+		expect(clean("rebase")).not.toContain("removed");
+	});
+
 	it("a process with its cwd in the worktree, or ST_WORK=<id> in its environment, holds it", async () => {
 		run(CREATE, "vivo", sha);
 		const inside = spawn("sleep", ["30"], { cwd: wt("vivo") });
