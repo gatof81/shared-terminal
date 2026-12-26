@@ -512,7 +512,9 @@ work's first message — never by the runner, which fails a message whose direct
   or running; a process with its cwd in the worktree or `ST_WORK=<id>` in its environment (an
   unreadable one counts); `git status --porcelain` not empty; the branch tip neither reachable from a
   remote-tracking ref, nor listed by `git ls-remote origin` (a squash-merged PR's `refs/pull/N/head`),
-  nor still the base (a failing `ls-remote` is a doubt); an ignored path that is not a
+  nor still the base (a failing `ls-remote` is a doubt); the worktree's HEAD not on `work/<id>`
+  (detached or another branch: its commits would lose their only ref); a rebase, merge, cherry-pick
+  or revert stopped half-way in the worktree's git dir; an ignored path that is not a
   `node_modules/` or `dist/` directory (`--ignored=matching`; the list is fixed). Then
   `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. A process that is the agent's own ACP session
   in the work — its Claude process and the MCP servers it started, in the runner's process group up
