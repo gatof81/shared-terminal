@@ -419,6 +419,8 @@ function applyAgentMode(on: boolean): void {
 	acpAgentInput.required = on;
 	const cap = acpAgentLabel.querySelector(".session-field-label");
 	if (cap) cap.textContent = on ? "Nombre del agente" : "Agente (opcional)";
+	// An agent's session never has an idle TTL (#1477): the create refuses one.
+	resourcesIdleField.hidden = on;
 	const sessionLabel = newSessionInput.closest("label");
 	// The agent's field comes first in agent mode, after the session name otherwise.
 	if (on) sessionLabel?.before(acpAgentLabel);
@@ -1116,6 +1118,7 @@ const resourcesMemAmount = document.getElementById("resources-mem-amount") as HT
 const resourcesMemUnit = document.getElementById("resources-mem-unit") as HTMLSelectElement;
 const resourcesIdleAmount = document.getElementById("resources-idle-amount") as HTMLInputElement;
 const resourcesIdleUnit = document.getElementById("resources-idle-unit") as HTMLSelectElement;
+const resourcesIdleField = document.getElementById("resources-idle-field") as HTMLElement;
 
 /**
  * Validate `~/.claude/settings.json` content client-side. Backend's
@@ -1611,8 +1614,8 @@ newSessionForm.addEventListener("submit", async (e) => {
 		const manager = managerOn();
 		if (!manager) showToast(agentMode ? "Creando agente…" : "Creando la sesión…");
 		// The Manager takes nothing of the other tabs (they are hidden while it is checked).
-		const config = manager ? undefined : buildSessionConfigPayload();
 		let acpAgent = await acpAgentForCreate();
+		const config = manager ? undefined : buildSessionConfigPayload(acpAgent !== undefined);
 		let session: Awaited<ReturnType<typeof createSession>> | null = null;
 		for (let n = 2; !session; n++) {
 			try {
@@ -1704,11 +1707,14 @@ newSessionForm.addEventListener("submit", async (e) => {
  * reuse it (#231) — without this, the edit branch would have to
  * duplicate the whole "is anything configured" check.
  */
-function buildSessionConfigPayload(): SessionConfigPayload | undefined {
+function buildSessionConfigPayload(forAgent = false): SessionConfigPayload | undefined {
 	const envVars = collectEnvVarsForSubmit();
 	const writeEnvFile = envWriteFileCheckbox.checked;
 	const { repo, auth } = collectRepoForSubmit();
 	const advanced = collectAdvancedForSubmit();
+	// An agent's session never has an idle TTL (#1477: the create answers 400). The field is
+	// hidden in agent mode, but a template or the ordinary dialog's optional agent can carry one.
+	if (forAgent) delete advanced.idleTtlSeconds;
 	const { ports, allowPrivilegedPorts } = collectPortsForSubmit();
 	const advancedHasContent =
 		advanced.gitIdentity !== undefined ||

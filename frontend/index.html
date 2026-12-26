@@ -926,30 +926,33 @@
                   </span>
                 </label>
               </div>
-              <p class="modal-hint">
-                Detiene el contenedor después de N de inactividad. Los
-                archivos del workspace se conservan; abrir una pestaña
-                lo vuelve a poner en marcha.
-              </p>
-              <div class="repo-fields-row">
-                <label class="modal-field">
-                  <span>Detener si está inactiva</span>
-                  <span class="resources-mem-row">
-                    <input
-                      type="number"
-                      id="resources-idle-amount"
-                      inputmode="numeric"
-                      step="1"
-                      min="1"
-                      placeholder="Nunca"
-                      autocomplete="off"
-                    />
-                    <select id="resources-idle-unit">
-                      <option value="minutes" selected>minutos</option>
-                      <option value="hours">horas</option>
-                    </select>
-                  </span>
-                </label>
+              <!-- Hidden in agent mode (#1494): an agent's session never has an idle TTL. -->
+              <div id="resources-idle-field">
+                <p class="modal-hint">
+                  Detiene el contenedor después de N de inactividad. Los
+                  archivos del workspace se conservan; abrir una pestaña
+                  lo vuelve a poner en marcha.
+                </p>
+                <div class="repo-fields-row">
+                  <label class="modal-field">
+                    <span>Detener si está inactiva</span>
+                    <span class="resources-mem-row">
+                      <input
+                        type="number"
+                        id="resources-idle-amount"
+                        inputmode="numeric"
+                        step="1"
+                        min="1"
+                        placeholder="Nunca"
+                        autocomplete="off"
+                      />
+                      <select id="resources-idle-unit">
+                        <option value="minutes" selected>minutos</option>
+                        <option value="hours">horas</option>
+                      </select>
+                    </span>
+                  </label>
+                </div>
               </div>
             </fieldset>
 

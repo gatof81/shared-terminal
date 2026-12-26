@@ -169,6 +169,36 @@ test.describe("new agent form", () => {
 		await expect(app.toast("Sesión «plain» creada")).toBeVisible();
 	});
 
+	test("#1494 an agent's session carries no idle TTL: hidden in agent mode, dropped from the POST otherwise", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}`);
+		await openFromRail(page);
+		await page.click("#session-tab-advanced-tab");
+		await expect(page.locator("#resources-cpu-cores")).toBeVisible();
+		await expect(page.locator("#resources-idle-amount")).toBeHidden();
+		await page.keyboard.press("Escape");
+		await expect(page.locator("#new-session-modal-title")).toBeHidden();
+		// The ordinary dialog (also what a template opens) shows it; with an agent it is not sent.
+		await page.goto(`/#/sessions/${SESSION_IDS.running}`);
+		await app.openSidebar();
+		await page.click("#new-session-btn");
+		await page.locator("#new-session-input").fill("plain");
+		await page.locator("#new-session-acp-agent").fill("idler");
+		await page.click("#session-tab-advanced-tab");
+		await page.locator("#resources-cpu-cores").fill("2");
+		await page.locator("#resources-idle-amount").fill("30");
+		await page.click("#new-session-submit");
+		await expect.poll(() => posts.length).toBe(1);
+		expect(posts[0]).toMatchObject({
+			acpAgent: { name: "idler" },
+			config: { cpuLimit: 2_000_000_000 },
+		});
+		expect(posts[0]!.config).not.toHaveProperty("idleTtlSeconds");
+		await expect(app.toast("Agente @idler creado")).toBeVisible();
+	});
+
 	test("a name already taken is said next to the field; what was written stays", async ({
 		app,
 		page,
