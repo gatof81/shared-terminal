@@ -885,6 +885,9 @@ export function eventText(
 			return said(`${v("desarchivó", "desarchivaste")} ${what}`);
 		case "scope-approved":
 			return said(`${v("registró", "registraste")} la aprobación del alcance`);
+		// #1416: only an agent closes on the person's word, so the message is always «tu».
+		case "closed-by-message":
+			return said(`${it} ${v("cerró", "cerraste")} con tu mensaje #${String(d.message ?? "?")}`);
 		case "continuation": {
 			// 6B (ux-detalle §4.1): from the event's codes, in the third person.
 			// The event is on its task: the id only satisfies the reader (it is not said).

@@ -2796,7 +2796,16 @@ export interface ExternalWait {
 	observed: unknown;
 	checkedAt: string | null;
 	readError: string | null;
-	outcome: "success" | "failure" | "not-started" | "closed" | "timeout" | "not-found" | null;
+	/** `partial`: an operator's `OPS-RESULT … PARTIAL` (comment waits, #522). */
+	outcome:
+		| "success"
+		| "failure"
+		| "partial"
+		| "not-started"
+		| "closed"
+		| "timeout"
+		| "not-found"
+		| null;
 	outcomeSha: string | null;
 	outcomeAt: string | null;
 	failed: number | null;

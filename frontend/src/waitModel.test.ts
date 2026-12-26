@@ -8,6 +8,7 @@ import {
 	deliveredWait,
 	dueText,
 	heldReasonText,
+	outcomeTone,
 	pendingAction,
 	pendingText,
 	readLine,
@@ -353,6 +354,11 @@ describe("5C: delivery, held results and the delivered note", () => {
 			result: { notStarted: [{}, {}] },
 		});
 		expect(waitOutcome(ns)).toBe("no arrancaron (2 de 5)");
+	});
+	it("an operator's PARTIAL result (comment wait): «parcial», a warning", () => {
+		const w = wait(1, { kind: "comment", ref: "88/e9", state: "met", outcome: "partial" });
+		expect(waitOutcome(w)).toBe("parcial");
+		expect(outcomeTone("partial")).toBe("warn");
 	});
 	it("Pendientes: the sentence and the way out per reason", () => {
 		const held = (

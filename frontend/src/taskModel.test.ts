@@ -581,6 +581,9 @@ describe("a task's detail", () => {
 		expect(said(ev("arq", "scope-approved", { message: 3 }))).toBe(
 			"@arq registró la aprobación del alcance",
 		);
+		expect(said(ev("dev", "closed-by-message", { message: 12, answer: "Sí, cerrala." }))).toBe(
+			"@dev la cerró con tu mensaje #12",
+		);
 		// One write, several fields: one phrase each. An unknown kind still says something.
 		expect(said(ev("owner", "updated", { priority: ["normal", "high"], title: ["a", "b"] }))).toBe(
 			"Vos cambiaste la prioridad a Alta; cambiaste el título",

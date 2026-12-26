@@ -199,6 +199,8 @@ export function waitOutcome(w: OutcomeOf, repo: string | null = null): string | 
 				? `no arrancaron (${n} de ${w.total})`
 				: "no arrancaron";
 		}
+		case "partial":
+			return "parcial";
 		case "closed":
 			return "cerrado sin merge";
 		case "timeout":
@@ -244,7 +246,7 @@ function notStartedCount(w: OutcomeOf): number | null {
 export function outcomeTone(outcome: ExternalWait["outcome"]): WaitTone {
 	if (outcome === "success") return "ok";
 	if (outcome === "failure" || outcome === "closed") return "err";
-	if (outcome === "not-started") return "warn";
+	if (outcome === "not-started" || outcome === "partial") return "warn";
 	return "off";
 }
 
