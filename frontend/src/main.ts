@@ -80,6 +80,7 @@ import {
 	sessionListLoaded,
 	updateToolbar,
 } from "./sessionCore.js";
+import { readStored, writeStored } from "./storage.js";
 import { clearAllBadges } from "./tabActivity.js";
 import { resetTabTitle, setTitleParts } from "./tabTitle.js";
 import type { TerminalSession } from "./terminal.js";
@@ -203,7 +204,7 @@ const FONT_SIZE_STEPS = [11, 12, 13, 14, 15, 16, 18];
 const DEFAULT_FONT_SIZE = 14;
 const FONT_SIZE_KEY = "shared-terminal:font-size";
 function readFontSize(): number {
-	const raw = localStorage.getItem(FONT_SIZE_KEY);
+	const raw = readStored(FONT_SIZE_KEY);
 	const n = raw ? Number.parseInt(raw, 10) : DEFAULT_FONT_SIZE;
 	return FONT_SIZE_STEPS.includes(n) ? n : DEFAULT_FONT_SIZE;
 }
@@ -1094,7 +1095,7 @@ function labelFontSizeBtn(): void {
 let fontSizeRafScheduled = false;
 fontSizeBtn.addEventListener("click", () => {
 	currentFontSize = nextFontSize(currentFontSize);
-	localStorage.setItem(FONT_SIZE_KEY, String(currentFontSize));
+	writeStored(FONT_SIZE_KEY, String(currentFontSize));
 	labelFontSizeBtn();
 	if (fontSizeRafScheduled) return;
 	fontSizeRafScheduled = true;
