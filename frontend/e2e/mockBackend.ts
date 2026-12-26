@@ -4698,7 +4698,13 @@ export class MockBackend {
 			next.deploy = deploy;
 		}
 		this.automation.set(pid, next);
-		this.pushAcp({ type: "automation", projectId: pid, ...next });
+		// As the backend's `projectView`: the continuity mode, a bare string (the page's is an object).
+		this.pushAcp({
+			type: "automation",
+			projectId: pid,
+			...next,
+			continuation: this.continuity.get(pid)?.mode ?? "off",
+		});
 	}
 
 	/** A wait closes as cancelled: the tasks' reads stop listing it, and its frame says so. */
