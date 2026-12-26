@@ -8,7 +8,7 @@ REPO_URL=https://github.com/gatof81/shared-terminal.git
 # CI is read only from THIS workflow's own push run on main for the target (its check suite): a check-run name is not
 # identity, any workflow with `checks: write` can post one. Every job below must be in that run and `success`.
 REQUIRED_WORKFLOW=.github/workflows/ci.yml
-REQUIRED_CHECKS="Backend (tsc + vitest)|Backend image (clean dist, no host residue)|Frontend (tsc + vite build)|Frontend e2e (Playwright, desktop + mobile)|Ops checks (shellcheck + tests)"
+REQUIRED_CHECKS="Backend (tsc + vitest)|Backend image (clean dist, no host residue)|Frontend (tsc + vite build)|Frontend e2e (Playwright, desktop + mobile)|Ops checks (shellcheck + tests)|Kit checks (tests + shellcheck + shapes)"
 # A request must be approved this many seconds after it was proposed at the latest.
 REQUEST_TTL=86400
 # Once approved, the writing steps must run within this many seconds (written into the request as
