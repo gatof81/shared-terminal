@@ -1225,7 +1225,21 @@ export class AcpThread {
 		if (earlier) this.hasEarlier = feed.messages.length >= PAGE;
 		const list = feed.agents ?? (feed.agent ? [feed.agent] : []);
 		if (!earlier) {
-			this.agents = new Map(list.map((a) => [a.name, a]));
+			// A feed's agent rows carry `externalWaits: []` and no `readyTasks` /
+			// `claimPause`: only `GET /agents` reads them. Taken from a feed they
+			// would blank what that read said until its next pass (a flicker on
+			// every reload), so those three stay as the last agents read left them.
+			const prev = this.agents;
+			this.agents = new Map(
+				list.map((a) => {
+					const { externalWaits: _w, readyTasks: _r, claimPause: _p, ...rest } = a;
+					const p = prev.get(a.name);
+					const kept = p
+						? { externalWaits: p.externalWaits, readyTasks: p.readyTasks, claimPause: p.claimPause }
+						: {};
+					return [a.name, { ...rest, ...kept }];
+				}),
+			);
 			for (const a of list) this.auth.set(a.name, a.authRequired === true);
 			this.activity.clear();
 			for (const [name, evs] of Object.entries(feed.activity ?? {})) this.addActivity(name, evs);
