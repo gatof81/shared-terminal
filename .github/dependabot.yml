@@ -18,3 +18,35 @@ updates:
       actions:
         patterns:
           - "*"
+
+  # npm: one weekly grouped PR per workspace, so a new advisory on a
+  # dependency surfaces as a PR instead of waiting for a manual audit.
+  # Majors stay out of the group: each one is its own PR, so a breaking
+  # bump that fails CI doesn't hold back the week's minor/patch fixes.
+  - package-ecosystem: npm
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      backend:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      frontend:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
