@@ -297,6 +297,13 @@ bash <kit>/bin/rollback.sh <LOG>           # checkout FROM, :latest back to the 
   that drops (`MIGRATION_DROPS`) makes the pre-deploy backup the way back to the old data, by the owner's decision
   ([Backup & restore](#backup--restore-240)). Once 06 passed, that backup is only on the NAS (the kit's retention
   removes the host copy): download it first and check it against its `.INVENTORY.sha256`.
+- **Additive is not always compatible.** A migration that drops nothing can still break the old code: a new
+  trigger or constraint can refuse what the old image writes. In R34 the v45 trigger `trg_task_rank_insert`
+  rejected the child inserts of the R33 image, so that rollback needed the pre-deploy backup restored. It is
+  judged per release, and today it is written in no fixed place: `ROLLBACK.md` says *do NOT restore* for any
+  additive migration, and only the release's operations request (its lab run of the old image on the new
+  schema) or the release notes say otherwise. Read them before rolling back over a migration. A per-release
+  declaration that the kit would carry is proposed in E9·O3 (#1472).
 - **The backend does not answer:** `rollback.sh` reads through it and refuses; `ROLLBACK.md` by hand, with the
   Manager gate run first when it applies. While the backend is down no agent can be woken (the runners claim
   their messages from it) and the owner's interface is down too: this takes root on the host.
