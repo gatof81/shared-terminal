@@ -6,41 +6,36 @@ name: Session Image
 # survival, and process-group cancellation with the backend's real
 # wrapper/kill scripts. See session-image/smoke-test.sh for the assertions.
 #
-# This workflow IS path-filtered, deliberately diverging from ci.yml's
-# no-filters stance. ci.yml avoids filters because its jobs have inputs
-# outside their own directories (shared-root edits — compose file, the
-# workflow itself — can break a workspace without touching it), so a
-# filter there risks false negatives. This job's input set is exactly the
-# filtered set: the image build consumes only session-image/, and the
-# smoke tests additionally consume the exec and tmux scripts extracted from
-# backend/src/dockerManager.ts and the Files write script and its smoke
-# (backend/src/workspaceWrite.ts, backend/src/fsWrite.smoke.ts) — which is
-# why they are in the filter. The cost
-# side is also different: a docker build is ~5 min of critical path, not
-# the <1 min ci.yml accepts as noise.
+# The smoke runs only when its inputs changed, but the filter is NOT in
+# `on:`: a workflow filtered there does not run at all on most PRs, and a
+# required check that never reports blocks the merge, so the smoke could
+# not be one (E9·A11 #1488). The workflow runs on every PR and every push
+# to main, in three jobs:
 #
-# Consequence: this can NOT be a required check in branch protection — it
-# doesn't run on most PRs. It protects by running when its inputs change,
-# including on pushes to main.
+#   - `changes` always runs. A git diff, with no action beyond checkout: a
+#     PR's merge commit against its first parent (the base it merges into),
+#     a push against `before`. With no base to compare (a new branch, a
+#     `before` that cannot be fetched) the answer is "run the smoke".
+#   - `smoke` runs only when that diff touches the input set (INPUTS below).
+#   - `Session image gate` always ends: green when the smoke was not needed
+#     or passed, red when it failed, was cancelled or skipped while needed,
+#     or the diff could not be read. The gate is what branch protection
+#     requires.
+#
+# The input set: session-image/ (the build); backend/src/dockerManager.ts,
+# whose exec and tmux scripts the smokes extract, and the two modules that
+# decide its Docker calls with it (imagePins.ts, dockerErrors.ts); the
+# Files write script and its smoke (workspaceWrite.ts, fsWrite.smoke.ts);
+# the tmux client smoke (tmuxClients.smoke.ts); backend/src/browser/; and
+# this workflow. dockerManager's other imports (db, sessionManager, …) are
+# left out on purpose: ci.yml's vitest covers them, and their whole import
+# closure would put a ~5 min docker build on the critical path of most
+# backend PRs.
 
 on:
   pull_request:
-    paths:
-      - "session-image/**"
-      - "backend/src/dockerManager.ts"
-      - "backend/src/workspaceWrite.ts"
-      - "backend/src/fsWrite.smoke.ts"
-      - "backend/src/browser/**"
-      - ".github/workflows/session-image.yml"
   push:
     branches: [main]
-    paths:
-      - "session-image/**"
-      - "backend/src/dockerManager.ts"
-      - "backend/src/workspaceWrite.ts"
-      - "backend/src/fsWrite.smoke.ts"
-      - "backend/src/browser/**"
-      - ".github/workflows/session-image.yml"
 
 # Same shape as ci.yml: cancel superseded PR runs, never cancel main.
 concurrency:
@@ -51,8 +46,52 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Session image inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      smoke: ${{ steps.diff.outputs.smoke }}
+    steps:
+      # Depth 2: a PR's merge commit and its first parent. A push's `before`
+      # is fetched by SHA below (public repo, no credentials needed).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Did the smoke's inputs change?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          INPUTS: '^(session-image/|backend/src/browser/|backend/src/(dockerManager|imagePins|dockerErrors|workspaceWrite|fsWrite\.smoke|tmuxClients\.smoke)\.ts$|\.github/workflows/session-image\.yml$)'
+        run: |
+          set -euo pipefail
+          run_it() { echo "$1: the smoke runs"; echo "smoke=true" >>"$GITHUB_OUTPUT"; exit 0; }
+          if [ "$EVENT" = pull_request ]; then
+            git rev-parse -q --verify 'HEAD^2' >/dev/null || run_it "HEAD is not the PR's merge commit"
+            base=$(git rev-parse 'HEAD^1')
+          else
+            base=$BEFORE
+            [[ $base =~ ^[0-9a-f]{40}$ && $base != 0000000000000000000000000000000000000000 ]] || run_it "no previous commit for this push"
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --no-tags --depth=1 origin "$base" || run_it "cannot fetch $base"
+          fi
+          files=$(git diff --no-renames --name-only "$base" HEAD)
+          echo "changed against ${base:0:12}: $(printf '%s\n' "$files" | grep -c . || true) file(s)"
+          if matched=$(printf '%s\n' "$files" | grep -E "$INPUTS"); then
+            printf '%s\n' "$matched" | sed 's/^/input: /'
+            echo "smoke=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "no smoke input changed: the smoke is not needed"
+            echo "smoke=false" >>"$GITHUB_OUTPUT"
+          fi
+
   smoke:
     name: Build + docker smoke test
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -108,3 +147,27 @@ jobs:
           sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone || true
           docker info --format '{{.SecurityOptions}}'
           npx tsx src/browser/browser.smoke.ts
+
+  # The required check. `always()`: it reports even when `changes` failed
+  # or the smoke was skipped or cancelled, so the merge is never left
+  # waiting on a check that did not run.
+  gate:
+    name: Session image gate
+    needs: [changes, smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verdict
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.smoke }}
+          SMOKE: ${{ needs.smoke.result }}
+        run: |
+          echo "inputs: $CHANGES, smoke needed: ${NEEDED:-?}, smoke: $SMOKE"
+          [ "$CHANGES" = success ] || { echo "the inputs job did not succeed"; exit 1; }
+          case $NEEDED in
+          false) echo "smoke not needed: green" ;;
+          true) [ "$SMOKE" = success ] || { echo "smoke needed and not green"; exit 1; } ;;
+          *) echo "no answer from the inputs job"; exit 1 ;;
+          esac
