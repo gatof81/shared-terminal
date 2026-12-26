@@ -651,6 +651,37 @@ describe("auth route rate limiting", () => {
 		expect(owner.status).toBe(200);
 	});
 
+	it("IPv6 addresses in the same /56 share one username|IP bucket", async () => {
+		await spinUp({
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 50,
+			},
+			register: { ipMax: 100, ipWindowMs: 60_000 },
+		});
+		authStubs.loginUser.mockImplementation(async () => {
+			throw new authStubs.InvalidCredentialsError();
+		});
+		expect(
+			(await postLoginFrom("2001:db8:0:1::1", { username: "alice", password: "bad" })).status,
+		).toBe(401);
+		expect(
+			(await postLoginFrom("2001:db8:0:2::1", { username: "alice", password: "bad" })).status,
+		).toBe(401);
+		const sameSubnet = await postLoginFrom("2001:db8:0:3::1", {
+			username: "alice",
+			password: "bad",
+		});
+		expect(sameSubnet.status).toBe(429);
+		// A different /56 still has its own pair.
+		expect(
+			(await postLoginFrom("2001:db8:0:100::1", { username: "alice", password: "bad" })).status,
+		).toBe(401);
+	});
+
 	it("the account ceiling stops failures spread across many IPs", async () => {
 		await spinUp({
 			login: {

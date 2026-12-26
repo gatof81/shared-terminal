@@ -7,6 +7,7 @@
  */
 
 import type { Request, Response, Router } from "express";
+import { ipKeyGenerator } from "express-rate-limit";
 import {
 	AUTH_COOKIE_NAME,
 	type AuthedRequest,
@@ -267,15 +268,16 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		// Two buckets: `username|IP` with the tight budget, and the username
 		// alone with a much higher ceiling, so one client's failures use up
 		// only its own pair while guesses spread over many IPs still stop.
-		// `req.ip` follows TRUST_PROXY, the same address the IP limiter above
-		// counts.
+		// `req.ip` follows TRUST_PROXY, and ipKeyGenerator groups an IPv6
+		// address by its /56 like the IP limiter above, so rotating addresses
+		// inside one allocation doesn't buy a fresh pair.
 		//
 		// beginAttempt reserves an in-flight slot atomically — important
 		// now that loginUser uses async bcrypt.compare (no longer blocks
 		// the event loop). Without the reservation, a burst of N requests
 		// against the same username could all pass check() and all start
 		// bcrypt before any recordFailure lands, breaking the bound.
-		const clientKey = `${trimmedUsername}|${req.ip ?? ""}`;
+		const clientKey = `${trimmedUsername}|${ipKeyGenerator(req.ip ?? "")}`;
 		let check = usernameLimiter.beginAttempt(clientKey);
 		let limit = rateLimitConfig.login.usernameMax;
 		if (check.allowed) {
