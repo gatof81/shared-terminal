@@ -24,6 +24,7 @@ import {
 	isLoggedIn,
 	login,
 	logout,
+	logoutAll,
 	register,
 	SESSION_EXPIRED_EVENT,
 	type SessionInfo,
@@ -35,7 +36,7 @@ import "./acpSettings.js";
 import "./filesView.js";
 import "./gitView.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
-import { escapeHandledByDialog } from "./components/dialog.js";
+import { confirmDialog, escapeHandledByDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import {
 	mountConnectionBar,
@@ -675,6 +676,12 @@ function openUserMenu(opener: HTMLElement): void {
 		...(isAdmin() ? [{ id: "admin", label: "Admin", hint: "Panel de administración" }] : []),
 		...(notifications ? [notifications] : []),
 		{ id: "logout", label: "Salir", kind: "danger" },
+		{
+			id: "logout-all",
+			label: "Salir en todos los dispositivos",
+			hint: "Cierra todas las sesiones iniciadas, también esta",
+			kind: "danger",
+		},
 	];
 	// «Tamaño del texto», then «Pantalla inicial» while there is a Manager (ux-manager §11.2).
 	const prelude = document.createElement("div");
@@ -693,8 +700,34 @@ function openUserMenu(opener: HTMLElement): void {
 			else if (id === "admin") openAdminModal(opener);
 			else if (id === "notifications") openNotifications(opener);
 			else if (id === "logout") handleLogout();
+			else if (id === "logout-all") void confirmLogoutAll();
 		},
 	});
+}
+
+// Every device signed in to the account (a lost phone, a cookie that got out)
+// asks for the password again. Agents and terminal sessions are not signed-in
+// sessions: they keep running.
+async function confirmLogoutAll(): Promise<void> {
+	const done = await confirmDialog({
+		title: "Salir en todos los dispositivos",
+		message:
+			"Se cierran todas las sesiones iniciadas con esta cuenta, también esta: cada dispositivo vuelve a pedir usuario y contraseña.\n\nLas sesiones de terminal y los agentes siguen corriendo.",
+		confirmLabel: "Salir en todos",
+		cancelLabel: "Cancelar",
+		danger: true,
+		onConfirm: async () => {
+			try {
+				await logoutAll();
+				return null;
+			} catch {
+				return "No se pudieron cerrar las sesiones. Probá de nuevo.";
+			}
+		},
+	});
+	if (!done) return;
+	handleLogout();
+	showToast("Se cerraron todas las sesiones");
 }
 const userMenuBtn = document.getElementById("user-menu-btn") as HTMLButtonElement;
 userMenuBtn.addEventListener("click", () => openUserMenu(userMenuBtn));

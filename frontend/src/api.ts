@@ -315,6 +315,20 @@ export async function logout(): Promise<void> {
 	});
 }
 
+/**
+ * End every signed-in session of the account, this one included: the server
+ * stops accepting every cookie issued so far and clears this one. Throws when
+ * the server did not confirm it — the sessions are then as they were, and the
+ * caller keeps the person signed in. The local teardown is `logout()`'s.
+ */
+export async function logoutAll(): Promise<void> {
+	// Exclusive like login/logout: its answer deletes the cookie.
+	await withAuthLock("exclusive", async () => {
+		const res = await apiFetch("/auth/logout-all", { method: "POST" });
+		if (!res.ok) throw new Error(`logout-all: HTTP ${res.status}`);
+	});
+}
+
 // ── Session types ───────────────────────────────────────────────────────────
 
 export interface SessionInfo {
