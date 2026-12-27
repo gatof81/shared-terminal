@@ -17,8 +17,8 @@ import {
 } from "./api.js";
 import { createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { sessions, sessionsLoadedOnce } from "./main.js";
 import { closeObserveModal, openObserveModalFor } from "./observeModal.js";
+import { sessions, sessionsLoadedOnce } from "./sessionState.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const myGroupsModal = document.getElementById("my-groups-modal")!;
