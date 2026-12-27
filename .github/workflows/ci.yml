@@ -27,6 +27,7 @@ jobs:
   backend:
     name: Backend (tsc + vitest)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
@@ -72,6 +73,7 @@ jobs:
   backend-image:
     name: Backend image (clean dist, no host residue)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,6 +142,7 @@ jobs:
   frontend:
     name: Frontend (tsc + vite build)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: frontend
@@ -176,6 +179,7 @@ jobs:
   frontend-e2e:
     name: Frontend e2e (Playwright, desktop + mobile)
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     # Playwright's own image for the version in package-lock.json (1.52.0):
     # Chromium and every library and font it links against are already in
     # it, which replaces `playwright install --with-deps chromium` — an apt
@@ -240,6 +244,7 @@ jobs:
     # their gates (ids, .env key delta, flag transition, flock, log lines, the
     # docker --rm race). Seconds, no Docker, no network: it runs on every PR.
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -269,6 +274,7 @@ jobs:
     # 7P·1). Its own job, scoped to ops/kit, so the kit's state reads apart
     # from the rest of ops/. Seconds, no root, no Docker, no network.
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
