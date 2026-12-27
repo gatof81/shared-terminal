@@ -5,7 +5,6 @@ import {
 	__resetDispatcherStatsForTests,
 	corsOriginsCoverDispatcher,
 	createPortDispatcher,
-	extractAuthToken,
 	getDispatcherStats,
 	handleProxyError,
 	handleProxyReqTimeout,
@@ -77,49 +76,6 @@ describe("makeHostParser", () => {
 		// host like `p3000-<sid>.tunnelXexampleXcom` (which would
 		// match an unescaped pattern) must NOT be accepted.
 		expect(parse(`p3000-${SID}.tunnelXexampleXcom`)).toBeNull();
-	});
-});
-
-// ── Cookie extraction ────────────────────────────────────────────────────
-
-describe("extractAuthToken", () => {
-	it("returns null when no cookie header is present", () => {
-		expect(extractAuthToken(undefined)).toBeNull();
-		expect(extractAuthToken("")).toBeNull();
-	});
-
-	it("extracts st_token from a single-cookie header", () => {
-		expect(extractAuthToken("st_token=abc.def.ghi")).toBe("abc.def.ghi");
-	});
-
-	it("extracts st_token when other cookies are present", () => {
-		expect(extractAuthToken("foo=bar; st_token=jwt-here; baz=qux")).toBe("jwt-here");
-		expect(extractAuthToken("st_token=jwt-here; csrf=other")).toBe("jwt-here");
-	});
-
-	it("returns null when st_token is absent", () => {
-		expect(extractAuthToken("foo=bar; baz=qux")).toBeNull();
-		// Substring "st_token" inside a different cookie name must not
-		// match — the regex anchors to ^|; (start of header or
-		// post-semicolon) to prevent that.
-		expect(extractAuthToken("not_st_token=junk")).toBeNull();
-	});
-
-	it("decodes percent-encoded values", () => {
-		expect(extractAuthToken("st_token=ab%2Bc%3Dd")).toBe("ab+c=d");
-	});
-
-	// PR #223 round 1 SHOULD-FIX. A malformed percent sequence
-	// (`%ZZ`, lone `%`, `%G1`) would throw URIError out of
-	// decodeURIComponent and propagate to the dispatcher's `.catch`
-	// path — emitting a 502 with a confusing "dispatch failed" log
-	// when the right answer is "fall back to raw value, let the JWT
-	// verifier reject it as 401". Mirrors `extractTokenFromCookieHeader`
-	// in auth.ts.
-	it("falls back to the raw value when percent-decode throws", () => {
-		expect(extractAuthToken("st_token=%ZZ")).toBe("%ZZ");
-		expect(extractAuthToken("st_token=ab%")).toBe("ab%");
-		expect(extractAuthToken("st_token=%G1")).toBe("%G1");
 	});
 });
 

@@ -24,7 +24,7 @@ import { decryptSecret, encryptSecret } from "../secrets.js";
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** Secrets per project at most. */
-export const MAX_PROJECT_SECRETS = 64;
+const MAX_PROJECT_SECRETS = 64;
 /**
  * Names the BACKEND uses and no agent ever receives (#1019 spec v1 §3): not
  * in `st secret list`, not in `st secret run` — `--only` naming one is the same
@@ -88,7 +88,7 @@ function cleanValue(v: unknown): string {
 // see a transformed value (base64, a slice) — docs/SECURITY.md.
 
 /** Shortest value redacted. */
-export const REDACT_MIN = 8;
+const REDACT_MIN = 8;
 
 type Redactor = (text: string) => string;
 const identity: Redactor = (t) => t;

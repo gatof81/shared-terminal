@@ -2,9 +2,9 @@
  * wsHandler.ts — WebSocket connection handler for Docker-based sessions.
  */
 
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { v4 as uuidv4 } from "uuid";
 import { WebSocket, type WebSocketServer } from "ws";
 import type { AcpWsHub } from "./acp/ws.js";
 import { verifyWsToken } from "./auth.js";
@@ -287,7 +287,7 @@ export function handleWsConnection(
 		}
 
 		// Attach to Docker container
-		const attachId = `${sessionId}:${uuidv4().slice(0, 8)}`;
+		const attachId = `${sessionId}:${randomUUID().slice(0, 8)}`;
 		const outputListener = (data: string) => {
 			// Bump the idle-sweeper on every byte from tmux. Cheap
 			// (single Map.set) so it's safe on the hot path. Pairs

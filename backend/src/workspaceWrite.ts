@@ -350,7 +350,7 @@ except Refuse as r:
     out(ok=False, error=r.code, **r.extra)
 `;
 
-export type WriteErrorCode =
+type WriteErrorCode =
 	| "outside-workspace"
 	| "restricted"
 	| "not-found"
@@ -374,7 +374,7 @@ export class WorkspaceWriteError extends Error {
 	}
 }
 
-export type WriteResult = { rel: string; sha256: string; size: number; mtime: string };
+type WriteResult = { rel: string; sha256: string; size: number; mtime: string };
 
 /**
  * A request's path as the write takes it: workspace-relative, normalised,
@@ -387,7 +387,7 @@ export function normaliseWritePath(raw: string): string | null {
 }
 
 /** The container-side root of a write: the workspace or a work's worktree. */
-export function containerRoot(work: string | undefined): string {
+function containerRoot(work: string | undefined): string {
 	return work ? `${CONTAINER_WORKSPACE}/.st/ctx/${work}` : CONTAINER_WORKSPACE;
 }
 
@@ -598,7 +598,7 @@ export async function deleteWorkspaceEntry(
 /** Items per batch request (`400 too-many` above). */
 export const BATCH_MAX_ITEMS = 200;
 
-export type BatchReason =
+type BatchReason =
 	| "exists"
 	| "restricted"
 	| "not-found"
@@ -608,7 +608,7 @@ export type BatchReason =
 	/** Any other refusal (the parent moved, an I/O error): the client says «No se pudo». */
 	| "failed";
 
-export type BatchResult = { done: string[]; skipped: { path: string; reason: BatchReason }[] };
+type BatchResult = { done: string[]; skipped: { path: string; reason: BatchReason }[] };
 
 function batchReason(code: string): BatchReason {
 	if (code === "invalid") return "into-self";

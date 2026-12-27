@@ -48,7 +48,7 @@ beforeAll(async () => {
 		next();
 	});
 	const router = express.Router();
-	registerPushRoutes(router, {} as never);
+	registerPushRoutes(router);
 	app.use("/api", router);
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;

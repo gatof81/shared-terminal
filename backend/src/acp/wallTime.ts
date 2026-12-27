@@ -37,7 +37,7 @@ function formatter(tz: string): Intl.DateTimeFormat {
 }
 
 /** The local date and time of an instant in `tz`. */
-export interface LocalTime {
+interface LocalTime {
 	year: number;
 	month: number;
 	day: number;

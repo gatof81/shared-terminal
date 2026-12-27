@@ -34,16 +34,16 @@
  */
 
 /** Files a skill may have. */
-export const SKILL_MAX_FILES = 300;
+const SKILL_MAX_FILES = 300;
 /** Bytes of one file. */
-export const SKILL_MAX_FILE_BYTES = 2 * 1024 * 1024;
+const SKILL_MAX_FILE_BYTES = 2 * 1024 * 1024;
 /** Bytes of a whole skill. */
-export const SKILL_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+const SKILL_MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 /** SKILL.md as shown (review, «Ver»). */
-export const SKILL_MD_MAX_BYTES = 256 * 1024;
+const SKILL_MD_MAX_BYTES = 256 * 1024;
 /** Shared Terminal's marks inside a skill directory: never taken from a repo. */
-export const SKILL_MARK = ".st-managed";
-export const SKILL_SOURCE = ".st-source.json";
+const SKILL_MARK = ".st-managed";
+const SKILL_SOURCE = ".st-source.json";
 
 export const SKILLS_SCRIPT = String.raw`
 import base64, ctypes, hashlib, json, os, re, resource, secrets, shutil, stat, subprocess, sys, tempfile, time

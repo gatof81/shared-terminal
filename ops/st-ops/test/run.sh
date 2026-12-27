@@ -119,8 +119,12 @@ kit_script 04-deploy.sh "$detached"
 kit_script 05-verify.sh '[[ -f $T/v05.sh ]] && { source "$T/checks.sh"; FAIL=0; source "$T/v05.sh"; }'
 kit_script 06-acp-acceptance.sh ''
 kit_script 07-mint-ui-token.sh 'touch "$T/07-ran"'
-# rollback.sh: $T/rb-noresult makes it end without a RESULT line.
-kit_script rollback.sh '[[ -e $T/rb-noresult ]] && { echo "gates: something"; exit 0; }; echo "  --check: every gate passed; nothing moved"'
+# rollback.sh: $T/rb-noresult makes it end without a RESULT line. Without --check it restarts the app (its
+# rollback-started.txt in the LOG) unless $T/rb-nomove says a gate refused first (or it answers BUSY).
+kit_script rollback.sh '[[ -e $T/rb-noresult ]] && { echo "gates: something"; exit 0; }
+if [[ $1 == --check ]]; then echo "  --check: every gate passed; nothing moved"
+elif [[ ! -e $T/rb-nomove && ! -e $T/busy-rollback.sh ]]; then date -u >"$1/rollback-started.txt"; echo "  rolled back"; fi'
+kit_script restore-test.sh 'echo "  restored and migrated twice"'
 # message-info.sh answers from $T/msg/<id> (its stdout) and $T/msg/<id>.rc; no file = not found.
 cat >"$KITDIR/bin/message-info.sh" <<EOF
 #!/bin/bash
@@ -134,6 +138,10 @@ cat >"$KITDIR/bin/owner-approval.sh" <<EOF
 #!/bin/bash
 echo "owner-approval.sh \$*" >>"$T/kit.log"
 [[ -f $T/appr/\$1 ]] || { echo "RESULT owner-approval FAIL rc=1"; exit 1; }
+# \$T/appr/<id>.code: what the owner's message says after "OK": another code is not approved, as in the real SELECT.
+if [[ -f $T/appr/\$1.code && \$(cat "$T/appr/\$1.code") != "\$3" ]]; then
+	sed -e 's/^APPROVES_CODE=yes\$/APPROVES_CODE=no/' -e '\$d' "$T/appr/\$1"; echo "RESULT owner-approval FAIL rc=1"; exit 1
+fi
 cat "$T/appr/\$1"; exit "\$(cat "$T/appr/\$1.rc" 2>/dev/null || echo 0)"
 EOF
 mkdir -p "$T/appr"
@@ -1128,6 +1136,165 @@ root_etc=$(sed -n 's/^ST_OPS_KIT_ETC=//p' "$here/bin/st-ops-root")
 kit_etc=$(sed -n 's/^KIT_ETC=\${ST_KIT_ETC:-\(.*\)}$/\1/p' "$here/../kit/lib/common.sh")
 [[ -n $root_etc && $root_etc == "$kit_etc" ]] && ok || ko "st-ops-root's kit data dir [$root_etc] is the kit's default [$kit_etc]"
 
+# ── rollback (the owner's OK r<N>-<sha7>-rollback) and restore-test ──
+cancel_active
+# The owner's message to qa whose text is "OK $2", for request $1: its id in m (no subshell: next_msg moves).
+said() {
+	next_msg=$((next_msg + 1))
+	appr "$next_msg" owner qa request yes "$(($(created_of "$1") + 30))"
+	echo "$2" >"$T/appr/$next_msg.code"
+	m=$next_msg
+}
+expect_rc 0 "propose K" propose "$base" "$two"
+idK=$(new_id)
+sleep 1
+st qa preflight "$idK" >/dev/null 2>&1
+approve "$idK" >/dev/null 2>&1
+deploy_msgK=$next_msg
+logK=$(cat "$ST_OPS_STATE/requests/$idK/log")
+expect_rc 2 "restore-test before backup" st qa restore-test "$idK"
+expect_out "^ERROR order: backup has not finished OK" "restore-test needs the backup"
+st qa step "$idK" backup >/dev/null 2>&1
+: >"$T/kit.log"; : >"$T/kit-etc.log"
+expect_rc 0 "restore-test" st qa restore-test "$idK"
+[[ $(cat "$T/kit.log") == "restore-test.sh $logK" ]] && ok || ko "restore-test argv: $(cat "$T/kit.log")"
+grep -qx "restore-test.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "restore-test: the kit gets its data dir"
+expect_line "RESULT restore-test OK rc=0" "restore-test: the kit's output passes through"
+expect_rc 0 "result K" st qa result "$idK"
+expect_line "restore-test: OK" "result shows the restore-test"
+expect_line "step offhost: NONE" "restore-test is no step: the order is untouched"
+expect_rc 0 "result K restore-test" st qa result "$idK" restore-test
+expect_line "  restored and migrated twice" "result restore-test: the kit's output"
+touch "$T/fail-restore"
+expect_rc 1 "restore-test FAIL: the kit's rc" st qa restore-test "$idK"
+rm "$T/fail-restore"
+expect_rc 0 "result K after a FAIL" st qa result "$idK"
+expect_line "restore-test: FAIL rc=1" "the last run counts"
+expect_line "state: active" "a failed restore-test closes nothing"
+touch "$T/noresult-restore"
+expect_rc 1 "restore-test without a RESULT line is FAIL" st qa restore-test "$idK"
+rm "$T/noresult-restore"
+expect_rc 0 "restore-test again: repeatable" st qa restore-test "$idK"
+conf off
+expect_rc 2 "stage 1: restore-test refused" st qa restore-test "$idK"
+expect_out "^ERROR disabled" "restore-test is a write verb"
+conf on
+kit_move
+: >"$T/kit.log"
+expect_rc 2 "restore-test with the kit moved" st qa restore-test "$idK"
+expect_out "^ERROR kit" "restore-test: kit moved refused"
+git -C "$up" reset -q --hard HEAD~1
+[[ ! -s $T/kit.log ]] && ok || ko "a refused restore-test ran the kit"
+rbK=r7-${two:0:7}-rollback
+said "$idK" "$rbK"
+expect_rc 2 "rollback before deploy" st qa rollback "$idK" "$m"
+expect_out "^ERROR order: deploy did not run" "nothing to roll back before deploy"
+for s in offhost rollback-proof deploy; do st qa step "$idK" "$s" >/dev/null 2>&1; done
+expect_rc 0 "restore-test after deploy (acceptance not run yet)" st qa restore-test "$idK"
+: >"$T/kit.log"
+# The code names what it approves: the deploy's OK, an acceptance's OK, or a rollback of another release do not.
+for other in "r7-${two:0:7}" "r7-${two:0:7}-verify-fail-3f9a1c2d9e01-bug9" "r8-${two:0:7}-rollback" "r7-${three:0:7}-rollback"; do
+	said "$idK" "$other"
+	expect_rc 2 "rollback refused: the owner wrote OK $other" st qa rollback "$idK" "$m"
+	expect_out "^ERROR approval: message $m is not the owner's \"OK $rbK\" to qa" "OK $other: the refusal names the code"
+done
+grep -q "^owner-approval.sh [0-9]* qa $rbK$" "$T/kit.log" && ok || ko "rollback asks the kit for the rollback's code: $(cat "$T/kit.log")"
+expect_rc 2 "rollback refused: the message that approved the deploy" st qa rollback "$idK" "$deploy_msgK"
+grep -q "^rollback.sh" "$T/kit.log" && ko "a refused rollback ran the kit" || ok
+said "$idK" "$rbK"
+conf off
+expect_rc 2 "stage 1: rollback refused" st qa rollback "$idK" "$m"
+expect_out "^ERROR disabled" "rollback is a write verb"
+conf on
+expect_rc 2 "rollback: an identity without agent" st ops2 rollback "$idK" "$m"
+expect_out "^ERROR message: identity ops2 has no agent" "rollback needs an agent"
+expect_rc 2 "rollback: one word too few" st qa rollback "$idK"
+expect_rc 2 "rollback: a bad message id" st qa rollback "$idK" 12x
+kit_move
+expect_rc 2 "rollback with the kit moved since the request" st qa rollback "$idK" "$m"
+expect_out "^ERROR kit: the kit is not at the request's commit" "no rollback with another kit"
+git -C "$up" reset -q --hard HEAD~1
+mv "$logK/04-deploy.result" "$T/keep-result"
+expect_rc 2 "rollback while deploy is RUNNING" st qa rollback "$idK" "$m"
+expect_out "^ERROR order: a step's outcome is still unknown" "rollback waits for deploy's outcome"
+mv "$T/keep-result" "$logK/04-deploy.result"
+expect_rc 2 "rollback of another release while K is active" st qa rollback "$idF" "$m"
+expect_out "^ERROR pending: request $idK is active" "rollback under an active request refused"
+[[ ! -e $ST_OPS_STATE/requests/$idK/rollback-attempts ]] && ok || ko "a refused rollback left an attempt"
+# BUSY and a gate that refuses move nothing: the attempt is kept, its message is used, the request stays as it was.
+: >"$T/kit.log"
+touch "$T/busy-rollback.sh"
+expect_rc 3 "rollback BUSY" st qa rollback "$idK" "$m"
+expect_out "before anything moved: the app was not touched; another try needs another OK $rbK" "BUSY moved nothing"
+[[ $(grep -v '^owner-approval\|^message-info' "$T/kit.log") == "rollback.sh $logK" ]] && ok || ko "rollback argv (never --check): $(cat "$T/kit.log")"
+expect_rc 2 "the same message again" st qa rollback "$idK" "$m"
+expect_out "^ERROR approval" "an attempt uses its message"
+said "$idK" "$rbK"
+touch "$T/rb-nomove" "$T/fail-rollback.sh"
+expect_rc 1 "rollback: a gate refuses" st qa rollback "$idK" "$m"
+rm "$T/rb-nomove" "$T/fail-rollback.sh"
+expect_rc 0 "result K after two attempts" st qa result "$idK"
+expect_line "rollback: not run; attempts that moved nothing: 2" "result counts the attempts"
+expect_line "state: active" "attempts close nothing"
+expect_rc 0 "result K rollback: the last attempt" st qa result "$idK" rollback
+expect_line "record: the last attempt (nothing moved)" "the attempt's output"
+# The rollback: the operator's own running message excluded from the gate; recorded once; the request closes.
+said "$idK" "$rbK"
+msg "$m" qa running yes yes
+: >"$T/kit.log"; : >"$T/kit-etc.log"
+expect_rc 0 "rollback K" st qa rollback "$idK" "$m"
+rbmK=$m
+[[ $(grep '^rollback.sh' "$T/kit.log") == "rollback.sh $logK --exclude-message $m" ]] && ok || ko "rollback excludes its own message: $(cat "$T/kit.log")"
+grep -qx "rollback.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "rollback: the kit gets its data dir"
+expect_line "RESULT rollback OK rc=0" "rollback: the kit's output"
+expect_out "^st-ops: rollback OK: the app was restarted on the old image" "rollback recorded"
+expect_rc 0 "result K rolled back" st qa result "$idK"
+expect_line "state: closed rolled-back" "a rollback closes the active request"
+expect_out "^rollback: OK · firmado por la persona \(mensaje $rbmK\)" "result shows the rollback and its message"
+expect_rc 0 "result K rollback" st qa result "$idK" rollback
+expect_line "record: rollback (the app was restarted on the old image)" "the record"
+expect_line "  rolled back" "the record holds the kit's output"
+said "$idK" "$rbK"
+expect_rc 2 "a second rollback of the same request" st qa rollback "$idK" "$m"
+expect_out "^ERROR order: a rollback already ran for this request \(OK\)" "once per request"
+expect_rc 2 "acceptance after the rollback" st qa step "$idK" acceptance
+expect_rc 2 "restore-test after the rollback" st qa restore-test "$idK"
+grep -q "ident=qa verb=rollback args=\[$idK $rbmK\] rc=0" "$T/audit.log" && ok || ko "the rollback is audited"
+# A request closed done that is rolled back no longer says what runs: release-data and propose read the one before.
+expect_rc 0 "propose L" propose "$base" "$two"
+idL=$(new_id)
+upto_deploy "$idL" >/dev/null 2>&1
+expect_rc 0 "chain L" st qa chain "$idL"
+lastdone() {
+	# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+	(source "$here/lib/st-ops-lib.sh"; last_done_request)
+}
+[[ $(lastdone) == "$ST_OPS_STATE/requests/$idL" ]] && ok || ko "L is the last request closed done: $(lastdone)"
+said "$idL" "$rbK"
+msg "$m" qa running yes yes
+expect_rc 0 "rollback of a request closed done" st qa rollback "$idL" "$m"
+expect_rc 0 "result L" st qa result "$idL"
+expect_line "state: closed done" "its closing stays"
+[[ $(lastdone) != "$ST_OPS_STATE/requests/$idL" && -n $(lastdone) ]] && ok || ko "a rolled-back request is not the last done: $(lastdone)"
+# Without its message running, no exclusion: the gate waits for it like for any other.
+expect_rc 0 "propose N" propose "$base" "$two"
+idN=$(new_id)
+upto_deploy "$idN" >/dev/null 2>&1
+said "$idN" "$rbK"
+: >"$T/kit.log"
+expect_rc 0 "rollback N, its message not running" st qa rollback "$idN" "$m"
+[[ $(grep '^rollback.sh' "$T/kit.log") == "rollback.sh $(cat "$ST_OPS_STATE/requests/$idN/log")" ]] && ok || ko "no exclusion without a running message: $(cat "$T/kit.log")"
+cancel_active
+expect_rc 0 "propose P" propose "$base" "$two"
+idP=$(new_id)
+upto_deploy "$idP" >/dev/null 2>&1
+said "$idP" "$rbK"
+touch "$T/rb-noresult"
+expect_rc 1 "rollback without a RESULT line" st qa rollback "$idP" "$m"
+expect_out "^st-ops: RESULT rollback FAIL rc=0 \(the kit printed no RESULT line\)$" "no RESULT is FAIL"
+rm "$T/rb-noresult"
+cancel_active
+
 # ── GitHub token (/etc/st-ops/github-token) ──
 # A fake curl: it writes the header block for -D -, expands -w like curl does (%{http_code}, \n), records its argv and the header file it
 # was given, and answers by $T/gh-mode: ok | quota | reject (reject = 401 to any token).
@@ -1518,7 +1685,7 @@ nreq=$(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l)
 expect_rc 0 "read identity: status" st ro status
 expect_rc 0 "read identity: help" st ro help
 for v in propose "preflight $RID" "approve $RID 1" "step $RID backup" "verify $RID" "cancel $RID" "accept-request $RID 5" \
-	"accept $RID 1" "chain $RID" deploy-now; do
+	"accept $RID 1" "chain $RID" "rollback $RID 1" "restore-test $RID" deploy-now; do
 	# shellcheck disable=SC2086 # the verb and its words
 	expect_rc 2 "read identity refused: $v" st ro $v </dev/null
 	expect_out "^ERROR denied: identity ro is read-only: ${v%% *} is not one of its verbs" "read identity: $v names the refusal"
@@ -1671,6 +1838,16 @@ expect_line "NIGHTLY_SCRIPT_IS_MAIN=yes" "nightly-status: the installed script i
 expect_line "NIGHTLY_MAIN_COMMIT=$(git -C "$up" rev-parse HEAD)" "nightly-status: main's commit"
 expect_out "^NIGHTLY_PUBLISHED_AGE_SECONDS=[0-9]+$" "nightly-status: the age"
 expect_line "NIGHTLY_FRESH=yes" "nightly-status: fresh"
+# The fetch under the st-ops lock (two fetches into the mirror at once fail): held by another operation, the script
+# is not compared (unknown, never yes) and nothing waits; the lock is the fetch's only, free again afterwards.
+exec 8>"$ROS/st-ops.lock"
+flock -n 8
+expect_rc 1 "nightly-status while another st-ops operation holds the lock" st ro nightly-status
+expect_line "NIGHTLY_SCRIPT_IS_MAIN=unknown" "locked: the script is not compared"
+expect_out "^NIGHTLY=FAIL \(another st-ops operation holds the lock: main's ops/backup/st-backup-nas.sh not compared" "locked: the reason"
+exec 8>&-
+expect_rc 0 "nightly-status once the lock is free" st ro nightly-status
+expect_line "NIGHTLY_SCRIPT_IS_MAIN=yes" "the lock free: compared again"
 nightly ok 200000 "published; retention applied"
 expect_rc 1 "nightly-status: stale" st ro nightly-status
 expect_out "^NIGHTLY=FAIL \(no backup published in the last 93600s\)$" "stale: reason"

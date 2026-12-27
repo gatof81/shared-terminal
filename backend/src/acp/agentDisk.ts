@@ -56,7 +56,7 @@ export class AgentDiskError extends Error {
  * included): its sha256 and size, and its first `max` bytes in base64. One
  * JSON line; isolated Python (`-I`), every operand positional.
  */
-export const READ_FILE_SCRIPT = String.raw`
+const READ_FILE_SCRIPT = String.raw`
 import base64, hashlib, json, os, stat, sys
 
 def out(**k):
@@ -93,7 +93,7 @@ while True:
 out(ok=True, exists=True, size=size, sha256=h.hexdigest(), content=base64.b64encode(bytes(head)).decode())
 `;
 
-export interface Instructions {
+interface Instructions {
 	exists: boolean;
 	/** UTF-8 text (the first 1 MiB when `truncated`); "" when it does not exist. */
 	content: string;

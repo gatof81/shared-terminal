@@ -50,23 +50,23 @@ import { isRestrictedPath, validateRelPathParam, type WorkspaceFsError } from ".
 
 // One command's wall clock. `git status` on a cold multi-GB tree is a
 // few seconds; 20 s is "something is wrong", not "be patient".
-export const GIT_TIMEOUT_MS = 20_000;
+const GIT_TIMEOUT_MS = 20_000;
 // Porcelain status: ~100 B/record, so 2 MiB ≈ 20k entries — far past
 // GIT_MAX_STATUS_FILES; the cap is a memory bound, not a UX one.
-export const GIT_STATUS_MAX_BYTES = 2 * 1024 * 1024;
+const GIT_STATUS_MAX_BYTES = 2 * 1024 * 1024;
 // One file's patch. 512 KiB ≈ 12k diff lines — more than a human reads
 // in a browser pane; larger diffs show their head with `truncated`.
 export const GIT_DIFF_MAX_BYTES = 512 * 1024;
-export const GIT_LOG_MAX_BYTES = 256 * 1024;
+const GIT_LOG_MAX_BYTES = 256 * 1024;
 export const GIT_MAX_STATUS_FILES = 2000;
-export const GIT_LOG_LIMIT = 50;
-export const GIT_MAX_CANDIDATES = 50;
+const GIT_LOG_LIMIT = 50;
+const GIT_MAX_CANDIDATES = 50;
 
-export const WORKSPACE_DIR = "/home/developer/workspace";
+const WORKSPACE_DIR = "/home/developer/workspace";
 
 // ── Validation ──────────────────────────────────────────────────────────────
 
-export type GitArea = "staged" | "unstaged" | "untracked" | "conflict";
+type GitArea = "staged" | "unstaged" | "untracked" | "conflict";
 const AREAS: ReadonlySet<string> = new Set(["staged", "unstaged", "untracked", "conflict"]);
 
 export function parseArea(raw: unknown): GitArea | null {
@@ -202,7 +202,7 @@ export function gitArgv(dir: string, ...args: string[]): string[] {
 
 // ── Errors ──────────────────────────────────────────────────────────────────
 
-export type GitErrorCode =
+type GitErrorCode =
 	| "not-a-repo"
 	| "unsafe-repository"
 	| "timeout"
@@ -266,7 +266,7 @@ export function splitNulRecords(buf: Buffer, truncated: boolean): string[] {
 	return parts;
 }
 
-export interface NumStat {
+interface NumStat {
 	additions: number | null;
 	deletions: number | null;
 	binary: boolean;
@@ -295,7 +295,7 @@ export function parseNumstat(records: string[]): Map<string, NumStat> {
 	return out;
 }
 
-export interface GitChange {
+interface GitChange {
 	area: GitArea;
 	/** Single porcelain letter: M A D R C T U ? (conflicts carry the XY pair in `xy`). */
 	status: string;
@@ -309,7 +309,7 @@ export interface GitChange {
 	restricted: boolean;
 }
 
-export interface GitBranchInfo {
+interface GitBranchInfo {
 	branch: string | null;
 	detached: boolean;
 	head: string | null;
@@ -318,7 +318,7 @@ export interface GitBranchInfo {
 	behind: number | null;
 }
 
-export interface ParsedStatus extends GitBranchInfo {
+interface ParsedStatus extends GitBranchInfo {
 	changes: GitChange[];
 }
 
@@ -445,7 +445,7 @@ export function attachNumstat(
 	}
 }
 
-export interface GitCommit {
+interface GitCommit {
 	hash: string;
 	shortHash: string;
 	author: string;
@@ -489,7 +489,7 @@ export function trimToLastLine(text: string): string {
 	return nl === -1 ? "" : text.slice(0, nl + 1);
 }
 
-export interface RawRecord {
+interface RawRecord {
 	/** First letter of the raw status (M A D R C T U …). */
 	status: string;
 	path: string;
@@ -598,7 +598,7 @@ async function allSettledOrThrow<T extends readonly unknown[]>(
 	return results.map((r) => (r as PromiseFulfilledResult<unknown>).value) as unknown as T;
 }
 
-export type GitStatusResult =
+type GitStatusResult =
 	| { repo: false; candidates: string[] }
 	| ({
 			repo: true;
@@ -692,7 +692,7 @@ async function findRepoCandidates(runner: GitRunner): Promise<string[]> {
 	return parseCandidates(splitNulRecords(res.stdout, res.truncated));
 }
 
-export interface GitDiffResult {
+interface GitDiffResult {
 	path: string;
 	area: GitArea;
 	patch: string;

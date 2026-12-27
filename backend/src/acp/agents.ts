@@ -112,7 +112,7 @@ export function acpConfigFromEnv(
 }
 
 const RUNTIME_MOUNT = "/opt/st-acp";
-export const TEST_RUNTIME = "st-test-agent";
+const TEST_RUNTIME = "st-test-agent";
 // Slot 1 keeps exactly the names it had before there were slots (lock, log,
 // process command line), so a one-slot agent is the runner of always. Slot k ≥ 2
 // carries k in every name and as the runner's argument.
@@ -134,7 +134,7 @@ export const MAX_SLOTS = 4;
 // Patterns are anchored at both ends of the slot's own command (its log file
 // for the loop, its argument for the runner), so slots never match each other
 // and never this probe's own `sh -c`.
-export function runnerProbe(slot: number): string {
+function runnerProbe(slot: number): string {
 	const cmd = runnerCmd(slot).replace(/\./g, "\\.");
 	return [
 		`pgrep -f '^sh -c while true; do ${cmd} >> ${runnerLog(slot).replace(/\./g, "\\.")} ' >/dev/null && exit 0`,
@@ -414,7 +414,7 @@ export interface MessageRef {
 }
 
 /** Another message of the agent running now, for the prompt's header (st-msg «también corren»). */
-export interface OtherRun {
+interface OtherRun {
 	id: number;
 	taskId: number | null;
 	work: string | null;
@@ -437,7 +437,7 @@ export interface AgentLoad {
 }
 
 /** A slot kept in a conversation (or work) by a process left running there: «proceso en curso». */
-export interface HeldBy {
+interface HeldBy {
 	conversationId: string | null;
 	work: string | null;
 	/** When the slot was first seen held there. */
@@ -474,7 +474,7 @@ export interface OpenQuestion {
 	conversationId: string | null;
 }
 
-export interface LoginMethod {
+interface LoginMethod {
 	id: string;
 	name: string;
 	description: string;
@@ -492,7 +492,7 @@ export interface ActivityEvent {
 
 /** What a runner reported after asking its adapter for a model. */
 /** What the runner reported after installing the shared skills into ~/.claude/skills. */
-export interface SkillsApplied {
+interface SkillsApplied {
 	/** Hash of the packaged skills (12 hex), null if the install failed. */
 	hash: string | null;
 	/** The skills it installed (one with an own skill of the same name is not). */
@@ -502,7 +502,7 @@ export interface SkillsApplied {
 	at: string;
 }
 
-export interface ModelApplied {
+interface ModelApplied {
 	/** The model id the runner asked for. */
 	requested: string;
 	/** The adapter's current model after the switch (its own id), null if it did not say. */
@@ -517,7 +517,7 @@ export interface ModelApplied {
  * are the adapter's own for `model` (the product hardcodes none); empty when
  * that model offers no effort.
  */
-export interface EffortApplied {
+interface EffortApplied {
 	/** The model the runner had applied when it reported (its requested id). */
 	model: string | null;
 	/** The level the runner asked for ("default" = none pinned). */
@@ -674,7 +674,7 @@ const LAST_OF_SLOT = `last AS MATERIALIZED (SELECT h.slot, ${keySql("h")} AS key
 	WHERE k.value <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2))`;
 const ACTIVITY_MAX = 500;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
-export const DEFAULT_MAX_DEPTH = 6;
+const DEFAULT_MAX_DEPTH = 6;
 
 export class AcpAgents {
 	private readonly tokenKey = deriveSubkey("st-acp-agent-token/v1");
@@ -2361,11 +2361,24 @@ export class AcpAgents {
 		const row = this.published(r.results[0]);
 		// The trigger's reply (same statement) is a new message: push it too.
 		if (row?.state === "done" && row.kind === "request" && row.from_id !== "owner") {
-			const reply = await dbQuery<MessageRow>(
-				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
-				[row.owner_user_id, row.id],
-			).catch(() => null);
-			this.published(reply?.results[0]);
+			try {
+				const reply = await dbQuery<MessageRow>(
+					"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
+					[row.owner_user_id, row.id],
+				);
+				this.published(reply.results[0]);
+			} catch (err) {
+				// The reply is written (same statement); only its event is lost.
+				// Failing the settle would gain nothing — a re-posted result finds
+				// the row settled and never reads again. What the event did for
+				// the asker's waiting claims is done by hand: woken, they claim it
+				// now rather than when their wait runs out. The live view catches
+				// up on its next read.
+				logger.warn(
+					`[acp] #${row.id}: the reply its trigger wrote was not published: ${(err as Error).message}`,
+				);
+				this.wakeWhere((a) => a.owner_user_id === row.owner_user_id && a.name === row.from_id);
+			}
 		}
 		// Run whether or not the UPDATE matched: a runner that lost the answer
 		// re-posts the same result, finds the row already settled (409), and this
@@ -3393,10 +3406,5 @@ export class AcpAgents {
 		// Through the same probe as the watchdog: a backend restart does not kill
 		// runners, and one alive without its loop must not get a twin.
 		await this.watchdogTick();
-	}
-
-	/** Used by the session route to tell the UI which sessions are agents. */
-	async sessionsOf(ownerUserId: string): Promise<Map<string, AgentRow>> {
-		return new Map((await this.list(ownerUserId)).map((a) => [a.session_id, a]));
 	}
 }

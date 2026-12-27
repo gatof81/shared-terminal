@@ -44,7 +44,7 @@ import {
 	pruneOrphanPins,
 } from "./imagePins.js";
 
-export interface CliIo {
+interface CliIo {
 	out(v: unknown): void;
 	err(line: string): void;
 }

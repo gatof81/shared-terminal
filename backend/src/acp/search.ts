@@ -47,7 +47,7 @@ export const QUERY_MAX = 200;
 export const GROUPS = ["topics", "tasks", "knowledge", "messages", "files"] as const;
 export type Group = (typeof GROUPS)[number];
 /** The first answer's page per group (search.md §1: 3, or 5 for messages). */
-export const FIRST_PAGE: Record<Group, number> = {
+const FIRST_PAGE: Record<Group, number> = {
 	topics: 3,
 	tasks: 3,
 	knowledge: 3,
@@ -57,10 +57,10 @@ export const FIRST_PAGE: Record<Group, number> = {
 /** A "Ver N más" page, at most. */
 export const MORE_PAGE_MAX = 50;
 /** Messages are counted up to this (each one counted is a match read). */
-export const MESSAGE_TOTAL_CAP = 1000;
+const MESSAGE_TOTAL_CAP = 1000;
 /** Matches in one topic returned to its search bar, newest kept. */
-export const TOPIC_HITS_MAX = 500;
-export const SAVED_PAGE = 50;
+const TOPIC_HITS_MAX = 500;
+const SAVED_PAGE = 50;
 /**
  * Rows of the owner's topics, tasks or files read for one search, newest
  * first: past it the oldest are not searched and the group says
@@ -253,13 +253,13 @@ interface SavedRow {
 	result: string | null;
 }
 
-export interface SearchScope {
+interface SearchScope {
 	projectId?: string;
 	archived: boolean;
 	/** Knowledge: also superseded and invalidated entries (ux-detalle §3's checkbox). */
 	knowledgeAll?: boolean;
 }
-export type GroupPage<T> = {
+type GroupPage<T> = {
 	items: T[];
 	total: number;
 	next: string | null;

@@ -84,7 +84,7 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** A digest or reminder expires a week after its hour (spec-8d §3). */
 const DIGEST_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 /** Open waits per agent (spec §5). */
-export const MAX_OPEN_WAITS = 10;
+const MAX_OPEN_WAITS = 10;
 /** Ajustes' record (closed waits) and a task's «Esperas»: the last 30 days. */
 const LOG_PAGE = 200;
 const LOG_DAYS = 30;
@@ -102,7 +102,7 @@ const DEPLOY_READ_MAX = 10_000;
  * and GraphQL base), the reader's interval and a wait's lifetime. Unset = the
  * production values.
  */
-export interface WaitConfig {
+interface WaitConfig {
 	githubApiUrl: string;
 	pollMs: number;
 	ttlMs: number;
@@ -187,14 +187,8 @@ export const STORED_WAIT_KINDS = [
 ] as const;
 export type WaitKind = (typeof STORED_WAIT_KINDS)[number];
 /** What an agent can declare. */
-export const WAIT_KINDS: readonly WaitKind[] = [
-	"pr-checks",
-	"pr-merged",
-	"run",
-	"deploy",
-	"comment",
-];
-export type Automation = "off" | "observe" | "active";
+const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run", "deploy", "comment"];
+type Automation = "off" | "observe" | "active";
 /** `not-found`: the PR or run does not exist (a mistyped number) — not «the checks failed». */
 /** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
 export const WAIT_OUTCOMES = [
@@ -227,14 +221,14 @@ export type HeldDetail =
 	| "no-assignee"
 	| "topic-archived";
 /** Delivered results that failed in a row, to one task for one reference, before the next is held (§8). */
-export const LOOP_FAILURES = 3;
+const LOOP_FAILURES = 3;
 /**
  * A project's read state: `ok`; `unreadable` (no-repo, no-token, rejected —
  * GitHub refused the token or does not show it the repo — for Pendientes);
  * `retrying` (quota: paused until the reset; network): it recovers alone.
  */
-export type ReadState = "ok" | "unreadable" | "retrying";
-export type ReadReason = "no-repo" | "no-token" | "rejected" | "quota" | "network";
+type ReadState = "ok" | "unreadable" | "retrying";
+type ReadReason = "no-repo" | "no-token" | "rejected" | "quota" | "network";
 
 const REF_RE: Record<Exclude<WaitKind, "task-deps" | "continuation" | "digest" | "at">, RegExp> = {
 	"pr-checks": /^[1-9]\d{0,8}$/,
@@ -316,16 +310,16 @@ const PROJECT_COLS =
  * latest successful deployment of `deploy_env`. NULL = not configured: a
  * deploy wait is refused, never left open with no way to be met.
  */
-export type DeploySource = "server" | "github";
+type DeploySource = "server" | "github";
 /** A GitHub environment name as the person types it: one line, 1–64 characters. */
 const DEPLOY_ENV_RE = /^[^\p{C}]{1,64}$/u;
 /** `read_error` of a github deploy wait whose deployments the token cannot read. */
-export const DEPLOY_UNREADABLE = "deploy-unreadable";
+const DEPLOY_UNREADABLE = "deploy-unreadable";
 /** Deployments of the environment looked at, newest first, for the latest successful one. */
 const DEPLOYS_SCANNED = 10;
 
 /** A project's mode as an agent is told it: its automation, or `stopped` when active but the server-wide stop is on. */
-export type ProjectMode = Automation | "stopped";
+type ProjectMode = Automation | "stopped";
 
 export class WaitError extends Error {
 	constructor(
@@ -398,7 +392,7 @@ export function waitView(w: WaitRow) {
 		closedAt: w.closed_at,
 	};
 }
-export type WaitView = ReturnType<typeof waitView>;
+type WaitView = ReturnType<typeof waitView>;
 
 /** The project's automation, as Ajustes reads it and the `automation` frame carries it. */
 function projectView(p: ProjectRow) {
@@ -417,7 +411,7 @@ function projectView(p: ProjectRow) {
 	};
 }
 
-export function cleanRepo(v: unknown): string | null {
+function cleanRepo(v: unknown): string | null {
 	if (v === null) return null;
 	if (typeof v !== "string" || !REPO_RE.test(v.trim())) throw new WaitError(400, "invalid-repo");
 	return v.trim();
@@ -427,7 +421,7 @@ const publishWait = (acp: AcpAgents, w: WaitRow) =>
 	acp.emit(w.owner_user_id, { type: "wait", projectId: w.project_id, wait: waitView(w) });
 
 /** Which open waits a statement may close by a v44 trigger (task done, work closed, …). */
-export type WaitScope =
+type WaitScope =
 	| { projectId: string }
 	| { ownerUserId: string; agentId: string; context?: string }
 	| { ownerUserId: string; taskId: number }
@@ -1173,7 +1167,7 @@ export class ExternalWaits {
 
 // ── Server-wide stop (admin, spec §10) ─────────────────────────────────────
 
-export interface AutomationStop {
+interface AutomationStop {
 	stop: { stopped: boolean; since: string | null; by: string | null };
 }
 
@@ -1203,12 +1197,12 @@ export async function automationSummary(): Promise<AutomationStop & { activeProj
 	return { ...(await automationStop()), activeProjects: Number(r.results[0]?.n ?? 0) };
 }
 
-export type OpenOfTask = WaitRow & { p_automation: Automation; p_read_state: ReadState | null };
+type OpenOfTask = WaitRow & { p_automation: Automation; p_read_state: ReadState | null };
 
 // ── Evaluation (pure) ──────────────────────────────────────────────────────
 
 /** A check run or a commit status on the PR's head, as GraphQL's rollup gives it. */
-export interface CheckContext {
+interface CheckContext {
 	name: string;
 	/** CheckRun: QUEUED / IN_PROGRESS / COMPLETED / WAITING / PENDING / REQUESTED; StatusContext: its state. */
 	status: string;
@@ -1220,7 +1214,7 @@ export interface CheckContext {
 	url: string | null;
 }
 
-export interface PrState {
+interface PrState {
 	state: "OPEN" | "CLOSED" | "MERGED";
 	merged: boolean;
 	head: string;
@@ -1249,7 +1243,7 @@ const ACTIONS_APP_ID = 15368;
 /** Workflow runs of one head read for their jobs (each a request, conditional). */
 const ACTIONS_RUNS_MAX = 20;
 /** `read_error` of a «checks» wait whose visible checks and GitHub's aggregate state disagree (#263): open, never decided. */
-export const CHECKS_CONTRADICTION = "checks-contradiction";
+const CHECKS_CONTRADICTION = "checks-contradiction";
 
 /**
  * «checks» when the token cannot see the check runs (#263, #1065 probe: a
@@ -1270,7 +1264,7 @@ export const CHECKS_CONTRADICTION = "checks-contradiction";
  * - visible and aggregate in contradiction ⇒ open and marked, never decided.
  * The result says where it came from (`via`, `hidden`).
  */
-export function evaluateHiddenChecks(
+function evaluateHiddenChecks(
 	pr: PrState,
 	required: Required,
 	jobs: CheckContext[],
@@ -1343,12 +1337,12 @@ export function evaluateHiddenChecks(
 }
 
 /** `read_error` of a «checks» wait whose check runs the token cannot read (#1065): a fixed code, not a failure. */
-export const CHECKS_UNREADABLE = "checks-unreadable";
+const CHECKS_UNREADABLE = "checks-unreadable";
 
 /** The base branch's required checks (protection + rulesets), each with the app that must report it. */
-export type Required = Array<{ context: string; appId: number | null }>;
+type Required = Array<{ context: string; appId: number | null }>;
 
-export type Evaluation =
+type Evaluation =
 	| {
 			done: false;
 			head: string | null;
@@ -1394,7 +1388,7 @@ function ctxState(c: CheckContext): "pending" | "success" | "failure" | "not-sta
  * only flags checks that ALREADY reported, so a required check that never
  * showed up would otherwise go unnoticed.
  */
-export function evaluateChecks(
+function evaluateChecks(
 	pr: PrState,
 	required: Required,
 	prev: { head: string | null; observed: unknown } = { head: null, observed: null },
@@ -1500,7 +1494,7 @@ export function evaluateChecks(
  * existed says what it said then.
  */
 /** The passed / skipped / neutral counts of a «checks» result for the UI (#399); null each when absent. */
-export function checkCounts(res: unknown): {
+function checkCounts(res: unknown): {
 	passed: number | null;
 	skipped: number | null;
 	neutral: number | null;
@@ -1523,7 +1517,7 @@ export function checksPassedText(res: Record<string, unknown>): string {
 	return `${parts.join(" · ")} (de ${total})`;
 }
 
-export function evaluateMerged(pr: PrState): Evaluation {
+function evaluateMerged(pr: PrState): Evaluation {
 	if (pr.merged)
 		return {
 			done: true,
@@ -1537,7 +1531,7 @@ export function evaluateMerged(pr: PrState): Evaluation {
 	return { done: false, head: pr.head, observed: { state: "open" } };
 }
 
-export function evaluateRun(run: {
+function evaluateRun(run: {
 	status: string;
 	conclusion: string | null;
 	head_sha: string;
@@ -1601,21 +1595,21 @@ class BadAnswerError extends Error {}
  * never sent — and must not be: fetch refuses a header value with CR/LF by
  * throwing an error whose message quotes the value, i.e. the token.
  */
-export const TOKEN_RE = /^[\x21-\x7e]+$/;
+const TOKEN_RE = /^[\x21-\x7e]+$/;
 
 /**
  * `read_error` is read by agents (`GET /waits`, `/agents`, frames): only a
  * fixed code, never an error's message (it can carry what was sent, the
  * token included). The detail goes to the log, see `readFailureLog`.
  */
-export function readErrorCode(err: unknown): string {
+function readErrorCode(err: unknown): string {
 	if (err instanceof HttpStatusError) return `http-${err.status}`;
 	if (err instanceof BadAnswerError || err instanceof SyntaxError) return "bad-answer";
 	return "network";
 }
 
 /** An error's message for the log: one line, ≤ 80 chars (externalText), with every copy of the token taken out. */
-export function readFailureLog(err: unknown, token: string): string {
+function readFailureLog(err: unknown, token: string): string {
 	const msg = String((err as Error)?.message ?? err);
 	return externalText(token ? msg.split(token).join("[token]") : msg);
 }
@@ -1650,7 +1644,7 @@ const CONTEXT_NODES = [
 ];
 
 /** The rollup node an error's path is at or under; null = anywhere else. Classified by path, never by message. */
-export function contextNodeIndex(path: unknown): number | null {
+function contextNodeIndex(path: unknown): number | null {
 	if (!Array.isArray(path) || path.length <= CONTEXT_NODES.length) return null;
 	if (!CONTEXT_NODES.every((seg, i) => String(path[i]) === String(seg))) return null;
 	const n = path[CONTEXT_NODES.length];
@@ -1658,7 +1652,7 @@ export function contextNodeIndex(path: unknown): number | null {
 }
 
 /** GraphQL errors for the log: type, path and message — GitHub's text, so externalText, at most 10. */
-export function graphQLErrorsLog(errs: readonly GraphQLError[]): string {
+function graphQLErrorsLog(errs: readonly GraphQLError[]): string {
 	const one = (e: GraphQLError) =>
 		`${externalText(e.type)} at ${externalText(Array.isArray(e.path) ? e.path.join(".") : "-")}: ${JSON.stringify(externalText(e.message))}`;
 	const shown = errs.slice(0, 10).map(one);
@@ -1941,7 +1935,7 @@ class GitHubReader {
 // ── Access diagnosis (#335) ────────────────────────────────────────────────
 
 /** What the project's token can read, in Ajustes' order (@designer, #337). */
-export type AccessKey =
+type AccessKey =
 	| "repo"
 	| "pulls"
 	| "actions"
@@ -1956,7 +1950,7 @@ export type AccessKey =
  * (network, 5xx, quota: tried again by itself); unavailable (checks: neither
  * way); untested.
  */
-export type AccessState =
+type AccessState =
 	| "available"
 	| "via-actions"
 	| "missing-permission"
@@ -1965,7 +1959,7 @@ export type AccessState =
 	| "temporary-error"
 	| "unavailable"
 	| "untested";
-export interface AccessItem {
+interface AccessItem {
 	key: AccessKey;
 	state: AccessState;
 	/** The fine-grained permission to add (missing-permission; unavailable checks). */
@@ -1973,7 +1967,7 @@ export interface AccessItem {
 	/** deployments: the environment it was tried on. */
 	env?: string;
 }
-export interface ProjectAccess {
+interface ProjectAccess {
 	projectId: string;
 	/** The last complete diagnosis; null = never tested. */
 	testedAt: string | null;
@@ -3079,7 +3073,7 @@ function continuationText(id: number, res: Record<string, unknown>): string {
 	return lines.join("\n");
 }
 
-export function waitSummary(
+function waitSummary(
 	w: Pick<WaitRow, "id" | "kind" | "ref" | "outcome" | "outcome_sha" | "outcome_json">,
 	repo: string | null,
 	config: Pick<WaitConfig, "githubApiUrl">,

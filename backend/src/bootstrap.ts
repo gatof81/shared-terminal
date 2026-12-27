@@ -106,7 +106,7 @@ export type BootstrapMessage =
 	| { type: "done"; success: true }
 	| { type: "fail"; exitCode: number; error?: string; stage?: string };
 
-export type BootstrapListener = (msg: BootstrapMessage) => void;
+type BootstrapListener = (msg: BootstrapMessage) => void;
 
 interface SessionState {
 	listeners: Set<BootstrapListener>;

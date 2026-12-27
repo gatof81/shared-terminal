@@ -81,7 +81,7 @@ const REVOKED_FILE = "REVOKED";
 const LIFTED_FILE = "LIFTED";
 const REVOKED_ALL_FILE = "REVOKED_ALL";
 
-export interface BackupManifest {
+interface BackupManifest {
 	version: 2;
 	createdAt: string;
 	schemaVersion: number;
@@ -108,7 +108,7 @@ export interface BackupManifest {
 	vapidPublicKey?: string;
 }
 
-export interface WorkspaceEntry {
+interface WorkspaceEntry {
 	fileCount: number;
 	tarBytes: number;
 	/** Present only when tar reported files changing under it (a live
@@ -123,7 +123,7 @@ export interface WorkspaceEntry {
 	};
 }
 
-export type ConcurrentChangeKind = "changed" | "removed" | "shrank";
+type ConcurrentChangeKind = "changed" | "removed" | "shrank";
 
 /** The database file of this deployment. */
 function dbPath(): string {
@@ -545,7 +545,7 @@ async function createTarball(
 
 /** Full read of the tarball (decompression + every header). Throws on
  *  any error; returns the entry list. */
-export async function verifyTarball(tarPath: string): Promise<string[]> {
+async function verifyTarball(tarPath: string): Promise<string[]> {
 	const { stdout } = await execFileP("tar", ["-tzf", tarPath], {
 		env: tarEnv(),
 		maxBuffer: TAR_MAX_BUFFER,

@@ -41,9 +41,9 @@ import { inQuietWindow, localTime, wallToInstant } from "./wallTime.js";
 
 /** Rule 7, per calendar day in the person's zone. */
 export const DIGEST_ACTIVATIONS_MAX = 6;
-export const DIGEST_TOKENS_MAX = 2_000_000;
+const DIGEST_TOKENS_MAX = 2_000_000;
 /** Why a digest did not run (§12.8): the code the interface words. */
-export type DigestHeldReason =
+type DigestHeldReason =
 	| "session-stopped"
 	| "login-needed"
 	| "previous-running"
@@ -407,7 +407,7 @@ export class Digests {
 }
 
 /** «N novedades en M proyectos · K te esperan» as numbers (a «sin movimiento» crossing is one). */
-export function digestCounts(news: Array<{ lines: number; still: boolean; waiting: number }>) {
+function digestCounts(news: Array<{ lines: number; still: boolean; waiting: number }>) {
 	const withNews = news.filter((n) => n.lines > 0 || n.still);
 	return {
 		news: withNews.reduce((a, n) => a + n.lines + (n.still ? 1 : 0), 0),
@@ -422,7 +422,7 @@ export function digestCounts(news: Array<{ lines: number; still: boolean; waitin
  * crossed «sin movimiento», and «qué cubrir» in the person's words. Names
  * only: the projects' content comes from `st changes`, as data.
  */
-export function deliveryText(
+function deliveryText(
 	p: ManagerProfile,
 	hhmm: string,
 	at: number,

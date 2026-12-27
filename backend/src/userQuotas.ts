@@ -80,7 +80,7 @@ export interface UserQuotaRow {
 	max_total_mem: number | null;
 }
 
-export interface EffectiveQuotas {
+interface EffectiveQuotas {
 	maxSessions: number;
 	/** null = unlimited */
 	maxTotalCpuNanos: number | null;
@@ -88,7 +88,7 @@ export interface EffectiveQuotas {
 	maxTotalMemBytes: number | null;
 }
 
-export interface RunningAllocations {
+interface RunningAllocations {
 	runningSessions: number;
 	cpuNanos: number;
 	memBytes: number;
@@ -208,7 +208,7 @@ export function assertBudgetAllows(
 
 // ── Admin surface (#202 PATCH /admin/users/:id/quotas + users list) ─────────
 
-export interface QuotaPatch {
+interface QuotaPatch {
 	/** undefined = leave alone; null = clear the override (deployment default). */
 	maxSessions?: number | null;
 	maxTotalCpu?: number | null;
@@ -222,9 +222,9 @@ export interface QuotaPatch {
 // floors: a budget smaller than the smallest possible session can never
 // admit anything, so it's a typo, not a policy. Upper bounds are pure
 // fat-finger guards, far above any single-host reality.
-export const MAX_TOTAL_CPU_NANO_CEILING = 128 * 1_000_000_000;
-export const MAX_TOTAL_MEM_BYTES_CEILING = 1024 * 1024 * 1024 * 1024; // 1 TiB
-export const MAX_SESSIONS_CEILING = 500;
+const MAX_TOTAL_CPU_NANO_CEILING = 128 * 1_000_000_000;
+const MAX_TOTAL_MEM_BYTES_CEILING = 1024 * 1024 * 1024 * 1024; // 1 TiB
+const MAX_SESSIONS_CEILING = 500;
 
 /** Wire schema for PATCH /admin/users/:id/quotas. `null` clears the
  *  override back to the deployment default; the route additionally
@@ -272,7 +272,7 @@ export async function updateUserQuotas(userId: string, patch: QuotaPatch): Promi
 	return result.meta.changes === 1;
 }
 
-export interface AdminUserRow {
+interface AdminUserRow {
 	id: string;
 	username: string;
 	is_admin: number;

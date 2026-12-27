@@ -34,13 +34,13 @@ import { logger } from "../logger.js";
 import type { AcpAgents, AcpEvent, MessageRow } from "./agents.js";
 import { ACTIONABLE_SQL, type Budgets } from "./continuation.js";
 
-export type ContinuationEvent = "E1" | "E2" | "E3" | "E4";
+type ContinuationEvent = "E1" | "E2" | "E3" | "E4";
 /**
  * Why now (ux-detalle §4.1's line 2), a code — never text from the task:
  * E1 `scope-approved` | `assigned` | `created` | `reopened` | `unblocked` |
  * `budget`; E2 `next`; E3 `review`; E4 `restart`.
  */
-export type ContinuationReasonCode =
+type ContinuationReasonCode =
 	| "scope-approved"
 	| "assigned"
 	| "created"
@@ -50,20 +50,6 @@ export type ContinuationReasonCode =
 	| "next"
 	| "review"
 	| "restart";
-
-/** What the message carries (ux-detalle §9), stored as the wait's `outcome_json`. */
-export interface ContinuationJson {
-	kind: "continuation";
-	event: ContinuationEvent;
-	reasonCode: ContinuationReasonCode;
-	/** What the reason names: the approved root/story, the message that ended, the start. */
-	ref: string | null;
-	actor: string | null;
-	taskId: number;
-	version: number;
-	destination: "work" | "task-topic";
-	title: string;
-}
 
 /** The task_events kinds that start E1 for the task they are on. */
 const E1_EVENTS: Record<string, ContinuationReasonCode> = {
@@ -130,10 +116,7 @@ export async function continuationDestination(
  * topic is still open. Null when there is none (approved from the Board with
  * neither), as before.
  */
-export async function scopeApprovalTopic(
-	ownerUserId: string,
-	taskId: number,
-): Promise<string | null> {
+async function scopeApprovalTopic(ownerUserId: string, taskId: number): Promise<string | null> {
 	const r = await dbQuery<{ conversation_id: string }>(
 		`WITH RECURSIVE up(id, depth) AS (SELECT ?2, 0
 			UNION ALL SELECT t.parent_id, up.depth + 1 FROM up CROSS JOIN tasks t ON t.owner_user_id = ?1 AND t.id = up.id
