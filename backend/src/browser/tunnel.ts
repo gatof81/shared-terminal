@@ -27,7 +27,7 @@ export const BROWSER_WS_PREFIX = "/ws/browser/";
 /** Concurrent tunnel connections per browser (a Playwright client opens 1–3). */
 export const MAX_TUNNELS_PER_BROWSER = 16;
 /** A frame from the agent larger than this closes the tunnel (CDP commands are small). */
-export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /**
  * What the backend holds for one tunnel in either direction before it gives
  * up on it: bytes for Chromium that its relay has not taken, or bytes for the
@@ -136,7 +136,7 @@ export function dockerExecPipe(docker: Dockerode) {
 	return (containerId: string, port: number) => open(containerId, relayScript(port));
 }
 
-export interface BrowserTunnelDeps {
+interface BrowserTunnelDeps {
 	verifyToken(token: string): Promise<{ agent: AgentRow; key: string | null } | null>;
 	runningIn(agent: AgentRow, key: string): Promise<boolean>;
 	browsers: Pick<BrowserManager, "find">;

@@ -33,7 +33,7 @@ import { COUNTERS, type Counts, modelUsageOf } from "./metrics.js";
 
 // ── Statistics ──────────────────────────────────────────────────────────────
 
-export interface Dist {
+interface Dist {
 	n: number;
 	p50: number | null;
 	p90: number | null;
@@ -42,7 +42,7 @@ export interface Dist {
 }
 
 /** Nearest-rank percentiles; p50 is metrics.ts's lower median, so the two agree. */
-export function dist(values: number[]): Dist {
+function dist(values: number[]): Dist {
 	if (!values.length) return { n: 0, p50: null, p90: null, max: null, sum: 0 };
 	const s = [...values].sort((a, b) => a - b);
 	const at = (p: number) => s[Math.max(0, Math.ceil(p * s.length) - 1)];
@@ -147,7 +147,7 @@ interface Tokens extends Counts {
 	missing: number;
 }
 
-export interface ScopeReport {
+interface ScopeReport {
 	runs: {
 		byOrigin: Record<Origin, number>;
 		waitMs: Figure<Record<Origin | "all", Dist>>;
@@ -192,7 +192,7 @@ export interface ScopeReport {
 	};
 }
 
-export interface SlotUse {
+interface SlotUse {
 	agent: string;
 	project: string | null;
 	maxConcurrency: number;
@@ -203,7 +203,7 @@ export interface SlotUse {
 	peakConcurrent: number;
 }
 
-export interface BaselineReport {
+interface BaselineReport {
 	file?: string;
 	schemaVersion: number;
 	range: { since: string; until: string; snapshotNow: string };
@@ -219,7 +219,7 @@ export interface BaselineReport {
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
-export interface BaselineOptions {
+interface BaselineOptions {
 	since?: string;
 	until?: string;
 	/** Show project and agent names instead of short ids. */
@@ -855,7 +855,7 @@ export function formatBaseline(r: BaselineReport): string {
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
-export class RefusedError extends Error {
+class RefusedError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "RefusedError";

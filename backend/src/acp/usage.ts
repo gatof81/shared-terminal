@@ -43,7 +43,7 @@ const MODEL_RE = /^[A-Za-z0-9._:@/[\]-]{1,128}$/;
 const EFFORT_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 
 type Counters = Record<string, number>;
-export interface UsageEntry {
+interface UsageEntry {
 	usage?: Counters;
 	quota?: { token_count?: Counters; model_usage?: { model: string; token_count: Counters }[] };
 	effort?: string | null;

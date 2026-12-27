@@ -351,9 +351,9 @@ owner_approves() { # $1 = message id, $2 = request dir, $3 = agent
 	created=$(request_field "$2/request.txt" created-epoch) || return 1
 	owner_signs "$1" "$3" "$code" "$created"
 }
-# The same proof for any code the owner signs (an approval, an acceptance of a failed verify): message $1 is the
-# owner's "OK $3" to agent $2, not older than epoch $4, and never used before — neither by an approval nor by an
-# acceptance, of this request or another.
+# The same proof for any code the owner signs (an approval, an acceptance of a failed verify, a rollback): message
+# $1 is the owner's "OK $3" to agent $2, not older than epoch $4, and never used before to sign anything, of this
+# request or another (message_used). The code names what it approves, so an OK for one thing never signs another.
 owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
 	local out rc d at
 	[[ $4 =~ ^[0-9]+$ ]] || return 1
@@ -367,11 +367,17 @@ owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
 		$(kv_field "$out" OWNER_IS_TOKEN_OWNER) == yes && $(kv_field "$out" APPROVES_CODE) == yes ]] || return 1
 	at=$(kv_field "$out" CREATED_EPOCH) && [[ $at =~ ^[0-9]+$ ]] || return 1
 	((at + APPROVAL_CLOCK_SLACK >= $4)) || return 1
-	for d in "$ST_OPS_STATE"/requests/*/; do
-		[[ -f $d/approved/message && $(<"$d/approved/message") == "$1" ]] && return 1
-		[[ -f $d/accepted/message && $(<"$d/accepted/message") == "$1" ]] && return 1
-	done
-	return 0
+	! message_used "$1"
+}
+# Whether message $1 already signed something: every record of a signature keeps its message in a file named
+# `message` (approved/, accepted/, rollback/ and each rollback attempt), so one search covers them all, and a record
+# added later is covered without touching this.
+message_used() { # $1 = message id
+	local f
+	while IFS= read -r -d '' f; do
+		[[ $(<"$f") == "$1" ]] && return 0
+	done < <(find "$ST_OPS_STATE/requests" -mindepth 2 -name message -type f -print0 2>/dev/null)
+	return 1
 }
 
 now_epoch() { date -u +%s; }
@@ -776,10 +782,11 @@ app_facts() {
 
 # The newest request closed `done` or `accepted-with-failure verify` (its deploy and acceptance passed; the owner
 # accepted its verify FAIL): request ids start with their UTC time, the glob is in order. Read as recorded.
+# A request that was rolled back (rollback/: the kit restarted the app on the old image) no longer says what runs.
 last_done_request() {
 	local d last=''
 	for d in "$ST_OPS_STATE"/requests/*/; do
-		[[ -f $d/closed && ! -e $d/cancelled ]] || continue
+		[[ -f $d/closed && ! -e $d/cancelled && ! -e $d/rollback ]] || continue
 		[[ $(<"$d/closed") == "done" || $(<"$d/closed") == "accepted-with-failure verify" ]] && last=${d%/}
 	done
 	[[ -n $last ]] && echo "$last"
@@ -1189,8 +1196,13 @@ verb_nightly_status() {
 		echo "NIGHTLY_SCRIPT_SHA256=unknown"
 		why+=("no $NIGHTLY_SCRIPT")
 	fi
-	# A subshell: mirror_fetch dies on a failed fetch, and that is one reason here, not the end of the verb.
-	if (mirror_fetch) >/dev/null 2>&1 && main=$(mirror rev-parse -q --verify refs/heads/main) &&
+	# A subshell: mirror_fetch dies on a failed fetch, and that is one reason here, not the end of the verb. Under
+	# the st-ops lock, as propose fetches: two fetches into the mirror at once fail, and that would read as a FAIL of
+	# the backup. Only the fetch: the lock is the subshell's descriptor, released when it ends. Never waited for: a
+	# step can hold it for an hour, and that is said as such.
+	local fetched=0 fetch_err=''
+	fetch_err=$( (with_lock && mirror_fetch) 2>&1 >/dev/null) && fetched=1
+	if ((fetched)) && main=$(mirror rev-parse -q --verify refs/heads/main) &&
 		main_sum=$(mirror cat-file blob "$main:ops/backup/st-backup-nas.sh" 2>/dev/null | sha256sum | cut -d' ' -f1) &&
 		[[ $(mirror cat-file -t "$main:ops/backup/st-backup-nas.sh" 2>/dev/null) == blob ]]; then
 		echo "NIGHTLY_MAIN_COMMIT=$main"
@@ -1200,7 +1212,11 @@ verb_nightly_status() {
 		fi
 	else
 		echo "NIGHTLY_SCRIPT_IS_MAIN=unknown"
-		why+=("could not read main's ops/backup/st-backup-nas.sh from $REPO_URL")
+		if [[ $fetch_err == "ERROR busy:"* ]]; then
+			why+=("another st-ops operation holds the lock: main's ops/backup/st-backup-nas.sh not compared, run it again later")
+		else
+			why+=("could not read main's ops/backup/st-backup-nas.sh from $REPO_URL")
+		fi
 	fi
 	if ((${#why[@]} == 0)); then echo "NIGHTLY=OK"; return 0; fi
 	out=$(printf '%s; ' "${why[@]}")
@@ -1234,6 +1250,100 @@ verb_rollback_check() {
 		((rc != 0)) || rc=1
 	fi
 	return "$rc"
+}
+
+# ── Verbs with the owner's approval: rollback; and restore-test ──
+
+# The rollback the owner approved: the kit's bin/rollback.sh (never --check) on the request's LOG, with the kit at
+# the request's commit (the kit itself refuses a LOG of another commit: there is no rollback with a kit other than
+# the one its LOG was made with). The owner's code names the release, its commit AND the act:
+# `r<N>-<sha7>-rollback`, so the OK that approved the deploy never approves going back. A rollback works with the
+# backend down: the kit reads its gates from the database file then, and so do the two reads behind this verb
+# (owner-approval.sh, message-info.sh). Once per request: when the kit moved something (its rollback-started.txt),
+# the attempt becomes the request's `rollback/` record, which closes an active request (`closed rolled-back`) and
+# takes the request out of release-data; an attempt that moved nothing (a gate refused, BUSY) stays an attempt, and
+# its message is used: another try needs another OK from the owner.
+verb_rollback() {
+	(($# == 2)) || die usage "rollback <id> <message id>   (the owner's chat message: OK <release code>-rollback)"
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	is_request_id "$1" || die usage "invalid request id"
+	is_msg_id "$2" || die usage "invalid message id"
+	[[ -n $ST_OPS_AGENT ]] || die message "identity $ST_OPS_IDENT has no agent: only an agent's owner can approve to it"
+	local d log head code created a out rc last other
+	with_lock
+	d=$(request_dir "$1")
+	[[ -f $d/request.txt ]] || die request "no such request"
+	[[ -e $d/rollback ]] && die order "a rollback already ran for this request ($(<"$d/rollback/outcome"))"
+	request_state "$d" >/dev/null
+	other=$(active_request) && [[ $other != "$1" ]] && die pending "request $other is active: a rollback of another release would go under it"
+	any_running "$d" && die order "a step's outcome is still unknown (RUNNING): root reviews it"
+	[[ $(step_outcome "$d" deploy) =~ ^(OK|FAIL)$ ]] || die order "deploy did not run for this request: there is nothing to roll back"
+	log=$(request_log "$d") || die request "request $1 has no valid LOG"
+	head=$(request_field "$d/request.txt" kit-head) || die request "request $1 names no kit-head"
+	[[ $(kit_head) == "$head" ]] || die kit "the kit is not at the request's commit ${head:0:12}: its rollback is bound to that commit"
+	code=$(approval_code "$d/request.txt") || die request "request $1 names no release or target"
+	code+=-rollback
+	created=$(request_field "$d/request.txt" created-epoch) || die request "a request proposed before the chat approval"
+	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$created" ||
+		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT, written after the proposal and never used"
+	# The owner's message is the one the operator works on: excluded from the operations gate if it is provably its
+	# own running message, as for deploy; otherwise the gate waits for it like for any other.
+	EXCLUDE=()
+	message_is_own_running "$2" "$ST_OPS_AGENT" && EXCLUDE=(--exclude-message "$2")
+	a=$d/rollback-attempts/$(now_epoch)-$2
+	mkdir -p "$d/rollback-attempts"
+	mkdir "$a" || die busy "attempt $a exists"
+	echo "$2" >"$a/message"
+	echo "$ST_OPS_IDENT" >"$a/by"
+	trap '' HUP
+	set +e
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/rollback.sh "$log" "${EXCLUDE[@]}" </dev/null 2>&1) | tee -p "$a/out"
+	rc=${PIPESTATUS[0]}
+	set -e
+	last=$(tail -n 1 "$a/out")
+	if [[ ! $last =~ ^RESULT\ rollback\ (OK|FAIL|USAGE|BUSY)\ rc=[0-9]+$ ]]; then
+		echo "st-ops: RESULT rollback FAIL rc=$rc (the kit printed no RESULT line)"
+		((rc != 0)) || rc=1
+	fi
+	if ((rc == 0)) && [[ $last =~ \ OK\ rc=0$ ]]; then out=OK; else out="FAIL rc=$rc"; fi
+	((rc == 3)) && [[ $last =~ \ BUSY\ rc=3$ ]] && out=BUSY
+	echo "$out" >"$a/outcome"
+	now_epoch >"$a/at"
+	if [[ -e $log/rollback-started.txt ]]; then
+		mv -T "$a" "$d/rollback"
+		[[ -e $d/closed || -e $d/cancelled ]] || echo "rolled-back" >"$d/closed"
+		echo "st-ops: rollback $out: the app was restarted on the old image; recorded (result $1 rollback)"
+	else
+		echo "st-ops: rollback $out before anything moved: the app was not touched; another try needs another OK $code"
+	fi
+	return "$rc"
+}
+
+# The release's pre-deploy backup restored for real and migrated, twice, with the ACP invariants (the kit's
+# bin/restore-test.sh): what a release with a migration proves on production's rows before its deploy. It writes
+# nothing of production, so no approval; it runs as root and fills the disk for a while (the kit measures its floor
+# first: RESTORE_TEST_MIN_FREE_GIB in the kit's host.conf), so it is a write verb, under the lock. While the request
+# is active, after backup OK and before acceptance (06 removes the backup from the host); repeatable, the last run
+# counts (steps/restore-test, its output steps/restore-test.out; `result <id> restore-test`).
+verb_restore_test() {
+	(($# == 1)) || die usage "restore-test <id>"
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	with_lock
+	open_request "$1"
+	[[ $(step_outcome "$D" backup) == OK ]] || die order "backup has not finished OK: there is no backup to restore"
+	[[ $(step_outcome "$D" acceptance) == NONE ]] || die order "acceptance already ran: the backup is no longer on the host"
+	assert_request_inputs "$D"
+	set +e
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/restore-test.sh "$(<"$D/log")" </dev/null 2>&1) | tee -p "$D/steps/restore-test.out"
+	STEP_RC=${PIPESTATUS[0]}
+	set -e
+	if ((STEP_RC == 0)) && [[ $(tail -n 1 "$D/steps/restore-test.out") == "RESULT restore-test OK rc=0" ]]; then
+		echo OK >"$D/steps/restore-test"
+	else
+		((STEP_RC != 0)) || STEP_RC=1
+		echo "FAIL rc=$STEP_RC" >"$D/steps/restore-test"
+	fi
+	return "$STEP_RC"
 }
 
 # Which st-ops runs: the installed programs (ST_OPS_LIB) as git blobs, looked up in st-ops's mirror of main (as of
@@ -1276,11 +1386,13 @@ st-ops verbs:
   accept-request <id> <bug>           a failed verify whose failures are all on the kit's list; reason on stdin; prints the code
   accept <id> <message id>            the owner's chat message "OK <that code>" to this agent; enables acceptance, never done
   chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it)
-  result <id> [<step>|accept]         state of a request; verify/acceptance: their output; a detached step: its .result; accept: the record
+  result <id> [<step>|accept|...]     state of a request; verify/acceptance/restore-test/rollback: their output; a detached step: its .result; accept: the record
   cancel <id>                         close a request (refused while a step's outcome is unknown)
   diag <topic> [...]                  read-only: containers | units | disk | backend-log [<n>] | log <id> <file>
   nightly-status                      read-only: the nightly backup's last run, and whether its script is main's
   rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
+  rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
+  restore-test <id>                   the request's backup restored and migrated (twice) in a throwaway dir; repeatable
 TXT
 }
 
@@ -1630,7 +1742,7 @@ verb_accept() {
 }
 
 verb_result() {
-	(($# == 1 || $# == 2)) && is_request_id "$1" || die usage "result <id> [<step>]"
+	(($# == 1 || $# == 2)) && is_request_id "$1" || die usage "result <id> [<step>|accept|restore-test|rollback]"
 	local d s
 	d=$(request_dir "$1")
 	[[ -f $d/request.txt ]] || die request "no such request"
@@ -1639,6 +1751,12 @@ verb_result() {
 	[[ -f $d/log ]] && echo "log: $(<"$d/log")"
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
 	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
+	[[ -f $d/steps/restore-test ]] && echo "restore-test: $(<"$d/steps/restore-test")"
+	if [[ -d $d/rollback ]]; then
+		echo "rollback: $(<"$d/rollback/outcome") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
+	elif [[ -d $d/rollback-attempts ]]; then
+		echo "rollback: not run; attempts that moved nothing: $(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d | wc -l)"
+	fi
 	if [[ -d $d/accepted ]]; then
 		echo "accepted: verify $(<"$d/accepted/verify-outcome") · firmado por la persona (mensaje $(<"$d/accepted/message")) · $(date -u -d "@$(<"$d/accepted/at")" +%FT%TZ) · bug #$(<"$d/accepted/bug")"
 	elif [[ -d $d/accept-request ]]; then
@@ -1661,9 +1779,18 @@ verb_result() {
 			[[ -f $r/backup-note ]] && echo "backup: $(<"$r/backup-note")"
 			return 0
 		fi
+		if [[ $2 == rollback ]]; then
+			local a
+			a=$d/rollback
+			[[ -d $a ]] || a=$(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort | tail -n 1)
+			[[ -n $a && -f $a/out ]] || die result "no rollback for this request"
+			[[ $a == */rollback ]] && echo "record: rollback (the app was restarted on the old image)" || echo "record: the last attempt (nothing moved)"
+			cat "$a/out"
+			return 0
+		fi
 		# #510: verify and acceptance run attached; what the kit printed is their steps/<step>.out (run_kit, tee). Read
-		# only, as written: the operator reports a red verify with it.
-		if [[ $2 == verify || $2 == acceptance ]]; then
+		# only, as written: the operator reports a red verify with it. restore-test too.
+		if [[ $2 == verify || $2 == acceptance || $2 == restore-test ]]; then
 			[[ -f $d/steps/$2.out ]] || die result "no output of $2 yet"
 			cat "$d/steps/$2.out"
 			return 0
@@ -1724,6 +1851,8 @@ st_ops_main() {
 	diag) verb_diag "$@" ;;
 	nightly-status) verb_nightly_status "$@" ;;
 	rollback-check) verb_rollback_check "$@" ;;
+	rollback) verb_rollback "$@" ;;
+	restore-test) verb_restore_test "$@" ;;
 	*) die usage "unknown verb (try: help)" ;;
 	esac
 }

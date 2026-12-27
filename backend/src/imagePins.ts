@@ -46,8 +46,8 @@
 import type Dockerode from "dockerode";
 import { isNotFound, RESERVED_NAME_RE } from "./dockerErrors.js";
 
-export const PIN_REPO = process.env.SESSION_IMAGE_PIN_REPO ?? "shared-terminal-session-pin";
-export const LABEL_SESSION = "io.shared-terminal.session";
+const PIN_REPO = process.env.SESSION_IMAGE_PIN_REPO ?? "shared-terminal-session-pin";
+const LABEL_SESSION = "io.shared-terminal.session";
 
 export function pinsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return env.SESSION_IMAGE_PINS !== "off";
@@ -110,7 +110,7 @@ export function pinDockerOf(docker: Dockerode): PinDocker {
 	};
 }
 
-export function pinTag(imageId: string): string {
+function pinTag(imageId: string): string {
 	const m = IMAGE_ID_RE.exec(imageId);
 	if (!m) throw new Error(`not an image id: ${imageId}`);
 	return m[1] as string;
@@ -128,7 +128,7 @@ export function isSessionContainer(c: PinContainer): boolean {
 	});
 }
 
-export type PinOutcome = "pinned" | "already" | "image-missing";
+type PinOutcome = "pinned" | "already" | "image-missing";
 
 /**
  * Pin the image `ref` resolves to NOW (a tag or an id). Verified: the pin is
@@ -174,7 +174,7 @@ export async function protectContainerImage(
 	return protectImage(d, c.Image, repo);
 }
 
-export interface SweepResult {
+interface SweepResult {
 	pinned: string[];
 	already: string[];
 	/** The image is already gone: nothing can pin it (the incident's state). */
@@ -208,7 +208,7 @@ export async function pinSessionImages(d: PinDocker, repo = PIN_REPO): Promise<S
 	return out;
 }
 
-export interface PinEntry {
+interface PinEntry {
 	ref: string;
 	imageId: string;
 	/** Every container (any kind, any state) on that image. */
@@ -400,7 +400,7 @@ export function parseExceptions(text: string): PinException[] {
 	});
 }
 
-export interface ExceptionsSource {
+interface ExceptionsSource {
 	/** null = no file (no exceptions); throws on anything else unexpected. */
 	read(): Promise<{ text: string; uid: number; mode: number } | null>;
 	expectUid?: number;
@@ -436,8 +436,8 @@ export function fileExceptionsSource(path: string): ExceptionsSource {
 
 // ── The gate ────────────────────────────────────────────────────────────────
 
-export type RowState = "pinned" | "unpinned" | "excepted" | "missing";
-export interface GateRow {
+type RowState = "pinned" | "unpinned" | "excepted" | "missing";
+interface GateRow {
 	container: string;
 	containerId: string;
 	state: string;
@@ -445,7 +445,7 @@ export interface GateRow {
 	result: RowState;
 	exception?: { incident: string; reason: string; approvedBy: string; approvedAt: string };
 }
-export interface GateReport {
+interface GateReport {
 	gate: "GO" | "NO-GO";
 	reasons: string[];
 	protection: "enabled" | "disabled";

@@ -37,25 +37,44 @@ own names, never fails the release, and removes nothing it cannot verify. A data
 backup from the NAS first (ROLLBACK.md says so).
 
 
-Dos consultas de solo lectura para el despachador (una SELECT por la app; nunca leen ni imprimen el texto de un
-mensaje): `message-info.sh <id> [<agente>]` (el mensaje del operador que se excluye del gate) y
-`owner-approval.sh <id> <agente> <código>` (exit 0 solo si el mensaje lo escribió el owner desde su login,
-`from_id = owner`, va a ese agente y su texto es exactamente `ok <código>`, o `@<agente> ok <código>` como lo
-escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena). `<código>` es `r<RELEASE>-<sha7>`
-(un deploy) o `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (aceptar un `verify` en FAIL, 7P·2), nada más. Qué
+Dos consultas de solo lectura para el despachador (una SELECT por la app, o sobre el archivo de la base si el
+contenedor del `app` no corre; nunca leen ni imprimen el texto de un mensaje): `message-info.sh <id> [<agente>]` (el
+mensaje del operador que se excluye del gate) y `owner-approval.sh <id> <agente> <código>` (exit 0 solo si el mensaje
+lo escribió el owner desde su login, `from_id = owner`, va a ese agente y su texto es exactamente `ok <código>`, o
+`@<agente> ok <código>` como lo escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena).
+`<código>` es `r<RELEASE>-<sha7>` (un deploy), `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (aceptar un `verify` en
+FAIL, 7P·2) o `r<RELEASE>-<sha7>-rollback` (un rollback), nada más: cada código nombra qué aprueba. Qué
 fallas de 05 se pueden aceptar lo dice `bin/verify-acceptable.txt` (`ops/st-ops/README.md`, «Aceptar un `verify` en
 FAIL»), que st-ops lee del commit del pedido y nunca ejecuta.
 
 `rollback.sh [--check] <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
-protegió 03, y solo se corre cuando una persona lo decide. Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
+protegió 03, y solo se corre cuando el owner lo decide. Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
 adelante: el de operaciones y, si la imagen a la que se vuelve es anterior al Manager (8B), las dos lecturas y
 `manager_rollback_gate` (`ops/lib/checks.sh`); si ese control se niega, no mueve nada. Después del `up` comprueba
 la imagen, el dist, health y que los archivos del runner sean los de ese backend (`[acp] runner installed in …` en
-el arranque y el mismo `CONTRACT`). Lee a través del backend: si el backend no responde, `ROLLBACK.md` a mano. Con
-`--check` corre solo los gates y no mueve nada: responde si ese rollback se podría hacer ahora. Esa forma, y solo esa,
-la alcanza st-ops: `ssh st-ops rollback-check <id> [<mensaje>]` la corre sobre el LOG del pedido, siempre con
-`--check`, bajo su lock y con el kit en el `kit-head` del pedido (también una identidad de solo lectura). El rollback
-que mueve algo sigue sin verbo.
+el arranque y el mismo `CONTRACT`). Si el backend no responde (su `/health`), los gates leen el **archivo de la base**,
+en modo solo lectura, en un contenedor descartable de la imagen del `app`, sin red ni su entorno (`KIT_DB=stopped`,
+`db_node` en `lib/common.sh`): el gate de operaciones (mensajes, bootstrap) y las dos lecturas del Manager; después del
+`up`, todo vuelve a leer por el backend viejo. En ese modo los mensajes abiertos (`pending`, `running`, `uncertain`) se
+listan y no se esperan: con el backend caído ningún runner los toma ni los termina; el resto del gate (recreaciones,
+backup, ventana nocturna, sesiones recientes, execs) y el control del Manager siguen bloqueando. Las lecturas esperan
+hasta 5 s un bloqueo breve (`busy_timeout`: el de un backend que arranca y recupera el WAL). Nunca abre la base con la capa del backend (`openDb()` migra). Con
+`--check` corre solo los gates y no mueve nada: responde si ese rollback se podría hacer ahora. st-ops lo alcanza de dos
+formas, sobre el LOG del pedido, bajo su lock y con el kit en el `kit-head` del pedido (un LOG de otro commit del kit lo
+rechaza `load_run`: no hay rollback con un kit distinto): `rollback-check <id> [<mensaje>]`, siempre `--check` (también
+una identidad de solo lectura), y `rollback <id> <mensaje>`, sin `--check`, con el `OK r<RELEASE>-<sha7>-rollback` del
+owner (`ops/st-ops/README.md`).
+
+`restore-test.sh <LOG>` tampoco es parte del orden: después de 02 y antes de 06 (que quita el backup del host),
+restaura de verdad el backup previo al deploy del LOG en `/var/tmp/st-restore-test-r<N>-<UTC>/`, con una imagen del
+TARGET construida del árbol que dejó 02 (`<LOG>/src`), sin red ni socket de Docker; corre `db:migrate-check` sobre el
+backup (si la release migra), la restauración (`npm run restore`, con la `SECRETS_ENCRYPTION_KEY` del contenedor del
+`app` directo a su entorno, como 02b), `db:migrate` dos veces sobre la copia (la segunda no cambia nada: esquema, filas,
+ledger) y `acp:invariants` (`--counts`). Comprueba integridad, ledger antes y después, que cada tabla tenga las filas
+del manifiesto y las conserve tras la migración (salvo las que la release declara borradas) y ninguna violación de
+claves foráneas ni de invariantes. Antes de escribir nada mide el disco contra `RESTORE_TEST_MIN_FREE_GIB`. Al terminar,
+pase lo que pase, borra el directorio y la imagen; los logs y las fotos (solo números y hashes) quedan en
+`<LOG>/restore-test-<UTC>/`. Lo corre st-ops: `restore-test <id>`.
 
 El LOG es de root: lo que un operador necesita leer de él (las salidas y `.result` de 02b y 04, `build.log`, los logs
 del `app` alrededor del reinicio y del rollback, `ROLLBACK.md`…) lo lee con `ssh st-ops diag log <id> <archivo>`, de
@@ -76,7 +95,8 @@ manifiesto ya había pasado.
 | 05 | solo lectura | Compara con las fotos de 01 y con los datos de la release. |
 | 06 | datos de prueba | Aceptación ACP por la API con `st-test-agent`. Al final borra sus dos sesiones y archiva su proyecto. |
 | 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. Sin verbo de st-ops: solo root. |
-| rollback | **cambia producción** | Solo por decisión de una persona. Gates (operaciones, Manager), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
+| rollback | **cambia producción** | Solo con el `OK …-rollback` del owner. Gates (operaciones, Manager; con el backend caído, leídos del archivo de la base), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
+| restore-test | escribe en `/var/tmp` (y lo borra) | El backup del LOG restaurado y migrado dos veces en un directorio aparte, con los invariantes ACP. Nada de producción. |
 
 ## Códigos de salida y última línea
 
@@ -199,6 +219,7 @@ Tipos, todos con regex anclada:
 | `NAS_CONF` | Configuración del nocturno. 02b lee de ahí **solo** `NAS_DEST`. |
 | `NAS_SSH_KEY`, `NAS_KNOWN_HOSTS`, `NAS_MANUAL_DIR` | Clave rrsync y known_hosts del nocturno, y el directorio del NAS para las copias de los deploys. |
 | `RECENT_SESSION_MINUTES`, `MIN_FREE_GIB` | Umbrales del gate de bootstrap y del disco. |
+| `RESTORE_TEST_MIN_FREE_GIB` ? | Piso de disco de `restore-test.sh`: GiB libres en `/var/tmp`, donde restaura, medidos antes de escribir nada. Sin él, `restore-test.sh` se niega (los demás pasos no lo usan). Como todo `host.conf`, cuenta el que congeló 01 en el LOG. |
 
 ## Registro de recursos
 

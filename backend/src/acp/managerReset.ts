@@ -37,11 +37,11 @@ export interface MemoryEntry {
 	dir: boolean;
 }
 
-export interface ManagerKnowledge {
+interface ManagerKnowledge {
 	archiveSpace(ownerUserId: string, spaceId: string, reason: string): Promise<number>;
 }
 
-export type ResetScope = "context" | "memory";
+type ResetScope = "context" | "memory";
 
 export class ManagerResetError extends Error {
 	constructor(
@@ -53,12 +53,12 @@ export class ManagerResetError extends Error {
 	}
 }
 
-export const RESET_CONFIRM = "reiniciar";
-export const RESET_REASON = "reinicio de memoria";
+const RESET_CONFIRM = "reiniciar";
+const RESET_REASON = "reinicio de memoria";
 /** Listing passes: each lists at most 200 files per folder (agentMemory.ts). */
 const MAX_PASSES = 20;
 
-export interface ResetResult {
+interface ResetResult {
 	scope: ResetScope;
 	contextEpoch: number;
 	memoryFilesDeleted: number;

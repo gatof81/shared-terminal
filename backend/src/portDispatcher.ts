@@ -91,7 +91,7 @@ let responses3xxSinceBoot = 0;
 let responses4xxSinceBoot = 0;
 let responses5xxSinceBoot = 0;
 
-export interface DispatcherStats {
+interface DispatcherStats {
 	requestsSinceBoot: number;
 	responses2xxSinceBoot: number;
 	responses3xxSinceBoot: number;
@@ -371,7 +371,7 @@ export function handleProxyError(
  * XHR/asset request never asks for HTML first, so those keep the plain-text
  * 502 a script may already parse.
  */
-export function isNavigation(req: IncomingMessage): boolean {
+function isNavigation(req: IncomingMessage): boolean {
 	if (req.method !== "GET") return false;
 	const accept = req.headers.accept;
 	return typeof accept === "string" && accept.toLowerCase().includes("text/html");
@@ -634,7 +634,7 @@ function buildProxy(): httpProxy {
 	return proxy;
 }
 
-export interface DispatcherDeps {
+interface DispatcherDeps {
 	/** Parsed `PORT_PROXY_BASE_DOMAIN`. `null` disables the dispatcher. */
 	baseDomain: string | null;
 	/**

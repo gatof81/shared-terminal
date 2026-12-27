@@ -72,7 +72,7 @@ export interface TemplateSummary {
  *  JSON string the caller has already serialised — keeps the
  *  template module ignorant of the SessionConfig schema (the route
  *  is the right place to validate before persist). */
-export interface TemplateInput {
+interface TemplateInput {
 	name: string;
 	description?: string | null;
 	config: string;

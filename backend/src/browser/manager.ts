@@ -33,7 +33,7 @@ import {
  * 11.7 GiB minimum free measured, §5). 0 turns the feature off without a code
  * deploy (§9): `open` answers `browser-disabled`.
  */
-export const BROWSER_MAX_TOTAL_CEILING = 4;
+const BROWSER_MAX_TOTAL_CEILING = 4;
 export function browserMaxTotalFromEnv(raw = process.env.BROWSER_MAX_TOTAL): number {
 	if (raw === undefined || raw === "") return 2;
 	const n = Number(raw);
@@ -49,7 +49,7 @@ export function browserMaxTotalFromEnv(raw = process.env.BROWSER_MAX_TOTAL): num
 /** How long `open` waits for CDP before giving up (measured ready in ~0.4 s). */
 const READY_TIMEOUT_MS = 15_000;
 const READY_POLL_MS = 250;
-export const BROWSER_SWEEP_INTERVAL_MS = 60_000;
+const BROWSER_SWEEP_INTERVAL_MS = 60_000;
 
 // ── Docker, narrowed ────────────────────────────────────────────────────
 
@@ -204,9 +204,9 @@ export function dockerodeBrowserDocker(docker: Dockerode): BrowserDocker {
 
 // ── Downloads ───────────────────────────────────────────────────────────
 
-export const PULL_MAX_FILES = 20;
-export const PULL_MAX_BYTES = 25 * 1024 * 1024;
-export interface PulledFiles {
+const PULL_MAX_FILES = 20;
+const PULL_MAX_BYTES = 25 * 1024 * 1024;
+interface PulledFiles {
 	files: Array<{ name: string; size: number; data: string }>;
 	/** Files left out: over the caps, or not regular files. */
 	skipped: number;
@@ -248,7 +248,7 @@ export class BrowserError extends Error {
 	}
 }
 
-export interface BrowserView {
+interface BrowserView {
 	id: string;
 	work: string;
 	ports: number[];
@@ -256,7 +256,7 @@ export interface BrowserView {
 	running: boolean;
 }
 
-export interface BrowserManagerDeps {
+interface BrowserManagerDeps {
 	docker: BrowserDocker;
 	maxTotal: number;
 	/** Is the work still active (not closed or cleaned)? */

@@ -33,7 +33,7 @@
  *      bounds the heap at MAX_BUCKETS × ~60 bytes ≈ 60 KB.
  */
 
-export interface WsUpgradeRateLimitConfig {
+interface WsUpgradeRateLimitConfig {
 	windowMs: number;
 	max: number;
 	/** Test seam — defaults to `Date.now`. */

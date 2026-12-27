@@ -55,7 +55,7 @@ export class RefusedError extends Error {
 	}
 }
 
-export interface TableCheck {
+interface TableCheck {
 	name: string;
 	rowsBefore: number;
 	rowsAfter: number;
@@ -72,7 +72,7 @@ export interface TableCheck {
 	ok: boolean;
 }
 
-export interface CheckReport {
+interface CheckReport {
 	ok: boolean;
 	backupCreatedAt: string;
 	schemaFrom: number;
@@ -90,7 +90,7 @@ export interface CheckReport {
 
 // ── The check ───────────────────────────────────────────────────────────────
 
-export interface CheckOptions {
+interface CheckOptions {
 	/** The migration run on the copy; defaults to the real `migrateDb`. Tests inject one. */
 	migrate?: () => Promise<void>;
 	/** The migrations judged (latest, ledger, declarations); defaults to `MIGRATIONS`. Tests inject one. */
