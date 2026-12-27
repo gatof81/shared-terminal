@@ -37,7 +37,13 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-const STATUS_A = { needsSetup: false, authenticated: true, isAdmin: true, isLead: false };
+const STATUS_A = {
+	needsSetup: false,
+	authenticated: true,
+	isAdmin: true,
+	isLead: false,
+	resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
+};
 const BOB = { userId: "u-bob", isAdmin: false, isLead: true };
 
 let fetchSpy: ReturnType<typeof vi.fn>;

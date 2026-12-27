@@ -57,7 +57,6 @@ import {
 	indexLines,
 	MEMORY_GROUP_ORDER,
 	MEMORY_LEAD,
-	MEMORY_LEAD_8B,
 	memoryDeleted,
 	memoryDeleteFailed,
 	memoryDeleting,
@@ -510,18 +509,8 @@ async function readMemory(): Promise<void> {
 	render();
 }
 
-/**
- * A backend of 8B (Pages publishes this frontend before the backend's
- * deploy): its memory read has no `index` field and there is no DELETE.
- * Memoria shows what 8B showed — no line of date and origin, no index, no
- * «Borrar».
- */
-function memory8b(): boolean {
-	return memory !== null && memory.index === undefined;
-}
-
 function memorySections(nativeMemory: boolean): HTMLElement[] {
-	const lead = el("p", "pset-help mp-lead", memory8b() ? MEMORY_LEAD_8B : MEMORY_LEAD);
+	const lead = el("p", "pset-help mp-lead", MEMORY_LEAD);
 	// Without native memory (spec-8b-ajustes §7) its block is not drawn.
 	return [
 		lead,
@@ -562,7 +551,7 @@ function prefsSection(): HTMLElement {
 				body.push(el("h4", "mp-subtitle", group), ...mine.map(memLine));
 			}
 			body.push(...goneNotes.map(([file, text]) => deletedNote(file, text)));
-			if (!memory8b()) body.push(indexBlock());
+			body.push(indexBlock());
 		}
 	}
 	return section("Lo que recuerda de vos", "mp-mem-prefs-h", ...body);
@@ -611,18 +600,16 @@ function memLine(f: AgentMemoryFile): HTMLElement {
 		t.append(el("span", "visually-hidden", "Habla de autorizaciones o permisos: "));
 	t.append(text);
 	body.append(t);
-	if (!memory8b()) body.append(memorySub(f));
+	body.append(memorySub(f));
 	const acts = el("div", "mp-memline-acts");
 	const fix = button("Corregir…", "acp-link", () => void correct(text, fix));
 	fix.dataset.ctl = `fix:${f.file}`;
 	fix.setAttribute("aria-label", `Corregir «${text}»`);
 	acts.append(fix);
-	if (!memory8b()) {
-		const del = button("Borrar", "acp-link", () => askDelete(f.file, text));
-		del.dataset.ctl = `delete:${f.file}`;
-		del.setAttribute("aria-label", `Borrar «${text}»`);
-		acts.append(del);
-	}
+	const del = button("Borrar", "acp-link", () => askDelete(f.file, text));
+	del.dataset.ctl = `delete:${f.file}`;
+	del.setAttribute("aria-label", `Borrar «${text}»`);
+	acts.append(del);
 	row.append(body, acts);
 	const failed = deleteFailed.get(f.file);
 	if (failed) {

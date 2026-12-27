@@ -43,12 +43,7 @@ import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
 import { NEW_MANAGER_NAME_HELP, nameError, nameProblem } from "./managerWords.js";
 import { setManageTemplates, showMessagePanel } from "./messageTemplates.js";
-import {
-	managerProfileSupported,
-	managerRef,
-	setManagerIdentity,
-	setManagerProfileSupported,
-} from "./personalSpace.js";
+import { managerRef, setManagerIdentity } from "./personalSpace.js";
 import { MANAGER_PENDING, navigateProject } from "./router.js";
 import { addCreatedSession, openSession, refreshSessions } from "./sessionCore.js";
 
@@ -295,8 +290,7 @@ function ensureAcpAgentField(): void {
 
 // ── The Manager's create (Etapa 8B, spec-8b §5, ajustes §9.2) ───────────────
 // The ordinary dialog offers «Crear mi Manager» only while `GET /api/acp/manager`
-// answers 404 `no-manager`: a backend before 8B has no such route (another
-// 404), so the option never shows against it. Checked, the agent's name,
+// answers 404 `no-manager`. Checked, the agent's name,
 // project and runtime go (the backend's Manager is `manager`, its space
 // personal); model and effort stay. The other tabs and templates go too:
 // the Manager's session takes no repo, env or ports.
@@ -1148,10 +1142,9 @@ function validateAgentSeedSettings(): boolean {
 agentSeedSettings.addEventListener("blur", validateAgentSeedSettings);
 
 // #200 — DOM mirror of the operator-tunable per-session caps. The
-// HTML ships with the v1 defaults baked in (cpu max="8", hint says
-// "0.25–8 cores, 256 MiB–16 GiB") so that a pre-#200 backend / a
-// pre-checkAuthStatus paint shows the same numbers the form would
-// have shown before this PR. This function rewrites those two
+// HTML ships with the backend's default caps baked in (cpu max="8",
+// hint says "0.25–8 cores, 256 MiB–16 GiB") for the paint before
+// checkAuthStatus answers. This function rewrites those two
 // surfaces (input `max`, bounds-hint text) once the API client has
 // the effective caps. Called from `initAuth` after checkAuthStatus
 // succeeds and from `openNewSessionModal` so an operator change
@@ -1631,21 +1624,14 @@ newSessionForm.addEventListener("submit", async (e) => {
 			// Its name is its profile's (spec-8b1a §4), saved with the device's
 			// time zone — the first save carries it (amendment R3). A failure
 			// leaves «Manager»; Ajustes offers the name again («¿Lo llamamos …?»).
-			// A backend of 8B (before its deploy) has no profile: its session keeps
-			// the name, and nothing is said — there was nothing to save it in.
-			if (!session.replayed && managerProfileSupported() !== false)
+			if (!session.replayed)
 				await acpSetManagerProfile({ displayName: name, timezone: deviceTimeZone() }).then(
-					(p) => {
-						setManagerProfileSupported(true);
-						setManagerIdentity(p);
-					},
-					(err: { status?: number; code?: string; body?: { agent?: string } }) => {
-						if (err.status === 404) setManagerProfileSupported(false);
-						else
-							showToast(
-								`No se guardó su nombre: ${nameError(err.code, err.body?.agent, name)}`,
-								true,
-							);
+					setManagerIdentity,
+					(err: { code?: string; body?: { agent?: string } }) => {
+						showToast(
+							`No se guardó su nombre: ${nameError(err.code, err.body?.agent, name)}`,
+							true,
+						);
 					},
 				);
 			// The agents' read names the Manager and its space, which `#/manager` opens.
