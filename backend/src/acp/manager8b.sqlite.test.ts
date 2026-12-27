@@ -1208,7 +1208,7 @@ describe("8B · personal space and profile [#1081]", () => {
 		sessionsServer?.close();
 	});
 
-	it("8D the Manager's session never gets an idle TTL: refused at creation (no route sets one later), nothing created", async () => {
+	it("8D/#1477 an agent's session (Manager or not) never gets an idle TTL: refused at creation (no route sets one later), nothing created", async () => {
 		const u = "u-e8d-idle";
 		db.prepare("INSERT INTO users (id, username, password_hash) VALUES (?, ?, 'x')").run(u, u);
 		const before = count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u);
@@ -1229,7 +1229,24 @@ describe("8B · personal space and profile [#1081]", () => {
 		).toMatchObject({ status: 400, error: "manager-no-idle-ttl" });
 		expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u)).toBe(before);
 		expect(count("SELECT COUNT(*) AS n FROM acp_agents WHERE owner_user_id = ?", u)).toBe(0);
-		// A developer's session keeps it.
+		// #1477: an ordinary ACP agent is refused too — a turn is no activity for the sweeper.
+		expect(
+			await call(
+				"POST",
+				"/api/sessions",
+				{
+					user: u,
+					body: {
+						name: "agent",
+						config: { idleTtlSeconds: 3600 },
+						acpAgent: { name: "agent", profile: "developer" },
+					},
+				},
+				sessionsBase,
+			),
+		).toMatchObject({ status: 400, error: "manager-no-idle-ttl" });
+		expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", u)).toBe(before);
+		// A plain session (no agent) keeps it.
 		const dev = await call(
 			"POST",
 			"/api/sessions",

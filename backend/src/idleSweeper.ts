@@ -162,7 +162,12 @@ export class IdleSweeper {
 			"SELECT s.session_id AS session_id, sc.idle_ttl_seconds AS idle_ttl_seconds " +
 				"FROM sessions s " +
 				"JOIN session_configs sc ON sc.session_id = s.session_id " +
-				"WHERE s.status = 'running' AND sc.idle_ttl_seconds IS NOT NULL",
+				"WHERE s.status = 'running' AND sc.idle_ttl_seconds IS NOT NULL " +
+				// An ACP agent's session is never idle-stopped (#1477): a turn is no
+				// activity here (nothing on the runner path calls bump), so a TTL would
+				// stop it mid-turn and leave the message uncertain. Excluded by row, not
+				// by TTL, so a TTL stored before the create refused one is ignored too.
+				"AND NOT EXISTS (SELECT 1 FROM acp_agents a WHERE a.session_id = s.session_id)",
 		);
 		const t = this.now();
 		for (const row of result.results) {
