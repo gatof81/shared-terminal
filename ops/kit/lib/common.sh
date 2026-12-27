@@ -249,7 +249,8 @@ APP_DB_DIR=/var/lib/shared-terminal/db
 # db_node <JavaScript> [docker -e KEY=value…] — runs the script with DB_PATH set, where KIT_DB says. stopped: the
 # database directory is the app container's own mount (docker inspect answers for a stopped container too), read
 # and written by SQLite's locks only: a crash-looping backend may open it in between, and SQLite's locking is what
-# makes that safe, as for any second reader. Prints what the script prints; its status is the script's (1 when the
+# makes that safe, as for any second reader; busy_timeout covers the short exclusive lock a booting backend takes to
+# recover the WAL. Prints what the script prints; its status is the script's (1 when the
 # container, its image or its mount cannot be read).
 db_node() {
 	local js=$1 app img src
@@ -260,7 +261,7 @@ db_node() {
 		img=$(docker inspect "$app" --format '{{.Image}}' 2>/dev/null) && [[ $img =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
 		src=$(docker inspect "$app" --format "{{range .Mounts}}{{if eq .Destination \"$APP_DB_DIR\"}}{{.Source}}{{end}}{{end}}" 2>/dev/null) &&
 			[[ $src == /* ]] || return 1
-		docker run --rm --pull never --network none -v "$src:$APP_DB_DIR" -e DB_PATH="$APP_DB_DIR/db.sqlite" "$@" \
+		docker run --rm --pull never --network none --security-opt no-new-privileges -v "$src:$APP_DB_DIR" -e DB_PATH="$APP_DB_DIR/db.sqlite" "$@" \
 			--entrypoint node "$img" --disable-warning=ExperimentalWarning -e "$js" 2>/dev/null </dev/null
 	else
 		docker exec "$@" "${app:-none}" node --disable-warning=ExperimentalWarning -e "$js" 2>/dev/null </dev/null
@@ -290,7 +291,7 @@ q() {
 	if [ "$KIT_DB" = stopped ]; then
 		db_node '
 const d=new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH,{readOnly:true});
-try{process.stdout.write(JSON.stringify(d.prepare(process.env.SQL).all(...JSON.parse(process.env.PARAMS))))}
+try{d.exec("PRAGMA busy_timeout=5000");process.stdout.write(JSON.stringify(d.prepare(process.env.SQL).all(...JSON.parse(process.env.PARAMS))))}
 catch(e){process.stdout.write("ERR "+e.message)}' -e SQL="$sql" -e PARAMS="$params" || echo "ERR the database could not be read"
 		return 0
 	fi
@@ -427,11 +428,13 @@ manager_gate_reads() {
 	# shellcheck disable=SC2016 # JavaScript, not shell: its ${…} are template literals
 	db_node '
 const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+d.exec("PRAGMA busy_timeout=5000");
 const r = d.prepare("SELECT a.name, s.status FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE a.profile = ? ORDER BY a.name").all("manager");
 for (const x of r) console.log(`${x.name}\t${x.status}`);
 console.log(`end\t${r.length}`);' >"$1/managers.tsv"
 	db_node '
 const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+d.exec("PRAGMA busy_timeout=5000");
 console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id WHERE a.profile = ? AND m.state = ?").all("manager", "running")[0].n);' >"$1/running.txt"
 	return 0
 }
@@ -857,15 +860,19 @@ for l in sys.stdin:
 	}
 	rows=$(q "SELECT m.id, a.name, m.state, (m.reviewed_at IS NOT NULL) AS reviewed FROM agent_messages m JOIN acp_agents a ON a.name = m.to_id AND a.owner_user_id = m.owner_user_id WHERE m.state IN ('pending','running','uncertain') ORDER BY m.id")
 	[[ $rows == \[* ]] || return 1
-	out=$(python3 -I -c '
-import json, sys
+	# With the backend down (KIT_DB=stopped: bin/rollback.sh) no open message can move: no runner takes one or
+	# finishes one against a backend that does not answer, so waiting for them is waiting forever. They are listed,
+	# never waited for, as for deleted agents; everything else of this gate still holds.
+	out=$(KIT_DB_DOWN=$([ "$KIT_DB" = stopped ] && echo 1) python3 -I -c '
+import json, os, sys
 excl = set(int(x) for x in sys.argv[2:])
+down = os.environ.get("KIT_DB_DOWN") == "1"
 passed = 0
 for r in json.loads(sys.argv[1]):
     if r["state"] == "uncertain" and r.get("reviewed") and r["id"] not in excl:
         passed += 1
         continue
-    tag = "excluded (operator)" if r["id"] in excl else "busy"
+    tag = "excluded (operator)" if r["id"] in excl else "info (not waited for: the backend is down)" if down else "busy"
     print("  %s: acp message #%s to @%s %s" % (tag, r["id"], r["name"], r["state"]))
 print("  info: uncertain messages already reviewed by the person (not waited for): %d" % passed)' "$rows" "${excl[@]}") || return 1
 	[ -z "$out" ] || echo "$out"

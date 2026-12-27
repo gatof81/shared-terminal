@@ -55,7 +55,10 @@ la imagen, el dist, health y que los archivos del runner sean los de ese backend
 el arranque y el mismo `CONTRACT`). Si el backend no responde (su `/health`), los gates leen el **archivo de la base**,
 en modo solo lectura, en un contenedor descartable de la imagen del `app`, sin red ni su entorno (`KIT_DB=stopped`,
 `db_node` en `lib/common.sh`): el gate de operaciones (mensajes, bootstrap) y las dos lecturas del Manager; después del
-`up`, todo vuelve a leer por el backend viejo. Nunca abre la base con la capa del backend (`openDb()` migra). Con
+`up`, todo vuelve a leer por el backend viejo. En ese modo los mensajes abiertos (`pending`, `running`, `uncertain`) se
+listan y no se esperan: con el backend caído ningún runner los toma ni los termina; el resto del gate (recreaciones,
+backup, ventana nocturna, sesiones recientes, execs) y el control del Manager siguen bloqueando. Las lecturas esperan
+hasta 5 s un bloqueo breve (`busy_timeout`: el de un backend que arranca y recupera el WAL). Nunca abre la base con la capa del backend (`openDb()` migra). Con
 `--check` corre solo los gates y no mueve nada: responde si ese rollback se podría hacer ahora. st-ops lo alcanza de dos
 formas, sobre el LOG del pedido, bajo su lock y con el kit en el `kit-head` del pedido (un LOG de otro commit del kit lo
 rechaza `load_run`: no hay rollback con un kit distinto): `rollback-check <id> [<mensaje>]`, siempre `--check` (también

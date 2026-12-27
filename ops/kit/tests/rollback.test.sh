@@ -102,6 +102,29 @@ for f in owner-approval.sh message-info.sh; do
 	ok "$f chooses where to read (kit_db_auto) before its SELECT" '[ "$(grep -n "^kit_db_auto$" "$HERE/bin/$f" | cut -d: -f1)" -lt "$(grep -n "q \"SELECT" "$HERE/bin/$f" | cut -d: -f1)" ]'
 done
 
+# The operations gate with the backend down: open messages cannot move, so they are listed and never waited for;
+# the rest of the gate still blocks.
+mkdir -p "$T/wrg/.st-control"
+cat >"$T/gate.sh" <<GATE
+WR=$T/wrg; declare -A H=([NIGHTLY_WINDOW_UTC]=0000-0001 [RECENT_SESSION_MINUTES]=15)
+docker() { :; }; pgrep() { return 1; }; running_execs() { [ -z "\${EXECS-}" ] || echo "\$EXECS"; }
+q() { case \$1 in *bootstrapped_at*) echo "[]" ;; *"COUNT(*) AS n"*) echo '[{"n":0}]' ;; *) cat "\$ROWS" ;; esac; }
+GATE
+echo '[{"id":24,"name":"dev","state":"pending","reviewed":0},{"id":25,"name":"qa","state":"running","reviewed":0},{"id":26,"name":"qa","state":"uncertain","reviewed":0}]' >"$T/open.json"
+ogate() { # $1 = KIT_DB, rest = excluded ids
+	local mode=$1
+	shift
+	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"; source "$2/gate.sh"; ROWS=$2/open.json; KIT_DB=$3; shift 3; ops_gate "$@"; echo "rc=$?"' _ "$HERE" "$T" "$mode" "$@"
+}
+out=$(ogate live)
+ok "backend up: open messages block the gate (3)" 'grep -q "busy: acp message #24" <<<"$out" && grep -q "^rc=3$" <<<"$out"'
+out=$(ogate stopped 25)
+ok "backend down: pending, running and uncertain are listed, not waited for: clear (0)" '[ "$(grep -c "info (not waited for: the backend is down): acp message #2[46]" <<<"$out")" = 2 ] && ! grep -q "busy: acp" <<<"$out" && grep -q "excluded (operator): acp message #25" <<<"$out" && grep -q "^rc=0$" <<<"$out"'
+out=$(EXECS="st-aaaaaaaa-aaa npm test" ogate stopped)
+ok "backend down: the rest of the gate still blocks (a running exec: 3)" 'grep -q "busy: exec st-aaaaaaaa-aaa" <<<"$out" && grep -q "^rc=3$" <<<"$out"'
+ok "the file reads wait out a short lock (busy_timeout), in q and both Manager reads" '[ "$(grep -c "PRAGMA busy_timeout=5000" "$HERE/lib/common.sh")" = 3 ]'
+ok "the throwaway container gains no privileges" 'grep -qF -- "--network none --security-opt no-new-privileges" "$HERE/lib/common.sh"'
+
 # ── where bin/rollback.sh calls it ──
 S=$HERE/bin/rollback.sh
 line() { grep -nE -- "$1" "$S" | head -1 | cut -d: -f1; }

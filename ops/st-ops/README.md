@@ -125,7 +125,9 @@ owner. El mensaje del owner es el que el operador está trabajando: si `message-
 **Con el backend caído** (su `/health` no responde: lo que deja un deploy cuyo backend nuevo nunca vuelve), el kit lee
 sus puertas de la base detenida: el gate de operaciones (mensajes y bootstrap) y las dos lecturas del control del
 Manager abren el archivo de la base en modo solo lectura, en un contenedor descartable de la imagen del `app`, sin red y
-sin su entorno (`KIT_DB=stopped`, `ops/kit/lib/common.sh`); después del `up` vuelve a leer por el backend viejo.
+sin su entorno (`KIT_DB=stopped`, `ops/kit/lib/common.sh`); después del `up` vuelve a leer por el backend viejo. Los
+mensajes abiertos se listan y no se esperan (nada los puede drenar con el backend caído); el resto del gate y el control
+del Manager siguen bloqueando.
 `owner-approval.sh` y `message-info.sh` hacen lo mismo cuando el contenedor del `app` no está corriendo: una
 aprobación escrita antes de la caída sigue en la base. Con el backend caído ningún agente recibe mensajes ni el owner
 tiene la web: este camino sirve para una aprobación ya escrita; si no, el rollback lo corre root en el host.
