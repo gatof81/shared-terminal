@@ -57,6 +57,7 @@ async function start(o: { running?: boolean; pipeDelayMs?: number; expiresInMs?:
 		// Tokens in these tests are "<agent>|<key>"; "runner|" is a runner's.
 		verifyToken: async (t) => {
 			const [a, k] = t.replace(/^acp1\./, "").split("|");
+			if (a === "dberr") throw new Error("database is locked");
 			return a ? { agent: agent(a), key: k === "" ? null : k } : null;
 		},
 		runningIn: async () => o.running !== false,
@@ -108,6 +109,13 @@ const until = async (f: () => boolean) => {
 };
 
 describe("BrowserTunnel — who gets in (design final §4.1, checked per connection)", () => {
+	// #1524: a failed check closed 1008 Unauthorized, the same as a refused credential.
+	it("a credential check that fails closes 1011 (tunnel failed), not 1008", async () => {
+		const t = await start();
+		expect(await t.connect("dberr|w:w1").closed).toBe(1011);
+		expect(t.opened).toEqual([]);
+	});
+
 	it("refuses no token, a runner's, the main checkout's, a run that ended", async () => {
 		const t = await start();
 		expect(await t.connect(null).closed).toBe(1008);

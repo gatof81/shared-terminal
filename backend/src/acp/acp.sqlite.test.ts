@@ -368,6 +368,20 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			expect(Object.keys(a).sort()).toEqual(declared);
 	});
 
+	// #1524: the check's database read failing was answered 401 bad-agent-token,
+	// which `st`'s browser proxy takes as final (it stops for good), with no log.
+	it("a failed credential check is a 500, never a 401 that reads as a refused credential", async () => {
+		const spy = vi.spyOn(acp, "verifyToken").mockRejectedValueOnce(new Error("database is locked"));
+		try {
+			const r = await call(as("solo"), "GET", "/agents");
+			expect(r.status).toBe(500);
+			expect(r.body.error).not.toBe("bad-agent-token");
+		} finally {
+			spy.mockRestore();
+		}
+		expect((await call(as("solo"), "GET", "/agents")).status).toBe(200);
+	});
+
 	it("a person's message is direct unless posted in a project the agent is in", async () => {
 		const direct = await call(owner, "POST", "/messages", { to: "@solo", body: "hola" });
 		expect(direct.status).toBe(201);
