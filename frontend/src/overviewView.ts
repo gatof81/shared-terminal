@@ -54,7 +54,6 @@ import {
 } from "./api.js";
 import { clockTime, formatBytes, formatCpuCores, libraryDate, relativeDate } from "./format.js";
 import { goalBudgetText, goalProgressText } from "./goalBalance.js";
-import { sessions } from "./main.js";
 import { isManagerAgent } from "./personalSpace.js";
 import { type ExposedPort, onPorts, openLink, portsOf, sessionPorts } from "./previewPorts.js";
 import { projectName, projects, projectsLoaded } from "./projectDirectory.js";
@@ -76,6 +75,7 @@ import {
 	routeHash,
 } from "./router.js";
 import { diskLow, memHigh, SERVER_MEM_BYTES } from "./serverHealth.js";
+import { sessions } from "./sessionState.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";

@@ -17,7 +17,6 @@
 import { saveErrorText } from "./acpModel.js";
 import { acpAgentsList } from "./acpStatusFeed.js";
 import { type AcpManagerProfile, acpManagerProfile, acpSetManagerProfile } from "./api.js";
-import { sessions } from "./main.js";
 import {
 	CRITICAL_PROMISE,
 	DETAIL_OPTIONS,
@@ -44,6 +43,7 @@ import {
 	setManagerIdentity,
 	setManagerProfileSupported,
 } from "./personalSpace.js";
+import { sessions } from "./sessionState.js";
 import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
 
 type Field =
