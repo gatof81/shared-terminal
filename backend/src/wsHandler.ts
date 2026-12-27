@@ -2,9 +2,9 @@
  * wsHandler.ts — WebSocket connection handler for Docker-based sessions.
  */
 
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { v4 as uuidv4 } from "uuid";
 import { WebSocket, type WebSocketServer } from "ws";
 import type { AcpWsHub } from "./acp/ws.js";
 import { verifyWsToken } from "./auth.js";
@@ -14,7 +14,7 @@ import type { DockerManager } from "./dockerManager.js";
 import { logger } from "./logger.js";
 import { recordObserveEnd, recordObserveStart } from "./observeLog.js";
 import { getRequestId } from "./requestContext.js";
-import { TERMINAL_DIM_MAX } from "./routes.js";
+import { TERMINAL_DIM_MAX } from "./routes/shared.js";
 import { ForbiddenError, NotFoundError, type SessionManager } from "./sessionManager.js";
 import type { WsClientMessage, WsServerMessage } from "./types.js";
 
@@ -205,7 +205,7 @@ export function handleWsConnection(
 	// otherwise the replay arrives at the database's stored size and the user
 	// sees mis-aligned columns until something fires a frontend
 	// resize. Bounds match POST /sessions (TERMINAL_DIM_MAX shared
-	// from routes.ts so both validators move together).
+	// from routes/shared.ts so both validators move together).
 	const parseDim = (re: RegExp): number | null => {
 		const m = url.match(re);
 		if (m === null) return null;
@@ -287,7 +287,7 @@ export function handleWsConnection(
 		}
 
 		// Attach to Docker container
-		const attachId = `${sessionId}:${uuidv4().slice(0, 8)}`;
+		const attachId = `${sessionId}:${randomUUID().slice(0, 8)}`;
 		const outputListener = (data: string) => {
 			// Bump the idle-sweeper on every byte from tmux. Cheap
 			// (single Map.set) so it's safe on the hot path. Pairs
@@ -431,11 +431,16 @@ export function handleWsConnection(
 
 		// Message handler
 		ws.on("message", (raw) => {
-			let msg: WsClientMessage;
+			let parsed: unknown;
 			try {
-				msg = JSON.parse(raw.toString()) as WsClientMessage;
+				parsed = JSON.parse(raw.toString());
 			} catch {
 				sendError(ws, "Invalid JSON");
+				return;
+			}
+			const msg = asClientMessage(parsed);
+			if (msg === null) {
+				sendError(ws, "Invalid message");
 				return;
 			}
 
@@ -467,10 +472,8 @@ export function handleWsConnection(
 					// avoids the unnecessary database call via
 					// `recomputeSize` for a no-op call.
 					if (isObserverNotOwner) break;
-					if (msg.cols > 0 && msg.rows > 0) {
-						idleSweeper?.bump(sessionId);
-						docker.resize(attachId, msg.cols, msg.rows).catch(() => {});
-					}
+					idleSweeper?.bump(sessionId);
+					docker.resize(attachId, msg.cols, msg.rows).catch(() => {});
 					break;
 			}
 		});
@@ -548,6 +551,25 @@ function sendMsg(ws: WebSocket, msg: WsServerMessage): void {
 	if (ws.readyState === WebSocket.OPEN) {
 		ws.send(JSON.stringify(msg));
 	}
+}
+
+// The frame is client-controlled, and anything that throws inside ws's
+// 'message' listener (`msg.type` on `null`) or later in the stream write
+// (a non-string `input` buffered and written from a timer) is an uncaught
+// exception: it takes the whole backend down, every terminal with it.
+// Resize bounds are the ones the attach URL and POST /sessions use.
+function asClientMessage(v: unknown): WsClientMessage | null {
+	if (typeof v !== "object" || v === null) return null;
+	const m = v as Record<string, unknown>;
+	if (m.type === "input") {
+		return typeof m.data === "string" ? { type: "input", data: m.data } : null;
+	}
+	if (m.type === "resize") {
+		const dim = (n: unknown): n is number =>
+			Number.isInteger(n) && (n as number) >= 1 && (n as number) <= TERMINAL_DIM_MAX;
+		return dim(m.cols) && dim(m.rows) ? { type: "resize", cols: m.cols, rows: m.rows } : null;
+	}
+	return null;
 }
 
 function sendError(ws: WebSocket, message: string): void {

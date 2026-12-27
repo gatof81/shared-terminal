@@ -13,9 +13,9 @@
 
 import { randomBytes } from "node:crypto";
 
-export type ExecExitReason = "exited" | "killed" | "timeout";
+type ExecExitReason = "exited" | "killed" | "timeout";
 
-export interface ExecEntry {
+interface ExecEntry {
 	execId: string;
 	sessionId: string;
 	state: "running" | "exited";

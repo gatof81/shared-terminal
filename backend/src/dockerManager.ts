@@ -78,7 +78,7 @@ const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/works
  * holds its data): nothing is adopted, started, stopped or removed by
  * name without this check.
  */
-export function isSessionContainer(
+function isSessionContainer(
 	info: Pick<Dockerode.ContainerInspectInfo, "HostConfig" | "Mounts">,
 	sessionId: string,
 ): boolean {
@@ -147,8 +147,8 @@ export const DEFAULT_NANO_CPUS = Math.min(2_000_000_000, EFFECTIVE_CPU_NANO_MAX)
 // Docker auto-creates missing bind sources as root, which locks the container
 // user out of its own workspace — we pre-create the dir with the right owner
 // instead.
-export const WORKSPACE_UID = Number.parseInt(process.env.WORKSPACE_UID ?? "1000", 10);
-export const WORKSPACE_GID = Number.parseInt(process.env.WORKSPACE_GID ?? "1000", 10);
+const WORKSPACE_UID = Number.parseInt(process.env.WORKSPACE_UID ?? "1000", 10);
+const WORKSPACE_GID = Number.parseInt(process.env.WORKSPACE_GID ?? "1000", 10);
 
 // Per-session disk cap on user-uploaded files. The IP rate limiter (30/5min)
 // bounds request count, not bytes — without this an authenticated user could
@@ -222,7 +222,7 @@ export class UploadQuotaExceededError extends Error {
 const WORKSPACE_CHOWN_RECURSIVE =
 	process.env.WORKSPACE_CHOWN_RECURSIVE === "true" || process.env.WORKSPACE_CHOWN_RECURSIVE === "1";
 
-export interface ExecHandle {
+interface ExecHandle {
 	execId: string;
 	stream: Duplex;
 	resize(cols: number, rows: number): Promise<void>;
@@ -231,7 +231,7 @@ export interface ExecHandle {
 
 export type OutputListener = (data: string) => void;
 
-export interface Tab {
+interface Tab {
 	tabId: string; // tmux session name inside the container (e.g. "tab-abc12345")
 	label: string; // display label (tmux user-option @tab-label)
 	createdAt: number; // unix seconds
@@ -281,6 +281,10 @@ interface SharedExec {
 // session-image/entrypoint.sh.
 export const RUNTIME_READY_SENTINEL = "/tmp/.st-ready";
 const RUNTIME_READY_CACHE_MAX = 10_000;
+
+// Bound of a one-shot exec (tmux steps, the readiness probe): a few seconds
+// in practice, so this only ever fires on a hang.
+const ONE_SHOT_TIMEOUT_MS = 15_000;
 
 // #384 — host-derived CPU ceiling for the spawn-time clamp. dockerd
 // rejects NanoCpus above the host's core count outright (400 "range of
@@ -496,7 +500,7 @@ kill -KILL -- "-$pgid" 2>/dev/null
 echo killed
 `;
 
-export type KillProcessGroupOutcome = "already-exited" | "terminated" | "killed";
+type KillProcessGroupOutcome = "already-exited" | "terminated" | "killed";
 
 export class DockerManager {
 	private docker: Dockerode;
@@ -605,39 +609,6 @@ export class DockerManager {
 		return `${sessionId}:${tabId}`;
 	}
 
-	/**
-	 * Read the typed session config row for `sessionId`, used by `spawn`
-	 * to apply env vars / resource caps at `docker run` time.
-	 *
-	 * Returns null when no row exists (legitimate "no config supplied"
-	 * state — bare-create sessions). When that read fails, logs a warning and returns null so we
-	 * fall back to defaults — availability over correctness.
-	 *
-	 * **Concrete trade-off** (PR #210 round 4): null from a transient
-	 * means the spawned container loses NOT JUST the cpu/mem caps but
-	 * also every config-supplied env var — both `plain` and `secret`
-	 * entries from `session_configs.env_vars_json`. A session whose
-	 * postCreate or app process expects `DATABASE_URL` / `OPENAI_KEY`
-	 * to be present will start, fail to find the var, and either
-	 * crash or misbehave with no error surfaced to the user beyond
-	 * this warn-level log. Failing the spawn instead would gate every
-	 * session creation on that read — worse trade — so we accept the
-	 * correctness gap and rely on the operator catching the warn.
-	 * Future work: a getSessionConfig that distinguishes "no row" from
-	 * "database error" could throw on the latter for sessions that have
-	 * envVars and fall back to defaults on the former.
-	 */
-	private async loadConfigForSpawn(sessionId: string): Promise<SessionConfigRecord | null> {
-		try {
-			return await getSessionConfig(sessionId);
-		} catch (err) {
-			logger.warn(
-				`[docker] session_configs read failed for ${sessionId}, falling back to defaults: ${(err as Error).message}`,
-			);
-			return null;
-		}
-	}
-
 	// ── Container lifecycle ─────────────────────────────────────────────────
 
 	async spawn(sessionId: string): Promise<string> {
@@ -646,7 +617,7 @@ export class DockerManager {
 		// start branches pre-load the config so they can pass it through
 		// to `runPostStartIfConfigured` without a second database hop, and
 		// they call `spawnWithConfig` directly. See #207 round 1 NIT.
-		const config = await this.loadConfigForSpawn(sessionId);
+		const config = await getSessionConfig(sessionId);
 		return this.spawnWithConfig(sessionId, config);
 	}
 
@@ -659,8 +630,9 @@ export class DockerManager {
 	 *
 	 * When no row exists, `config === null` and we fall back to today's
 	 * defaults — bare-create sessions stay byte-identical to pre-185
-	 * behaviour. Any database transient was already downgraded to a warning
-	 * inside `loadConfigForSpawn` rather than failing the spawn.
+	 * behaviour. A failed read is not "no row": it propagates and fails
+	 * the spawn, never a container started without its env vars,
+	 * secrets and caps (#1525).
 	 */
 	private async spawnWithConfig(
 		sessionId: string,
@@ -1564,21 +1536,10 @@ export class DockerManager {
 		}
 	}
 
-	async isAlive(sessionId: string): Promise<boolean> {
-		const meta = await this.sessions.get(sessionId);
-		if (!meta?.containerId) return false;
-		try {
-			const info = await this.docker.getContainer(meta.containerId).inspect();
-			return info.State.Running === true;
-		} catch {
-			return false;
-		}
-	}
-
 	async startContainer(sessionId: string): Promise<void> {
 		const meta = await this.sessions.getOrThrow(sessionId);
 
-		const config = await this.loadConfigForSpawn(sessionId);
+		const config = await getSessionConfig(sessionId);
 
 		// The row's id, or — when it is NULL or Docker no longer knows it —
 		// the session's own container found under its deterministic name
@@ -1643,10 +1604,8 @@ export class DockerManager {
 
 	/**
 	 * Look up `session_configs.post_start_cmd` and run it if present.
-	 * Wrapper that keeps `startContainer` readable and centralises the
-	 * config-read + warn-on-database-error pattern, mirroring
-	 * `loadConfigForSpawn`. Doesn't throw — a failed postStart is
-	 * logged inside `runPostStart` and the container stays usable.
+	 * Wrapper that keeps `startContainer` readable. A failed postStart
+	 * is logged inside `runPostStart` and the container stays usable.
 	 *
 	 * Accepts an optional pre-loaded `config` so `startContainer` can
 	 * thread its single top-of-function load through here without a
@@ -1658,7 +1617,7 @@ export class DockerManager {
 		preLoadedConfig?: SessionConfigRecord | null,
 	): Promise<void> {
 		const config =
-			preLoadedConfig !== undefined ? preLoadedConfig : await this.loadConfigForSpawn(sessionId);
+			preLoadedConfig !== undefined ? preLoadedConfig : await getSessionConfig(sessionId);
 		if (!config?.postStartCmd) return;
 		try {
 			await this.runPostStart(sessionId, config.postStartCmd);
@@ -2015,14 +1974,12 @@ export class DockerManager {
 			throw new Error(`killExecProcessGroup: invalid graceMs ${graceMs}`);
 		}
 		const polls = Math.ceil(graceMs / 200);
-		const { stdout } = await this.execOneShot(sessionId, [
-			"bash",
-			"-c",
-			KILL_PROCESS_GROUP_SCRIPT,
-			"st-kill-pg",
-			String(pgid),
-			String(polls),
-		]);
+		const { stdout } = await this.execOneShot(
+			sessionId,
+			["bash", "-c", KILL_PROCESS_GROUP_SCRIPT, "st-kill-pg", String(pgid), String(polls)],
+			// The script waits up to graceMs on purpose before its SIGKILL.
+			{ timeoutMs: graceMs + ONE_SHOT_TIMEOUT_MS },
+		);
 		const outcome = stdout.trim();
 		if (outcome !== "already-exited" && outcome !== "terminated" && outcome !== "killed") {
 			// The script always exits 0 and prints exactly one token, so
@@ -3347,8 +3304,10 @@ export class DockerManager {
 			cwd?: string;
 			/** Skip the database lookup when the caller already holds the container id. */
 			containerId?: string;
+			timeoutMs?: number;
 		} = {},
-	): Promise<{ stdout: string; exitCode: number }> {
+	): Promise<{ stdout: string; exitCode: number | null }> {
+		const timeoutMs = opts.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
 		const containerId = opts.containerId ?? (await this.sessions.getOrThrow(sessionId)).containerId;
 		if (!containerId) throw new ContainerNotFoundError();
 		const container = this.docker.getContainer(containerId);
@@ -3375,11 +3334,29 @@ export class DockerManager {
 		const stream = await exec.start({ hijack: false, stdin: false });
 		const chunks: Buffer[] = [];
 		stream.on("data", (c: Buffer) => chunks.push(c));
-		await new Promise<void>((resolve, reject) => {
-			stream.on("end", () => resolve());
-			stream.on("close", () => resolve());
-			stream.on("error", reject);
-		});
+		// Every caller runs a short tmux or shell step; one that never ends
+		// (a wedged tmux, a daemon that stops answering mid-stream) used to
+		// hang its caller — attach() among them — forever. Past the bound the
+		// stream is cut and the outcome is unknown (exitCode null). The
+		// process itself may live on: a docker exec cannot be killed via the API.
+		let cut = false;
+		const guard = setTimeout(() => {
+			cut = true;
+			logger.warn(
+				`[docker] one-shot ${cmd[0]} ${cmd[1] ?? ""} in ${sessionId} cut after ${timeoutMs} ms`,
+			);
+			stream.destroy();
+		}, timeoutMs);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				stream.on("end", () => resolve());
+				stream.on("close", () => resolve());
+				stream.on("error", (e: Error) => (cut ? resolve() : reject(e)));
+			});
+		} finally {
+			clearTimeout(guard);
+		}
+		if (cut) return { stdout: "", exitCode: null };
 		const info = await exec.inspect();
 		// `combineStreams: true` is the bootstrap-hook caller (#207
 		// review): npm/tsc/bash diagnostics go to stderr, and a hook
@@ -3393,7 +3370,9 @@ export class DockerManager {
 			stdout: opts.combineStreams
 				? demuxDockerOutputAll(Buffer.concat(chunks))
 				: demuxDockerOutput(Buffer.concat(chunks), 1),
-			exitCode: info.ExitCode ?? 0,
+			// Docker reports null while it has not recorded the exit: unknown,
+			// never success — isRuntimeReady caches a 0 for the container's life.
+			exitCode: info.ExitCode ?? null,
 		};
 	}
 
@@ -3636,16 +3615,10 @@ export class DockerManager {
 					// without follow-up INSERTs is the practical worst case).
 					// Best-effort: a failure here logs and lets the rest of
 					// reconcile finish; the next /start writes a fresh row.
+					// A failed config read lands in the catch below: the rows
+					// stay as they are, never cleared on a read we did not get.
 					try {
-						let ports: ReadonlyArray<{ container: number; public: boolean }> = [];
-						try {
-							const cfg = await this.loadConfigForSpawn(row.session_id);
-							ports = cfg?.ports ?? [];
-						} catch (err) {
-							logger.warn(
-								`[docker] reconcile config reload failed for ${row.session_id}: ${(err as Error).message}`,
-							);
-						}
+						const ports = (await getSessionConfig(row.session_id))?.ports ?? [];
 						if (ports.length > 0) {
 							await setPortMappings(row.session_id, mappingsFromConfig(ports));
 						} else {

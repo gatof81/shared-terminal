@@ -276,7 +276,8 @@ moving the kit's clone or reinstalling st-ops.
 
 ### Rolling back a release
 
-Never automatic, and not a verb of st-ops: a person decides it, operation runs it as root. 03 proved the way back
+Never automatic: the owner decides it. Operation runs it through st-ops, `rollback <id> <message>` with the owner's
+`OK r<N>-<sha7>-rollback` ([ops/st-ops/README.md](../ops/st-ops/README.md)), or as root. 03 proved the way back
 for each run and wrote it in `<LOG>/ROLLBACK.md`; `bin/rollback.sh` is that order with its gates in front
 (`<kit>` is `ops/kit` of root's clone on the host):
 
@@ -304,9 +305,10 @@ bash <kit>/bin/rollback.sh <LOG>           # checkout FROM, :latest back to the 
   additive migration, and only the release's operations request (its lab run of the old image on the new
   schema) or the release notes say otherwise. Read them before rolling back over a migration. A per-release
   declaration that the kit would carry is proposed in E9·O3 (#1472).
-- **The backend does not answer:** `rollback.sh` reads through it and refuses; `ROLLBACK.md` by hand, with the
-  Manager gate run first when it applies. While the backend is down no agent can be woken (the runners claim
-  their messages from it) and the owner's interface is down too: this takes root on the host.
+- **The backend does not answer:** `rollback.sh` reads the same gates (the operations gate's messages and
+  bootstrap, the Manager gate) from the database file itself, read-only, in a throwaway container of the app's
+  image, and goes on. While the backend is down no agent can be woken (the runners claim their messages from it)
+  and the owner's interface is down too: then it takes root on the host, or an approval the owner wrote before.
 - **The frontend** is not rolled back by this: Pages serves `main`, and a frontend change goes back with a revert
   PR.
 
@@ -615,14 +617,14 @@ with no browser alive can remove it, and the feature then fails closed until it 
 
 Migrations are additive and are not undone: a rollback is of **code**, over the database already
 migrated to v60. The source is spec-8b §7 and spec-8b-ajustes §3; what the Manager is:
-[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). Rollback is not a verb of `st-ops`
-([Rolling back a release](#rolling-back-a-release)): operation runs it, as root, like every rollback. What the
+[ACP_AGENTS.md §4k](./ACP_AGENTS.md#4k-the-manager-8b). Rollback is run like every rollback
+([Rolling back a release](#rolling-back-a-release)). What the
 repository gives is this procedure, the tested gate `manager_rollback_gate` (`ops/lib/checks.sh`, its
 cases in `ops/test/checks.test.sh`) and the kit's `bin/rollback.sh <LOG>` (`ops/kit`), which runs the
 two reads below and that gate before it moves anything (steps 1 and 3), refuses when the gate does,
 then does the usual rollback (step 4) and checks the runner files (the first two checks of step 5).
 Stopping the Manager (step 2) is always a person's. With a backend that does not answer that script
-cannot read: the steps below, by hand.
+runs the two reads on the database file itself.
 
 | What goes back | How | Data |
 |---|---|---|

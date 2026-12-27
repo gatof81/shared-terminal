@@ -155,7 +155,12 @@ if command -v git >/dev/null; then
 	for name in releases/r13.conf host.conf.bak r13.conf~ .env KEEP_ROLLBACK_TAGS; do
 		mkdir -p "$(dirname "$R/ops/kit/$name")"; printf 'x\n' >"$R/ops/kit/$name"
 		expect_false "[$name] in the kit fails" 'kit_tree_clean "$R" ops/kit >/dev/null'
-		rm -f "$R/ops/kit/$name"
+		# Committed, git status is clean: only the rule by name can catch it.
+		git -C "$R" add -f "ops/kit/$name" && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm "add $name"
+		out=$(kit_tree_clean "$R" ops/kit); rc=$?
+		expect_eq "[$name] COMMITTED to the kit fails" "$rc" 1
+		expect_true "[$name] committed is named as host configuration, not as a dirty tree" '[[ "$out" == *"host configuration by name: $name"* && "$out" != *"not clean:"* ]]'
+		git -C "$R" rm -q "ops/kit/$name" && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm "rm $name"
 	done
 	ln -s /etc/kit/host.conf "$R/ops/kit/host.conf"
 	expect_true "a SYMLINK named host.conf is caught by name" '[[ "$(kit_tree_clean "$R" ops/kit)" == *"host configuration by name: host.conf"* ]]'

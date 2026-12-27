@@ -243,7 +243,7 @@ interface Resolved {
  * work is a registered, non-cleaned work of this session's agent
  * (routes/workRoot.ts); the id is never a client-built path.
  */
-export interface FsRootOpts {
+interface FsRootOpts {
 	work?: string;
 }
 
@@ -365,7 +365,7 @@ function isErrno(err: unknown, ...codes: string[]): boolean {
 
 // ── Files ───────────────────────────────────────────────────────────────────
 
-export interface OpenedWorkspaceFile {
+interface OpenedWorkspaceFile {
 	ok: true;
 	/** Caller MUST close (or hand to a read stream with autoClose). */
 	handle: FileHandle;
@@ -559,7 +559,7 @@ export async function readHead(
 
 export type WorkspaceEntryType = "dir" | "file" | "symlink" | "other";
 
-export interface WorkspaceEntry {
+interface WorkspaceEntry {
 	name: string;
 	type: WorkspaceEntryType;
 	/** Bytes for regular files; null otherwise. */
@@ -570,7 +570,7 @@ export interface WorkspaceEntry {
 	restricted: boolean;
 }
 
-export interface WorkspaceListing {
+interface WorkspaceListing {
 	ok: true;
 	/** Normalised workspace-relative directory path ("" = root). */
 	path: string;
@@ -741,7 +741,7 @@ export interface WalkEntry {
 
 const DEFERRED_DIRS = new Set(["node_modules", "dist"]);
 
-export interface WalkResult {
+interface WalkResult {
 	ok: true;
 	/** The start as resolved: a directory or a file. */
 	start: WalkEntry;

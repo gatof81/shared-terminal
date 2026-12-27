@@ -86,7 +86,7 @@ const CONTAINER_WORKSPACE = "/home/developer/workspace";
 
 /** Where the PAT is kept for later `git fetch`/`push` (see the header):
  *  under the workspace's self-ignored `.st/` state root (#377). */
-export const PAT_CREDENTIAL_FILE = `${CONTAINER_WORKSPACE}/.st/git-credentials`;
+const PAT_CREDENTIAL_FILE = `${CONTAINER_WORKSPACE}/.st/git-credentials`;
 
 /** Thrown when the auth blob is missing required fields at runtime
  *  (e.g. `repo.auth='pat'` but `auth.pat` not in the decrypted blob).
@@ -205,37 +205,12 @@ export function resolveTargetAbsPath(target: string | undefined): string {
 }
 
 /**
- * Build the argv array for an `auth: "none"` clone.
- *
- * No longer used by the runtime clone path (#254 switched no-auth to
- * shell-mode for the temp+move flow); kept for the unit-test that
- * pins the argv shape in case a future change adds an argv-mode
- * entry point or rolls back the shell move.
- */
-export function buildCloneArgv(
-	url: string,
-	ref: string | undefined,
-	depth: number | null | undefined,
-	targetAbs: string,
-): string[] {
-	const argv: string[] = ["git", "clone"];
-	if (ref !== undefined && ref.length > 0) {
-		argv.push("--branch", ref);
-	}
-	if (depth !== null && depth !== undefined) {
-		argv.push("--depth", String(depth));
-	}
-	argv.push("--", url, targetAbs);
-	return argv;
-}
-
-/**
  * Env block for the no-auth clone (#254). Mirrors `patEnv` / `sshEnv`
  * minus the credential field — same env-encoded shape so a future
  * edit to the shared `CLONE_AND_MOVE_TAIL` script template doesn't
  * have to branch per auth mode.
  */
-export function noAuthEnv(repo: {
+function noAuthEnv(repo: {
 	url: string;
 	ref?: string;
 	depth?: number | null;

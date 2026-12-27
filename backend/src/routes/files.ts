@@ -112,7 +112,7 @@ export function imageMimeFor(name: string): string | null {
 	return IMAGE_MIME_BY_EXT.get(name.slice(dot + 1).toLowerCase()) ?? null;
 }
 
-export type PreviewResponse =
+type PreviewResponse =
 	| {
 			kind: "text";
 			path: string;
@@ -169,33 +169,33 @@ function sendFsError(res: Response, err: WorkspaceFsError): void {
 // JSON encoding, so they get the tighter process-wide cap; image streams
 // hold only an fd and a stream highWaterMark each, so more may run.
 export const PREVIEW_IN_FLIGHT_PER_USER = 4;
-export const PREVIEW_IN_FLIGHT_TOTAL = 16;
+const PREVIEW_IN_FLIGHT_TOTAL = 16;
 export const RAW_IN_FLIGHT_PER_USER = 4;
-export const RAW_IN_FLIGHT_TOTAL = 32;
+const RAW_IN_FLIGHT_TOTAL = 32;
 // Listings: bodies are smaller (≤2000 entries, a few hundred KB) but the
 // tree fires one per expanded folder on refresh, so a bit more headroom.
-export const LIST_IN_FLIGHT_PER_USER = 6;
-export const LIST_IN_FLIGHT_TOTAL = 32;
+const LIST_IN_FLIGHT_PER_USER = 6;
+const LIST_IN_FLIGHT_TOTAL = 32;
 // Writes: two docker execs each, the slot held until both ended (a docker
 // exec can't be cancelled — same discipline as the Git view).
 export const WRITE_IN_FLIGHT_PER_USER = 2;
-export const WRITE_IN_FLIGHT_TOTAL = 8;
+const WRITE_IN_FLIGHT_TOTAL = 8;
 
 // Search by name: bounded by results, entries read and time.
-export const SEARCH_MAX_RESULTS = 200;
-export const SEARCH_MAX_ENTRIES = 50_000;
-export const SEARCH_MS = 3_000;
-export const ARCHIVE_IN_FLIGHT_PER_USER = 1;
-export const ARCHIVE_IN_FLIGHT_TOTAL = 4;
+const SEARCH_MAX_RESULTS = 200;
+const SEARCH_MAX_ENTRIES = 50_000;
+const SEARCH_MS = 3_000;
+const ARCHIVE_IN_FLIGHT_PER_USER = 1;
+const ARCHIVE_IN_FLIGHT_TOTAL = 4;
 
 // Upload into a folder: the uploads route's caps — and the largest file an
 // upload may replace (REPLACE_MAX_BYTES, the script's own constant).
-export const FS_UPLOAD_MAX_BYTES = REPLACE_MAX_BYTES;
-export const FS_UPLOAD_MAX_FILES = 8;
+const FS_UPLOAD_MAX_BYTES = REPLACE_MAX_BYTES;
+const FS_UPLOAD_MAX_FILES = 8;
 
 // The write route's own JSON parser (index.ts skips the global 100 KB one
 // for it): 1 MiB of UTF-8 may grow up to 6× as JSON escapes (\u0001).
-export const FS_WRITE_BODY_LIMIT = 7 * WRITE_MAX_BYTES;
+const FS_WRITE_BODY_LIMIT = 7 * WRITE_MAX_BYTES;
 /** The path index.ts must leave to the route's own parser. */
 export const FS_WRITE_PATH_RE = /^\/api\/sessions\/[^/]+\/fs\/file$/;
 
@@ -1013,7 +1013,7 @@ async function removeTemps(req: Request): Promise<void> {
 }
 
 /** `baseHashes` of a replacing upload: JSON `{name: sha256}`, at most one per file. null = invalid. */
-export function parseBaseHashes(raw: unknown): Map<string, string> | null {
+function parseBaseHashes(raw: unknown): Map<string, string> | null {
 	if (typeof raw !== "string") return null;
 	let v: unknown;
 	try {

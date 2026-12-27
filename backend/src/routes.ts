@@ -136,26 +136,15 @@ export function buildRouter(
 	// matches in order; overlapping paths like `/sessions/:id` vs
 	// `/sessions/:id/tabs` rely on this sequence not changing).
 	registerInviteRoutes(router, ctx);
-	registerPushRoutes(router, ctx);
+	registerPushRoutes(router);
 	registerAdminRoutes(router, ctx);
 	registerGroupRoutes(router, ctx);
 	registerSessionRoutes(router, ctx);
 	registerFileRoutes(router, ctx);
 	registerGitRoutes(router, ctx);
 	registerExecRoutes(router, ctx);
-	registerTemplateRoutes(router, ctx);
+	registerTemplateRoutes(router);
 	registerProjectRoutes(router, ctx);
 
 	return router;
 }
-
-// Public API re-exported for back-compat with existing importers:
-//   - TERMINAL_DIM_MAX: wsHandler.ts (shared cols/rows upper bound)
-//   - TemplateBodyError / assertTemplateConfigShape / parseTemplateBody:
-//     the templates route tests
-export { TERMINAL_DIM_MAX } from "./routes/shared.js";
-export {
-	assertTemplateConfigShape,
-	parseTemplateBody,
-	TemplateBodyError,
-} from "./routes/templates.js";

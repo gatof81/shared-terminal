@@ -159,6 +159,9 @@ const post = async (to: string, body: string, conversationId: string) =>
 
 let A = "";
 let B = "";
+let activityHold = false;
+let activityMaxHeld = 0;
+const held: import("express").Response[] = [];
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
@@ -178,7 +181,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl", "rb"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -187,6 +190,13 @@ beforeAll(async () => {
 		tokens[name] = acp.tokenFor(a.agent_id);
 	}
 	const app = express();
+	// #1523: while `activityHold` is set, rc's activity posts get no answer (a backend that
+	// does not respond); how many wait at once is the measure.
+	app.use("/api/acp/runner/activity", (req, res, next) => {
+		if (!activityHold || req.headers.authorization !== `Bearer ${tokens.rc}`) return next();
+		held.push(res);
+		activityMaxHeld = Math.max(activityMaxHeld, held.filter((r) => !r.writableEnded).length);
+	});
 	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
 	server = app.listen(0, "127.0.0.1");
 	startDrain = prepareDrain(server);
@@ -426,6 +436,53 @@ describe("runner: a turn cut by the adapter goes through the recovery", () => {
 			// The report ran in A's session, right after the cut prompt.
 			expect(count(r)).toBe(before + 2);
 		}, 90_000);
+});
+
+describe("runner: the [st-check] prompt refused (#1522)", () => {
+	afterAll(() => {
+		runners.get("rb")?.kill("SIGKILL");
+	});
+
+	it("is a cut turn: left running, the restarted runner marks it uncertain; the slot is not held forever", async () => {
+		const flag = path.join(stateOf("rb"), "test-agent", "fail-check");
+		mkdirSync(path.dirname(flag), { recursive: true });
+		writeFileSync(flag, "");
+		const p = startRunner("rb", 1, undefined, undefined, { BG_CHECK_MS: "1000" });
+		const exited = new Promise((ok) => p.once("exit", ok));
+		const m = await post("rb", "segundo plano 30", A);
+		await until("check asked", () => (logs.get("rb") ?? "").includes("asking about 1 open task"));
+		// Swallowed, the refusal left promptOpen set: the message never settled and the runner
+		// held its slot until the adapter died.
+		await Promise.race([
+			exited,
+			new Promise((_, no) =>
+				setTimeout(() => no(new Error(`runner still holds #${m.id}`)), 10_000),
+			),
+		]);
+		expect(msg(m.id).state).toBe("running");
+		rmSync(flag);
+		startRunner("rb");
+		const u = await settled(m.id);
+		expect(u.state).toBe("uncertain");
+		expect(u.note).toContain("check error");
+	}, 60_000);
+});
+
+describe("runner: the activity feed while the backend does not answer (#1523)", () => {
+	it("one post in flight at a time, never a new one per second", async () => {
+		activityHold = true;
+		try {
+			// A tool call that takes 3 s: its start and its end go out in different ticks.
+			const m = await settled((await post("rc", "esperá 3", A)).id);
+			expect(m.state).toBe("done");
+			await new Promise((ok) => setTimeout(ok, 1_500));
+			expect(held.length).toBeGreaterThan(0);
+			expect(activityMaxHeld).toBe(1);
+		} finally {
+			activityHold = false;
+			for (const r of held.splice(0)) if (!r.writableEnded) r.status(204).end();
+		}
+	}, 60_000);
 });
 
 describe("runner: what the adapter does on its own (#757)", () => {

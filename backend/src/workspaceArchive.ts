@@ -30,7 +30,7 @@ import {
 /** Bytes of file content one archive may carry (the design's tope, 512 MiB). */
 export const ARCHIVE_MAX_BYTES = 512 * 1024 * 1024;
 /** Entries one archive request may walk. */
-export const ARCHIVE_MAX_ENTRIES = 100_000;
+const ARCHIVE_MAX_ENTRIES = 100_000;
 const ARCHIVE_WALK_MS = 10_000;
 
 export interface ArchivePlan {
@@ -155,7 +155,7 @@ function header(
 const pad = (n: number) => Buffer.alloc((BLOCK - (n % BLOCK)) % BLOCK, 0);
 
 /** The header(s) of one entry: a PAX `path` record first when the name doesn't fit ustar's 100 ASCII bytes. */
-export function entryHeaders(
+function entryHeaders(
 	name: string,
 	size: number,
 	mtime: Date,

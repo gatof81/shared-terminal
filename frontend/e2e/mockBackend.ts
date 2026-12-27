@@ -4206,7 +4206,7 @@ export class MockBackend {
 			const req = route.request();
 			const buf = req.postDataBuffer() ?? Buffer.alloc(0);
 			// One part `file`: its name from the part's header, its bytes up to the boundary.
-			const head = /filename="([^"]*)"[^]*?\r\n\r\n/.exec(buf.toString("latin1"));
+			const head = /filename="([^"]*)"[\s\S]*?\r\n\r\n/.exec(buf.toString("latin1"));
 			const name = Buffer.from(head?.[1] ?? "", "latin1").toString("utf8");
 			const start = head ? head.index + head[0].length : 0;
 			const end = buf.lastIndexOf("\r\n--");

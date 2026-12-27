@@ -312,7 +312,7 @@ async function fetchAttachments(msg) {
 	}
 	return out;
 }
-async function api(method, path, body) {
+async function api(method, path, body, once = false) {
 	for (;;) {
 		try {
 			// A bounded wait: an answer that never comes (lost on the way, a backend
@@ -335,6 +335,7 @@ async function api(method, path, body) {
 				waited: res.headers.get("x-st-waited") === "1",
 			};
 		} catch (err) {
+			if (once) throw err;
 			log(`backend unreachable (${err.cause?.code ?? err.message}); retrying`);
 			await new Promise((ok) => setTimeout(ok, 2_000));
 		}
@@ -343,14 +344,24 @@ async function api(method, path, body) {
 
 // ── Activity → backend (live view only; history is the messages) ─────────
 let outbox = [];
+let activitySending = false;
 function emit(event) {
 	outbox.push({ messageId: current?.msg.id ?? null, ...event });
 }
+// One post in flight and one attempt: with api()'s endless retry, a backend that
+// does not answer got a new retry loop every tick with events — hundreds alive
+// after a few minutes, each logging every 2 s, all flushed out of order on its
+// return. A batch it did not take is dropped: it was only ever for the live view.
 setInterval(() => {
-	if (!outbox.length) return;
+	if (activitySending || !outbox.length) return;
 	const events = outbox;
 	outbox = [];
-	void api("POST", "/runner/activity", { events });
+	activitySending = true;
+	api("POST", "/runner/activity", { events }, true)
+		.catch(() => {})
+		.finally(() => {
+			activitySending = false;
+		});
 }, 1_000).unref();
 
 // ── Session state: every async task of the open session ───────────────────────────
@@ -1320,7 +1331,12 @@ function bgCheck(sessionId) {
 			current.usage.push(turnUsage(r));
 			checkIdle();
 		})
-		.catch(() => {});
+		.catch((err) => {
+			// Refused, the check left promptOpen set: checkIdle would never settle the
+			// message and the slot would stay held until the adapter died. The check ran
+			// after the turn's work, so it is the main prompt's case: cut mid-way.
+			if (current?.msg === msg) current.abandon(`check error: ${err.message}`);
+		});
 }
 
 // ── Recovery ──────────────────────────────────────────────────────────────

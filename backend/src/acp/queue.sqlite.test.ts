@@ -228,7 +228,8 @@ describe("cancelling a message that waits (v31)", () => {
 		}
 		// Both orders really happened.
 		expect(Math.min(won.claim, won.cancel)).toBeGreaterThan(0);
-	});
+		// 60 rounds of 8 requests: the 5 s default is tight on a loaded machine.
+	}, 30_000);
 
 	it("a group: only what had not started; nothing left to cancel is 409", async () => {
 		const { messages } = await post(["ana", "beto", "caro"], "todos", { clientId: "grupo-cola-1" });
