@@ -431,11 +431,16 @@ export function handleWsConnection(
 
 		// Message handler
 		ws.on("message", (raw) => {
-			let msg: WsClientMessage;
+			let parsed: unknown;
 			try {
-				msg = JSON.parse(raw.toString()) as WsClientMessage;
+				parsed = JSON.parse(raw.toString());
 			} catch {
 				sendError(ws, "Invalid JSON");
+				return;
+			}
+			const msg = asClientMessage(parsed);
+			if (msg === null) {
+				sendError(ws, "Invalid message");
 				return;
 			}
 
@@ -467,10 +472,8 @@ export function handleWsConnection(
 					// avoids the unnecessary database call via
 					// `recomputeSize` for a no-op call.
 					if (isObserverNotOwner) break;
-					if (msg.cols > 0 && msg.rows > 0) {
-						idleSweeper?.bump(sessionId);
-						docker.resize(attachId, msg.cols, msg.rows).catch(() => {});
-					}
+					idleSweeper?.bump(sessionId);
+					docker.resize(attachId, msg.cols, msg.rows).catch(() => {});
 					break;
 			}
 		});
@@ -548,6 +551,25 @@ function sendMsg(ws: WebSocket, msg: WsServerMessage): void {
 	if (ws.readyState === WebSocket.OPEN) {
 		ws.send(JSON.stringify(msg));
 	}
+}
+
+// The frame is client-controlled, and anything that throws inside ws's
+// 'message' listener (`msg.type` on `null`) or later in the stream write
+// (a non-string `input` buffered and written from a timer) is an uncaught
+// exception: it takes the whole backend down, every terminal with it.
+// Resize bounds are the ones the attach URL and POST /sessions use.
+function asClientMessage(v: unknown): WsClientMessage | null {
+	if (typeof v !== "object" || v === null) return null;
+	const m = v as Record<string, unknown>;
+	if (m.type === "input") {
+		return typeof m.data === "string" ? { type: "input", data: m.data } : null;
+	}
+	if (m.type === "resize") {
+		const dim = (n: unknown): n is number =>
+			Number.isInteger(n) && (n as number) >= 1 && (n as number) <= TERMINAL_DIM_MAX;
+		return dim(m.cols) && dim(m.rows) ? { type: "resize", cols: m.cols, rows: m.rows } : null;
+	}
+	return null;
 }
 
 function sendError(ws: WebSocket, message: string): void {
