@@ -105,8 +105,7 @@ const dbStubs = vi.hoisted(() => {
 				: undefined;
 			return {
 				results: hit ? [hit] : [],
-				success: true as const,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			};
 		},
 	};

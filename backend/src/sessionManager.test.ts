@@ -12,8 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 1, duration: 0, last_row_id: 0 },
+		meta: { changes: 1 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -54,8 +53,7 @@ describe("SessionManager.create — quota filter", () => {
 		// about the SQL shape on the first call.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
@@ -73,8 +71,7 @@ describe("SessionManager.create — quota filter", () => {
 					last_connected_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 
 		const mgr = new SessionManager();
@@ -101,8 +98,7 @@ describe("SessionManager.listAll", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.listAll();
 		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
@@ -122,8 +118,7 @@ describe("SessionManager.listAll", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ ...fakeSessionRow("s1", "u1"), username: "alice" }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const list = await mgr.listAll();
 		expect(list).toHaveLength(1);
@@ -136,8 +131,7 @@ describe("SessionManager.listAll", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await expect(mgr.listAll()).resolves.toEqual([]);
 	});
@@ -150,8 +144,7 @@ describe("SessionManager.countByStatus", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.countByStatus();
 		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
@@ -167,8 +160,7 @@ describe("SessionManager.countByStatus", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const counts = await mgr.countByStatus();
 		expect(counts).toEqual({ running: 0, stopped: 0, terminated: 0, failed: 0 });
@@ -182,8 +174,7 @@ describe("SessionManager.countByStatus", () => {
 				{ status: "stopped", n: 4 },
 				// `terminated` and `failed` are absent — must default to 0.
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		expect(await mgr.countByStatus()).toEqual({
 			running: 12,
@@ -203,8 +194,7 @@ describe("SessionManager.countByStatus", () => {
 				{ status: "running", n: 5 },
 				{ status: "creating", n: 2 }, // hypothetical future status
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const counts = await mgr.countByStatus();
 		expect(counts.running).toBe(5);
@@ -219,8 +209,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.assertOwnedBy("s-1", "u-owner");
 		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
@@ -233,8 +222,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		// Prime the cache with a successful assert.
 		await mgr.assertOwnedBy("s-1", "u-owner");
@@ -248,8 +236,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const meta = await mgr.assertOwnership("s-1", "u-owner");
 		expect(meta.userId).toBe("u-owner");
@@ -263,8 +250,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.assertOwnedBy("s-1", "u-owner");
 		// Foreign user via assertOwnership — short-circuits without
@@ -279,8 +265,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await expect(mgr.assertOwnedBy("s-missing", "u")).rejects.toBeInstanceOf(NotFoundError);
 		await expect(mgr.assertOwnedBy("s-missing", "u")).rejects.toBeInstanceOf(NotFoundError);
@@ -294,23 +279,20 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.assertOwnedBy("s-1", "u-owner");
 		// deleteRow is the only mutator that affects ownership today.
 		// 1 database call for the DELETE.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await mgr.deleteRow("s-1");
 		// Subsequent assert must re-fetch — and find no row.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await expect(mgr.assertOwnedBy("s-1", "u-owner")).rejects.toBeInstanceOf(NotFoundError);
 		// 1 (initial) + 1 (DELETE) + 1 (re-fetch) = 3.
@@ -323,8 +305,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		try {
 			dbStubs.dbQuery.mockResolvedValue({
 				results: [fakeSessionRow("s-ttl", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 			await mgr.assertOwnedBy("s-ttl", "u-owner");
 			expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
@@ -342,8 +323,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		try {
 			dbStubs.dbQuery.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 			await mgr.assertOwnedBy("s-1", "u-owner");
 			vi.advanceTimersByTime(OWNERSHIP_CACHE_TTL_MS + 1);
@@ -351,8 +331,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 			// fetches fresh meta, repopulates cache. Owner positive path.
 			dbStubs.dbQuery.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 			await mgr.assertCanObserveBy("s-1", "u-owner");
 			// Now the cache is fresh — next call hits cache, no database call.
@@ -371,8 +350,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 		// Prime first session.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-first", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.assertOwnedBy("s-first", "u-owner");
 
@@ -382,8 +360,7 @@ describe("SessionManager.assertOwnedBy / assertOwnership cache", () => {
 			const sid = (params as unknown[] | undefined)?.[0] as string;
 			return {
 				results: [fakeSessionRow(sid, "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			};
 		});
 		for (let i = 0; i < OWNERSHIP_CACHE_MAX; i++) {
@@ -403,8 +380,7 @@ describe("SessionManager.assertCanObserve", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const meta = await mgr.assertCanObserve("s-1", "u-owner");
 		expect(meta.userId).toBe("u-owner");
@@ -418,13 +394,11 @@ describe("SessionManager.assertCanObserve", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 1 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		const meta = await mgr.assertCanObserve("s-1", "u-admin");
 		expect(meta.userId).toBe("u-owner");
@@ -438,18 +412,15 @@ describe("SessionManager.assertCanObserve", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 0 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ one: 1 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		const meta = await mgr.assertCanObserve("s-1", "u-lead");
 		expect(meta.userId).toBe("u-owner");
@@ -461,18 +432,15 @@ describe("SessionManager.assertCanObserve", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 0 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		await expect(mgr.assertCanObserve("s-1", "u-stranger")).rejects.toBeInstanceOf(ForbiddenError);
 	});
@@ -481,8 +449,7 @@ describe("SessionManager.assertCanObserve", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await expect(mgr.assertCanObserve("s-nope", "u-any")).rejects.toBeInstanceOf(NotFoundError);
 	});
@@ -491,8 +458,7 @@ describe("SessionManager.assertCanObserve", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.assertCanObserve("s-1", "u-owner");
 		// Owner-only assertOwnedBy must now hit cache, no extra database call.
@@ -508,8 +474,7 @@ describe("SessionManager.assertCanObserveBy", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		// Prime the cache via assertOwnedBy.
 		await mgr.assertOwnedBy("s-1", "u-owner");
@@ -523,8 +488,7 @@ describe("SessionManager.assertCanObserveBy", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		// Prime cache as owner.
 		await mgr.assertOwnedBy("s-1", "u-owner");
@@ -534,13 +498,11 @@ describe("SessionManager.assertCanObserveBy", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 1 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		await mgr.assertCanObserveBy("s-1", "u-admin");
 		// 1 (prime) + 2 (getOrThrow + isUserAdmin) = 3. isLead skipped.
@@ -552,18 +514,15 @@ describe("SessionManager.assertCanObserveBy", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 0 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		await expect(mgr.assertCanObserveBy("s-1", "u-stranger")).rejects.toBeInstanceOf(
 			ForbiddenError,
@@ -578,8 +537,7 @@ describe("SessionManager.assertCanOperate", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const meta = await mgr.assertCanOperate("s-1", "u-owner");
 		expect(meta.userId).toBe("u-owner");
@@ -591,13 +549,11 @@ describe("SessionManager.assertCanOperate", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 1 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		const meta = await mgr.assertCanOperate("s-1", "u-admin");
 		expect(meta.userId).toBe("u-owner");
@@ -609,13 +565,11 @@ describe("SessionManager.assertCanOperate", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 0 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		// Exactly 2 database calls: getOrThrow + isUserAdmin. A group-lead check
 		// (the 3rd call assertCanObserve would make) must NOT happen —
@@ -628,8 +582,7 @@ describe("SessionManager.assertCanOperate", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await expect(mgr.assertCanOperate("s-nope", "u-any")).rejects.toBeInstanceOf(NotFoundError);
 	});
@@ -638,8 +591,7 @@ describe("SessionManager.assertCanOperate", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		await mgr.assertCanOperate("s-1", "u-owner");
 		await mgr.assertOwnedBy("s-1", "u-owner");
@@ -655,8 +607,7 @@ describe("SessionManager.assertCanOperateBy", () => {
 		const mgr = new SessionManager();
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [fakeSessionRow("s-1", "u-owner")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		// Prime the cache via assertCanOperate.
 		await mgr.assertCanOperate("s-1", "u-owner");
@@ -669,13 +620,11 @@ describe("SessionManager.assertCanOperateBy", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 1 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		await mgr.assertCanOperateBy("s-1", "u-admin");
 		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(2);
@@ -686,13 +635,11 @@ describe("SessionManager.assertCanOperateBy", () => {
 		dbStubs.dbQuery
 			.mockResolvedValueOnce({
 				results: [fakeSessionRow("s-1", "u-owner")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			})
 			.mockResolvedValueOnce({
 				results: [{ is_admin: 0 }],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			});
 		await expect(mgr.assertCanOperateBy("s-1", "u-stranger")).rejects.toBeInstanceOf(
 			ForbiddenError,

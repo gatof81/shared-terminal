@@ -99,7 +99,7 @@ Cross-user observability + force-actions surfaced to the admin dashboard. All ro
 
 | Method | Path                            | Description                                                                                  |
 | ------ | ------------------------------- | -------------------------------------------------------------------------------------------- |
-| GET    | /api/admin/stats                | Boot time, uptime, sessions by status, idle-sweeper / reconcile / dispatcher counters, `db` (`callsSinceBoot`, `fileBytes`, `walBytes`), `disk`, `resources`, `automation` |
+| GET    | /api/admin/stats                | Boot time, uptime, sessions by status, idle-sweeper / reconcile / dispatcher counters, `db` (`fileBytes`, `walBytes`), `disk`, `resources`, `automation` |
 | GET    | /api/admin/observe-log          | Cross-user observe/operate log (who watched or drove whose session) |
 | GET    | /api/admin/automation           | The server-wide automation stop and what it holds (Stage 5C)        |
 | POST   | /api/admin/automation/stop\|resume | Stop / resume delivery of external-wait results on the whole server ([ACP_AGENTS.md §4h](./ACP_AGENTS.md)) |

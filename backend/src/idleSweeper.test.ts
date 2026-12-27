@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -15,8 +14,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 });
 
@@ -47,8 +45,7 @@ function makeSweeper(opts?: {
 function mockRunningWithTtl(rows: { session_id: string; idle_ttl_seconds: number }[]) {
 	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 }
 
@@ -317,8 +314,7 @@ describe("listRunningSessionIds", () => {
 	it("returns an empty array when no running sessions exist", async () => {
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await expect(listRunningSessionIds()).resolves.toEqual([]);
 	});
@@ -326,8 +322,7 @@ describe("listRunningSessionIds", () => {
 	it("returns the session_id column from the running rows", async () => {
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "a" }, { session_id: "b" }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await expect(listRunningSessionIds()).resolves.toEqual(["a", "b"]);
 	});

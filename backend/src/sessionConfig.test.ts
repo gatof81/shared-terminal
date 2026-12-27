@@ -5,8 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -31,8 +30,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 });
 
@@ -1123,8 +1121,7 @@ describe("getSessionConfig", () => {
 	it("returns null when no row exists", async () => {
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await expect(getSessionConfig("missing")).resolves.toBeNull();
 	});
@@ -1153,8 +1150,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: "2026-05-08 12:00:00",
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-3");
 		expect(got).not.toBeNull();
@@ -1196,8 +1192,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-legacy-repo");
 		// First element wins; second is silently dropped (was a
@@ -1237,8 +1232,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-repo-noauth");
 		expect(got?.repo).toBeUndefined();
@@ -1273,8 +1267,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-auth");
 		expect(got?.auth).toEqual(encrypted);
@@ -1304,8 +1297,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-auth-bad");
 		expect(got?.auth).toBeUndefined();
@@ -1346,8 +1338,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-191");
 		expect(got?.gitIdentity).toEqual({ name: "Ada Lovelace", email: "ada@example.com" });
@@ -1389,22 +1380,19 @@ describe("getSessionConfig", () => {
 		};
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "sess-env-1", ...baseRow, write_env_file: 1 }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		expect((await getSessionConfig("sess-env-1"))?.writeEnvFile).toBe(true);
 
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "sess-env-0", ...baseRow, write_env_file: 0 }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		expect((await getSessionConfig("sess-env-0"))?.writeEnvFile).toBeUndefined();
 
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ session_id: "sess-env-null", ...baseRow, write_env_file: null }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		expect((await getSessionConfig("sess-env-null"))?.writeEnvFile).toBeUndefined();
 	});
@@ -1459,8 +1447,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-bad-array");
 		expect(got?.envVars).toHaveLength(2);
@@ -1486,8 +1473,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-legacy");
 		expect(got?.envVars).toEqual([
@@ -1513,8 +1499,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-mixed");
 		// FOO survives; BAD (numeric) is logged + skipped rather than
@@ -1544,8 +1529,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-bad-json");
 		expect(got).not.toBeNull();
@@ -1576,8 +1560,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-4");
 		expect(got?.workspaceStrategy).toBeUndefined();
@@ -1610,8 +1593,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-priv");
 		expect(got?.allowPrivilegedPorts).toBe(true);
@@ -1640,8 +1622,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-priv-null");
 		expect(got?.allowPrivilegedPorts).toBeUndefined();
@@ -1669,8 +1650,7 @@ describe("getSessionConfig", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await getSessionConfig("sess-priv-zero");
 		expect(got?.allowPrivilegedPorts).toBeUndefined();

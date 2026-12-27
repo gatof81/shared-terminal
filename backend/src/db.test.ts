@@ -10,14 +10,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-	__resetDbCallsForTests,
 	__setDieForTests,
 	__workerForTests,
 	assertEngine,
 	closeDb,
 	DbStatementError,
 	dbQuery,
-	getDbCallsSinceBoot,
 	getWalBytes,
 	initDb,
 	MIGRATIONS,
@@ -116,7 +114,7 @@ describe("parameters and results", () => {
 			["EXPLAIN QUERY PLAN SELECT * FROM t WHERE id = ?", [1]],
 		];
 		for (const [sql, params] of complete)
-			await expect(dbQuery(sql, params), sql).resolves.toMatchObject({ success: true });
+			await expect(dbQuery(sql, params), sql).resolves.toHaveProperty("results");
 	});
 
 	it("refuses a second statement whole: neither is applied; a trigger's body is one", async () => {
@@ -141,9 +139,9 @@ describe("parameters and results", () => {
 		expect((await dbQuery("SELECT * FROM t")).results).toEqual([]);
 	});
 
-	it("reports changes and last_row_id of a write only, RETURNING included", async () => {
+	it("reports the changes of a write only, RETURNING included", async () => {
 		const ins = await dbQuery("INSERT INTO t (a) VALUES (?), (?)", ["x", "y"]);
-		expect(ins).toMatchObject({ success: true, results: [], meta: { changes: 2, last_row_id: 2 } });
+		expect(ins).toEqual({ results: [], meta: { changes: 2 } });
 		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).meta.changes).toBe(0);
 		const upd = await dbQuery("UPDATE t SET b = 1 WHERE id = 2 RETURNING id, b");
 		expect(upd).toMatchObject({ results: [{ id: 2, b: 1 }], meta: { changes: 1 } });
@@ -158,13 +156,6 @@ describe("parameters and results", () => {
 		expect(err).not.toBeInstanceOf(DbStatementError);
 		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
 		expect(die).not.toHaveBeenCalled();
-	});
-
-	it("counts every call, failed ones included", async () => {
-		__resetDbCallsForTests();
-		await dbQuery("SELECT 1");
-		await failure(dbQuery("SELECT nope"));
-		expect(getDbCallsSinceBoot()).toBe(2);
 	});
 
 	it("answers in the order of the calls, with foreign keys on", async () => {
@@ -372,10 +363,12 @@ describe("migrateDb ledger (#349)", () => {
 		expect(await recorded()).toEqual(ALL);
 	});
 
-	it("skips everything when all versions are applied (2-call steady state)", async () => {
-		__resetDbCallsForTests();
+	it("skips everything when all versions are applied", async () => {
+		const spies = MIGRATIONS.map((m) => vi.spyOn(m, "apply"));
 		await migrateDb();
-		expect(getDbCallsSinceBoot()).toBe(2);
+		for (const s of spies) expect(s).not.toHaveBeenCalled();
+		expect(await recorded()).toEqual(ALL);
+		for (const s of spies) s.mockRestore();
 	});
 
 	it("applies only the pending suffix when partially recorded", async () => {

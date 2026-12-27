@@ -37,7 +37,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { openDatabase } from "./dbSnapshot.js";
+import { openDatabase, openSnapshot, RefusedError } from "./dbSnapshot.js";
 import type { DatabaseSync } from "./sqliteTypes.js";
 
 type InvariantClass = "violation" | "blocked" | "waiting" | "info";
@@ -508,14 +508,7 @@ function RANK(col: string): string {
 /** Opens `file` read-only (`snapshot`: immutable too). Refuses a missing file instead of creating one. */
 export function openReadOnly(file: string, snapshot = false): DatabaseSync {
 	if (!existsSync(file)) throw new RefusedError(`no such file: ${file}`);
-	return openDatabase(file, snapshot ? { mode: "ro", immutable: "1" } : { mode: "ro" });
-}
-
-export class RefusedError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "RefusedError";
-	}
+	return snapshot ? openSnapshot(file) : openDatabase(file, { mode: "ro" });
 }
 
 const REQUIRED_TABLES = [

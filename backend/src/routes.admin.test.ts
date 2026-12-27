@@ -63,13 +63,11 @@ vi.mock("./auth.js", () => authStubs);
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 	// Counter accessor added in #241b. Constant zero is fine — this
 	// test pins JSON shape, not specific counter values; per-call
 	// counter behaviour is exercised in `db.test.ts`.
-	getDbCallsSinceBoot: vi.fn(() => 0),
 	getWalBytes: vi.fn(async () => 4096),
 	getDbFileBytes: vi.fn(async () => 81920),
 }));
@@ -114,8 +112,7 @@ async function spinUp(countByStatus: ReturnType<typeof vi.fn>, overrides: AdminS
 	// only fires for tests that don't pin per-case behaviour.
 	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	});
 	const sessions = {
 		countByStatus,
@@ -210,7 +207,6 @@ describe("GET /api/admin/stats (#241a)", () => {
 				responses5xxSinceBoot: number;
 			};
 			db: {
-				callsSinceBoot: number;
 				fileBytes: number | null;
 				walBytes: number | null;
 			};
@@ -272,7 +268,6 @@ describe("GET /api/admin/stats (#241a)", () => {
 			responses5xxSinceBoot: 0,
 		});
 		expect(body.db).toEqual({
-			callsSinceBoot: 0,
 			fileBytes: 81920,
 			walBytes: 4096,
 		});
@@ -762,14 +757,12 @@ describe("GET /admin/stats resources aggregation (#270)", () => {
 					results: [
 						{ session_id: "sA", cpu_limit: 4_000_000_000, mem_limit: 4 * 1024 * 1024 * 1024 },
 					],
-					success: true,
-					meta: { changes: 0, duration: 0, last_row_id: 0 },
+					meta: { changes: 0 },
 				};
 			}
 			return {
 				results: [],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			};
 		});
 
@@ -870,8 +863,7 @@ describe("GET /admin/sessions per-row caps + usage (#270)", () => {
 						// sB has no session_configs row at all
 					]
 				: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 
 		const res = await fetch(`${baseUrl}/api/admin/sessions`);
@@ -940,8 +932,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 		const updateResources = vi.fn(async () => undefined);
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await spinUp(vi.fn(), {
 			sessions: { get } as unknown as Partial<SessionManager>,
@@ -962,8 +953,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 		const updateResources = vi.fn(async () => undefined);
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await spinUp(vi.fn(), {
 			sessions: { get } as unknown as Partial<SessionManager>,
@@ -1024,8 +1014,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 		});
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await spinUp(vi.fn(), {
 			sessions: { get } as unknown as Partial<SessionManager>,
@@ -1060,7 +1049,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 		// After spinUp — its default would clobber this.
 		dbStubs.dbQuery.mockImplementation(async (sql: string) => {
 			if (/^UPDATE session_configs/.test(sql)) order.push(sql);
-			return { results: [], success: true, meta: { changes: 1, duration: 0, last_row_id: 0 } };
+			return { results: [], meta: { changes: 1 } };
 		});
 
 		const res = await call({ pidsLimit: 4096 });
@@ -1083,8 +1072,7 @@ describe("PATCH /admin/sessions/:id/resources (#270)", () => {
 		});
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await spinUp(vi.fn(), {
 			sessions: { get } as unknown as Partial<SessionManager>,

@@ -8,8 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -32,8 +31,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	});
 });
 
@@ -173,8 +171,7 @@ describe("computeRunningAllocations", () => {
 		// exercises the defaults path.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "s1", cpu_limit: 1e9, mem_limit: 2 ** 30 }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const totals = await computeRunningAllocations(sessions, "u1");
 		expect(totals.runningSessions).toBe(2);
@@ -200,8 +197,7 @@ describe("getUserQuotaRow / updateUserQuotas", () => {
 	it("updates only the supplied columns and reports row existence", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		const ok = await updateUserQuotas("u1", { maxSessions: 5, maxTotalCpu: null });
 		expect(ok).toBe(true);

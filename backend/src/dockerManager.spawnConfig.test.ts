@@ -13,8 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -121,8 +120,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	});
 });
 
@@ -292,8 +290,7 @@ describe("DockerManager.spawn config-applied", () => {
 	])("sets PidsLimit from session_configs.pids_limit (%s → %s)", async (stored, expected) => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "sess-1", cpu_limit: null, mem_limit: null, pids_limit: stored }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
@@ -318,8 +315,7 @@ describe("DockerManager.spawn config-applied", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
@@ -352,8 +348,7 @@ describe("DockerManager.spawn config-applied", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
@@ -402,8 +397,7 @@ describe("DockerManager.spawn config-applied", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
@@ -454,8 +448,7 @@ describe("DockerManager.spawn config-applied", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
@@ -489,8 +482,7 @@ describe("DockerManager.spawn config-applied", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const { dm, captured } = makeDmWithCreateCapture();
 		await dm.spawn("sess-1");
@@ -533,8 +525,7 @@ describe("DockerManager.spawn config-applied", () => {
 					bootstrapped_at: null,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 	}
 
@@ -651,7 +642,7 @@ describe("DockerManager.spawn config-applied", () => {
 			if (/sessions_port_mappings/.test(sql as string)) {
 				throw new Error("database unreachable");
 			}
-			return { results: [], success: true, meta: { changes: 0, duration: 0, last_row_id: 0 } };
+			return { results: [], meta: { changes: 0 } };
 		});
 		await expect(dm.spawn("sess-1")).resolves.toBeDefined();
 	});
@@ -760,8 +751,7 @@ describe("host CPU clamp (#384)", () => {
 				bootstrapped_at: null,
 			},
 		],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	});
 
 	it("clamps a stored cap above the host's core count (downsized-host regression)", async () => {
