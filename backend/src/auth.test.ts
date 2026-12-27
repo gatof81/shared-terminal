@@ -1,4 +1,6 @@
-import type { NextFunction, Request, Response } from "express";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import express, { type NextFunction, type Request, type Response } from "express";
 import jwt from "jsonwebtoken";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -474,6 +476,14 @@ describe("extractTokenFromCookieHeader", () => {
 
 	it("ignores cookies with other names", () => {
 		expect(extractTokenFromCookieHeader("session=foo; csrf=bar")).toBeNull();
+		// A name that merely ends in the cookie's name is a different cookie.
+		expect(extractTokenFromCookieHeader(`not_${AUTH_COOKIE_NAME}=junk`)).toBeNull();
+	});
+
+	it("keeps the raw value when percent-decoding throws", () => {
+		for (const raw of ["%ZZ", "ab%", "%G1"]) {
+			expect(extractTokenFromCookieHeader(`${AUTH_COOKIE_NAME}=${raw}`)).toBe(raw);
+		}
 	});
 
 	it("flattens an array Cookie header (not standard but tolerated)", () => {
@@ -502,13 +512,8 @@ describe("requireAuth", () => {
 		__resetJwtSecretForTests();
 	});
 
-	type CookieReq = Request & { cookies?: Record<string, string> };
-
-	function makeReq(opts: { cookies?: Record<string, string>; cookieHeader?: string }): CookieReq {
-		return {
-			cookies: opts.cookies,
-			headers: { cookie: opts.cookieHeader },
-		} as unknown as CookieReq;
+	function makeReq(opts: { cookieHeader?: string }): Request {
+		return { headers: { cookie: opts.cookieHeader } } as unknown as Request;
 	}
 
 	function makeRes(): {
@@ -538,7 +543,7 @@ describe("requireAuth", () => {
 	});
 
 	it("401s when the cookie carries a malformed JWT", () => {
-		const req = makeReq({ cookies: { [AUTH_COOKIE_NAME]: "not-a-jwt" } });
+		const req = makeReq({ cookieHeader: `${AUTH_COOKIE_NAME}=not-a-jwt` });
 		const { res, status, json } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
@@ -549,9 +554,9 @@ describe("requireAuth", () => {
 		expect(next).not.toHaveBeenCalled();
 	});
 
-	it("populates userId/username from a valid cookie via cookie-parser path", () => {
+	it("populates userId/username from the Cookie header", () => {
 		const token = jwt.sign({ sub: "u-1", username: "alice" }, TEST_SECRET);
-		const req = makeReq({ cookies: { [AUTH_COOKIE_NAME]: token } });
+		const req = makeReq({ cookieHeader: `other=x; ${AUTH_COOKIE_NAME}=${token}` });
 		const { res } = makeRes();
 		const next = vi.fn() as unknown as NextFunction;
 
@@ -563,39 +568,33 @@ describe("requireAuth", () => {
 		expect(next).toHaveBeenCalled();
 	});
 
-	it("falls back to the raw Cookie header when req.cookies is absent", () => {
-		// Simulates a path that bypassed cookie-parser. The fallback exists
-		// strictly for defence in depth — if the middleware is wired
-		// correctly the bypass never fires, but a future test stubbing
-		// the express stack should still authenticate.
-		const token = jwt.sign({ sub: "u-2", username: "bob" }, TEST_SECRET);
-		const req = makeReq({ cookieHeader: `other=x; ${AUTH_COOKIE_NAME}=${token}` });
-		const { res } = makeRes();
-		const next = vi.fn() as unknown as NextFunction;
-
-		requireAuth(req, res, next);
-
-		const reqWithIdent = req as unknown as { userId: string; username: string };
-		expect(reqWithIdent.userId).toBe("u-2");
-		expect(next).toHaveBeenCalled();
-	});
-
-	it("prefers req.cookies over the raw Cookie header (cookie-parser is authoritative)", () => {
-		// If both somehow exist, the parsed map wins so behaviour matches
-		// the rest of the app, which trusts cookie-parser.
-		const tokenA = jwt.sign({ sub: "from-cookies", username: "a" }, TEST_SECRET);
-		const tokenB = jwt.sign({ sub: "from-header", username: "b" }, TEST_SECRET);
-		const req = makeReq({
-			cookies: { [AUTH_COOKIE_NAME]: tokenA },
-			cookieHeader: `${AUTH_COOKIE_NAME}=${tokenB}`,
+	// The production path: a real Express app with nothing but requireAuth in
+	// front of the route, over a real socket. index.ts mounts no cookie parser,
+	// so if requireAuth ever went back to reading `req.cookies` this is the
+	// test that 401s.
+	it("authenticates a request through a real Express app with no cookie middleware", async () => {
+		const app = express();
+		app.get("/me", requireAuth, (req, res) => {
+			res.json({ userId: (req as unknown as { userId: string }).userId });
 		});
-		const { res } = makeRes();
-		const next = vi.fn() as unknown as NextFunction;
+		const server = http.createServer(app);
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const { port } = server.address() as AddressInfo;
+			const url = `http://127.0.0.1:${port}/me`;
+			const token = jwt.sign({ sub: "u-3", username: "carol" }, TEST_SECRET);
 
-		requireAuth(req, res, next);
+			const ok = await fetch(url, { headers: { Cookie: `a=1; ${AUTH_COOKIE_NAME}=${token}` } });
+			expect(ok.status).toBe(200);
+			expect(await ok.json()).toEqual({ userId: "u-3" });
 
-		expect((req as unknown as { userId: string }).userId).toBe("from-cookies");
-		expect(next).toHaveBeenCalled();
+			const none = await fetch(url);
+			expect(none.status).toBe(401);
+		} finally {
+			await new Promise<void>((resolve, reject) =>
+				server.close((e) => (e ? reject(e) : resolve())),
+			);
+		}
 	});
 });
 

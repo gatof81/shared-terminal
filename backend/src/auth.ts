@@ -2,11 +2,10 @@
  * auth.ts — JWT authentication + user management (database-backed).
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import type { NextFunction, Request, Response } from "express";
 import jwt from "jsonwebtoken";
-import { v4 as uuidv4 } from "uuid";
 import { dbQuery } from "./db.js";
 // CJS-safe namespace import (#201e). The dependency cycle is:
 //   auth.ts → groups.ts → sessionManager.ts → auth.ts (isUserAdmin).
@@ -119,7 +118,7 @@ export async function registerUser(
 	password: string,
 	inviteCode: string | undefined,
 ): Promise<RegisterResult> {
-	const userId = uuidv4();
+	const userId = randomUUID();
 
 	// Bootstrap: first account ever doesn't need an invite. Skip
 	// hasAnyUsers() when an invite code was supplied — they couldn't be
@@ -517,7 +516,7 @@ const cookieSameSite = (): "strict" | "none" => (isProduction() ? "none" : "stri
 // the port dispatcher's per-session subdomains
 // (`p<port>-<sid>.tunnel.example.com`). RFC 6265 §5.3: a cookie
 // without `Domain` is HOST-ONLY (the exact origin that issued it),
-// so without this attribute the dispatcher's `extractAuthToken` reads
+// so without this attribute the dispatcher's cookie read gets
 // `null` for every browser request and private-port auth structurally
 // fails in any deployment where API and dispatcher live on different
 // hostnames. Set this to a parent domain shared by both — e.g.
@@ -620,9 +619,9 @@ export function verifyJwt(token: string | undefined): JwtPayload | null {
  * Pick the JWT out of a `Cookie` request header, returning the raw token or
  * null if the cookie isn't present. Tolerates the various encodings real
  * clients send: missing header, multiple cookies, leading/trailing whitespace,
- * URL-encoded values. Used by both the WS upgrade path and (via cookie-parser
- * in production) the REST middleware for a defence-in-depth fallback when the
- * middleware is somehow bypassed.
+ * URL-encoded values. The only reader of the auth cookie: REST (`requireAuth`,
+ * `/auth/status`), the WS upgrade and the port dispatcher all go through it, so
+ * they agree on decoding and on which pair wins when the name repeats (the first).
  */
 export function extractTokenFromCookieHeader(
 	cookieHeader: string | string[] | undefined,
@@ -650,13 +649,7 @@ export function extractTokenFromCookieHeader(
 // ── Express middleware ──────────────────────────────────────────────────────
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-	// `cookie-parser` is wired in index.ts and populates req.cookies. The
-	// header-fallback below only runs if the middleware is somehow absent
-	// (e.g. a future test bypassing express). It's not load-bearing —
-	// strictly defence-in-depth.
-	const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;
-	const token = cookies?.[AUTH_COOKIE_NAME] ?? extractTokenFromCookieHeader(req.headers.cookie);
-	const payload = verifyJwt(token);
+	const payload = verifyJwt(extractTokenFromCookieHeader(req.headers.cookie) ?? undefined);
 	if (!payload) {
 		res.status(401).json({ error: "Missing or invalid auth cookie" });
 		return;

@@ -8,7 +8,6 @@
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import cookieParser from "cookie-parser";
 import Dockerode from "dockerode";
 import express from "express";
 import rateLimit from "express-rate-limit";
@@ -347,13 +346,13 @@ const dispatcherLimiter = rateLimit({
 	},
 });
 app.use(dispatcherLimiter);
-// #190 PR 190c — dispatcher mounts BEFORE json/cookieParser/CORS so a
+// #190 PR 190c — dispatcher mounts BEFORE json/CORS so a
 // proxied container request reaches `proxy.web()` with its body stream
 // intact (express.json would otherwise consume it) and without an
 // `Access-Control-Allow-Origin: <our origin>` header overlaying whatever
 // CORS the container app wants to set. The dispatcher reads the raw
 // `Cookie` header itself for auth gating on `public: false` ports —
-// see `extractAuthToken` in portDispatcher.ts.
+// the same `extractTokenFromCookieHeader` as requireAuth.
 app.use((req, res, next) => portDispatcher.middleware(req, res, next));
 // /api/acp parses its own bodies (messages up to ACP_MESSAGE_MAX_BYTES, not the
 // 100 KB default); every other route keeps the global parser unchanged.
@@ -364,11 +363,6 @@ app.use((req, res, next) =>
 		? next()
 		: globalJson(req, res, next),
 );
-// Populates `req.cookies` from the Cookie header. requireAuth reads the
-// JWT from `req.cookies.st_token` (#18). No `secret` is passed because we
-// don't use signed cookies — the JWT itself is the integrity-protected
-// payload, and signing the cookie wrapping it would be redundant.
-app.use(cookieParser());
 
 // CORS — allow frontend from Cloudflare Pages (or any configured origin).
 //

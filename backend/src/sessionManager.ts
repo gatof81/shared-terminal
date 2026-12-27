@@ -4,7 +4,7 @@
  * All methods are async: the database is in a worker thread (db.ts).
  */
 
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { isUserAdmin } from "./auth.js";
 import { dbQuery } from "./db.js";
 import { parseDbUtc } from "./dbTime.js";
@@ -190,7 +190,7 @@ interface OwnershipCacheEntry {
 
 export class SessionManager {
 	async create(opts: CreateSessionOpts): Promise<SessionMeta> {
-		const sessionId = opts.sessionId ?? uuidv4();
+		const sessionId = opts.sessionId ?? randomUUID();
 		const containerName = `st-${sessionId.slice(0, 12)}`;
 		const cols = opts.cols ?? 120;
 		const rows = opts.rows ?? 36;

@@ -9,7 +9,6 @@
 import type { Request, Response, Router } from "express";
 import { ipKeyGenerator } from "express-rate-limit";
 import {
-	AUTH_COOKIE_NAME,
 	type AuthedRequest,
 	clearAuthCookie,
 	extractTokenFromCookieHeader,
@@ -47,9 +46,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 	router.get("/auth/status", authStatusIp, async (req: Request, res: Response) => {
 		// `authenticated` lets the frontend decide between "show login" and
 		// "show app" on first load, since the cookie is httpOnly and JS
-		// can't observe it directly. Read from req.cookies (populated by
-		// cookie-parser); fall back to the raw header for tests / paths
-		// that bypass middleware. Verification failures land as
+		// can't observe it directly. Verification failures land as
 		// `authenticated: false`, never as a 4xx — this endpoint is
 		// public-by-design.
 		//
@@ -61,13 +58,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		// re-login. Both fall back to false on lookup failure or
 		// unauthenticated callers — UI should treat the booleans as
 		// "show admin/lead features" only when explicitly true.
-		const reqWithCookies = req as Request & {
-			cookies?: Record<string, string | undefined>;
-		};
-		const token =
-			reqWithCookies.cookies?.[AUTH_COOKIE_NAME] ??
-			extractTokenFromCookieHeader(req.headers.cookie) ??
-			undefined;
+		const token = extractTokenFromCookieHeader(req.headers.cookie) ?? undefined;
 		const payload = verifyJwt(token);
 		const authenticated = payload !== null;
 		// Run all three lookups in parallel — they have no data

@@ -40,7 +40,13 @@ import type {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import httpProxy from "http-proxy";
-import { AUTH_COOKIE_NAME, isAllowedWsOrigin, originMatches, verifyJwt } from "./auth.js";
+import {
+	AUTH_COOKIE_NAME,
+	extractTokenFromCookieHeader,
+	isAllowedWsOrigin,
+	originMatches,
+	verifyJwt,
+} from "./auth.js";
 import { logger } from "./logger.js";
 import { lookupDispatchTarget } from "./portMappings.js";
 import type { JwtPayload } from "./types.js";
@@ -249,8 +255,6 @@ export function isSameOriginRequest(
 	}
 }
 
-const TOKEN_COOKIE_REGEX = /(?:^|;\s*)st_token=([^;]+)/;
-
 /**
  * The `Cookie` header with every `st_token` pair removed, other cookies kept
  * in order; `undefined` when nothing else is left.
@@ -309,32 +313,6 @@ function withoutAuthCookie(req: IncomingMessage): void {
 	const cookie = stripAuthCookie(req.headers.cookie);
 	if (cookie === undefined) delete req.headers.cookie;
 	else req.headers.cookie = cookie;
-}
-
-/**
- * Extract the JWT from the request's `Cookie` header. Returns `null`
- * when no cookie is set. Mirrors the same `st_token` name + httpOnly
- * shape the rest of the app uses (#18); the dispatcher runs BEFORE
- * `cookie-parser` populates `req.cookies` so we parse the raw header
- * inline.
- */
-export function extractAuthToken(cookieHeader: string | undefined): string | null {
-	if (!cookieHeader) return null;
-	const m = cookieHeader.match(TOKEN_COOKIE_REGEX);
-	if (!m) return null;
-	// `decodeURIComponent` throws URIError on a malformed percent
-	// sequence (e.g. `st_token=%ZZ`). Without the catch, the throw
-	// propagates through `authorize()` to the `middleware` `.catch()`
-	// and emits a 502 with a confusing "dispatch failed" log line —
-	// when the right answer is "treat as raw value, let the JWT
-	// verifier reject it as a 401". Mirrors the same pattern in
-	// `extractTokenFromCookieHeader` in auth.ts (PR #223 round 1
-	// SHOULD-FIX).
-	try {
-		return decodeURIComponent(m[1]!);
-	} catch {
-		return m[1]!;
-	}
 }
 
 /**
@@ -762,7 +740,7 @@ export function createPortDispatcher(deps: DispatcherDeps): {
 		// to one's own private port isn't broken.
 		if (secFetchSite === "cross-site") return { status: 403 };
 		// Private port: cookie required.
-		const token = extractAuthToken(cookieHeader);
+		const token = extractTokenFromCookieHeader(cookieHeader);
 		const payload = verify(token ?? undefined);
 		if (!payload) return { status: 401 };
 		if (payload.sub !== target.ownerUserId) return { status: 403 };
