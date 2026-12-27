@@ -6771,6 +6771,57 @@ describe("ACP notices (v46)", () => {
 	});
 });
 
+// #1528: the reply v22's trigger writes in settle's own UPDATE is published by a
+// second read. That read failing dropped the event in silence: the asker's
+// waiting claim — woken only by events — sat out its whole CLAIM_WAIT_MS.
+describe("ACP settle: the trigger's reply when its read fails (#1528)", () => {
+	const SIDS_R = {
+		pide: "f1528000-0000-4000-8000-000000000001",
+		responde: "f1528000-0000-4000-8000-000000000002",
+	};
+	beforeAll(async () => {
+		for (const [name, sid] of Object.entries(SIDS_R)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			tokens[name] = acp.tokenFor((await acp.create(sid, OWNER, name)).agent_id);
+		}
+	});
+
+	it("the asker's waiting claim still answers at once with the reply", async () => {
+		const req = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, depth) VALUES (?, 'pide', 'responde', 'request', '¿y?', 'pending', 1)",
+				)
+				.run(OWNER).lastInsertRowid,
+		);
+		const pending = realFetch(`${base}/runner/claim`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${tokens.pide}`, "content-type": "application/json" },
+			body: JSON.stringify({ contract: 4, wait: true }),
+		});
+		for (let i = 0; i < 100 && acp.waitingClaims !== 1; i++)
+			await new Promise((ok) => setTimeout(ok, 20));
+		expect(acp.waitingClaims).toBe(1);
+		const t0 = Date.now();
+		failOnce = /reply_to = \? AND kind = 'reply'/;
+		expect((await work("responde", "esto")).id).toBe(req);
+		expect(failOnce).toBeNull(); // the read did fail
+		const res = await pending;
+		expect(res.status).toBe(200);
+		const reply = db
+			.prepare("SELECT id FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
+			.get(req) as { id: number };
+		expect(((await res.json()) as { id: number }).id).toBe(reply.id);
+		expect(Date.now() - t0).toBeLessThan(5_000);
+		await call(as("pide"), "POST", `/runner/messages/${reply.id}/result`, {
+			state: "done",
+			text: "ok",
+		});
+	}, 30_000);
+});
+
 // Last in the file: its final case calls stopWaiting(), which is for good.
 describe("ACP idle runners: the claim waits for work (R21)", () => {
 	const SID_W = "e4000000-0000-4000-8000-000000000001";
@@ -7476,57 +7527,6 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 			db.prepare("SELECT state, attempts FROM agent_messages WHERE id = ?").get(sent.body.id),
 		).toEqual({ state: "pending", attempts: 0 });
 	});
-});
-
-// #1528: the reply v22's trigger writes in settle's own UPDATE is published by a
-// second read. That read failing dropped the event in silence: the asker's
-// waiting claim — woken only by events — sat out its whole CLAIM_WAIT_MS.
-describe("ACP settle: the trigger's reply when its read fails (#1528)", () => {
-	const SIDS_R = {
-		pide: "e5000000-0000-4000-8000-000000000001",
-		responde: "e5000000-0000-4000-8000-000000000002",
-	};
-	beforeAll(async () => {
-		for (const [name, sid] of Object.entries(SIDS_R)) {
-			db.prepare(
-				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
-			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
-			tokens[name] = acp.tokenFor((await acp.create(sid, OWNER, name)).agent_id);
-		}
-	});
-
-	it("the asker's waiting claim still answers at once with the reply", async () => {
-		const req = Number(
-			db
-				.prepare(
-					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, depth) VALUES (?, 'pide', 'responde', 'request', '¿y?', 'pending', 1)",
-				)
-				.run(OWNER).lastInsertRowid,
-		);
-		const pending = realFetch(`${base}/runner/claim`, {
-			method: "POST",
-			headers: { authorization: `Bearer ${tokens.pide}`, "content-type": "application/json" },
-			body: JSON.stringify({ contract: 4, wait: true }),
-		});
-		for (let i = 0; i < 100 && acp.waitingClaims !== 1; i++)
-			await new Promise((ok) => setTimeout(ok, 20));
-		expect(acp.waitingClaims).toBe(1);
-		const t0 = Date.now();
-		failOnce = /reply_to = \? AND kind = 'reply'/;
-		expect((await work("responde", "esto")).id).toBe(req);
-		expect(failOnce).toBeNull(); // the read did fail
-		const res = await pending;
-		expect(res.status).toBe(200);
-		const reply = db
-			.prepare("SELECT id FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
-			.get(req) as { id: number };
-		expect(((await res.json()) as { id: number }).id).toBe(reply.id);
-		expect(Date.now() - t0).toBeLessThan(5_000);
-		await call(as("pide"), "POST", `/runner/messages/${reply.id}/result`, {
-			state: "done",
-			text: "ok",
-		});
-	}, 30_000);
 });
 
 describe("ACP definitive deletion (#13): an archived topic, the Archive", () => {
