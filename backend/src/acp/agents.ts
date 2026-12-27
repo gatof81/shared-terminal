@@ -2361,11 +2361,24 @@ export class AcpAgents {
 		const row = this.published(r.results[0]);
 		// The trigger's reply (same statement) is a new message: push it too.
 		if (row?.state === "done" && row.kind === "request" && row.from_id !== "owner") {
-			const reply = await dbQuery<MessageRow>(
-				"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
-				[row.owner_user_id, row.id],
-			).catch(() => null);
-			this.published(reply?.results[0]);
+			try {
+				const reply = await dbQuery<MessageRow>(
+					"SELECT * FROM agent_messages WHERE owner_user_id = ? AND reply_to = ? AND kind = 'reply'",
+					[row.owner_user_id, row.id],
+				);
+				this.published(reply.results[0]);
+			} catch (err) {
+				// The reply is written (same statement); only its event is lost.
+				// Failing the settle would gain nothing — a re-posted result finds
+				// the row settled and never reads again. What the event did for
+				// the asker's waiting claims is done by hand: woken, they claim it
+				// now rather than when their wait runs out. The live view catches
+				// up on its next read.
+				logger.warn(
+					`[acp] #${row.id}: the reply its trigger wrote was not published: ${(err as Error).message}`,
+				);
+				this.wakeWhere((a) => a.owner_user_id === row.owner_user_id && a.name === row.from_id);
+			}
 		}
 		// Run whether or not the UPDATE matched: a runner that lost the answer
 		// re-posts the same result, finds the row already settled (409), and this
