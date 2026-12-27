@@ -14,7 +14,7 @@ import type { DockerManager } from "./dockerManager.js";
 import { logger } from "./logger.js";
 import { recordObserveEnd, recordObserveStart } from "./observeLog.js";
 import { getRequestId } from "./requestContext.js";
-import { TERMINAL_DIM_MAX } from "./routes.js";
+import { TERMINAL_DIM_MAX } from "./routes/shared.js";
 import { ForbiddenError, NotFoundError, type SessionManager } from "./sessionManager.js";
 import type { WsClientMessage, WsServerMessage } from "./types.js";
 
@@ -205,7 +205,7 @@ export function handleWsConnection(
 	// otherwise the replay arrives at the database's stored size and the user
 	// sees mis-aligned columns until something fires a frontend
 	// resize. Bounds match POST /sessions (TERMINAL_DIM_MAX shared
-	// from routes.ts so both validators move together).
+	// from routes/shared.ts so both validators move together).
 	const parseDim = (re: RegExp): number | null => {
 		const m = url.match(re);
 		if (m === null) return null;

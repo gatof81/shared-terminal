@@ -149,11 +149,9 @@ export function buildRouter(
 	return router;
 }
 
-// Public API re-exported for back-compat with existing importers:
-//   - TERMINAL_DIM_MAX: wsHandler.ts (shared cols/rows upper bound)
-//   - TemplateBodyError / assertTemplateConfigShape / parseTemplateBody:
-//     the templates route tests
-export { TERMINAL_DIM_MAX } from "./routes/shared.js";
+// Re-exported for the templates route tests. Nothing the backend runs imports
+// from here but index.ts: wsHandler taking a constant through this file put it
+// on an import cycle through every route (#1530).
 export {
 	assertTemplateConfigShape,
 	parseTemplateBody,
