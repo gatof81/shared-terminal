@@ -169,6 +169,17 @@ if tip=$(git rev-parse --verify --quiet "refs/heads/work/$id"); then
 		else r "git ls-remote origin falló: no se puede comprobar que los commits estén publicados"; fi
 	fi
 else r "no existe la rama work/$id"; fi
+# HEAD and the in-progress operations live in the worktree's own git dir, which
+# the remove deletes: a detached HEAD (or another branch) with commits of its
+# own, or a rebase/merge stopped half-way, passes every check above (the status
+# is clean, the branch tip untouched) and would lose them with no ref left.
+hd=$(git -C "$dir" symbolic-ref --quiet HEAD 2>/dev/null)
+[ "$hd" = "refs/heads/work/$id" ] || r "HEAD no está en work/$id: $( [ -n "$hd" ] && echo "$hd" || echo "detached en $(git -C "$dir" rev-parse --short HEAD 2>/dev/null)")"
+if gd=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null); then
+	for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+		[ -e "$gd/$f" ] && r "operación de git a medias en el trabajo: $f"
+	done
+else r "git rev-parse --git-dir falló"; fi
 ig=$(git -C "$dir" status --porcelain --ignored=matching 2>/dev/null | sed -n 's/^!! //p' | grep -Ev '(^|/)(${REGENERABLE.join("|")})/$')
 [ -n "$ig" ] && r "archivos ignorados que se perderían: $(printf '%s\n' "$ig" | head -5 | tr '\n' ' ')"
 [ "$bad" = 0 ] && [ "$mode" = remove ] || exit 0
