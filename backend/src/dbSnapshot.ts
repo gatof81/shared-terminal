@@ -99,7 +99,7 @@ function ftsIndexOk(
 export const fkViolations = (db: DatabaseSyncT): number =>
 	db.prepare("PRAGMA foreign_key_check").all().length;
 
-export async function sha256File(file: string): Promise<string> {
+async function sha256File(file: string): Promise<string> {
 	const h = createHash("sha256");
 	for await (const chunk of createReadStream(file)) h.update(chunk as Buffer);
 	return h.digest("hex");

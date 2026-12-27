@@ -278,7 +278,7 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 
 // ── IP-based limiters (express-rate-limit) ─────────────────────────────────
 
-export interface AuthRateLimiters {
+interface AuthRateLimiters {
 	loginIp: RateLimitRequestHandler;
 	registerIp: RateLimitRequestHandler;
 	invitesCreateIp: RateLimitRequestHandler;
@@ -453,7 +453,7 @@ export function createAuthRateLimiters(cfg: RateLimitConfig): AuthRateLimiters {
 
 // ── Per-username limiter ────────────────────────────────────────────────────
 
-export type UsernameCheckResult = { allowed: true } | { allowed: false; retryAfterSeconds: number };
+type UsernameCheckResult = { allowed: true } | { allowed: false; retryAfterSeconds: number };
 
 interface FailedAttempts {
 	count: number;

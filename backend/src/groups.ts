@@ -26,7 +26,7 @@
 import { randomUUID } from "node:crypto";
 import { dbQuery } from "./db.js";
 import { parseDbUtc } from "./dbTime.js";
-import { ADMIN_LIST_LIMIT, ForbiddenError, NotFoundError } from "./sessionManager.js";
+import { ADMIN_LIST_LIMIT, NotFoundError } from "./sessionManager.js";
 import type { SessionStatus } from "./types.js";
 
 // ── Limits ──────────────────────────────────────────────────────────────────
@@ -104,9 +104,7 @@ export interface LeadGroup extends Group {
  *  lead currently owns." Shape mirrors the admin cross-user list
  *  (`sessionManager.listAll`) but excludes `envVars`: the lead's
  *  observability surface is intentionally narrower than admin's,
- *  and the list view doesn't need plaintext env. A future per-
- *  session lead GET (the redaction-locked-in path from #201) can
- *  surface env via `redactStoredEntries` once that endpoint ships. */
+ *  and the list view doesn't need plaintext env. */
 export interface ObservableSessionMeta {
 	sessionId: string;
 	ownerUserId: string;
@@ -121,13 +119,13 @@ export interface ObservableSessionMeta {
 	lastConnectedAt: Date | null;
 }
 
-export interface GroupInput {
+interface GroupInput {
 	name: string;
 	description?: string | null;
 	leadUserId: string;
 }
 
-export interface GroupUpdateInput {
+interface GroupUpdateInput {
 	name: string;
 	description?: string | null;
 	leadUserId: string;
@@ -696,7 +694,3 @@ async function assertUserExists(userId: string): Promise<void> {
 		throw new GroupUserNotFoundError(userId);
 	}
 }
-
-// Re-export the standard auth errors so the route layer can import a
-// stable set from this module without reaching into sessionManager.
-export { ForbiddenError, NotFoundError };

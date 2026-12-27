@@ -38,9 +38,9 @@ const REPO_RE =
 const COMMIT_RE = /^[0-9a-f]{40}$/;
 const SEGMENT_RE = /^[A-Za-z0-9._-]{1,100}$/;
 /** A skill's directory name (as the script checks it again). */
-export const SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-export interface SkillSource {
+interface SkillSource {
 	repo: string;
 	commit: string;
 	path: string;

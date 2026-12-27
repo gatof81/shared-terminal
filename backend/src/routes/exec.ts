@@ -32,7 +32,7 @@ import { handleSessionError, type RouteContext } from "./shared.js";
 
 // Protects PidsLimit:1024 and keeps one runaway consumer from starving
 // tmux inside the container. Counted per-session from the registry.
-export const MAX_CONCURRENT_EXECS_PER_SESSION = 4;
+const MAX_CONCURRENT_EXECS_PER_SESSION = 4;
 // argv total-bytes cap: same magnitude as the env-var total cap — a
 // command line past this is a smuggled payload, not a command.
 const CMD_BYTES_MAX = 32 * 1024;
@@ -42,7 +42,7 @@ const GRACE_MS_MAX = 30_000;
 // an exec at this seam is always wall-clock-bounded, mirroring the
 // bootstrap pipeline's 10-minute cap philosophy. Consumers enforce their
 // own tighter budgets.
-export const MAX_DURATION_MS_MAX = 60 * 60 * 1000;
+const MAX_DURATION_MS_MAX = 60 * 60 * 1000;
 // Output that arrives before the pgid sentinel (stderr can beat it) is
 // buffered so `started` stays the first event; the buffer is bounded
 // because the sentinel not arriving at all is a fail-open path where

@@ -9,7 +9,11 @@ const dbStubs = vi.hoisted(() => ({
 }));
 vi.mock("./db.js", () => dbStubs);
 
-import { assertTemplateConfigShape, parseTemplateBody, TemplateBodyError } from "./routes.js";
+import {
+	assertTemplateConfigShape,
+	parseTemplateBody,
+	TemplateBodyError,
+} from "./routes/templates.js";
 
 // `assertTemplateConfigShape` is the route-boundary belt-and-suspenders
 // guard that prevents plaintext secrets / live credentials from landing

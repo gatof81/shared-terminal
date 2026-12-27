@@ -642,17 +642,12 @@ const EnvVarEntry = z.discriminatedUnion("type", [
 	SecretEnvEntry,
 	SecretSlotEnvEntry,
 ]);
-export type EnvVarEntryInput = z.infer<typeof EnvVarEntry>;
+type EnvVarEntryInput = z.infer<typeof EnvVarEntry>;
 /** Storage shape after encryption — secret entries lose `value` and gain
  *  `{ ciphertext, iv, tag }`. Plain entries are unchanged. */
 export type EnvVarEntryStored =
 	| { name: string; type: "plain"; value: string }
 	| { name: string; type: "secret"; ciphertext: string; iv: string; tag: string };
-/** Public/redacted shape returned by listing endpoints — secret values
- *  collapse to `{ isSet: true }`. Used by routes' serializer. */
-export type EnvVarEntryPublic =
-	| { name: string; type: "plain"; value: string }
-	| { name: string; type: "secret"; isSet: true };
 
 /**
  * The shape `POST /api/sessions` accepts under `body.config`. Every field
@@ -1196,32 +1191,6 @@ export function decryptStoredAuth(stored: AuthStored): AuthInput {
 	return out;
 }
 
-/**
- * Redact stored entries for listing endpoints. Plain entries pass
- * through; secret entries collapse to `{ name, type, isSet: true }`
- * so neither plaintext nor ciphertext leaks via `GET /api/sessions/:id`
- * or list. Belt-and-suspenders against a future serializer change
- * forgetting to redact — the encryption already keeps plaintext out
- * of the response, but `isSet` is the contract clients code against.
- */
-export function redactStoredEntries(entries: EnvVarEntryStored[]): EnvVarEntryPublic[] {
-	return entries.map((entry) => {
-		// Copy plain entries rather than returning the stored object by
-		// reference. The two variant shapes are structurally identical,
-		// so TS accepts the by-reference return silently — but a future
-		// GET-endpoint caller that mutates an element of the public
-		// array (a reasonable thing to do before serialization) would
-		// also mutate the corresponding stored entry it came from. The
-		// secret branch already constructs a fresh object; mirror that
-		// shape here so both variants are defensive. See #210 round 1
-		// NIT.
-		if (entry.type === "plain") {
-			return { name: entry.name, type: "plain", value: entry.value };
-		}
-		return { name: entry.name, type: "secret", isSet: true };
-	});
-}
-
 // ── Database persistence ─────────────────────────────────────────────────────────
 
 interface SessionConfigRow {
@@ -1732,7 +1701,7 @@ export const ResourceCapsPatchSchema = z
 	})
 	.strict();
 
-export type ResourceCapsPatch = z.infer<typeof ResourceCapsPatchSchema>;
+type ResourceCapsPatch = z.infer<typeof ResourceCapsPatchSchema>;
 
 /**
  * Batched read of the cpu_limit / mem_limit columns for an arbitrary
@@ -1875,7 +1844,7 @@ export const PortsPatchSchema = z
 		}
 	});
 
-export type PortsPatch = z.infer<typeof PortsPatchSchema>;
+type PortsPatch = z.infer<typeof PortsPatchSchema>;
 
 /**
  * Targeted update of just `ports_json` for a session — the live-edit

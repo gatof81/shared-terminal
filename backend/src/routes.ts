@@ -136,24 +136,15 @@ export function buildRouter(
 	// matches in order; overlapping paths like `/sessions/:id` vs
 	// `/sessions/:id/tabs` rely on this sequence not changing).
 	registerInviteRoutes(router, ctx);
-	registerPushRoutes(router, ctx);
+	registerPushRoutes(router);
 	registerAdminRoutes(router, ctx);
 	registerGroupRoutes(router, ctx);
 	registerSessionRoutes(router, ctx);
 	registerFileRoutes(router, ctx);
 	registerGitRoutes(router, ctx);
 	registerExecRoutes(router, ctx);
-	registerTemplateRoutes(router, ctx);
+	registerTemplateRoutes(router);
 	registerProjectRoutes(router, ctx);
 
 	return router;
 }
-
-// Re-exported for the templates route tests. Nothing the backend runs imports
-// from here but index.ts: wsHandler taking a constant through this file put it
-// on an import cycle through every route (#1530).
-export {
-	assertTemplateConfigShape,
-	parseTemplateBody,
-	TemplateBodyError,
-} from "./routes/templates.js";

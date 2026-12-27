@@ -21,7 +21,6 @@ import {
 	isEmptyConfig,
 	PortsPatchSchema,
 	persistSessionConfig,
-	redactStoredEntries,
 	type SessionConfig,
 	SessionConfigSchema,
 	SessionConfigValidationError,
@@ -1691,9 +1690,9 @@ describe("SessionConfigSchema export", () => {
 	});
 });
 
-// ── Encrypt / decrypt / redact round-trip (PR #210 round 4) ──────────────
+// ── Encrypt / decrypt round-trip (PR #210 round 4) ──────────────
 
-describe("encryptSecretEntries / decryptStoredEntries / redactStoredEntries", () => {
+describe("encryptSecretEntries / decryptStoredEntries", () => {
 	it("round-trips secret values via real AES-GCM (no hardcoded ciphertext)", () => {
 		// The secrets.test.ts suite covers the raw AES-GCM primitive;
 		// this test pins the wiring — encryptSecretEntries produces a
@@ -1721,23 +1720,6 @@ describe("encryptSecretEntries / decryptStoredEntries / redactStoredEntries", ()
 			API_KEY: "sk-test-1234",
 			DB_PASSWORD: "p@ssw0rd!",
 		});
-	});
-
-	it("redactStoredEntries collapses secret rows to { name, type, isSet: true }", () => {
-		const stored = encryptSecretEntries([
-			{ name: "FOO", type: "plain", value: "bar" },
-			{ name: "API_KEY", type: "secret", value: "sk-test-1234" },
-		]);
-		const publicShape = redactStoredEntries(stored);
-		expect(publicShape).toHaveLength(2);
-		// Plain entry passes through verbatim.
-		expect(publicShape[0]).toEqual({ name: "FOO", type: "plain", value: "bar" });
-		// Secret entry: NO ciphertext, iv, or tag in the public shape.
-		expect(publicShape[1]).toEqual({ name: "API_KEY", type: "secret", isSet: true });
-		expect(publicShape[1]).not.toHaveProperty("ciphertext");
-		expect(publicShape[1]).not.toHaveProperty("iv");
-		expect(publicShape[1]).not.toHaveProperty("tag");
-		expect(publicShape[1]).not.toHaveProperty("value");
 	});
 
 	it("decryptStoredEntries throws on a tampered secret entry (GCM auth tag)", () => {

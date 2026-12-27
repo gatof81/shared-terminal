@@ -78,7 +78,7 @@ const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/works
  * holds its data): nothing is adopted, started, stopped or removed by
  * name without this check.
  */
-export function isSessionContainer(
+function isSessionContainer(
 	info: Pick<Dockerode.ContainerInspectInfo, "HostConfig" | "Mounts">,
 	sessionId: string,
 ): boolean {
@@ -147,8 +147,8 @@ export const DEFAULT_NANO_CPUS = Math.min(2_000_000_000, EFFECTIVE_CPU_NANO_MAX)
 // Docker auto-creates missing bind sources as root, which locks the container
 // user out of its own workspace — we pre-create the dir with the right owner
 // instead.
-export const WORKSPACE_UID = Number.parseInt(process.env.WORKSPACE_UID ?? "1000", 10);
-export const WORKSPACE_GID = Number.parseInt(process.env.WORKSPACE_GID ?? "1000", 10);
+const WORKSPACE_UID = Number.parseInt(process.env.WORKSPACE_UID ?? "1000", 10);
+const WORKSPACE_GID = Number.parseInt(process.env.WORKSPACE_GID ?? "1000", 10);
 
 // Per-session disk cap on user-uploaded files. The IP rate limiter (30/5min)
 // bounds request count, not bytes — without this an authenticated user could
@@ -222,7 +222,7 @@ export class UploadQuotaExceededError extends Error {
 const WORKSPACE_CHOWN_RECURSIVE =
 	process.env.WORKSPACE_CHOWN_RECURSIVE === "true" || process.env.WORKSPACE_CHOWN_RECURSIVE === "1";
 
-export interface ExecHandle {
+interface ExecHandle {
 	execId: string;
 	stream: Duplex;
 	resize(cols: number, rows: number): Promise<void>;
@@ -231,7 +231,7 @@ export interface ExecHandle {
 
 export type OutputListener = (data: string) => void;
 
-export interface Tab {
+interface Tab {
 	tabId: string; // tmux session name inside the container (e.g. "tab-abc12345")
 	label: string; // display label (tmux user-option @tab-label)
 	createdAt: number; // unix seconds
@@ -500,7 +500,7 @@ kill -KILL -- "-$pgid" 2>/dev/null
 echo killed
 `;
 
-export type KillProcessGroupOutcome = "already-exited" | "terminated" | "killed";
+type KillProcessGroupOutcome = "already-exited" | "terminated" | "killed";
 
 export class DockerManager {
 	private docker: Dockerode;
@@ -1533,17 +1533,6 @@ export class DockerManager {
 					`[docker] ACP agent cleanup for ${sessionId} failed: ${(err as Error).message}`,
 				);
 			});
-		}
-	}
-
-	async isAlive(sessionId: string): Promise<boolean> {
-		const meta = await this.sessions.get(sessionId);
-		if (!meta?.containerId) return false;
-		try {
-			const info = await this.docker.getContainer(meta.containerId).inspect();
-			return info.State.Running === true;
-		} catch {
-			return false;
 		}
 	}
 

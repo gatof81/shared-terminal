@@ -25,7 +25,7 @@
 import { dbQuery } from "./db.js";
 import { logger } from "./logger.js";
 
-export interface IdleSweeperDeps {
+interface IdleSweeperDeps {
 	/** Stops a session's container — same code path as POST /stop. */
 	stopContainer: (sessionId: string) => Promise<void>;
 	/** Test seam — defaults to Date.now. */

@@ -28,7 +28,7 @@ import type { PushPayload } from "./webPush.js";
 
 const DEFAULT_SWEEP_INTERVAL_MS = 15_000;
 
-export interface BellSweeperDeps {
+interface BellSweeperDeps {
 	/** True if a browser is attached to the session (any tab). */
 	hasLiveListeners: (sessionId: string) => boolean;
 	/** True if any tmux window in the session has a pending bell. */
@@ -44,7 +44,7 @@ export interface BellSweeperDeps {
 /** Running sessions with owner + name — the sweep universe. Distinct from
  *  idleSweeper's id-only query because a push needs the owner to send to
  *  and the name for the notification body. */
-export async function listRunningSessionsWithOwner(): Promise<
+async function listRunningSessionsWithOwner(): Promise<
 	Array<{ sessionId: string; userId: string; name: string }>
 > {
 	const result = await dbQuery<{ session_id: string; user_id: string; name: string }>(
