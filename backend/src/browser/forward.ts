@@ -120,7 +120,7 @@ process.stdin.on("end", () => process.exit(0));
 
 // ── The backend side ────────────────────────────────────────────────────
 
-export interface PortForwarderDeps {
+interface PortForwarderDeps {
 	/** The mux exec in the browser container. */
 	openMux(browserContainerId: string, ports: readonly number[]): Promise<BrowserPipe>;
 	/** A relay exec in the agent's container to its `localhost:<port>`. */

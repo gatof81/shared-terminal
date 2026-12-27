@@ -47,20 +47,20 @@ export class ChangesError extends Error {
 }
 
 /** Lines per section (AJ §11.3): a median day of the busiest project fits whole. */
-export const SECTION_MAX = 100;
+const SECTION_MAX = 100;
 /** Without a usable marker (M6, M7): the last 24 h. */
 const NO_MARKER_MS = 24 * 3600_000;
 /** «Sin movimiento» (8D): open work and no event in the project for this long. */
-export const STILL_MS = 24 * 3600_000;
+const STILL_MS = 24 * 3600_000;
 /** How much of a message's text a line carries: what it is about, not the text. */
 const EXCERPT = 240;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?Z$/;
 
 type Label = "hecho" | "persona" | "declarado" | "viejo";
 type RefKind = "task" | "message" | "pr" | "knowledge" | "shared" | "wait";
-export type Section = "tasks" | "waits" | "topics" | "knowledge" | "shared" | "stale";
+type Section = "tasks" | "waits" | "topics" | "knowledge" | "shared" | "stale";
 
-export interface ChangeLine {
+interface ChangeLine {
 	section: Section;
 	label: Label;
 	at: string;

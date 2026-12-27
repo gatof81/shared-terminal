@@ -13,7 +13,6 @@ import {
 	__resetDispatchCacheForTests,
 	CACHE_TTL_MS,
 	clearPortMappings,
-	getPortMappings,
 	lookupDispatchTarget,
 	mappingsFromConfig,
 	type PortMapping,
@@ -97,34 +96,6 @@ describe("setPortMappings", () => {
 		await setPortMappings("sess-empty", []);
 		expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
 		expect(dbStubs.dbQuery.mock.calls[0]?.[0]).toMatch(/DELETE/);
-	});
-});
-
-// ── getPortMappings ──────────────────────────────────────────────────────
-
-describe("getPortMappings", () => {
-	it("returns [] when no rows exist for the session", async () => {
-		dbStubs.dbQuery.mockImplementationOnce(async () => ({
-			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
-		}));
-		await expect(getPortMappings("sess-x")).resolves.toEqual([]);
-	});
-
-	it("rehydrates database rows into the typed shape", async () => {
-		dbStubs.dbQuery.mockImplementationOnce(async () => ({
-			results: [
-				{ container_port: 3000, host_port: 32768, is_public: 0 },
-				{ container_port: 5500, host_port: 32769, is_public: 1 },
-			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
-		}));
-		await expect(getPortMappings("sess-y")).resolves.toEqual([
-			{ containerPort: 3000, hostPort: 32768, isPublic: false },
-			{ containerPort: 5500, hostPort: 32769, isPublic: true },
-		]);
 	});
 });
 

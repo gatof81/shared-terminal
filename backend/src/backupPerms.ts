@@ -29,7 +29,7 @@
 import { promises as fs, constants as fsc } from "node:fs";
 import path from "node:path";
 
-export interface BackupPerms {
+interface BackupPerms {
 	dirMode: number;
 	fileMode: number;
 	/** Group to give every entry; null = leave the group as created (root's). */
@@ -39,13 +39,13 @@ export interface BackupPerms {
 const MAX_GID = 2_147_483_647;
 
 /** Root-only: what every non-daily backup gets. */
-export const PRIVATE_PERMS: Readonly<BackupPerms> = { dirMode: 0o700, fileMode: 0o600, gid: null };
+const PRIVATE_PERMS: Readonly<BackupPerms> = { dirMode: 0o700, fileMode: 0o600, gid: null };
 
 /**
  * A daily backup's dir name: the cron's `20*` (its retention and its rsync
  * filter use that glob), which `npm run backup`'s default ISO name matches.
  */
-export function isDailyName(name: string): boolean {
+function isDailyName(name: string): boolean {
 	return name.startsWith("20");
 }
 
@@ -113,9 +113,9 @@ export async function secure(
 }
 
 /** `daily`: the `.backups` root and the `20*` trees; `private`: everything else. */
-export type HardenClass = "daily" | "private";
+type HardenClass = "daily" | "private";
 
-export interface HardenChange {
+interface HardenChange {
 	path: string;
 	kind: "dir" | "file";
 	class: HardenClass;
@@ -123,7 +123,7 @@ export interface HardenChange {
 	to: { mode: number; gid: number };
 }
 
-export interface HardenReport {
+interface HardenReport {
 	changes: HardenChange[];
 	/** Symlinks and special files: reported, never followed or touched. */
 	skipped: Array<{ path: string; reason: string }>;

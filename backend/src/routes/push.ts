@@ -28,7 +28,6 @@ import {
 	userHasSubscription,
 } from "../pushSubscriptions.js";
 import { getVapidPublicKey, isAllowedPushEndpoint, isPushEnabled } from "../webPush.js";
-import type { RouteContext } from "./shared.js";
 
 // Bound the subscription fields at the boundary. A browser `endpoint`
 // is a push-service URL (hundreds of chars); the keys are fixed-size
@@ -37,7 +36,7 @@ import type { RouteContext } from "./shared.js";
 const ENDPOINT_MAX = 2048;
 const KEY_MAX = 256;
 
-export function registerPushRoutes(router: Router, _ctx: RouteContext): void {
+export function registerPushRoutes(router: Router): void {
 	router.get("/push/vapid-key", (_req: Request, res: Response) => {
 		const key = getVapidPublicKey();
 		if (!key) {

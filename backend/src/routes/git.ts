@@ -49,7 +49,7 @@ import { resolveWorkParam, type WorkRef } from "./workRoot.js";
 // stacking dozens of git processes on the daemon. The frontend
 // sequences its own requests to stay within the per-user cap.
 export const GIT_IN_FLIGHT_PER_USER = 2;
-export const GIT_IN_FLIGHT_TOTAL = 8;
+const GIT_IN_FLIGHT_TOTAL = 8;
 
 function sendFsError(res: Response, err: WorkspaceFsError): void {
 	res.status(err.status).json({ error: err.error });

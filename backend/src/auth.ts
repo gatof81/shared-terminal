@@ -102,7 +102,7 @@ export class UsernameTakenError extends Error {
 	}
 }
 
-export interface RegisterResult {
+interface RegisterResult {
 	userId: string;
 	token: string;
 	/** Bootstrap user gets is_admin=1; everyone else defaults to 0 (#50). */
@@ -270,7 +270,7 @@ export class InviteQuotaExceededError extends Error {
 // 4 hex chars of the original plaintext, kept for UI recognition (#49). The
 // plaintext itself only appears in the `MintedInvite` shape returned from
 // `createInvite()` and is never persisted server-side.
-export interface Invite {
+interface Invite {
 	codeHash: string;
 	codePrefix: string;
 	createdAt: string;
@@ -278,7 +278,7 @@ export interface Invite {
 	expiresAt: string | null;
 }
 
-export interface MintedInvite extends Invite {
+interface MintedInvite extends Invite {
 	/** Plaintext, returned to the minter once at creation. Never stored. */
 	code: string;
 }
@@ -440,7 +440,7 @@ export async function ensureAuthReady(): Promise<void> {
 	await DUMMY_PASSWORD_HASH_PROMISE;
 }
 
-export interface LoginResult {
+interface LoginResult {
 	userId: string;
 	token: string;
 	/** Pulled from the same row as the password hash — no extra database call. */

@@ -21,7 +21,6 @@ process.env.SECRETS_ENCRYPTION_KEY = Buffer.alloc(32, 0x42).toString("base64");
 import type { DockerManager } from "../dockerManager.js";
 import { encryptAuthCredentials, type SessionConfigRecord } from "../sessionConfig.js";
 import {
-	buildCloneArgv,
 	CloneCredentialMissingError,
 	NOAUTH_CLONE_SCRIPT,
 	PAT_CLONE_SCRIPT,
@@ -33,85 +32,6 @@ import {
 	sshEnv,
 } from "./cloneRepo.js";
 import { KNOWN_HOSTS_DEFAULT_BUNDLE } from "./knownHosts.js";
-
-// ── buildCloneArgv ───────────────────────────────────────────────────────
-
-describe("buildCloneArgv", () => {
-	it("emits the minimal `git clone -- <url> <target>` form when no ref/depth", () => {
-		expect(
-			buildCloneArgv("https://example.com/r", undefined, undefined, "/home/developer/workspace"),
-		).toEqual(["git", "clone", "--", "https://example.com/r", "/home/developer/workspace"]);
-	});
-
-	it("appends --branch when ref is non-empty", () => {
-		expect(
-			buildCloneArgv("https://example.com/r", "main", undefined, "/home/developer/workspace/sub"),
-		).toEqual([
-			"git",
-			"clone",
-			"--branch",
-			"main",
-			"--",
-			"https://example.com/r",
-			"/home/developer/workspace/sub",
-		]);
-	});
-
-	// `ref === ""` is a wire-shape signal for "use remote HEAD". Must NOT
-	// produce `--branch ""` — that crashes git with "fatal: Remote branch
-	// not found". The runner reads the absent flag as "skip --branch",
-	// matching the schema's intent.
-	it("treats empty ref as 'use remote HEAD' (no --branch)", () => {
-		expect(
-			buildCloneArgv("https://example.com/r", "", undefined, "/home/developer/workspace"),
-		).toEqual(["git", "clone", "--", "https://example.com/r", "/home/developer/workspace"]);
-	});
-
-	it("appends --depth when depth is set", () => {
-		expect(
-			buildCloneArgv("https://example.com/r", undefined, 1, "/home/developer/workspace"),
-		).toEqual([
-			"git",
-			"clone",
-			"--depth",
-			"1",
-			"--",
-			"https://example.com/r",
-			"/home/developer/workspace",
-		]);
-	});
-
-	// `null` and `undefined` are both "no shallow"; both must skip the
-	// --depth flag. The schema models depth as `nullable().optional()`
-	// so both shapes can land in the runner.
-	it("skips --depth for both null and undefined", () => {
-		const noDepthForNull = buildCloneArgv(
-			"https://example.com/r",
-			undefined,
-			null,
-			"/home/developer/workspace",
-		);
-		const noDepthForUndef = buildCloneArgv(
-			"https://example.com/r",
-			undefined,
-			undefined,
-			"/home/developer/workspace",
-		);
-		expect(noDepthForNull).toEqual(noDepthForUndef);
-		expect(noDepthForNull).not.toContain("--depth");
-	});
-
-	// `--` separator must precede positional args so a future ref like
-	// `--evil` (already blocked at the schema layer with a leading `-`
-	// reject, but defence-in-depth) cannot be re-interpreted as a flag.
-	it("places '--' before the URL/target positional pair", () => {
-		const argv = buildCloneArgv("https://example.com/r", "main", 5, "/path");
-		const dashIdx = argv.indexOf("--");
-		const urlIdx = argv.indexOf("https://example.com/r");
-		expect(dashIdx).toBeGreaterThan(-1);
-		expect(urlIdx).toBeGreaterThan(dashIdx);
-	});
-});
 
 // ── resolveTargetAbsPath ─────────────────────────────────────────────────
 

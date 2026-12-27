@@ -22,7 +22,7 @@ import type { AcpAgents, AgentRow } from "./agents.js";
 import { ManagerResetError } from "./managerReset.js";
 
 /** A memory's file name as the route takes it. */
-export const MEMORY_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.md$/;
+const MEMORY_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,126}\.md$/;
 
 export interface MemoryDisk {
 	running(agent: AgentRow): Promise<boolean>;
@@ -38,7 +38,7 @@ export interface MemoryDisk {
  * `[…](./file)`, exactly that name: `aa.md` stays when `a.md` goes. Every
  * other byte as it was, line ends included.
  */
-export function withoutIndexLine(index: string, file: string): string {
+function withoutIndexLine(index: string, file: string): string {
 	const links = [`](${file})`, `](./${file})`];
 	return index
 		.split(/(?<=\n)/)

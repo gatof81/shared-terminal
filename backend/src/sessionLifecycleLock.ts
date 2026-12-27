@@ -21,7 +21,7 @@
 /** Default cap of a `wait` acquisition. */
 export const LIFECYCLE_LOCK_MAX_WAIT_MS = 6 * 60 * 1000;
 
-export type LifecycleOp =
+type LifecycleOp =
 	| "create"
 	| "start"
 	| "stop"
@@ -54,7 +54,7 @@ interface Entry {
 	queue: Waiter[];
 }
 
-export interface AcquireOptions {
+interface AcquireOptions {
 	mode?: "wait" | "fail";
 	maxWaitMs?: number;
 }
