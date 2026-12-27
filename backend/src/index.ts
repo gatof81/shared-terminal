@@ -619,6 +619,9 @@ function shutdown() {
 	// path is about to close. Idempotent — `stop()` is safe to call
 	// even if `start()` never ran.
 	idleSweeper.stop();
+	// Same reason: a pending reconcile retry would inspect Docker and write
+	// statuses mid-teardown.
+	docker.stopReconcileRetry();
 	waitReader.stop();
 	// #355 — same reason: stop the bell sweeper so a sweep can't fire a
 	// docker exec / database query / push mid-teardown. Null when push disabled

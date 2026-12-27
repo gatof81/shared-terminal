@@ -16,6 +16,7 @@ import {
 	type OutputListener,
 	PGID_SENTINEL,
 	PGID_WRAPPER_SCRIPT,
+	RECONCILE_RETRY_DELAYS_MS,
 	RUNTIME_READY_SENTINEL,
 	sanitiseHostname,
 	sanitiseUploadName,
@@ -964,10 +965,98 @@ describe("DockerManager.reconcile", () => {
 		});
 
 		await dm.reconcile();
+		dm.stopReconcileRetry();
 
 		expect(sessions.recordContainerGone).not.toHaveBeenCalled();
 		expect(sessions.setContainerId).not.toHaveBeenCalled();
-		expect(sessions.updateStatus).toHaveBeenCalledWith("s1", "stopped");
+		// #1480: the container is unless-stopped and likely alive — the row
+		// stays running (ACP supervision and the idle sweeper read it).
+		expect(sessions.updateStatus).not.toHaveBeenCalled();
+		const del = dbStubs.dbQuery.mock.calls.find((c) =>
+			/DELETE FROM sessions_port_mappings/.test(c[0] as string),
+		);
+		expect(del?.[1]).toEqual(["s1"]);
+		expect(dm.getReconcileStats().errorsSinceBoot).toBe(1);
+	});
+
+	it("re-inspects uninspectable sessions on a backoff and resyncs once Docker answers (#1480)", async () => {
+		vi.useFakeTimers();
+		try {
+			const sessions = makeFakeSessions();
+			const dm = new DockerManager(sessions);
+			vi.spyOn(
+				dm as unknown as { loadConfigForSpawn: () => Promise<null> },
+				"loadConfigForSpawn",
+			).mockResolvedValue(null);
+			const inspect = vi
+				.fn()
+				.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+				.mockRejectedValueOnce(new Error("ECONNREFUSED"))
+				.mockResolvedValue({ State: { Running: true }, HostConfig: {} });
+			(dm as unknown as { docker: unknown }).docker = {
+				getContainer: vi.fn(() => ({ inspect })),
+			};
+			const rows = {
+				results: [{ session_id: "s1", container_id: "c1" }],
+				meta: { changes: 0 },
+			};
+			dbStubs.dbQuery.mockImplementation(async (sql: string) =>
+				/WHERE status = 'running'/.test(sql) ? rows : { results: [], meta: { changes: 0 } },
+			);
+
+			await dm.reconcile();
+			expect(inspect).toHaveBeenCalledTimes(1);
+			// Started between passes: its /start already settled it, not the retry's.
+			rows.results.push({ session_id: "s-other", container_id: "c2" });
+
+			await vi.advanceTimersByTimeAsync(RECONCILE_RETRY_DELAYS_MS[0]);
+			expect(inspect).toHaveBeenCalledTimes(2); // still down; only s1
+			await vi.advanceTimersByTimeAsync(RECONCILE_RETRY_DELAYS_MS[1]);
+			expect(inspect).toHaveBeenCalledTimes(3); // answers: running
+
+			expect(sessions.updateStatus).not.toHaveBeenCalled();
+			expect(dm.getReconcileStats().errorsSinceBoot).toBe(2);
+			// Settled: nothing else is scheduled.
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(inspect).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("gives up after the last retry, leaving the row running", async () => {
+		vi.useFakeTimers();
+		try {
+			const { dm, sessions } = makeDockerWithInspectError(new Error("ECONNREFUSED"));
+			dbStubs.dbQuery.mockResolvedValue({
+				results: [{ session_id: "s1", container_id: "c1" }],
+				meta: { changes: 0 },
+			});
+			await dm.reconcile();
+			for (const d of RECONCILE_RETRY_DELAYS_MS) await vi.advanceTimersByTimeAsync(d);
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(dm.getReconcileStats().errorsSinceBoot).toBe(1 + RECONCILE_RETRY_DELAYS_MS.length);
+			expect(sessions.updateStatus).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stopReconcileRetry cancels a pending retry (shutdown)", async () => {
+		vi.useFakeTimers();
+		try {
+			const { dm } = makeDockerWithInspectError(new Error("ECONNREFUSED"));
+			dbStubs.dbQuery.mockResolvedValueOnce({
+				results: [{ session_id: "s1", container_id: "c1" }],
+				meta: { changes: 0 },
+			});
+			await dm.reconcile();
+			dm.stopReconcileRetry();
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(dm.getReconcileStats().errorsSinceBoot).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	// Issue-#15 hardening migration. The warn fires for any pre-hardened
@@ -1255,6 +1344,7 @@ describe("DockerManager.reconcile", () => {
 		});
 
 		await dm.reconcile();
+		dm.stopReconcileRetry();
 
 		// 1 transient → counter == 1. 404 path stays out of the count.
 		expect(dm.getReconcileStats().errorsSinceBoot).toBe(1);
