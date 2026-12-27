@@ -50,6 +50,12 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `nightly-status` | el último estado del backup nocturno (su `status.json`) y si el script instalado es el `ops/backup/st-backup-nas.sh` de `main`; `NIGHTLY=OK` y exit 0, o `NIGHTLY=FAIL (<motivos>)` y exit 1 | no |
 | `rollback-check <id> [<mensaje>]` | `bin/rollback.sh --check <LOG del pedido> [--exclude-message <id>]` del kit, bajo el lock de st-ops: las puertas del rollback, sin mover nada. Siempre `--check`; el kit tiene que estar en el `kit-head` del pedido (`ERROR kit`); el mensaje, como en `preflight`, solo el propio y `running` | no |
 | `rollback <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK r<RELEASE>-<sha7>-rollback`, posterior al `propose` y nunca usado; entonces `bin/rollback.sh <LOG del pedido>` del kit (nunca `--check`), bajo el lock y con el kit en el `kit-head` del pedido. También con el backend caído (abajo). Una vez por pedido | **es la aprobación del rollback** |
+| `close <id> <mensaje>` | el `OK r<RELEASE>-<sha7>-close` del owner: «ya no vuelvo atrás». Un pedido que ya no está activo y cuyo deploy corrió, una vez; después no hay `rollback` de esa release y el kit se puede mover | **es el cierre de la release** |
+| `kit-update <sha> <mensaje>` | el `OK kit-<sha7>` del owner: el clon del kit avanza a ese commit de `main` (primer padre, CI verde con «Kit checks»), solo hacia adelante, sin pedido activo y **solo con la última release cerrada** | **es la aprobación** |
+| `session-image <sha> <mensaje>` | el `OK img-<sha7>` del owner: `bin/session-image.sh <sha>` del kit (el `scripts/build-session-image.sh` de ese commit de `main`, con la puerta de pins), sin pedido activo | **es la aprobación** |
+| `settle <id> <mensaje>` | el `OK r<RELEASE>-<sha7>-settle` del owner: un paso `RUNNING` que el host comprueba muerto (bajo el lock, sin proceso de un paso del kit, su unidad no activa) queda `FAIL`; el pedido cierra `failed <paso>` | **es la aprobación** |
+| `cleanup-plan` | `bin/cleanup.sh plan` del kit: los restos con su tamaño y el código del plan (`clean-<12 hex>` del sha256 de la lista); sin pedido activo | no |
+| `cleanup <plan> <mensaje>` | el `OK clean-<plan>` del owner, posterior al plan: `bin/cleanup.sh apply <plan>`, que vuelve a calcular la lista, se niega si cambió, borra exactamente esa y después corre el control «sesiones de la base ⊆ carpetas en disco» | **es la aprobación** |
 | `restore-test <id>` | `bin/restore-test.sh <LOG del pedido>` del kit: el backup previo al deploy restaurado de verdad en un directorio aparte, con la migración del TARGET dos veces y los invariantes ACP. Con el pedido activo, después de `backup` OK y antes de `acceptance`; repetible (vale el último) | no (no escribe en producción) |
 
 ### Verbos de lectura e identidades de solo lectura
@@ -94,7 +100,7 @@ desacoplado se juzga por su `<LOG>/<nombre>.result` (`RESULT=OK` y `RC=0`). **BU
 `RESULT=BUSY` en el `.result`) significa "el gate del kit no cambió nada": el paso no se consume y se puede volver a
 pedir (su salida queda en `steps/<paso>.busy-<epoch>.out`). Un resultado desconocido nunca se reintenta. La salida de
 cada paso llega tal cual (más la línea `RESULT`) y el código de salida del verbo es el del kit; un paso sin línea
-`RESULT` es FAIL. `07-mint-ui-token.sh`, `.env`, flags, imagen de sesión, recreaciones y cambios del kit
+`RESULT` es FAIL. `07-mint-ui-token.sh`, `.env`, flags, recreaciones y reinstalar st-ops (el guardián: un comando del owner como root)
 no tienen verbo. Ningún verbo acepta un comando libre ni tiene modo de ensayo.
 
 ### `rollback` y `restore-test`
@@ -137,6 +143,32 @@ y los datos como en el pedido): `bin/restore-test.sh <LOG>`. Su piso de disco es
 `host.conf` del kit, medido antes de escribir nada (`ops/kit/README.md`). Registra `steps/restore-test` (`OK` o
 `FAIL rc=<n>`; sin línea `RESULT`, FAIL) y `steps/restore-test.out`; no es un paso del orden ni lo habilita: `result <id>`
 muestra `restore-test: …` y `result <id> restore-test`, la salida.
+
+### `close`, `kit-update`, `session-image`, `settle` y `cleanup`
+
+Los cinco: `WRITE_VERBS=on`, una identidad con agente, bajo el lock, y la firma del owner con **su** código
+(`approval_code_ok` del kit: un `OK` de un acto no aprueba otro). Los que no son de un pedido guardan su registro en
+`/var/lib/st-ops/ops/<UTC>-<verbo>/` (`message`, `by`, `out`, `outcome`), donde `message_used` también encuentra su
+mensaje; su `OK` vale si no tiene más de `REQUEST_TTL` segundos (el de `cleanup`, si es posterior al plan).
+
+- **`close`** deja `requests/<id>/release-closed/`. Es la única forma de mover el kit después de un deploy: un LOG queda
+  atado al commit del kit con que se hizo (`load_run` del kit), y no hay camino para un rollback con otro kit. Una release
+  vuelta atrás (`rollback/`) ya cuenta como cerrada.
+- **`kit-update`**: sin pedido activo; la última release cuyo deploy corrió, cerrada (si no, `ERROR open` con el pedido
+  y su código de cierre); el commit en el primer padre de `main`, con CI verde y descendiente del commit actual del kit.
+  git trae `main` del espejo de st-ops al clon (de root y de nadie más, `load_conf`), hace `checkout --detach` y
+  comprueba que el kit quedó en ese commit y `ops/` limpio; si no, `ERROR kit` y lo revisa root. No reinstala st-ops ni
+  corre los tests del kit.
+- **`session-image`**: sin pedido activo (01 y 05 comparan la imagen de sesión de un deploy); el commit de `main` con CI
+  verde. El kit corre el script del repo de ese commit, con su puerta de pins antes del build y antes de mover la
+  etiqueta; nunca borra una imagen. Piso de disco: `SESSION_IMAGE_MIN_FREE_GIB` del `host.conf` del kit.
+- **`settle`** reemplaza el `echo … > closed` a mano de root para un paso que murió sin resultado (un reinicio del host,
+  una unidad matada): solo si el host prueba que no corre. Escribe `FAIL settled by the owner (message <m>)` en ese paso
+  y `requests/<id>/settled/`; nunca reintenta.
+- **`cleanup`**: la lista solo puede tener las imágenes descartables del kit sin contenedor, sus directorios de
+  `/var/tmp`, las copias del árbol (`src`, `src.git`) de cada LOG menos el más nuevo (el LOG en sí nunca), y los
+  workspaces con nombre de sesión **sin fila en `sessions`** (se vuelve a comprobar justo antes de borrar cada uno). Con
+  una unidad `st-kit-*` activa se niega. El control posterior «sesiones ⊆ carpetas» es un FAIL si no se cumple.
 
 ### `release-data`: los datos de la release, sin pedírselos a nadie
 
@@ -383,7 +415,8 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
    El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
-   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback` y `restore-test` se niegan.
+   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback`, `restore-test`, `close`, `kit-update`,
+   `session-image`, `settle`, `cleanup-plan` y `cleanup` se niegan.
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
    - `/etc/st-ops/authorized_keys`: `restrict,from="<sessions-subnet>" ssh-ed25519 AAAA… st-ops@<operador>`
    - `/etc/st-ops/identities`: `<operador> SHA256:… <operador>`
@@ -463,9 +496,9 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
   la clave de firma en su máquina.
 - Un pedido se aprueba antes de `expires` y sus pasos que escriben corren dentro de `approval-valid-for` desde la
   aprobación (`APPROVAL_TTL`); el rollback no vence con ella (lo aprueba su propio código). Un paso que murió sin
-  registrar su resultado (`RUNNING`) bloquea nuevos pedidos (y el rollback) aunque la aprobación venza, hasta que root
-  lo revise y lo cierre a mano
-  (`echo "<motivo>" > /var/lib/st-ops/requests/<id>/closed`): st-ops nunca reintenta un resultado incierto.
+  registrar su resultado (`RUNNING`) bloquea nuevos pedidos (y el rollback) aunque la aprobación venza, hasta que se
+  cierre con `settle <id> <mensaje>` (el `OK …-settle` del owner, solo si el host prueba que no corre) o root lo cierre a
+  mano: st-ops nunca reintenta un resultado incierto.
 - Un corte de SSH no mata un paso: `st-ops-root` ignora SIGHUP y el kit lo hereda **ignorado** (una señal ignorada
   al entrar a bash no se puede re-atrapar, así que el `trap … HUP` del kit no actúa); la salida sigue en
   `requests/<id>/steps/<paso>.out`. Un reinicio del host sí lo mata: queda `RUNNING`.
@@ -539,4 +572,9 @@ mensaje ya usado por un intento; BUSY y una puerta que niega sin mover nada (int
 rollback con su mensaje excluido y sin él, su argv (nunca `--check`) y `ST_KIT_ETC`, el registro único, `closed
 rolled-back`, `result`, la auditoría, sin línea `RESULT`; un pedido `closed done` que se vuelve atrás deja de ser el
 último hecho. `restore-test`: antes del backup, argv y `ST_KIT_ETC`, OK, FAIL y sin `RESULT` (vale el último),
-repetible, `WRITE_VERBS=off`, kit movido, después del rollback.
+repetible, `WRITE_VERBS=off`, kit movido, después del rollback. `close`, `kit-update`, `session-image`, `settle` y
+`cleanup`: cada uno con los códigos de los otros actos rechazados, la identidad `read`, `WRITE_VERBS=off` y un pedido
+activo; `close` de un pedido activo, sin deploy o dos veces, y el rollback después; `kit-update` con la última release
+sin cerrar, al commit actual, hacia atrás, fuera de `main`, con CI rojo y con un `OK` viejo (el kit no se mueve), y su
+registro; `settle` con la unidad activa, con un proceso del kit vivo y sin nada `RUNNING`; `cleanup` de un plan que no
+existe y con un `OK` anterior al plan; el mensaje de un registro de `ops/` ya usado.

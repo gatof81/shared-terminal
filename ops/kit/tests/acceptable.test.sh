@@ -42,9 +42,12 @@ ok "owner-approval.sh checks the code with approval_code_ok, and nowhere else" '
 ok "admits a deploy's code" 'code r45-0a1b2c3 && code r1-abcdef0 && code r9999-0000000'
 ok "admits an accepted verify's code" 'code r45-0a1b2c3-verify-fail-${H}-bug901 && code r1-abcdef0-verify-fail-000000000000-bug1 && code r45-0a1b2c3-verify-fail-${H}-bug999999'
 ok "admits a rollback's code" 'code r45-0a1b2c3-rollback && code r9999-0000000-rollback'
+ok "admits settling a step and closing a release" 'code r45-0a1b2c3-settle && code r45-0a1b2c3-close'
+ok "admits a kit update, a session image and a cleanup plan" 'code kit-0a1b2c3 && code img-0a1b2c3 && code clean-$H'
 for bad in r45-0a1b2c3-rollbackx r45-0a1b2c3-roll r45-0a1b2c3-Rollback rollback-r45-0a1b2c3 r45-rollback \
 	r45-0a1b2c3-rollback-rollback r45-0a1b2c3-verify-fail-${H}-bug901-rollback r45-0a1b2c3-rollback-verify-fail-${H}-bug901 \
-	r45-0a1b2c3-settle kit-0a1b2c3 img-0a1b2c3; do
+	kit-0a1b2c3d kit-0a1b2c img-0A1B2C3 imgs-0a1b2c3 kit-r45-0a1b2c3 clean-3f9a1c2d9e0 clean-3f9a1c2d9e01a clean-${H^^} \
+	r45-0a1b2c3-close-rollback r45-0a1b2c3-settled kit-0a1b2c3-rollback; do
 	ok "rejects the code [$bad]" '! code "$bad"'
 done
 for bad in '' r45 r045-0a1b2c3 r0-0a1b2c3 r10000-0a1b2c3 r45-0a1b2c 'r45-0a1b2c3 ' R45-0a1b2c3 r45-0A1B2C3 r45-0a1b2c3d \

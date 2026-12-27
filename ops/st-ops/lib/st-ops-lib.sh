@@ -370,13 +370,15 @@ owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
 	! message_used "$1"
 }
 # Whether message $1 already signed something: every record of a signature keeps its message in a file named
-# `message` (approved/, accepted/, rollback/ and each rollback attempt), so one search covers them all, and a record
-# added later is covered without touching this.
+# `message` — a request's approved/, accepted/, rollback/, release-closed/, settled/ and each rollback attempt
+# (requests/<id>/<record>/message, or one level deeper), and the acts of no request (ops/<record>/message) — so one
+# search covers them all, and a record added later is covered without touching this.
 message_used() { # $1 = message id
 	local f
 	while IFS= read -r -d '' f; do
 		[[ $(<"$f") == "$1" ]] && return 0
-	done < <(find "$ST_OPS_STATE/requests" -mindepth 2 -name message -type f -print0 2>/dev/null)
+	done < <(find "$ST_OPS_STATE/requests" -mindepth 3 -name message -type f -print0 2>/dev/null
+		find "$ST_OPS_STATE/ops" -mindepth 2 -name message -type f -print0 2>/dev/null)
 	return 1
 }
 
@@ -1274,6 +1276,7 @@ verb_rollback() {
 	d=$(request_dir "$1")
 	[[ -f $d/request.txt ]] || die request "no such request"
 	[[ -e $d/rollback ]] && die order "a rollback already ran for this request ($(<"$d/rollback/outcome"))"
+	[[ -e $d/release-closed ]] && die order "the owner closed this release: there is no rollback of it any more"
 	request_state "$d" >/dev/null
 	other=$(active_request) && [[ $other != "$1" ]] && die pending "request $other is active: a rollback of another release would go under it"
 	any_running "$d" && die order "a step's outcome is still unknown (RUNNING): root reviews it"
@@ -1346,6 +1349,231 @@ verb_restore_test() {
 	return "$STEP_RC"
 }
 
+# ── Verbs with the owner's approval: close, kit-update, session-image, settle, cleanup ──
+# Each one's code names the act (approval_code_ok in the kit): `r<N>-<sha7>-close`, `kit-<sha7>`, `img-<sha7>`,
+# `r<N>-<sha7>-settle`, `clean-<12 hex>`. The ones that belong to no request keep their record under ops/
+# (`<UTC>-<verb>/`: message, by, out, outcome), where message_used finds their message too. None takes a free
+# command, and there is no dry run: the plan of a cleanup is the list itself.
+
+# A record of a verb that belongs to no request. Prints its directory.
+ops_record() { # $1 = verb
+	local r
+	mkdir -p "$ST_OPS_STATE/ops"
+	r=$ST_OPS_STATE/ops/$(date -u -d "@$(now_epoch)" +%Y%m%dT%H%M%SZ)-$1
+	mkdir "$r" || die busy "record $r exists"
+	echo "$r"
+}
+# Runs the kit's bin/<script> with the args into record dir $1 (out, outcome, at); sets STEP_RC. The output goes to
+# the caller as it comes; a run without its RESULT line is FAIL.
+kit_into() { # $1 = record dir, $2 = script, $3 = RESULT name, rest = args
+	local r=$1 sc=$2 name=$3 last
+	shift 3
+	trap '' HUP
+	set +e
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash "bin/$sc" "$@" </dev/null 2>&1) | tee -p "$r/out"
+	STEP_RC=${PIPESTATUS[0]}
+	set -e
+	last=$(tail -n 1 "$r/out")
+	if ((STEP_RC == 0)) && [[ $last == "RESULT $name OK rc=0" ]]; then echo OK >"$r/outcome"; else
+		[[ $last =~ ^RESULT\ $name\ (OK|FAIL|USAGE|BUSY)\ rc=[0-9]+$ ]] || echo "st-ops: RESULT $name FAIL rc=$STEP_RC (the kit printed no RESULT line)"
+		((STEP_RC != 0)) || STEP_RC=1
+		echo "FAIL rc=$STEP_RC" >"$r/outcome"
+	fi
+	now_epoch >"$r/at"
+}
+# The owner signs an act of no request: an OK not older than REQUEST_TTL (one written long ago approves nothing now).
+owner_signs_now() { # $1 = message id, $2 = code
+	owner_signs "$1" "$ST_OPS_AGENT" "$2" "$(($(now_epoch) - REQUEST_TTL))" ||
+		die approval "message $1 is not the owner's \"OK $2\" to $ST_OPS_AGENT, of the last ${REQUEST_TTL}s and never used"
+}
+approval_gate() { # $1 = message id: what every verb of this section checks before it looks at anything else
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	is_msg_id "$1" || die usage "invalid message id"
+	[[ -n $ST_OPS_AGENT ]] || die message "identity $ST_OPS_IDENT has no agent: only an agent's owner can approve to it"
+}
+# A commit the host may build or move the kit to: on main's first parent, CI green (the required checks, «Kit checks»
+# included), fetched into st-ops's own mirror.
+main_commit_ok() { # $1 = sha40
+	local ci
+	mirror_fetch
+	mirror cat-file -e "$1^{commit}" 2>/dev/null || die provenance "$1 is not in $REPO_URL"
+	on_main "$1" || die provenance "$1 is not on main's first-parent history"
+	ci=$(ci_green "$1") || die ci "CI is not green on $1: $(tr '\n' ' ' <<<"$ci")"
+}
+
+# The release whose rollback may still be needed: the newest request whose deploy ran. "Closed" = the owner closed it
+# (release-closed/) or it was rolled back (rollback/: there is nothing left to go back to).
+last_deployed_request() {
+	local d last=''
+	for d in "$ST_OPS_STATE"/requests/*/; do
+		[[ -f $d/request.txt && $(step_outcome "${d%/}" deploy) != NONE ]] && last=${d%/}
+	done
+	[[ -n $last ]] && echo "$last"
+}
+
+# The owner's "I will not go back": after it, no rollback of this release, and the kit may move (kit-update). A
+# request that is not active any more (closed, cancelled, expired) and whose deploy ran; once.
+verb_close() {
+	(($# == 2)) || die usage "close <id> <message id>   (the owner's chat message: OK <release code>-close)"
+	approval_gate "$2"
+	is_request_id "$1" || die usage "invalid request id"
+	local d code r
+	with_lock
+	d=$(request_dir "$1")
+	[[ -f $d/request.txt ]] || die request "no such request"
+	[[ -e $d/release-closed ]] && die order "the owner already closed this release"
+	[[ $(request_state "$d") != active ]] || die order "request $1 is active: finish or cancel it first"
+	any_running "$d" && die order "a step's outcome is still unknown (RUNNING): settle it first"
+	[[ $(step_outcome "$d" deploy) != NONE ]] || die order "deploy did not run for this request: there is no release to close"
+	code=$(approval_code "$d/request.txt") || die request "request $1 names no release or target"
+	code+=-close
+	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$(request_field "$d/request.txt" created-epoch)" ||
+		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT, written after the proposal and never used"
+	r=$(mktemp -d "$d/release-closed.XXXXXX")
+	echo "$2" >"$r/message"
+	echo "$ST_OPS_IDENT" >"$r/by"
+	now_epoch >"$r/at"
+	mv -T "$r" "$d/release-closed"
+	echo "closed release $(request_field "$d/request.txt" release) ($1) by the owner's message $2: no rollback of it from now on; the kit may move"
+}
+
+# The kit forward to commit <sha> of main (CI green, «Kit checks» included), with the owner's OK kit-<sha7>. Refused
+# while the last release is not closed: its LOG is bound to the kit commit it was made with (no rollback with another
+# kit), so moving the kit would leave it without its way back. Never backwards, never with a request active. The clone
+# is root's and nobody else's (load_conf): git fetches main from st-ops's own mirror and checks the commit out.
+verb_kit_update() {
+	(($# == 2)) || die usage "kit-update <sha40> <message id>   (the owner's chat message: OK kit-<sha7>)"
+	approval_gate "$2"
+	is_sha "$1" || die usage "invalid commit (40 hex)"
+	local d id from r
+	with_lock
+	id=$(active_request) && die pending "request $id is active"
+	if d=$(last_deployed_request) && [[ ! -e $d/release-closed && ! -e $d/rollback ]]; then
+		die open "the last release ($(basename "$d")) is not closed: its rollback is bound to this kit; the owner closes it first (close $(basename "$d") <message>, OK $(approval_code "$d/request.txt")-close)"
+	fi
+	from=$(kit_head) && is_sha "$from" || die kit "cannot read the kit's commit"
+	[[ $from != "$1" ]] || die order "the kit is already at $1"
+	main_commit_ok "$1"
+	mirror merge-base --is-ancestor "$from" "$1" || die order "$1 does not descend from the kit's commit ${from:0:12}: the kit only moves forward"
+	owner_signs_now "$2" "kit-${1:0:7}"
+	r=$(ops_record kit-update)
+	echo "$2" >"$r/message"
+	echo "$ST_OPS_IDENT" >"$r/by"
+	echo "$from" >"$r/from"
+	echo "$1" >"$r/to"
+	local kg=(env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -C "$KIT_CLONE")
+	if "${kg[@]}" fetch -q --no-tags "$ST_OPS_STATE/mirror.git" '+refs/heads/main:refs/st-ops/main' &&
+		"${kg[@]}" checkout -q --detach "$1" && [[ $(kit_head) == "$1" ]] &&
+		[[ -z $("${kg[@]}" status --porcelain --untracked-files=all -- ops) ]]; then
+		echo OK >"$r/outcome"
+		echo "kit: ${from:0:12} -> ${1:0:12} (record $r)"
+	else
+		echo "FAIL" >"$r/outcome"
+		die kit "the kit did not end clean at $1 (now $(kit_head || echo '?')): root reviews it (record $r)"
+	fi
+	now_epoch >"$r/at"
+}
+
+# The session image rebuilt from commit <sha> of main by the repo's gated path (the kit's bin/session-image.sh runs
+# that commit's scripts/build-session-image.sh), with the owner's OK img-<sha7>. Not while a request is active: 01
+# and 05 compare the session image of a deploy.
+verb_session_image() {
+	(($# == 2)) || die usage "session-image <sha40> <message id>   (the owner's chat message: OK img-<sha7>)"
+	approval_gate "$2"
+	is_sha "$1" || die usage "invalid commit (40 hex)"
+	local id r
+	with_lock
+	id=$(active_request) && die pending "request $id is active"
+	main_commit_ok "$1"
+	owner_signs_now "$2" "img-${1:0:7}"
+	r=$(ops_record session-image)
+	echo "$2" >"$r/message"
+	echo "$ST_OPS_IDENT" >"$r/by"
+	echo "$1" >"$r/commit"
+	kit_into "$r" session-image.sh session-image "$1"
+	return "$STEP_RC"
+}
+
+# A step that died without its outcome (RUNNING: the host rebooted, the unit was killed) closed as FAIL, with the
+# owner's OK r<N>-<sha7>-settle, only once the host shows it is not running: under the st-ops lock no other verb runs
+# (an attached step runs inside one), no process of a kit step is alive, and the unit of a detached step is not active.
+# It never retries and changes nothing but the record: the request closes `failed <step>`.
+verb_settle() {
+	(($# == 2)) || die usage "settle <id> <message id>   (the owner's chat message: OK <release code>-settle)"
+	approval_gate "$2"
+	is_request_id "$1" || die usage "invalid request id"
+	local d s code rel steps=() r
+	with_lock
+	d=$(request_dir "$1")
+	[[ -f $d/request.txt ]] || die request "no such request"
+	for s in preflight "${STEP_ORDER[@]}"; do [[ $(step_outcome "$d" "$s") == RUNNING ]] && steps+=("$s"); done
+	((${#steps[@]})) || die order "no step of request $1 is RUNNING: there is nothing to settle"
+	pgrep -f "$ST_OPS_KIT_PROC_RE" >/dev/null 2>&1 && die order "a process of a kit step is still alive: not settled"
+	rel=$(request_field "$d/request.txt" release)
+	for s in "${steps[@]}"; do
+		if [[ $STEP_DETACHED == *" $s "* ]] && systemctl is-active --quiet "st-kit-$rel-$(step_result_name "$s")"; then
+			die order "unit st-kit-$rel-$(step_result_name "$s") is still active: $s is running, not settled"
+		fi
+	done
+	code=$(approval_code "$d/request.txt") || die request "request $1 names no release or target"
+	code+=-settle
+	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$(request_field "$d/request.txt" created-epoch)" ||
+		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT, written after the proposal and never used"
+	r=$(mktemp -d "$d/settled.XXXXXX")
+	echo "$2" >"$r/message"
+	echo "$ST_OPS_IDENT" >"$r/by"
+	now_epoch >"$r/at"
+	printf '%s\n' "${steps[@]}" >"$r/steps"
+	mv -T "$r" "$d/settled"
+	for s in "${steps[@]}"; do echo "FAIL settled by the owner (message $2)" >"$d/steps/$s"; done
+	settle "$d"
+	echo "settled $1: ${steps[*]} FAIL by the owner's message $2; the request is $(request_state "$d")"
+}
+# What a kit step's process looks like (st-ops runs them as `bash bin/0N-….sh`, and 02b/04 as units of
+# `/bin/bash <kit>/bin/0N-….sh --detached-child`).
+ST_OPS_KIT_PROC_RE='bash .*bin/0[0-9][a-z0-9-]*\.sh'
+
+# The kit's bin/cleanup.sh plan: the list of leftovers with their size and its id (12 hex of its sha256). Kept under
+# ops/cleanup-plans/<id> so that `cleanup` approves exactly the list the owner saw.
+verb_cleanup_plan() {
+	(($# == 0)) || die usage "cleanup-plan   (no arguments)"
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	local id r p
+	with_lock
+	id=$(active_request) && die pending "request $id is active"
+	r=$(ops_record cleanup-plan)
+	echo "$ST_OPS_IDENT" >"$r/by"
+	kit_into "$r" cleanup.sh cleanup plan
+	((STEP_RC == 0)) || return "$STEP_RC"
+	p=$(sed -n 's/^PLAN=//p' "$r/out" | tail -n 1)
+	[[ $p == none ]] && { echo "st-ops: nothing to clean"; return 0; }
+	[[ $p =~ ^[0-9a-f]{12}$ ]] || die cleanup "the kit printed no plan id"
+	mkdir -p "$ST_OPS_STATE/ops/cleanup-plans"
+	{ now_epoch; cat "$r/out"; } >"$ST_OPS_STATE/ops/cleanup-plans/$p"
+	echo "Owner:            a chat message to the operator saying: OK clean-$p"
+	echo "Operator:         ssh st-ops cleanup $p <id of that message>"
+}
+
+# Exactly that list removed (the kit computes it again and refuses another one), with the owner's OK clean-<plan>.
+verb_cleanup() {
+	(($# == 2)) || die usage "cleanup <plan> <message id>   (the owner's chat message: OK clean-<plan>)"
+	approval_gate "$2"
+	[[ $1 =~ ^[0-9a-f]{12}$ ]] || die usage "invalid plan (12 hex)"
+	local id f r
+	with_lock
+	id=$(active_request) && die pending "request $id is active"
+	f=$ST_OPS_STATE/ops/cleanup-plans/$1
+	[[ -f $f ]] || die cleanup "no plan $1 (run cleanup-plan)"
+	owner_signs "$2" "$ST_OPS_AGENT" "clean-$1" "$(head -n 1 "$f")" ||
+		die approval "message $2 is not the owner's \"OK clean-$1\" to $ST_OPS_AGENT, written after the plan and never used"
+	r=$(ops_record cleanup)
+	echo "$2" >"$r/message"
+	echo "$ST_OPS_IDENT" >"$r/by"
+	echo "$1" >"$r/plan"
+	kit_into "$r" cleanup.sh cleanup apply "$1"
+	return "$STEP_RC"
+}
+
 # Which st-ops runs: the installed programs (ST_OPS_LIB) as git blobs, looked up in st-ops's mirror of main (as of
 # its last fetch; status does not fetch): the newest first-parent commit of main whose three files are exactly these.
 ST_OPS_FILES=(ops/st-ops/bin/st-ops-dispatch ops/st-ops/bin/st-ops-root ops/st-ops/lib/st-ops-lib.sh)
@@ -1393,6 +1621,12 @@ st-ops verbs:
   rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
   rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
   restore-test <id>                   the request's backup restored and migrated (twice) in a throwaway dir; repeatable
+  close <id> <message id>             the owner's "OK <code>-close": no rollback of that release from now on
+  kit-update <sha> <message id>       the owner's "OK kit-<sha7>": the kit forward to that commit of main (last release closed)
+  session-image <sha> <message id>    the owner's "OK img-<sha7>": the session image from that commit, by its gated script
+  settle <id> <message id>            the owner's "OK <code>-settle": a RUNNING step that is provably dead, closed as FAIL
+  cleanup-plan                        the host's leftovers with their size, and the plan's code
+  cleanup <plan> <message id>         the owner's "OK clean-<plan>": exactly that list removed, then sessions ⊆ folders
 TXT
 }
 
@@ -1752,6 +1986,8 @@ verb_result() {
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
 	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
 	[[ -f $d/steps/restore-test ]] && echo "restore-test: $(<"$d/steps/restore-test")"
+	[[ -d $d/settled ]] && echo "settled: $(paste -sd' ' "$d/settled/steps") FAIL · firmado por la persona (mensaje $(<"$d/settled/message"))"
+	[[ -d $d/release-closed ]] && echo "release-closed: firmado por la persona (mensaje $(<"$d/release-closed/message")) · $(date -u -d "@$(<"$d/release-closed/at")" +%FT%TZ)"
 	if [[ -d $d/rollback ]]; then
 		echo "rollback: $(<"$d/rollback/outcome") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
 	elif [[ -d $d/rollback-attempts ]]; then
@@ -1853,6 +2089,12 @@ st_ops_main() {
 	rollback-check) verb_rollback_check "$@" ;;
 	rollback) verb_rollback "$@" ;;
 	restore-test) verb_restore_test "$@" ;;
+	close) verb_close "$@" ;;
+	kit-update) verb_kit_update "$@" ;;
+	session-image) verb_session_image "$@" ;;
+	settle) verb_settle "$@" ;;
+	cleanup-plan) verb_cleanup_plan "$@" ;;
+	cleanup) verb_cleanup "$@" ;;
 	*) die usage "unknown verb (try: help)" ;;
 	esac
 }
