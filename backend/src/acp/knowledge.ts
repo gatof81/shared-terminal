@@ -34,6 +34,7 @@
  */
 
 import { dbQuery } from "../db.js";
+import { intFromEnv } from "../envInt.js";
 import type { AcpAgents } from "./agents.js";
 import { repoHtml, waitConfigFromEnv } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
@@ -253,7 +254,7 @@ export class AcpKnowledge {
 	constructor(
 		private readonly acp: AcpAgents,
 		/** Writes an agent may do per UTC day (ACP_KNOWLEDGE_DAILY). */
-		private readonly dailyCap = Number(process.env.ACP_KNOWLEDGE_DAILY ?? 30),
+		private readonly dailyCap = intFromEnv(process.env, "ACP_KNOWLEDGE_DAILY", 30, 0),
 		/** GitHub's API base (ACP_GITHUB_API_URL): a PR's or a file's address is its web host. */
 		private readonly githubApiUrl = waitConfigFromEnv().githubApiUrl,
 	) {}

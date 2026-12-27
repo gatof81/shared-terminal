@@ -24,6 +24,7 @@ import path from "node:path";
 import { isBootstrapPending } from "../bootstrapHold.js";
 import { dbQuery } from "../db.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
+import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
 import { WARN_CROSSED_SQL } from "./budgets.js";
@@ -81,24 +82,27 @@ export interface AcpConfig {
 	maxContinuations: number;
 }
 
-export function acpConfigFromEnv(workspaceRoot: string, port: number): AcpConfig {
-	const env = process.env;
+export function acpConfigFromEnv(
+	workspaceRoot: string,
+	port: number,
+	env: NodeJS.ProcessEnv = process.env,
+): AcpConfig {
 	return {
 		runtimeDir: env.ACP_RUNTIME_DIR ?? path.join(workspaceRoot, ".acp-runtime"),
 		defaultRuntime: env.ACP_DEFAULT_RUNTIME ?? "claude-acp-0.108.0",
 		defaultModel: env.ACP_DEFAULT_MODEL ?? "claude-sonnet-5-5",
-		maxMessageBytes: Number(env.ACP_MESSAGE_MAX_BYTES ?? 256 * 1024),
-		watchdogMs: Number(env.ACP_WATCHDOG_MS ?? 30_000),
-		maxDepth: Number(env.ACP_MAX_DEPTH ?? DEFAULT_MAX_DEPTH),
-		maxRunning: Number(env.ACP_MAX_RUNNING ?? 6),
-		maxChain: Number(env.ACP_MAX_CHAIN ?? 40),
-		goalBudget: Number(env.ACP_GOAL_BUDGET ?? 150),
-		taskBudget: Number(env.ACP_TASK_BUDGET ?? 40),
+		maxMessageBytes: intFromEnv(env, "ACP_MESSAGE_MAX_BYTES", 256 * 1024),
+		watchdogMs: intFromEnv(env, "ACP_WATCHDOG_MS", 30_000),
+		maxDepth: intFromEnv(env, "ACP_MAX_DEPTH", DEFAULT_MAX_DEPTH),
+		maxRunning: intFromEnv(env, "ACP_MAX_RUNNING", 6),
+		maxChain: intFromEnv(env, "ACP_MAX_CHAIN", 40),
+		goalBudget: intFromEnv(env, "ACP_GOAL_BUDGET", 150, 0),
+		taskBudget: intFromEnv(env, "ACP_TASK_BUDGET", 40, 0),
 		maxContinuations: maxContinuationsFromEnv(env),
 		// 20 GiB: the workspace shares its filesystem with everything else, and the
 		// nightly backup refuses to run under 15 GiB free — a lower floor would let
 		// works be created long after the host stopped getting backups.
-		workMinFreeMb: Number(env.ACP_WORK_MIN_FREE_MB ?? 20480),
+		workMinFreeMb: intFromEnv(env, "ACP_WORK_MIN_FREE_MB", 20480, 0),
 		testRuntime: env.ACP_TEST_RUNTIME === "1",
 		backendUrl: env.ACP_BACKEND_URL ?? `http://st-backend:${port}`,
 		// src/acp (tsx) and dist/acp (image, which copies it to /acp-runtime)
