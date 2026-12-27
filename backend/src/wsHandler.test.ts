@@ -133,6 +133,17 @@ describe("handleWsConnection auth-first ordering", () => {
 		expect(errPayloads.some((p) => p.includes("Invalid tab id"))).toBe(false);
 	});
 
+	it("a socket that closed during the token lookup is left alone (nothing tracked or sent)", async () => {
+		const ws = makeFakeWs();
+		ws.readyState = 3; // WebSocket.CLOSED
+		const req = makeReq("/totally-bogus-route", true);
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		await handleWsConnection(ws as any, req as any, fakeSessions, fakeDocker);
+		expect(ws.on.mock.calls.filter((c) => c[0] === "close")).toEqual([]);
+		expect(ws.send).not.toHaveBeenCalled();
+		expect(ws.close).not.toHaveBeenCalled();
+	});
+
 	it("authenticated caller still receives the specific path error", async () => {
 		const ws = makeFakeWs();
 		const req = makeReq("/totally-bogus-route", true);

@@ -121,6 +121,9 @@ export async function handleWsConnection(
 	// listener after its own awaits: nothing the client sends is lost to
 	// this await.
 	const payload = await verifyWsToken(req.headers.cookie);
+	// The client may have gone during the lookup: its 'close' already fired, so
+	// a socket registered now would never be unregistered.
+	if (ws.readyState !== WebSocket.OPEN) return;
 	if (!payload) {
 		sendError(ws, "Unauthorized");
 		ws.close(1008, "Unauthorized");
