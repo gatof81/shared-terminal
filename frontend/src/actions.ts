@@ -10,9 +10,9 @@
 import { downloadSessionFile, uploadSessionFiles } from "./api.js";
 import { createDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { activeSessionId, getActiveTerminal } from "./main.js";
 import { runPasteFlow } from "./paste.js";
 import { saveBlob } from "./saveBlob.js";
+import { activeSessionId, getActiveTerminal } from "./sessionState.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const actionsBtn = document.getElementById("actions-btn") as HTMLButtonElement;

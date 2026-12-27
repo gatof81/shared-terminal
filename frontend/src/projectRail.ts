@@ -36,7 +36,6 @@ import {
 import { openActionMenu } from "./components/actionMenu.js";
 import { fileIcon } from "./fileIcons.js";
 import { libraryDate, listTime } from "./format.js";
-import { sessions } from "./main.js";
 import {
 	managerProjects,
 	noProjectsNotice,
@@ -50,6 +49,7 @@ import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.
 import { offered, openRecent, recentItem } from "./recentsView.js";
 import { pruneRecents } from "./recentTopics.js";
 import { navigateMetrics, navigateProject, projectRouteHash } from "./router.js";
+import { sessions } from "./sessionState.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
 import { inboxWaits } from "./waitsModel.js";

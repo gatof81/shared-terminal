@@ -33,7 +33,6 @@ import { openAgentSettings } from "./acpSettings.js";
 import type { AcpAgentInfo, AcpWork } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
-import { isMobile, sessions } from "./main.js";
 import { openPortsModalFor } from "./ports.js";
 import { onPorts, portsOf, previewPiece, sessionPorts } from "./previewPorts.js";
 import { projectName } from "./projectDirectory.js";
@@ -51,6 +50,7 @@ import {
 	type ToolsTarget,
 } from "./router.js";
 import { applyRoute } from "./sessionCore.js";
+import { isMobile, sessions } from "./sessionState.js";
 import { isWorkGone, onWorkGone, setInTools, setWork } from "./toolsContext.js";
 import { button, el, stateBox } from "./ui.js";
 import { getView, onSessionSync, onViewChange } from "./viewSwitch.js";

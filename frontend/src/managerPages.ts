@@ -44,7 +44,6 @@ import { libraryDate } from "./format.js";
 import { HOME_SCREEN_EVENT, homeScreenLabel } from "./homeScreen.js";
 import { openKnowledgeForm } from "./knowledgeForm.js";
 import { authorText, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
-import { sessions } from "./main.js";
 import { leaveNotices, noticesHead, noticesSections, openNotices } from "./managerNotices.js";
 import { openProfile } from "./managerProfileSection.js";
 import {
@@ -76,6 +75,7 @@ import { managerLabel, managerRef } from "./personalSpace.js";
 import { projects } from "./projectDirectory.js";
 import { navigateProject, routeHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
+import { sessions } from "./sessionState.js";
 import { button, el, errorState, stateBox } from "./ui.js";
 
 export type ManagerPage = "memory" | "notices" | "settings";

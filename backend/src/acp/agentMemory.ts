@@ -26,7 +26,7 @@ import { redactorFor } from "./projectSecrets.js";
 
 const BASE = ".st/claude-state/projects";
 /** A memory file larger than this is listed, not read (ux-detalle §7.2: «Es muy grande…»). */
-export const MEMORY_FILE_MAX = 1024 * 1024;
+const MEMORY_FILE_MAX = 1024 * 1024;
 const MAX_FILES = 200;
 const MAX_PROJECT_DIRS = 500;
 
@@ -37,7 +37,7 @@ const MAX_PROJECT_DIRS = 500;
 const FLAG_RE =
 	/autoriz|permis|permit|aprob|\bgo\b|sin preguntar|sin pedir|sin confirm|authori|allow|approv|bypass/i;
 
-export interface MemoryFile {
+interface MemoryFile {
 	/** Relative to `~/.claude`: `projects/<project>/memory/<file>.md`. */
 	path: string;
 	file: string;
@@ -63,7 +63,7 @@ export function flaggedLines(text: string): number[] {
 	return text.split("\n").flatMap((l, i) => (FLAG_RE.test(l) ? [i] : []));
 }
 
-export interface Frontmatter {
+interface Frontmatter {
 	name: string | null;
 	description: string | null;
 	type: string | null;
@@ -83,7 +83,7 @@ const STAMP_MAX = 64;
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** `---\n…\n---` at the top: name, description and type (top-level or under `metadata:`), and the two stamps. */
-export function splitFrontmatter(raw: string): { front: Frontmatter; body: string } {
+function splitFrontmatter(raw: string): { front: Frontmatter; body: string } {
 	const front = emptyFront();
 	const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
 	if (!m) return { front, body: raw };
@@ -101,7 +101,7 @@ export function splitFrontmatter(raw: string): { front: Frontmatter; body: strin
 /** The index Claude Code keeps (`MEMORY.md`), as read — cut past this, and said so. */
 export const MEMORY_INDEX_MAX = 64 * 1024;
 
-export interface MemoryIndex {
+interface MemoryIndex {
 	/** Relative to `~/.claude`. */
 	path: string;
 	/** As written, through the secret redaction; the first MEMORY_INDEX_MAX bytes when `truncated`. */

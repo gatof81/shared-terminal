@@ -10,8 +10,8 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, promises as fs } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import type { DatabaseSync as DatabaseSyncT } from "./sqliteTypes.js";
 
 // Through require: Vite's resolver (vitest 2) does not know `node:sqlite` as a builtin.
 const { DatabaseSync, backup } = createRequire(__filename)(
@@ -31,11 +31,14 @@ export interface SnapshotFacts {
 	tables: Record<string, number>;
 }
 
-export function openDatabase(file: string, query: Record<string, string>): DatabaseSyncT {
+function openNative(file: string, query: Record<string, string>) {
 	const url = pathToFileURL(file);
 	for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
 	return new DatabaseSync(url);
 }
+
+export const openDatabase = (file: string, query: Record<string, string>): DatabaseSyncT =>
+	openNative(file, query);
 
 export const openSnapshot = (file: string): DatabaseSyncT =>
 	openDatabase(file, { mode: "ro", immutable: "1" });
@@ -99,7 +102,7 @@ function ftsIndexOk(
 export const fkViolations = (db: DatabaseSyncT): number =>
 	db.prepare("PRAGMA foreign_key_check").all().length;
 
-export async function sha256File(file: string): Promise<string> {
+async function sha256File(file: string): Promise<string> {
 	const h = createHash("sha256");
 	for await (const chunk of createReadStream(file)) h.update(chunk as Buffer);
 	return h.digest("hex");
@@ -111,7 +114,8 @@ export async function sha256File(file: string): Promise<string> {
  * under a steady writer it never ends (#865, T0).
  */
 export async function takeSnapshot(source: string, dest: string): Promise<void> {
-	const src = openDatabase(source, { mode: "ro" });
+	// backup() takes the native connection, not the narrowed type.
+	const src = openNative(source, { mode: "ro" });
 	try {
 		await backup(src, dest, { rate: -1 });
 	} finally {

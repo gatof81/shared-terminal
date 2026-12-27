@@ -57,7 +57,7 @@ export function pushEndpointHosts(env: NodeJS.ProcessEnv = process.env): readonl
 	return hosts;
 }
 
-export type EndpointCheck = { ok: true } | { ok: false; reason: string };
+type EndpointCheck = { ok: true } | { ok: false; reason: string };
 
 /** Whether `endpoint` may receive a push from this backend. */
 export function checkPushEndpoint(endpoint: string, hosts: readonly string[]): EndpointCheck {

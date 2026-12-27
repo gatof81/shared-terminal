@@ -1,7 +1,9 @@
 /**
  * acp/waitDelivery.ts — where a wait's result goes, decided in the statement
- * that closes it (5C, #1019 spec §10). Pure SQL text: shared by db.ts's
- * task-deps trigger and externalWaits.ts, with no import (route tests mock db.js).
+ * that closes it (5C, #1019 spec §10). Pure SQL text for externalWaits.ts, with
+ * no import (route tests mock db.js). The task-deps triggers of v47 and v52
+ * (db.ts) hold the text it gave when they shipped, written out: changing this
+ * changes neither (#1527).
  */
 
 /**

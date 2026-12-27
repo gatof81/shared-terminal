@@ -4,13 +4,17 @@
  *
  * No relative imports and only erasable TypeScript: in dev and in the tests
  * Node itself loads this file (type stripping, as ESM); in dist it is
- * CommonJS. `import`, never `require`, works in both.
+ * CommonJS. `import`, never `require`, works in both. (`import type` is
+ * erased, so the one relative import below is not one at run time.)
  */
 
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync as NativeDatabaseSync } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
+import type { DatabaseSync, StatementSync } from "./sqliteTypes.js";
 
-type Request = { id: number; sql: string; params: unknown[] } | { id: number; close: true };
+// db.ts binds only what normaliseParams leaves: strings, numbers and null.
+type Params = Array<string | number | null>;
+type Request = { id: number; sql: string; params: Params } | { id: number; close: true };
 type Row = Record<string, unknown>;
 
 /**
@@ -42,7 +46,7 @@ const { url, create } = workerData as { url: string; create: boolean };
 function open(): DatabaseSync {
 	// `url` carries mode=rw (rwc only for db:init): a missing file is an error
 	// and nothing is created.
-	const db = new DatabaseSync(new URL(url));
+	const db: DatabaseSync = new NativeDatabaseSync(new URL(url));
 	const pragma = (sql: string) => db.prepare(`PRAGMA ${sql}`).all()[0] as Row | undefined;
 	// Must stay the first statement: it takes the locks the restore's guard
 	// looks for (a connection that has read nothing yet is invisible to it).
@@ -112,8 +116,8 @@ function serve(): void {
 		return n;
 	};
 
-	const answer = (id: number, sql: string, params: unknown[]): void => {
-		let stmt: ReturnType<DatabaseSync["prepare"]>;
+	const answer = (id: number, sql: string, params: Params): void => {
+		let stmt: StatementSync;
 		try {
 			stmt = db.prepare(sql);
 		} catch (err) {

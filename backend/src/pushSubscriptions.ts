@@ -32,13 +32,11 @@ export class PushQuotaExceededError extends Error {
 	}
 }
 
-export interface PushSubscriptionRow {
+interface PushSubscriptionRow {
 	endpoint: string;
 	p256dh: string;
 	auth: string;
 }
-
-export { PUSH_KINDS, type PushKind, type PushPrefs, prefsOf } from "./pushKinds.js";
 
 /**
  * Upsert a subscription for `userId`. Keyed on the UNIQUE `endpoint`:

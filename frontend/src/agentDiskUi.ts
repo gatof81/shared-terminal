@@ -7,8 +7,8 @@
 
 import { startSession } from "./api.js";
 import { clockTime } from "./format.js";
-import { sessions } from "./main.js";
 import { refreshSessions } from "./sessionCore.js";
+import { sessions } from "./sessionState.js";
 import { button, el, serverErrorText } from "./ui.js";
 
 /** A failed request as acpJson throws it. */

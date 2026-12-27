@@ -53,7 +53,7 @@ export interface WsUpgradeDeps {
 	nodeEnv: string | undefined;
 }
 
-export type WsUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
+type WsUpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 
 /**
  * Build the `upgrade` listener. Order, unchanged since #190/#223: dispatcher

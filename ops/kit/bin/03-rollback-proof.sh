@@ -72,10 +72,11 @@ sessions_changed "$LOG/sessions-before.txt"
 
 cat >"$LOG/ROLLBACK.md" <<MD
 Rollback of the backend to P = ${FROM:0:7} (release R$REL's FROM; exact image $OLD), proven by 03-rollback-proof.sh.
-Never automatic. The way: bash $KIT/bin/rollback.sh $LOG — the order below, with its gates in front (the
-operations gate and, going back to a backend without the Manager, the two reads and manager_rollback_gate) and
-its checks after (image, dist, health, the runner files of that backend). By hand only when the backend does not
-answer, because that script reads through it; the Manager gate is then yours to run first: docs/DEPLOYMENT.md →
+Never automatic. The way: st-ops rollback <id> <message> (the owner's OK r$REL-${TARGET:0:7}-rollback), which runs
+bash $KIT/bin/rollback.sh $LOG — the order below, with its gates in front (the operations gate and, going back to
+a backend without the Manager, the two reads and manager_rollback_gate) and its checks after (image, dist, health,
+the runner files of that backend). With the backend down the script reads those gates from the database file
+itself. By hand only if the script cannot run; the Manager gate is then yours to run first: docs/DEPLOYMENT.md →
 "Rolling back a release with the Manager (Etapa 8B)". Order:
   0. Gates first: bash $KIT/bin/01-preflight.sh is NOT needed, but the operations gate must be clear (no recreation,
      backup, bootstrap or exec in flight; no ACP message pending/running/uncertain), outside ${H[NIGHTLY_WINDOW_UTC]} UTC.

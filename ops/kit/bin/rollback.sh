@@ -1,8 +1,13 @@
 #!/bin/bash
 # rollback.sh — put the backend back on the image 03 protected for this run (the release's FROM), over the
 # database as the new build left it. Never automatic and not a verb of st-ops: a person decides it and operation
-# runs it, as root. It is <LOG>/ROLLBACK.md's own order, with its gates in front and its checks after. It needs a
-# backend that answers, because the gates read through it: with the backend down, follow ROLLBACK.md by hand.
+# runs it, as root (st-ops `rollback <id> <message>`, with the owner's `OK r<N>-<sha7>-rollback`). It is
+# <LOG>/ROLLBACK.md's own order, with its gates in front and its checks after.
+# With the backend down (its /health does not answer: the case a deploy leaves when the new backend never comes
+# back) the gates read the database FILE instead, read-only, in a throwaway container of the app's image
+# (KIT_DB=stopped, lib/common.sh): the operations gate's messages and bootstrap, and the Manager gate's two reads.
+# Nothing else changes: the same gates, the same order, the same checks after the up, which reads through the old
+# backend again.
 #
 # Gates, before anything moves: 04 restarted the app for this LOG and no rollback ran for it; the app does not
 # already run the old image; the rollback tag is still that image; HEAD = TARGET and the worktree is exactly the
@@ -50,7 +55,13 @@ CUR=$(docker inspect "$APP" --format '{{.Image}}')
 [ "$CUR" != "$OLD" ] || stop "the app already runs the old image"
 [ "$(g rev-parse HEAD)" = "$TARGET" ] || stop "HEAD is not the target"
 [ "$(g status --porcelain --untracked-files=all | tr '\n' ';')" = "$([ -n "$EXC" ] && echo " M $EXC;")" ] || stop "the worktree is not exactly the approved exception"
-[ "$(curl -sf "$API/health")" = '{"ok":true}' ] || stop "the backend does not answer and these gates read through it: follow $LOG/ROLLBACK.md by hand"
+if [ "$(curl -sf "$API/health")" = '{"ok":true}' ]; then
+	echo "  ok: the backend answers: the gates read through it"
+else
+	# shellcheck disable=SC2034 # read by q and db_node (lib/common.sh)
+	KIT_DB=stopped
+	echo "  the backend does not answer (the app is $(docker inspect "$APP" --format '{{.State.Status}}' 2>/dev/null || echo unreadable)): the gates read its database file, read-only"
+fi
 PKG_OLD=$(runner_package_sums image "$OLD")
 [[ $PKG_OLD != ERR* ]] || stop "could not read the old image's runner package"
 PKG_BEFORE=$(runner_package_sums host "$WR/.acp-runtime/st" "$OLD")
@@ -93,6 +104,8 @@ for _ in $(seq 1 60); do
 	sleep 2
 done
 [ "$(curl -sf "$API/health")" = '{"ok":true}' ] || stop "health did not come back in 120 s"
+# The old backend answers: every read from here on goes through it, whatever the gates read.
+KIT_DB=live
 NEW=$(app_id)
 echo "$NEW" >"$LOG/app-container-rollback.txt"
 

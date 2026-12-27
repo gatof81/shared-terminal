@@ -27,11 +27,11 @@ import { IMAGE_MIME_BY_EXT } from "../routes/files.js";
 import { redactorFor } from "./projectSecrets.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
-export const SHA256_RE = /^[0-9a-f]{64}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
 /** One file at most, by type: video has its own (SHARED_VIDEO_MAX_BYTES). */
 export const SHARED_MAX_BYTES = 25 * 1024 * 1024;
 /** Default of ACP_SHARED_VIDEO_MAX_MB. */
-export const SHARED_DEFAULT_VIDEO_MAX_MB = 95;
+const SHARED_DEFAULT_VIDEO_MAX_MB = 95;
 /**
  * One mp4, webm or mov at most (Adjuntos II), ACP_SHARED_VIDEO_MAX_MB (95). Not
  * 100: the person's uploads cross Cloudflare, which refuses a request body
@@ -49,21 +49,21 @@ export const SHARED_VIDEO_MAX_BYTES = (() => {
 /** What the upload itself lets through: the largest per-type cap; `put` applies the file's own. */
 export const SHARED_UPLOAD_MAX_BYTES = Math.max(SHARED_MAX_BYTES, SHARED_VIDEO_MAX_BYTES);
 /** Per project (and per owner for direct messages), live rows: ACP_SHARED_QUOTA_MB. */
-export const SHARED_DEFAULT_QUOTA_MB = 2048;
+const SHARED_DEFAULT_QUOTA_MB = 2048;
 /**
  * A file the collection finds without a row is left alone while it is this
  * young: a share renames its content BEFORE it inserts the row (and a share
  * of content already stored refreshes the file's mtime by renaming over it).
  */
-export const COLLECT_GRACE_MS = 60 * 60 * 1000;
+const COLLECT_GRACE_MS = 60 * 60 * 1000;
 /** Attachments of one message at most. */
-export const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENTS = 10;
 /** Library page size, and its cap. */
 export const LIBRARY_PAGE = 50;
 /** Ids in one delete / restore batch at most. */
 export const SHARED_BATCH_MAX = 200;
 /** Logically deleted rows are kept this long before the collection drops them (ACP_SHARED_RETAIN_DAYS). */
-export const SHARED_DEFAULT_RETAIN_DAYS = 30;
+const SHARED_DEFAULT_RETAIN_DAYS = 30;
 
 /** The library's type filter: what a file is, for the person. */
 export const SHARED_KINDS = ["image", "video", "document", "other"] as const;
@@ -111,7 +111,7 @@ const mimesOf = (kind: SharedKind): string[] => [
 	...new Set([...SHARED_TYPES.values()].filter((t) => t.kind === kind).map((t) => t.mime)),
 ];
 
-export function kindOfMime(mime: string): SharedKind {
+function kindOfMime(mime: string): SharedKind {
 	for (const t of SHARED_TYPES.values()) if (t.mime === mime) return t.kind;
 	return "other";
 }
@@ -121,7 +121,7 @@ export function kindOfMime(mime: string): SharedKind {
  * (which turns anything outside ASCII into `_`), so «grabación.webm» is
  * stored as `grabacion.webm` and a search for «grabación» finds it.
  */
-export function sharedNameOf(original: string): string {
+function sharedNameOf(original: string): string {
 	return sanitiseUploadName(foldAccents(original ?? ""));
 }
 
@@ -261,7 +261,7 @@ export interface SharePut {
 	originalName: string;
 }
 
-export interface CollectReport {
+interface CollectReport {
 	rowsDropped: number;
 	filesRemoved: number;
 	bytesRemoved: number;

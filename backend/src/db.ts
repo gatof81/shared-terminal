@@ -17,7 +17,6 @@ import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { waitDeliverySql } from "./acp/waitDelivery.js";
 import { logger } from "./logger.js";
 
 interface DbQueryResult<T = Record<string, unknown>> {
@@ -166,7 +165,7 @@ function workerFile(): string {
 	return existsSync(js) ? js : join(__dirname, "dbWorker.ts");
 }
 
-export interface OpenOptions {
+interface OpenOptions {
 	/** Defaults to `DB_PATH`. */
 	path?: string;
 	/** Create the file; refused if it (or a `-wal`/`-shm` of it) exists. Only `db:init` and the tests. */
@@ -409,7 +408,7 @@ export async function dbQuery<T = Record<string, unknown>>(
 }
 
 /** Execute multiple SQL statements (for migrations), one after the other, each on its own. */
-export async function dbBatch(statements: string[]): Promise<void> {
+async function dbBatch(statements: string[]): Promise<void> {
 	for (const sql of statements) {
 		const trimmed = sql.trim();
 		if (!trimmed) continue;
@@ -492,7 +491,7 @@ async function addColumnIfMissing(table: string, columnDef: string): Promise<voi
  * (2026-11-22). The order is the drop order (children first). Older backups
  * still carry them; a restore migrates them away at the next boot.
  */
-export const RETIRED_TABLES = [
+const RETIRED_TABLES = [
 	"agent_bindings",
 	"project_agent_creations",
 	"project_agents",
@@ -2461,7 +2460,11 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  * `automation_stop`: the server-wide stop (one row = stopped, admin). The
  * reader keeps reading and recording; nothing is delivered.
  */
-const TASK_DEPS_DELIVERY = waitDeliverySql("t.project_id", "a.name");
+// The delivery and note of v47's and v52's internal wait, written out: the text
+// acp/waitDelivery.ts gave for ("t.project_id", "a.name") when they shipped. A
+// shipped migration's SQL never comes from a runtime helper: a change to the
+// helper would silently rewrite it, and a database created by initDb would get
+// other triggers than one migrated in production (#1527).
 
 const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS automation_stop (
@@ -2526,7 +2529,10 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 			-- No agent assignee: left to deliver all the same; the delivery pass holds it
 			-- (no-recipient / no-assignee) and that emits the frame and the push.
-			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
+			CASE WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'stopped' WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' THEN NULL ELSE 'suppressed' END, CASE WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' AND NOT EXISTS (SELECT 1 FROM automation_stop) THEN NULL
+			WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'automatización detenida en el servidor: no se entrega'
+			WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'observe' THEN 'modo observación: se habría entregado a @' || COALESCE(a.name, '(nadie)')
+			ELSE 'automatización apagada: no se entrega' END, NULL, NULL,
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM task_links l
 		JOIN tasks t ON t.id = l.task_id AND t.owner_user_id = l.owner_user_id
@@ -2564,7 +2570,10 @@ const TASK_DEPS_UNLINKED_DDL: readonly string[] = [
 			'task-deps', CAST(t.id AS TEXT), 'met', 'success', CAST(o.id AS TEXT),
 			json_object('task', t.id, 'unblockedBy', o.id, 'assignee', t.assignee, 'removed', json('true')),
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
+			CASE WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'stopped' WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' THEN NULL ELSE 'suppressed' END, CASE WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' AND NOT EXISTS (SELECT 1 FROM automation_stop) THEN NULL
+			WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'automatización detenida en el servidor: no se entrega'
+			WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'observe' THEN 'modo observación: se habría entregado a @' || COALESCE(a.name, '(nadie)')
+			ELSE 'automatización apagada: no se entrega' END, NULL, NULL,
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM tasks t
 		JOIN tasks o ON o.id = CAST(OLD.ref AS INTEGER) AND o.owner_user_id = OLD.owner_user_id AND o.status != 'done'
@@ -2681,7 +2690,7 @@ export const MESSAGE_SEARCH_DDL: readonly string[] = [
  *   them. The claim lists them; an agent may read a file attached to a
  *   message addressed to it.
  */
-export const SHARED_FILES_DDL: readonly string[] = [
+const SHARED_FILES_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS shared_files (
 		id              INTEGER PRIMARY KEY AUTOINCREMENT,
 		owner_user_id   TEXT NOT NULL REFERENCES users(id),
@@ -2749,7 +2758,7 @@ const TASK_LINK_ADDED_TRIGGER = `CREATE TRIGGER IF NOT EXISTS trg_task_link_adde
  * - A link is added by `INSERT … SELECT … WHERE version = ?`: its trigger bumps
  *   the task's version, so two concurrent writes on one version cannot both land.
  */
-export const ACP_TASKS_DDL: readonly string[] = [
+const ACP_TASKS_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS tasks (
 		id                INTEGER PRIMARY KEY AUTOINCREMENT,
 		owner_user_id     TEXT NOT NULL REFERENCES users(id),
@@ -2898,10 +2907,6 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	END`,
 ];
 
-/** A type's rank (v45): a parent's is strictly greater than its child's. */
-export const TASK_RANK_SQL = (x: string) =>
-	`(CASE ${x} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
-
 /**
  * v45. HIERARCHY (Etapa 5E, issue #1022 + its Addendum 1): epic / story /
  * task / bug on the same `tasks` table. No rebuild of `tasks` (a DROP and
@@ -2929,7 +2934,7 @@ export const TASK_RANK_SQL = (x: string) =>
  *   other row stays `task`; `resolution = 'done'` on what is already done.
  *   Before the new history trigger exists, so it writes no event.
  */
-export const ACP_TASK_HIERARCHY_COLUMNS: readonly string[] = [
+const ACP_TASK_HIERARCHY_COLUMNS: readonly string[] = [
 	"type TEXT NOT NULL DEFAULT 'task' CHECK (type IN ('epic', 'story', 'task', 'bug'))",
 	"root_id INTEGER",
 	"resolution TEXT CHECK (resolution IN ('done', 'wontdo', 'duplicate'))",
@@ -2937,7 +2942,7 @@ export const ACP_TASK_HIERARCHY_COLUMNS: readonly string[] = [
 	"archived_at TEXT",
 ];
 
-export const ACP_TASK_HIERARCHY_BACKFILL: readonly string[] = [
+const ACP_TASK_HIERARCHY_BACKFILL: readonly string[] = [
 	`UPDATE tasks SET type = 'epic' WHERE parent_id IS NULL AND type = 'task'
 		AND (origin_key IS NOT NULL OR EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = tasks.owner_user_id AND c.parent_id = tasks.id))`,
 	"UPDATE tasks SET root_id = COALESCE(parent_id, id) WHERE root_id IS NULL",
@@ -2985,9 +2990,9 @@ async function rebuildTaskLinks(): Promise<void> {
 	await dbQuery(TASK_LINK_ADDED_TRIGGER);
 }
 
-const RANK = TASK_RANK_SQL;
-
-export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
+// A type's rank in v45's triggers (a parent's strictly greater than its child's),
+// written out like v47's delivery above; the runtime's copy is acp/tasks.ts's RANK_SQL.
+const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 	// The archived epics of a project, newest first («Archivadas (N)»).
 	`CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(owner_user_id, project_id, archived_at, id)
 		WHERE archived_at IS NOT NULL`,
@@ -2996,15 +3001,15 @@ export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 	WHEN NEW.parent_id IS NOT NULL
 	BEGIN
 		SELECT RAISE(ABORT, 'hierarchy') WHERE NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = NEW.parent_id
-			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND ${RANK("p.type")} > ${RANK("NEW.type")});
+			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND (CASE p.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END) > (CASE NEW.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END));
 	END`,
 	`CREATE TRIGGER IF NOT EXISTS trg_task_rank_update
 	BEFORE UPDATE OF parent_id, type, project_id ON tasks
 	BEGIN
 		SELECT RAISE(ABORT, 'hierarchy') WHERE NEW.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = NEW.parent_id
-			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND ${RANK("p.type")} > ${RANK("NEW.type")});
+			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND (CASE p.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END) > (CASE NEW.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END));
 		SELECT RAISE(ABORT, 'hierarchy') WHERE EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = NEW.owner_user_id
-			AND c.parent_id = NEW.id AND ${RANK("c.type")} >= ${RANK("NEW.type")});
+			AND c.parent_id = NEW.id AND (CASE c.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END) >= (CASE NEW.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END));
 	END`,
 	`CREATE TRIGGER IF NOT EXISTS trg_task_root
 	AFTER INSERT ON tasks
@@ -3110,7 +3115,7 @@ export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 ];
 
 /** What existing data already breaks of the v45 rules: reported, never corrected (Addendum 2, G3). */
-export interface TaskHierarchyReport {
+interface TaskHierarchyReport {
 	/** Done parents with an open child. */
 	doneWithOpen: number[];
 	/** Elements in a cycle of `dep`. */
@@ -3163,7 +3168,7 @@ export async function applyTaskHierarchy(): Promise<TaskHierarchyReport> {
 }
 
 /** v46: v29's reply trigger, except for a notice (`notice = 1`): its sender is not woken. */
-export const ACP_NOTICE_DDL: readonly string[] = [
+const ACP_NOTICE_DDL: readonly string[] = [
 	"DROP TRIGGER IF EXISTS trg_agent_message_reply",
 	`CREATE TRIGGER IF NOT EXISTS trg_agent_message_reply
 	AFTER UPDATE OF state ON agent_messages
@@ -3190,7 +3195,7 @@ export const ACP_NOTICE_DDL: readonly string[] = [
  * - `agent_questions(owner, state)`: the open questions (`/agents`, inbox,
  *   `needsAction`) without every question the owner ever got.
  */
-export const ACP_READ_INDEXES_DDL: readonly string[] = [
+const ACP_READ_INDEXES_DDL: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_agent_messages_conv_created ON agent_messages(owner_user_id, conversation_id, created_at)",
 	"CREATE INDEX IF NOT EXISTS idx_agent_messages_conv_finished ON agent_messages(owner_user_id, conversation_id, finished_at)",
 	`CREATE INDEX IF NOT EXISTS idx_agent_messages_unreviewed ON agent_messages(owner_user_id, conversation_id)
@@ -3219,7 +3224,7 @@ export const ACP_READ_INDEXES_DDL: readonly string[] = [
  *   requeue it (a requeue clears it). `recovery_of`: on the runner's system
  *   message after a restart, the interrupted message it reports on.
  */
-export const ACP_CONVERSATIONS_DDL: readonly string[] = [
+const ACP_CONVERSATIONS_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS conversations (
 		id                TEXT PRIMARY KEY,
 		owner_user_id     TEXT NOT NULL REFERENCES users(id),
@@ -3285,7 +3290,7 @@ export const ACP_CONVERSATIONS_DDL: readonly string[] = [
  * work's 100 ports (20000 + 100·k), unique among the agent's works that are
  * not `cleaned` (the partial index is what makes the allocation atomic).
  */
-export const ACP_WORKS_DDL: readonly string[] = [
+const ACP_WORKS_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS agent_works (
 		owner_user_id TEXT NOT NULL REFERENCES users(id),
 		id            TEXT NOT NULL,
@@ -3305,7 +3310,7 @@ export const ACP_WORKS_DDL: readonly string[] = [
 	"CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_works_port ON agent_works(agent_id, port_base) WHERE state != 'cleaned'",
 ];
 
-export const ACP_CHAIN_DDL: readonly string[] = [
+const ACP_CHAIN_DDL: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_agent_messages_root ON agent_messages(owner_user_id, root_id)",
 	"DROP TRIGGER IF EXISTS trg_agent_message_reply",
 	`CREATE TRIGGER IF NOT EXISTS trg_agent_message_reply
@@ -3333,7 +3338,7 @@ export const ACP_CHAIN_DDL: readonly string[] = [
  * continuation lands in the ACP session that asked. The recipient gets the
  * request in its default context.
  */
-export const ACP_SLOTS_DDL: readonly string[] = [
+const ACP_SLOTS_DDL: readonly string[] = [
 	"UPDATE agent_messages SET slot = 1 WHERE state = 'running' AND slot IS NULL",
 	"CREATE INDEX IF NOT EXISTS idx_agent_messages_running ON agent_messages(state, owner_user_id, to_id)",
 	"DROP TRIGGER IF EXISTS trg_agent_message_reply",
@@ -3364,7 +3369,7 @@ export const ACP_SLOTS_DDL: readonly string[] = [
  * `client_id` makes a send idempotent per recipient: Project Chat sends one
  * row per mentioned agent under one id, and a retried POST finds its row.
  */
-export const ACP_PROJECTS_DDL: readonly string[] = [
+const ACP_PROJECTS_DDL: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_agent_messages_project ON agent_messages(owner_user_id, project_id, id)",
 	"CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_messages_client ON agent_messages(owner_user_id, client_id, to_id) WHERE client_id IS NOT NULL",
 	"CREATE INDEX IF NOT EXISTS idx_acp_agents_project ON acp_agents(owner_user_id, project_id)",
@@ -3416,7 +3421,7 @@ export const ACP_PROJECTS_DDL: readonly string[] = [
  *   configuration, it goes with a hard delete. Messages carry names, not
  *   FKs, so their history survives.
  */
-export const ACP_AGENTS_DDL: readonly string[] = [
+const ACP_AGENTS_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS acp_agents (
 		agent_id      TEXT PRIMARY KEY,
 		session_id    TEXT NOT NULL UNIQUE REFERENCES sessions(session_id) ON DELETE CASCADE,
@@ -3489,7 +3494,7 @@ export const ACP_AGENTS_DDL: readonly string[] = [
  *   agent and per session" (AD2): two concurrent creations on one session
  *   cannot both commit, whatever the application checked before.
  */
-export const PROJECT_DIRECTORY_DDL: readonly string[] = [
+const PROJECT_DIRECTORY_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS projects (
 		project_id        TEXT PRIMARY KEY,
 		owner_user_id     TEXT NOT NULL REFERENCES users(id),

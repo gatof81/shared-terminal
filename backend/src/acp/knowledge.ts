@@ -41,7 +41,7 @@ import { redactorFor } from "./projectSecrets.js";
 import { fold, foldedMatches, ftsQuery, type Snippet, termsOf } from "./search.js";
 import type { TaskActor } from "./tasks.js";
 
-export const CATEGORIES = [
+const CATEGORIES = [
 	"decision",
 	"procedure",
 	"fact",
@@ -49,31 +49,31 @@ export const CATEGORIES = [
 	"known-issue",
 	"preference",
 ] as const;
-export const STATES = ["current", "unverified", "superseded", "invalidated"] as const;
-export const SOURCE_KINDS = ["message", "task", "pr", "file", "url", "none"] as const;
+const STATES = ["current", "unverified", "superseded", "invalidated"] as const;
+const SOURCE_KINDS = ["message", "task", "pr", "file", "url", "none"] as const;
 export type Category = (typeof CATEGORIES)[number];
 export type KnowledgeState = (typeof STATES)[number];
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
-export const TITLE_MAX = 120;
-export const TEXT_MAX_BYTES = 4096;
+const TITLE_MAX = 120;
+const TEXT_MAX_BYTES = 4096;
 const REASON_MAX = 300;
 const SOURCE_REF_MAX = 500;
 /** Unverified for longer than this (ux-detalle P5): the `stale30` filter. */
 const STALE_DAYS = 30;
-export const PAGE = 50;
+const PAGE = 50;
 const SIMILAR_MAX = 5;
 /** Titles [st-contexto] offers at most (spec v2 §5). */
-export const OFFER_MAX = 5;
+const OFFER_MAX = 5;
 /** Significant words an entry's title shares with the task's to be offered by title. */
-export const OFFER_MIN_SHARED = 2;
+const OFFER_MIN_SHARED = 2;
 /**
  * Two titles are «similar» when the words they share are at least this share
  * of the longer one's (folded, ≥ 3 letters, without the most common Spanish
  * and English words). Fixed with a positive and a negative case in
  * knowledge.sqlite.test.ts.
  */
-export const SIMILAR_MIN = 0.5;
+const SIMILAR_MIN = 0.5;
 
 export class KnowledgeError extends Error {
 	constructor(
@@ -131,7 +131,7 @@ function offerReason(k: KnowledgeRow): string {
 	return k.state === "unverified" ? "unverified" : "verified-by-agent";
 }
 
-export const kid = (id: number) => `k${id}`;
+const kid = (id: number) => `k${id}`;
 
 /** The replacement of a superseded entry, by primary key and the same owner (its title for the list). */
 export const NEXT_JOIN =
@@ -213,12 +213,12 @@ const words = (t: string) =>
 			.filter((w) => w.length >= 3 && !STOP.has(w)),
 	);
 /** How many of `ws` (already folded words) the title `t` has, whole words. */
-export function sharedWords(ws: Set<string>, t: string): number {
+function sharedWords(ws: Set<string>, t: string): number {
 	let n = 0;
 	for (const w of words(t)) if (ws.has(w)) n++;
 	return n;
 }
-export function titleOverlap(a: string, b: string): number {
+function titleOverlap(a: string, b: string): number {
 	const wa = words(a);
 	const wb = words(b);
 	if (!wa.size || !wb.size) return 0;
@@ -228,7 +228,7 @@ export function titleOverlap(a: string, b: string): number {
 }
 
 /** An entry's source as the detail shows it (`show`). */
-export interface KnowledgeSource {
+interface KnowledgeSource {
 	kind: SourceKind;
 	ref: string | null;
 	/** The backend's sentence: «#22 título», «Mensaje de @arq en «tema»», «PR #12», a path; null for a URL or none. */
@@ -245,7 +245,7 @@ export interface KnowledgeSource {
 
 /** A title in a label: one line, cut at 60 like the prompt's header (acp-runtime/header.mjs). */
 const TITLE_CUT = 60;
-export function shortTitle(t: string): string {
+function shortTitle(t: string): string {
 	const one = t.replace(/\s+/g, " ").trim();
 	return one.length > TITLE_CUT ? `${one.slice(0, TITLE_CUT - 1)}…` : one;
 }

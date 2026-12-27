@@ -499,15 +499,13 @@ describe("DockerManager.spawn config-applied", () => {
 		expect(hc.Memory).toBe(2 * 1024 * 1024 * 1024); // default, not 0
 	});
 
-	// Availability over correctness for config reads: a transient database
-	// failure shouldn't gate session creation. Logging-only fallback.
-	it("falls back to defaults if session_configs read throws", async () => {
+	// #1525: a failed read is not "no config" — falling back to defaults
+	// started the container without its env vars, secrets and caps.
+	it("fails the spawn if session_configs read throws: no container is created", async () => {
 		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database transient"));
 		const { dm, captured } = makeDmWithCreateCapture();
-		await expect(dm.spawn("sess-1")).resolves.toBeDefined();
-		const hc = captured.opts.HostConfig as { Memory: number; NanoCpus: number };
-		expect(hc.Memory).toBe(2 * 1024 * 1024 * 1024);
-		expect(hc.NanoCpus).toBe(2_000_000_000);
+		await expect(dm.spawn("sess-1")).rejects.toThrow("database transient");
+		expect(captured.opts).toEqual({});
 	});
 
 	// ── #190 PR 190b — port wiring ──────────────────────────────────────

@@ -14,8 +14,8 @@ import { dbQuery } from "../db.js";
 
 /** Templates per owner (as session templates). */
 export const MAX_MESSAGE_TEMPLATES = 100;
-export const MAX_TEMPLATE_NAME = 60;
-export const MAX_TEMPLATE_BODY = 8000;
+const MAX_TEMPLATE_NAME = 60;
+const MAX_TEMPLATE_BODY = 8000;
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 // Control characters in a name (it is one line in a list); a body keeps
@@ -46,7 +46,7 @@ interface Row {
 	updated_at: string;
 }
 
-export interface MessageTemplate {
+interface MessageTemplate {
 	id: number;
 	name: string;
 	body: string;

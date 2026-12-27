@@ -4,10 +4,8 @@ import { logger } from "../logger.js";
 import { SessionConfigValidationError, validateSessionConfig } from "../sessionConfig.js";
 import { ForbiddenError, NotFoundError } from "../sessionManager.js";
 import * as templates from "../templates.js";
-import type { RouteContext } from "./shared.js";
 
-// biome-ignore lint/correctness/noUnusedFunctionParameters: ctx kept for orchestrator-call symmetry; templates needs no shared deps
-export function registerTemplateRoutes(router: Router, ctx: RouteContext): void {
+export function registerTemplateRoutes(router: Router): void {
 	// ── Templates ──────────────────────────────────────────────────────────
 	//
 	// Per-user reusable session-config presets. The list/read/update/

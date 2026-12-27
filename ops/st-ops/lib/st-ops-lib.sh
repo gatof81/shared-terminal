@@ -30,13 +30,15 @@ die() {
 is_sha() { [[ $1 =~ ^[0-9a-f]{40}$ ]]; }
 is_request_id() { [[ $1 =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$ ]]; }
 is_msg_id() { [[ $1 =~ ^[0-9]{1,12}$ ]]; }
+# An absolute path of plain names, without `.` or `..` components.
+is_abs_path() { [[ $1 =~ ^(/[A-Za-z0-9._-]+)+$ && ! $1 =~ /\.\.?(/|$) ]]; }
 
 # st-ops.conf is parsed, never sourced: only these keys, plain values.
 load_conf() {
 	local f="$ST_OPS_ETC/st-ops.conf" k v
 	[[ -f $f ]] || die conf "missing $f"
 	REPO_URL='' REQUIRED_WORKFLOW='' REQUIRED_CHECKS='' REQUEST_TTL='' APPROVAL_TTL='' WRITE_VERBS='' COMPOSE_PROJECT=''
-	KIT_CLONE=''
+	KIT_CLONE='' DIAG_MAX_LINES='' NIGHTLY_SCRIPT='' NIGHTLY_STATUS='' NIGHTLY_MAX_AGE=''
 	while IFS='=' read -r k v; do
 		[[ -z $k || $k == \#* ]] && continue
 		v=${v#\"}; v=${v%\"}
@@ -49,7 +51,12 @@ load_conf() {
 		WRITE_VERBS) [[ $v == on || $v == off ]] || die conf "WRITE_VERBS"; WRITE_VERBS=$v ;;
 		COMPOSE_PROJECT) [[ $v =~ ^[a-z0-9][a-z0-9_-]{0,62}$ ]] || die conf "COMPOSE_PROJECT"; COMPOSE_PROJECT=$v ;;
 		# The absolute path of root's clone of REPO_URL; the kit is its ops/kit. No default: it is this host's.
-		KIT_CLONE) [[ $v =~ ^(/[A-Za-z0-9._-]+)+$ && ! $v =~ /\.\.?(/|$) ]] || die conf "KIT_CLONE"; KIT_CLONE=$v ;;
+		KIT_CLONE) is_abs_path "$v" || die conf "KIT_CLONE"; KIT_CLONE=$v ;;
+		# The read verbs' host values (optional: only the verb that needs one refuses without it).
+		DIAG_MAX_LINES) [[ $v =~ ^[1-9][0-9]{0,3}$ ]] || die conf "DIAG_MAX_LINES (1-9999)"; DIAG_MAX_LINES=$v ;;
+		NIGHTLY_SCRIPT) is_abs_path "$v" || die conf "NIGHTLY_SCRIPT"; NIGHTLY_SCRIPT=$v ;;
+		NIGHTLY_STATUS) is_abs_path "$v" || die conf "NIGHTLY_STATUS"; NIGHTLY_STATUS=$v ;;
+		NIGHTLY_MAX_AGE) [[ $v =~ ^[0-9]{2,7}$ ]] || die conf "NIGHTLY_MAX_AGE"; NIGHTLY_MAX_AGE=$v ;;
 		*) die conf "unknown key $k" ;;
 		esac
 	done <"$f"
@@ -68,23 +75,37 @@ load_conf() {
 	ST_OPS_KIT=$KIT_CLONE/ops/kit
 }
 
-# identities: `<name> <SHA256:fingerprint> [<agent>]` per line. A key that is not listed gets nothing, even if sshd
-# let it in. <agent> is the ACP agent that identity works as: the only one whose message it may exclude.
+# identities: `<name> <SHA256:fingerprint> [<agent>] [read]` per line. A key that is not listed gets nothing, even if
+# sshd let it in. <agent> is the ACP agent that identity works as: the only one whose message it may exclude. A last
+# word `read` makes the identity read-only (READ_VERBS): the host says so, not the agent's instructions. `read` is
+# therefore never an agent name, and anything else after the fingerprint is a refusal, never ignored.
+ST_OPS_READONLY=0
 resolve_ident() {
-	local fp=$1 name f agent
+	local fp=$1 name f rest words
 	[[ $fp =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die denied "fingerprint"
-	while read -r name f agent; do
+	while read -r name f rest; do
 		[[ -z $name || $name == \#* ]] && continue
 		if [[ $f == "$fp" && $name =~ ^[a-z0-9-]{1,32}$ ]]; then
-			[[ -z $agent || $agent =~ ^[a-z][a-z0-9-]{1,31}$ ]] || die denied "bad agent name in identities"
+			read -r -a words <<<"$rest"
+			ST_OPS_READONLY=0
+			if ((${#words[@]})) && [[ ${words[-1]} == read ]]; then
+				ST_OPS_READONLY=1
+				unset 'words[-1]'
+			fi
+			((${#words[@]} <= 1)) || die denied "bad identities line: <name> <fingerprint> [<agent>] [read]"
+			[[ -z ${words[0]:-} || (${words[0]} =~ ^[a-z][a-z0-9-]{1,31}$ && ${words[0]} != read) ]] ||
+				die denied "bad agent name in identities"
 			ST_OPS_IDENT=$name
-			ST_OPS_AGENT=$agent
+			ST_OPS_AGENT=${words[0]:-}
 			ST_OPS_FP=$fp
 			return 0
 		fi
 	done <"$ST_OPS_ETC/identities"
 	die denied "unknown key"
 }
+# What a read-only identity may run: verbs that change nothing the deploy depends on. rollback-check runs the kit's
+# rollback.sh --check (its gates only; it leaves its reads in the release's LOG) under the st-ops lock.
+READ_VERBS=" help status release-data request-text result diag nightly-status rollback-check "
 
 # ── Git: provenance is established by the server, from the public repo ──
 
@@ -234,7 +255,7 @@ sys.exit(0 if ok else 1)
 P_DIST_FILE_RE='^/root/st-deploy-r[0-9]+-[0-9a-f]{7}-[0-9]{8}T[0-9]{6}Z/new-image-dist-all\.txt$'
 STEP_ORDER=(backup offhost rollback-proof deploy acceptance)
 STEP_DETACHED=" offhost deploy "   # write <LOG>/<result name>.result; their OK is read from there
-STEP_EXCLUDABLE=" preflight deploy "   # accept --exclude-message <id>
+STEP_EXCLUDABLE=" preflight deploy rollback "   # accept --exclude-message <id> (rollback: rollback-check)
 
 # Sets STEP_ARGV for step $1 of request dir $2 (whose `log` file names the preflight's LOG). Run as the kit's own
 # usage shows (`bash bin/0N-….sh …`, from the kit's directory). The data stays in OUR request dir: st-ops never
@@ -330,9 +351,9 @@ owner_approves() { # $1 = message id, $2 = request dir, $3 = agent
 	created=$(request_field "$2/request.txt" created-epoch) || return 1
 	owner_signs "$1" "$3" "$code" "$created"
 }
-# The same proof for any code the owner signs (an approval, an acceptance of a failed verify): message $1 is the
-# owner's "OK $3" to agent $2, not older than epoch $4, and never used before — neither by an approval nor by an
-# acceptance, of this request or another.
+# The same proof for any code the owner signs (an approval, an acceptance of a failed verify, a rollback): message
+# $1 is the owner's "OK $3" to agent $2, not older than epoch $4, and never used before to sign anything, of this
+# request or another (message_used). The code names what it approves, so an OK for one thing never signs another.
 owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
 	local out rc d at
 	[[ $4 =~ ^[0-9]+$ ]] || return 1
@@ -346,11 +367,17 @@ owner_signs() { # $1 = message id, $2 = agent, $3 = code, $4 = epoch
 		$(kv_field "$out" OWNER_IS_TOKEN_OWNER) == yes && $(kv_field "$out" APPROVES_CODE) == yes ]] || return 1
 	at=$(kv_field "$out" CREATED_EPOCH) && [[ $at =~ ^[0-9]+$ ]] || return 1
 	((at + APPROVAL_CLOCK_SLACK >= $4)) || return 1
-	for d in "$ST_OPS_STATE"/requests/*/; do
-		[[ -f $d/approved/message && $(<"$d/approved/message") == "$1" ]] && return 1
-		[[ -f $d/accepted/message && $(<"$d/accepted/message") == "$1" ]] && return 1
-	done
-	return 0
+	! message_used "$1"
+}
+# Whether message $1 already signed something: every record of a signature keeps its message in a file named
+# `message` (approved/, accepted/, rollback/ and each rollback attempt), so one search covers them all, and a record
+# added later is covered without touching this.
+message_used() { # $1 = message id
+	local f
+	while IFS= read -r -d '' f; do
+		[[ $(<"$f") == "$1" ]] && return 0
+	done < <(find "$ST_OPS_STATE/requests" -mindepth 2 -name message -type f -print0 2>/dev/null)
+	return 1
 }
 
 now_epoch() { date -u +%s; }
@@ -755,10 +782,11 @@ app_facts() {
 
 # The newest request closed `done` or `accepted-with-failure verify` (its deploy and acceptance passed; the owner
 # accepted its verify FAIL): request ids start with their UTC time, the glob is in order. Read as recorded.
+# A request that was rolled back (rollback/: the kit restarted the app on the old image) no longer says what runs.
 last_done_request() {
 	local d last=''
 	for d in "$ST_OPS_STATE"/requests/*/; do
-		[[ -f $d/closed && ! -e $d/cancelled ]] || continue
+		[[ -f $d/closed && ! -e $d/cancelled && ! -e $d/rollback ]] || continue
 		[[ $(<"$d/closed") == "done" || $(<"$d/closed") == "accepted-with-failure verify" ]] && last=${d%/}
 	done
 	[[ -n $last ]] && echo "$last"
@@ -976,6 +1004,372 @@ print("GITHUB_QUOTA_RESET=" + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(c[
 	((RD_MISSING == 0)) || { echo "release-data: $RD_MISSING value(s) unknown" >&2; return 1; }
 }
 
+# ── Read verbs: diag, nightly-status, rollback-check, the installed version ──
+# They change nothing the deploy depends on (READ_VERBS): no request, no step, no container. What they print can
+# reach an agent's chat, so every text they did not compose themselves (a log, a container's status, the backup's
+# message) goes through FILTER_PY first: a line cap, printable characters only, and secrets redacted by shape.
+
+# The filter. `filter <max lines>`: stdin → stdout, at most that many lines (then one line saying how many more).
+# `nightly <status.json> <now epoch> <max age>`: the nightly backup's status as KEY=value lines.
+# What it redacts is decided by shape, not by knowing the values (st-ops never reads .env nor a container's Env):
+# a value next to a key that names a secret, an Authorization/Cookie header, credentials in a URL, the token
+# formats of the services this project uses, a private key block, and any long run that mixes upper case, lower
+# case and digits the way a random token does (hex — commits, image ids, sha256 — has no upper case and stays).
+FILTER_PY='
+import calendar, json, re, sys, time, unicodedata
+R = "[redacted]"
+KEYWORDS = r"(?:secret|token|passw(?:or)?d|pwd|api[_-]?key|private[_-]?key|access[_-]?key|credential|cookie|authorization|session[_-]?id|jwt|signature|salt)"
+SUBS = [
+    (re.compile(r"(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key)(\"?\s*[:=]\s*).*"), lambda m: m.group(1) + m.group(2) + R),
+    (re.compile(r"(?i)([A-Za-z0-9_.-]*" + KEYWORDS + r"[A-Za-z0-9_.-]*)([\"\x27]?\s*[:=]\s*)(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s,;&]+)"), lambda m: m.group(1) + m.group(2) + R),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}"), lambda m: m.group(1) + " " + R),
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@"), lambda m: m.group(1) + R + "@"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*"), lambda m: R),
+    (re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[abposr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})"), lambda m: R),
+]
+RUN = re.compile(r"[A-Za-z0-9+_-]{20,}")
+def random_like(m):
+    w = m.group(0)
+    if re.search(r"[A-Z]", w) and re.search(r"[a-z]", w) and re.search(r"[0-9]", w):
+        return R
+    return w
+def printable(line):
+    out = "".join(c if c == "\t" or not unicodedata.category(c).startswith("C") else "?" for c in line)
+    return out if len(out) <= 400 else out[:400] + " [cut]"
+def clean(line):
+    for rx, rep in SUBS:
+        line = rx.sub(rep, line)
+    return printable(RUN.sub(random_like, line))
+def lines_of(raw):
+    in_key = False
+    for line in raw.decode("utf-8", "replace").split("\n"):
+        line = line.rstrip("\r")
+        if re.search(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY", line):
+            in_key = True
+        if in_key:
+            if re.search(r"-----END [A-Z0-9 ]*PRIVATE KEY", line):
+                in_key = False
+            yield R
+            continue
+        yield clean(line)
+mode = sys.argv[1]
+if mode == "filter":
+    cap = int(sys.argv[2])
+    raw = sys.stdin.buffer.read()
+    if raw.endswith(b"\n"):
+        raw = raw[:-1]
+    out = list(lines_of(raw)) if raw else []
+    for line in out[:cap]:
+        print(line)
+    if len(out) > cap:
+        print("diag: cut at %d lines (%d more)" % (cap, len(out) - cap))
+elif mode == "nightly":
+    path, now, max_age = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+    ISO = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+    s = json.load(open(path))
+    def field(k, rx):
+        v = s.get(k)
+        return v if isinstance(v, str) and re.fullmatch(rx, v) else None
+    run, res = field("lastRunAt", ISO), field("lastResult", "ok|failed")
+    pub, pub_at = field("lastPublished", r"[0-9A-Za-z:._-]{1,64}"), field("lastPublishedAt", ISO)
+    msg = s.get("lastMessage")
+    print("NIGHTLY_LAST_RUN=" + (run or "unknown"))
+    print("NIGHTLY_LAST_RESULT=" + (res or "unknown"))
+    print("NIGHTLY_LAST_MESSAGE=" + (" ".join(lines_of(msg.encode()))[:300] if isinstance(msg, str) else "unknown"))
+    print("NIGHTLY_LAST_PUBLISHED=" + (pub or "none"))
+    print("NIGHTLY_LAST_PUBLISHED_AT=" + (pub_at or "none"))
+    age = now - calendar.timegm(time.strptime(pub_at, "%Y-%m-%dT%H:%M:%SZ")) if pub_at else None
+    print("NIGHTLY_PUBLISHED_AGE_SECONDS=" + ("unknown" if age is None else str(age)))
+    print("NIGHTLY_FRESH=" + ("yes" if age is not None and 0 <= age <= max_age else "no"))
+'
+filter_out() { python3 -I -c "$FILTER_PY" filter "$1"; }
+
+# Runs a fixed command (argv, never a shell) with its stdout and stderr through the filter, at most $1 lines.
+# A failure of the command is said after what it printed; a failure of the filter prints nothing more.
+diag_run() { # $1 = max lines, rest = command
+	local n=$1 rc
+	shift
+	set +e
+	"$@" </dev/null 2>&1 | filter_out "$n"
+	rc=("${PIPESTATUS[@]}")
+	set -e
+	((rc[1] == 0)) || die diag "the output filter failed"
+	((rc[0] == 0)) || die diag "$1 answered rc=${rc[0]}"
+}
+
+# The LOG st-ops recorded for request dir $1, only if it is the kit's (P_DIST_FILE_RE's shape under
+# ST_OPS_LOG_BASE), a real directory and ours: what diag and rollback-check read is never a path the caller names.
+request_log() { # $1 = request dir; prints the LOG
+	local log
+	log=$(cat "$1/log" 2>/dev/null) || return 1
+	[[ ${log%/*} == "$ST_OPS_LOG_BASE" && ${log##*/} =~ ^st-deploy-r[0-9]+-[0-9a-f]{7}-[0-9]{8}T[0-9]{6}Z$ &&
+		-d $log && ! -L $log && $(stat -c %u "$log") == "$EUID" ]] || return 1
+	echo "$log"
+}
+
+# The files of a LOG `diag log` may show: what the kit's steps print and the app's own logs around a restart. Not
+# the run's copies of host.conf or the release data, nor any env-*/compose-env-* file (key names of .env), nor the
+# source trees: what is not listed is refused.
+DIAG_LOG_FILES=" 02b-offhost.out 02b-offhost.result 04-deploy.out 04-deploy.result backup.txt build.log up.log
+ app-before.log app-before-up.log app-after.log app-errors-after.txt migrate-check.txt gate-pre.json gate-after.json
+ acceptance.txt deploy-started.txt ROLLBACK.md rollback-started.txt rollback-up.log app-before-rollback.log
+ app-after-rollback.log rollback-loops.txt "
+DIAG_LOG_FILES=${DIAG_LOG_FILES//$'\n'/ }
+# The host's systemd units of a deploy: st-ops's chain and the kit's detached steps (lib/common.sh detach).
+DIAG_UNITS=('st-ops-chain-*' 'st-kit-*')
+
+verb_diag() {
+	local topics="containers | units | disk | backend-log [<n>] | log <id> <file>"
+	(($# >= 1)) || die usage "diag <topic>: $topics"
+	[[ -n $DIAG_MAX_LINES ]] || die conf "diag needs DIAG_MAX_LINES (its line cap) in st-ops.conf"
+	local max=$DIAG_MAX_LINES n d log f p paths=() root
+	case $1 in
+	containers)
+		(($# == 1)) || die usage "diag containers"
+		command -v docker >/dev/null || die diag "no docker on this host"
+		# Name, image and status only: never inspect (Env, mounts, labels).
+		diag_run "$max" docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}'
+		;;
+	units)
+		(($# == 1)) || die usage "diag units"
+		diag_run "$max" systemctl list-units --all --plain --no-legend --no-pager "${DIAG_UNITS[@]}"
+		;;
+	disk)
+		(($# == 1)) || die usage "diag disk"
+		paths=(/ "$ST_OPS_STATE" "$ST_OPS_LOG_BASE")
+		load_host_conf || true
+		if app_facts && [[ -n $WR ]]; then paths+=("$WR"); else echo "diag: workspaces: not measured (${APP_WHY:-no workspaces mount})"; fi
+		if command -v docker >/dev/null && root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) && is_abs_path "$root" && [[ -d $root ]]; then
+			paths+=("$root")
+		else echo "diag: docker root: not measured"; fi
+		# One line per filesystem (several paths may share one), bytes.
+		set +e
+		df -B1 --output=target,size,used,avail,pcent -- "${paths[@]}" 2>&1 | awk 'NR == 1 || !seen[$1]++' | filter_out "$max"
+		set -e
+		;;
+	backend-log)
+		(($# <= 2)) || die usage "diag backend-log [<n>]"
+		n=${2:-$max}
+		[[ $n =~ ^[1-9][0-9]{0,3}$ ]] && ((n <= max)) || die usage "diag backend-log [<n>]: n is 1..$max (DIAG_MAX_LINES)"
+		load_host_conf || die diag "$HOST_WHY"
+		command -v docker >/dev/null || die diag "no docker on this host"
+		diag_run "$n" docker logs --tail "$n" --timestamps "$APP_CONTAINER"
+		;;
+	log)
+		(($# == 3)) || die usage "diag log <id> <file>   (files: $(echo "${DIAG_LOG_FILES:1:-1}" | tr -s ' '))"
+		is_request_id "$2" || die usage "invalid request id"
+		[[ $DIAG_LOG_FILES == *" $3 "* ]] || die usage "diag log: $3 is not one of: $(echo "${DIAG_LOG_FILES:1:-1}" | tr -s ' ')"
+		d=$(request_dir "$2")
+		[[ -f $d/request.txt ]] || die request "no such request"
+		log=$(request_log "$d") || die request "request $2 has no valid LOG"
+		f=$log/$3
+		[[ -f $f && ! -L $f ]] || die diag "no $3 in the request's LOG"
+		echo "diag: $f, last $max lines"
+		diag_run "$max" tail -n "$max" -- "$f"
+		;;
+	*) die usage "diag <topic>: $topics" ;;
+	esac
+}
+
+# The nightly backup (ops/backup/st-backup-nas.sh): its status.json and whether the installed script is the one on
+# main. KEY=value lines, then NIGHTLY=OK or NIGHTLY=FAIL with the reasons; exit 0 only for OK. Each path and the
+# freshness threshold are this host's (st-ops.conf), never a default here. It fetches main into st-ops's mirror (as
+# propose does) and reads nothing else of the backup: not its config (it holds the NAS destination), not the NAS.
+verb_nightly_status() {
+	(($# == 0)) || die usage "nightly-status   (no arguments)"
+	[[ -n $NIGHTLY_SCRIPT && -n $NIGHTLY_STATUS && -n $NIGHTLY_MAX_AGE ]] ||
+		die conf "nightly-status needs NIGHTLY_SCRIPT, NIGHTLY_STATUS and NIGHTLY_MAX_AGE in st-ops.conf"
+	local why=() out sum main_sum main
+	if [[ -f $NIGHTLY_STATUS && ! -L $NIGHTLY_STATUS ]] &&
+		out=$(python3 -I -c "$FILTER_PY" nightly "$NIGHTLY_STATUS" "$(now_epoch)" "$NIGHTLY_MAX_AGE" 2>/dev/null); then
+		echo "$out"
+		[[ $(kv_field "$out" NIGHTLY_LAST_RESULT) == ok ]] || why+=("the last run is not ok")
+		[[ $(kv_field "$out" NIGHTLY_FRESH) == yes ]] || why+=("no backup published in the last ${NIGHTLY_MAX_AGE}s")
+	else
+		echo "NIGHTLY_LAST_RUN=unknown"
+		why+=("$NIGHTLY_STATUS is missing, a link or not its JSON")
+	fi
+	if [[ -f $NIGHTLY_SCRIPT && ! -L $NIGHTLY_SCRIPT ]]; then
+		sum=$(sha256sum <"$NIGHTLY_SCRIPT" | cut -d' ' -f1)
+		echo "NIGHTLY_SCRIPT_SHA256=$sum"
+	else
+		echo "NIGHTLY_SCRIPT_SHA256=unknown"
+		why+=("no $NIGHTLY_SCRIPT")
+	fi
+	# A subshell: mirror_fetch dies on a failed fetch, and that is one reason here, not the end of the verb. Under
+	# the st-ops lock, as propose fetches: two fetches into the mirror at once fail, and that would read as a FAIL of
+	# the backup. Only the fetch: the lock is the subshell's descriptor, released when it ends. Never waited for: a
+	# step can hold it for an hour, and that is said as such.
+	local fetched=0 fetch_err=''
+	fetch_err=$( (with_lock && mirror_fetch) 2>&1 >/dev/null) && fetched=1
+	if ((fetched)) && main=$(mirror rev-parse -q --verify refs/heads/main) &&
+		main_sum=$(mirror cat-file blob "$main:ops/backup/st-backup-nas.sh" 2>/dev/null | sha256sum | cut -d' ' -f1) &&
+		[[ $(mirror cat-file -t "$main:ops/backup/st-backup-nas.sh" 2>/dev/null) == blob ]]; then
+		echo "NIGHTLY_MAIN_COMMIT=$main"
+		if [[ -n ${sum:-} && $sum == "$main_sum" ]]; then echo "NIGHTLY_SCRIPT_IS_MAIN=yes"; else
+			echo "NIGHTLY_SCRIPT_IS_MAIN=no"
+			[[ -z ${sum:-} ]] || why+=("the installed script is not main's ops/backup/st-backup-nas.sh")
+		fi
+	else
+		echo "NIGHTLY_SCRIPT_IS_MAIN=unknown"
+		if [[ $fetch_err == "ERROR busy:"* ]]; then
+			why+=("another st-ops operation holds the lock: main's ops/backup/st-backup-nas.sh not compared, run it again later")
+		else
+			why+=("could not read main's ops/backup/st-backup-nas.sh from $REPO_URL")
+		fi
+	fi
+	if ((${#why[@]} == 0)); then echo "NIGHTLY=OK"; return 0; fi
+	out=$(printf '%s; ' "${why[@]}")
+	echo "NIGHTLY=FAIL (${out%; })"
+	return 1
+}
+
+# The kit's rollback gates (bin/rollback.sh --check) for a request's LOG: "may this run be rolled back now?", with
+# nothing moved. Always --check: no word of the caller reaches the kit but the optional message to exclude, proven
+# the caller's own (exclude_args). Under the st-ops lock, so it never reads while a step runs. The kit refuses a LOG
+# of another kit commit (load_run); st-ops says it first, in its own words.
+verb_rollback_check() {
+	(($# == 1 || $# == 2)) || die usage "rollback-check <id> [<message id>]"
+	is_request_id "$1" || die usage "invalid request id"
+	local d log head out rc last
+	with_lock
+	d=$(request_dir "$1")
+	[[ -f $d/request.txt ]] || die request "no such request"
+	log=$(request_log "$d") || die request "request $1 has no valid LOG (no preflight recorded one)"
+	head=$(request_field "$d/request.txt" kit-head) || die request "request $1 names no kit-head"
+	[[ $(kit_head) == "$head" ]] || die kit "the kit is not at the request's commit ${head:0:12}: its rollback is bound to that commit"
+	exclude_args rollback "${2:-}"
+	set +e
+	out=$(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/rollback.sh --check "$log" "${EXCLUDE[@]}" </dev/null 2>&1)
+	rc=$?
+	set -e
+	printf '%s\n' "$out"
+	last=$(tail -n 1 <<<"$out")
+	if [[ ! $last =~ ^RESULT\ rollback\ (OK|FAIL|USAGE|BUSY)\ rc=[0-9]+$ ]]; then
+		echo "st-ops: RESULT rollback-check FAIL rc=$rc (the kit printed no RESULT line)"
+		((rc != 0)) || rc=1
+	fi
+	return "$rc"
+}
+
+# ── Verbs with the owner's approval: rollback; and restore-test ──
+
+# The rollback the owner approved: the kit's bin/rollback.sh (never --check) on the request's LOG, with the kit at
+# the request's commit (the kit itself refuses a LOG of another commit: there is no rollback with a kit other than
+# the one its LOG was made with). The owner's code names the release, its commit AND the act:
+# `r<N>-<sha7>-rollback`, so the OK that approved the deploy never approves going back. A rollback works with the
+# backend down: the kit reads its gates from the database file then, and so do the two reads behind this verb
+# (owner-approval.sh, message-info.sh). Once per request: when the kit moved something (its rollback-started.txt),
+# the attempt becomes the request's `rollback/` record, which closes an active request (`closed rolled-back`) and
+# takes the request out of release-data; an attempt that moved nothing (a gate refused, BUSY) stays an attempt, and
+# its message is used: another try needs another OK from the owner.
+verb_rollback() {
+	(($# == 2)) || die usage "rollback <id> <message id>   (the owner's chat message: OK <release code>-rollback)"
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	is_request_id "$1" || die usage "invalid request id"
+	is_msg_id "$2" || die usage "invalid message id"
+	[[ -n $ST_OPS_AGENT ]] || die message "identity $ST_OPS_IDENT has no agent: only an agent's owner can approve to it"
+	local d log head code created a out rc last other
+	with_lock
+	d=$(request_dir "$1")
+	[[ -f $d/request.txt ]] || die request "no such request"
+	[[ -e $d/rollback ]] && die order "a rollback already ran for this request ($(<"$d/rollback/outcome"))"
+	request_state "$d" >/dev/null
+	other=$(active_request) && [[ $other != "$1" ]] && die pending "request $other is active: a rollback of another release would go under it"
+	any_running "$d" && die order "a step's outcome is still unknown (RUNNING): root reviews it"
+	[[ $(step_outcome "$d" deploy) =~ ^(OK|FAIL)$ ]] || die order "deploy did not run for this request: there is nothing to roll back"
+	log=$(request_log "$d") || die request "request $1 has no valid LOG"
+	head=$(request_field "$d/request.txt" kit-head) || die request "request $1 names no kit-head"
+	[[ $(kit_head) == "$head" ]] || die kit "the kit is not at the request's commit ${head:0:12}: its rollback is bound to that commit"
+	code=$(approval_code "$d/request.txt") || die request "request $1 names no release or target"
+	code+=-rollback
+	created=$(request_field "$d/request.txt" created-epoch) || die request "a request proposed before the chat approval"
+	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$created" ||
+		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT, written after the proposal and never used"
+	# The owner's message is the one the operator works on: excluded from the operations gate if it is provably its
+	# own running message, as for deploy; otherwise the gate waits for it like for any other.
+	EXCLUDE=()
+	message_is_own_running "$2" "$ST_OPS_AGENT" && EXCLUDE=(--exclude-message "$2")
+	a=$d/rollback-attempts/$(now_epoch)-$2
+	mkdir -p "$d/rollback-attempts"
+	mkdir "$a" || die busy "attempt $a exists"
+	echo "$2" >"$a/message"
+	echo "$ST_OPS_IDENT" >"$a/by"
+	trap '' HUP
+	set +e
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/rollback.sh "$log" "${EXCLUDE[@]}" </dev/null 2>&1) | tee -p "$a/out"
+	rc=${PIPESTATUS[0]}
+	set -e
+	last=$(tail -n 1 "$a/out")
+	if [[ ! $last =~ ^RESULT\ rollback\ (OK|FAIL|USAGE|BUSY)\ rc=[0-9]+$ ]]; then
+		echo "st-ops: RESULT rollback FAIL rc=$rc (the kit printed no RESULT line)"
+		((rc != 0)) || rc=1
+	fi
+	if ((rc == 0)) && [[ $last =~ \ OK\ rc=0$ ]]; then out=OK; else out="FAIL rc=$rc"; fi
+	((rc == 3)) && [[ $last =~ \ BUSY\ rc=3$ ]] && out=BUSY
+	echo "$out" >"$a/outcome"
+	now_epoch >"$a/at"
+	if [[ -e $log/rollback-started.txt ]]; then
+		mv -T "$a" "$d/rollback"
+		[[ -e $d/closed || -e $d/cancelled ]] || echo "rolled-back" >"$d/closed"
+		echo "st-ops: rollback $out: the app was restarted on the old image; recorded (result $1 rollback)"
+	else
+		echo "st-ops: rollback $out before anything moved: the app was not touched; another try needs another OK $code"
+	fi
+	return "$rc"
+}
+
+# The release's pre-deploy backup restored for real and migrated, twice, with the ACP invariants (the kit's
+# bin/restore-test.sh): what a release with a migration proves on production's rows before its deploy. It writes
+# nothing of production, so no approval; it runs as root and fills the disk for a while (the kit measures its floor
+# first: RESTORE_TEST_MIN_FREE_GIB in the kit's host.conf), so it is a write verb, under the lock. While the request
+# is active, after backup OK and before acceptance (06 removes the backup from the host); repeatable, the last run
+# counts (steps/restore-test, its output steps/restore-test.out; `result <id> restore-test`).
+verb_restore_test() {
+	(($# == 1)) || die usage "restore-test <id>"
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	with_lock
+	open_request "$1"
+	[[ $(step_outcome "$D" backup) == OK ]] || die order "backup has not finished OK: there is no backup to restore"
+	[[ $(step_outcome "$D" acceptance) == NONE ]] || die order "acceptance already ran: the backup is no longer on the host"
+	assert_request_inputs "$D"
+	set +e
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/restore-test.sh "$(<"$D/log")" </dev/null 2>&1) | tee -p "$D/steps/restore-test.out"
+	STEP_RC=${PIPESTATUS[0]}
+	set -e
+	if ((STEP_RC == 0)) && [[ $(tail -n 1 "$D/steps/restore-test.out") == "RESULT restore-test OK rc=0" ]]; then
+		echo OK >"$D/steps/restore-test"
+	else
+		((STEP_RC != 0)) || STEP_RC=1
+		echo "FAIL rc=$STEP_RC" >"$D/steps/restore-test"
+	fi
+	return "$STEP_RC"
+}
+
+# Which st-ops runs: the installed programs (ST_OPS_LIB) as git blobs, looked up in st-ops's mirror of main (as of
+# its last fetch; status does not fetch): the newest first-parent commit of main whose three files are exactly these.
+ST_OPS_FILES=(ops/st-ops/bin/st-ops-dispatch ops/st-ops/bin/st-ops-root ops/st-ops/lib/st-ops-lib.sh)
+st_ops_version() {
+	local p f want='' c got first='' fetched
+	[[ -d $ST_OPS_STATE/mirror.git ]] || { echo "unknown (no mirror of main yet: propose or nightly-status fetch it)"; return 0; }
+	for p in "${ST_OPS_FILES[@]}"; do
+		f=$ST_OPS_LIB/${p##*/}
+		[[ -f $f ]] || { echo "unknown (no $f)"; return 0; }
+		want+="$(mirror hash-object --no-filters -- "$f") $p"$'\n'
+	done
+	fetched=$(date -u -r "$ST_OPS_STATE/mirror.git/FETCH_HEAD" +%FT%TZ 2>/dev/null || echo never)
+	for c in $(mirror rev-list --first-parent -n 2000 refs/heads/main -- "${ST_OPS_FILES[@]}" 2>/dev/null); do
+		[[ -n $first ]] || first=$c
+		got=$(mirror ls-tree --full-tree "$c" -- "${ST_OPS_FILES[@]}" | awk '{ print $3 " " $4 }')
+		if [[ $got$'\n' == "$want" ]]; then
+			if [[ $c == "$first" ]]; then echo "$c (main's latest st-ops as of $fetched)"
+			else echo "$c (main has a newer st-ops, ${first:0:12}, as of $fetched)"; fi
+			return 0
+		fi
+	done
+	echo "unknown (the installed files are no commit of main as of $fetched; lib blob $(mirror hash-object --no-filters -- "$ST_OPS_LIB/st-ops-lib.sh" | cut -c1-12))"
+}
+
 # ── Verbs ────────────────────────────────────────────────────────────────
 
 verb_help() {
@@ -992,17 +1386,23 @@ st-ops verbs:
   accept-request <id> <bug>           a failed verify whose failures are all on the kit's list; reason on stdin; prints the code
   accept <id> <message id>            the owner's chat message "OK <that code>" to this agent; enables acceptance, never done
   chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it)
-  result <id> [<step>|accept]         state of a request; verify/acceptance: their output; a detached step: its .result; accept: the record
+  result <id> [<step>|accept|...]     state of a request; verify/acceptance/restore-test/rollback: their output; a detached step: its .result; accept: the record
   cancel <id>                         close a request (refused while a step's outcome is unknown)
+  diag <topic> [...]                  read-only: containers | units | disk | backend-log [<n>] | log <id> <file>
+  nightly-status                      read-only: the nightly backup's last run, and whether its script is main's
+  rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
+  rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
+  restore-test <id>                   the request's backup restored and migrated (twice) in a throwaway dir; repeatable
 TXT
 }
 
 verb_status() {
 	local img=unknown
 	echo "kit-head: $(kit_head || echo '?')"
+	echo "st-ops-version: $(st_ops_version)"
 	if [[ -n $COMPOSE_PROJECT ]] && command -v docker >/dev/null; then
 		img=$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" --filter label=com.docker.compose.service=app \
-			--format '{{.Image}} {{.ID}}' 2>/dev/null | head -1)
+			--format '{{.Image}} {{.ID}}' 2>/dev/null | head -1) || img=unknown
 	fi
 	echo "deployed-app: ${img:-not running}"
 	echo "write-verbs: $WRITE_VERBS"
@@ -1342,7 +1742,7 @@ verb_accept() {
 }
 
 verb_result() {
-	(($# == 1 || $# == 2)) && is_request_id "$1" || die usage "result <id> [<step>]"
+	(($# == 1 || $# == 2)) && is_request_id "$1" || die usage "result <id> [<step>|accept|restore-test|rollback]"
 	local d s
 	d=$(request_dir "$1")
 	[[ -f $d/request.txt ]] || die request "no such request"
@@ -1351,6 +1751,12 @@ verb_result() {
 	[[ -f $d/log ]] && echo "log: $(<"$d/log")"
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
 	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
+	[[ -f $d/steps/restore-test ]] && echo "restore-test: $(<"$d/steps/restore-test")"
+	if [[ -d $d/rollback ]]; then
+		echo "rollback: $(<"$d/rollback/outcome") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
+	elif [[ -d $d/rollback-attempts ]]; then
+		echo "rollback: not run; attempts that moved nothing: $(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d | wc -l)"
+	fi
 	if [[ -d $d/accepted ]]; then
 		echo "accepted: verify $(<"$d/accepted/verify-outcome") · firmado por la persona (mensaje $(<"$d/accepted/message")) · $(date -u -d "@$(<"$d/accepted/at")" +%FT%TZ) · bug #$(<"$d/accepted/bug")"
 	elif [[ -d $d/accept-request ]]; then
@@ -1373,9 +1779,18 @@ verb_result() {
 			[[ -f $r/backup-note ]] && echo "backup: $(<"$r/backup-note")"
 			return 0
 		fi
+		if [[ $2 == rollback ]]; then
+			local a
+			a=$d/rollback
+			[[ -d $a ]] || a=$(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | LC_ALL=C sort | tail -n 1)
+			[[ -n $a && -f $a/out ]] || die result "no rollback for this request"
+			[[ $a == */rollback ]] && echo "record: rollback (the app was restarted on the old image)" || echo "record: the last attempt (nothing moved)"
+			cat "$a/out"
+			return 0
+		fi
 		# #510: verify and acceptance run attached; what the kit printed is their steps/<step>.out (run_kit, tee). Read
-		# only, as written: the operator reports a red verify with it.
-		if [[ $2 == verify || $2 == acceptance ]]; then
+		# only, as written: the operator reports a red verify with it. restore-test too.
+		if [[ $2 == verify || $2 == acceptance || $2 == restore-test ]]; then
 			[[ -f $d/steps/$2.out ]] || die result "no output of $2 yet"
 			cat "$d/steps/$2.out"
 			return 0
@@ -1411,6 +1826,9 @@ st_ops_main() {
 	[[ $ST_OPS_VERB =~ ^[a-z-]{1,20}$ ]] || { ST_OPS_VERB=invalid; die usage "invalid verb"; }
 	for a in "$@"; do [[ $a =~ ^[A-Za-z0-9._:-]{1,80}$ ]] || { ST_OPS_ARGS=invalid; die usage "invalid argument"; }; done
 	resolve_ident "$fp"
+	# Before anything else runs: a read-only identity is refused any other verb, and leaves only the audit line.
+	((ST_OPS_READONLY == 0)) || [[ $READ_VERBS == *" $ST_OPS_VERB "* ]] ||
+		die denied "identity $ST_OPS_IDENT is read-only: $ST_OPS_VERB is not one of its verbs (${READ_VERBS:1:-1})"
 	mkdir -p "$ST_OPS_STATE"
 	chmod 0700 "$ST_OPS_STATE"
 	load_conf
@@ -1430,6 +1848,11 @@ st_ops_main() {
 	chain) verb_chain "$@" ;;
 	result) verb_result "$@" ;;
 	cancel) verb_cancel "$@" ;;
+	diag) verb_diag "$@" ;;
+	nightly-status) verb_nightly_status "$@" ;;
+	rollback-check) verb_rollback_check "$@" ;;
+	rollback) verb_rollback "$@" ;;
+	restore-test) verb_restore_test "$@" ;;
 	*) die usage "unknown verb (try: help)" ;;
 	esac
 }

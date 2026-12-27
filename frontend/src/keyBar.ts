@@ -26,7 +26,7 @@
  */
 
 import { ctrlifyChar, type SpecialKey } from "./keys.js";
-import { activeSessionId, getActiveTerminal } from "./main.js";
+import { activeSessionId, getActiveTerminal } from "./sessionState.js";
 
 const keyBar = document.getElementById("key-bar")!;
 const ctrlBtn = document.getElementById("key-bar-ctrl") as HTMLButtonElement;

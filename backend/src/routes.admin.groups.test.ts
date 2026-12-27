@@ -683,9 +683,7 @@ describe("GET /api/groups/mine/sessions", () => {
 		expect(body[0]?.containerId).toBe("ct-123456789"); // 12-char slice
 		expect(body[0]?.createdAt).toBe("2026-05-12T10:00:00.000Z");
 		expect(body[0]?.lastConnectedAt).toBe("2026-05-12T10:05:00.000Z");
-		// envVars are deliberately omitted from the lead view — the
-		// per-session GET (with `redactStoredEntries`, per #201 lock-in)
-		// is a future PR.
+		// envVars are deliberately omitted from the lead view.
 		expect(body[0]).not.toHaveProperty("envVars");
 	});
 

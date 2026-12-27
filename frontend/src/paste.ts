@@ -8,7 +8,7 @@
 
 import { createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { getActiveTerminal } from "./main.js";
+import { getActiveTerminal } from "./sessionState.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const pasteModal = document.getElementById("paste-modal")!;

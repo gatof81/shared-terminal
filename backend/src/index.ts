@@ -8,7 +8,6 @@
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import cookieParser from "cookie-parser";
 import Dockerode from "dockerode";
 import express from "express";
 import rateLimit from "express-rate-limit";
@@ -47,7 +46,11 @@ import { DockerManager } from "./dockerManager.js";
 import { prepareDrain } from "./httpDrain.js";
 import { IdleSweeper, listRunningSessionIds } from "./idleSweeper.js";
 import { logger } from "./logger.js";
-import { createPortDispatcher, validatePortProxyBaseDomain } from "./portDispatcher.js";
+import {
+	corsOriginsCoverDispatcher,
+	createPortDispatcher,
+	validatePortProxyBaseDomain,
+} from "./portDispatcher.js";
 import { ProjectDirectory } from "./projects/directory.js";
 import { requestIdMiddleware } from "./requestContext.js";
 import { buildAcpRouter } from "./routes/acp.js";
@@ -223,6 +226,10 @@ const idleSweeper = new IdleSweeper({
 // #355 — bell sweeper (Web Push). Module-scoped (like idleSweeper) so
 // shutdown() can stop it; assigned in start() only when push is enabled.
 let bellSweeper: BellSweeper | null = null;
+// The unsubscribes of the ACP continuations and push, for shutdown(); set in
+// start() (push only when enabled).
+let stopContinuations: (() => void) | null = null;
+let stopAcpPush: (() => void) | null = null;
 
 // #190 PR 190c — port-exposure dispatcher. Resolves Host:
 // `p<container>-<sessionId>.<base>` to the runtime mapping in
@@ -232,6 +239,11 @@ let bellSweeper: BellSweeper | null = null;
 // dev/local without a Tunnel keeps working. Logged once here so the
 // unset case is visible at boot.
 const PORT_PROXY_BASE_DOMAIN = validatePortProxyBaseDomain(process.env.PORT_PROXY_BASE_DOMAIN);
+const corsCoversDispatcher = corsOriginsCoverDispatcher(CORS_ORIGINS, PORT_PROXY_BASE_DOMAIN);
+if (corsCoversDispatcher) {
+	logger.error(corsCoversDispatcher);
+	process.exit(1);
+}
 if (PORT_PROXY_BASE_DOMAIN) {
 	logger.info(`[server] port dispatcher enabled at *.${PORT_PROXY_BASE_DOMAIN}`);
 	// PR #223 round 6 SHOULD-FIX. With port exposure on, the JWT
@@ -334,13 +346,13 @@ const dispatcherLimiter = rateLimit({
 	},
 });
 app.use(dispatcherLimiter);
-// #190 PR 190c — dispatcher mounts BEFORE json/cookieParser/CORS so a
+// #190 PR 190c — dispatcher mounts BEFORE json/CORS so a
 // proxied container request reaches `proxy.web()` with its body stream
 // intact (express.json would otherwise consume it) and without an
 // `Access-Control-Allow-Origin: <our origin>` header overlaying whatever
 // CORS the container app wants to set. The dispatcher reads the raw
 // `Cookie` header itself for auth gating on `public: false` ports —
-// see `extractAuthToken` in portDispatcher.ts.
+// the same `extractTokenFromCookieHeader` as requireAuth.
 app.use((req, res, next) => portDispatcher.middleware(req, res, next));
 // /api/acp parses its own bodies (messages up to ACP_MESSAGE_MAX_BYTES, not the
 // 100 KB default); every other route keeps the global parser unchanged.
@@ -351,11 +363,6 @@ app.use((req, res, next) =>
 		? next()
 		: globalJson(req, res, next),
 );
-// Populates `req.cookies` from the Cookie header. requireAuth reads the
-// JWT from `req.cookies.st_token` (#18). No `secret` is passed because we
-// don't use signed cookies — the JWT itself is the integrity-protected
-// payload, and signing the cookie wrapping it would be redundant.
-app.use(cookieParser());
 
 // CORS — allow frontend from Cloudflare Pages (or any configured origin).
 //
@@ -539,7 +546,7 @@ async function start() {
 		waitReader.start();
 		// 6B (#521): continuations on the board's and the runs' events, and E4 (its key: this start).
 		const continuations = new ContinuationEngine(acpAgents, () => waitReader.deliverPending());
-		continuations.start();
+		stopContinuations = continuations.start();
 		// E4 on EVERY start: the deploy kit does not pause the claims yet, and the
 		// dead time after a deploy is the start itself (#1207 review).
 		void continuations.afterStart(new Date().toISOString());
@@ -581,7 +588,7 @@ async function start() {
 		bellSweeper.start();
 		logger.info("[server] bell sweeper started (Web Push notifications)");
 		// #893: what waits for the person in ACP (question, interruption, goal done).
-		startAcpPush(acpAgents, sendToUser);
+		stopAcpPush = startAcpPush(acpAgents, sendToUser);
 	}
 
 	server.listen(PORT, () => {
@@ -628,6 +635,12 @@ function shutdown() {
 	// (never started). PR #417 review SHOULD-FIX.
 	bellSweeper?.stop();
 	browsers.stopSweeper();
+	// Same reason, ACP: a watchdog tick relaunches runners (ensureRunner), and
+	// a continuation or a push reacts to an event with database writes, docker
+	// execs or a push — all while closeDb runs.
+	acpAgents.stopWatchdog();
+	stopContinuations?.();
+	stopAcpPush?.();
 
 	// Actively close live WS clients. `wss.close()` alone only stops accepting
 	// new upgrades — existing connections stay open, which keeps `server.close()`

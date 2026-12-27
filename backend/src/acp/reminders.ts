@@ -26,15 +26,15 @@ import { redactSecrets } from "./projectSecrets.js";
 import { inQuietWindow, localTime, nextWallTime, wallToInstant } from "./wallTime.js";
 
 /** Per message in course and open per person (spec-8d rule 3). */
-export const REMINDERS_PER_MESSAGE = 3;
-export const REMINDERS_OPEN_MAX = 30;
+const REMINDERS_PER_MESSAGE = 3;
+const REMINDERS_OPEN_MAX = 30;
 /** The text, in UTF-8 bytes: it is a push body (rule 8) and the line «Programado». */
-export const REMINDER_TEXT_MAX_BYTES = 200;
+const REMINDER_TEXT_MAX_BYTES = 200;
 /** How far ahead a reminder may be set. */
 const HORIZON_MS = 366 * 24 * 60 * 60 * 1000;
 const EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 /** Delivered later than this after its hour: «atrasado» (a stop, an outage, the switch off). */
-export const LATE_AFTER_MS = 15 * 60 * 1000;
+const LATE_AFTER_MS = 15 * 60 * 1000;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 export class ReminderError extends Error {
@@ -118,7 +118,7 @@ export function localText(ms: number, tz: string): string {
 
 const minuteIso = (ms: number) => `${new Date(ms).toISOString().slice(0, 16)}Z`;
 /** The requested instant of a reminder's ref. */
-export const instantOfRef = (ref: string) => Date.parse(`${ref.slice(0, 16)}:00Z`);
+const instantOfRef = (ref: string) => Date.parse(`${ref.slice(0, 16)}:00Z`);
 
 // ── Text ─────────────────────────────────────────────────────────────────
 

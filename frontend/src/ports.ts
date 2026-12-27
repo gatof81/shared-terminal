@@ -16,8 +16,8 @@ import {
 } from "./api.js";
 import { createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { sessions } from "./main.js";
 import { type ExposedPort, openLink, ownerOf } from "./previewPorts.js";
+import { sessions } from "./sessionState.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const portsModal = document.getElementById("ports-modal")!;

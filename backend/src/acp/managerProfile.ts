@@ -14,9 +14,9 @@
 
 import { HHMM_RE, inQuietWindow } from "./wallTime.js";
 
-export const MANAGER_STYLES = ["directo", "cercano", "formal"] as const;
-export const MANAGER_DETAILS = ["breve", "normal", "completo"] as const;
-export const MANAGER_INITIATIVES = ["pregunta", "sugiere"] as const;
+const MANAGER_STYLES = ["directo", "cercano", "formal"] as const;
+const MANAGER_DETAILS = ["breve", "normal", "completo"] as const;
+const MANAGER_INITIATIVES = ["pregunta", "sugiere"] as const;
 export type ManagerStyle = (typeof MANAGER_STYLES)[number];
 export type ManagerDetail = (typeof MANAGER_DETAILS)[number];
 export type ManagerInitiative = (typeof MANAGER_INITIATIVES)[number];
@@ -46,15 +46,15 @@ export interface ManagerProfile {
 	updatedAt: string | null;
 }
 
-export const DISPLAY_NAME_MAX = 32;
+const DISPLAY_NAME_MAX = 32;
 /**
  * In UTF-8 bytes, not characters (spec-8b1a, amendments R2 and 6): the bytes
  * are what the protocol's token cap measures, and «ñ» or an emoji weigh more.
  * 1 500 keeps protocol + preferences under 2 450 tokens (measured, amendment 6).
  */
-export const INSTRUCTIONS_MAX_BYTES = 1500;
+const INSTRUCTIONS_MAX_BYTES = 1500;
 /** «Qué cubrir» (spec-8d §3), in UTF-8 bytes like the instructions: it goes into the digest's delivery. */
-export const DIGEST_COVER_MAX_BYTES = 500;
+const DIGEST_COVER_MAX_BYTES = 500;
 
 /**
  * The hue the interface gives the Manager today: the frontend's
@@ -121,7 +121,7 @@ const INSTRUCTIONS_ALLOWED_CC = new Set(["\n", "\t"]);
 // An IANA name, never an offset («+03:00», which Intl also takes).
 const TIMEZONE_RE = /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/;
 
-export type ProfileError =
+type ProfileError =
 	| "bad-profile"
 	| "bad-display-name"
 	| "display-name-reserved"
@@ -151,7 +151,7 @@ export type ProfileError =
  * window, judged on the profile as it would be saved (rule 9 would postpone
  * it every day).
  */
-export type ProfileRefusal = { error: ProfileError; agent?: string };
+type ProfileRefusal = { error: ProfileError; agent?: string };
 
 const FIELDS = [
 	"displayName",

@@ -50,8 +50,8 @@ import { dbQuery } from "../db.js";
 import { parseDbUtc } from "../dbTime.js";
 
 const DAY_MS = 86_400_000;
-export const WINDOWS = { "24h": DAY_MS, "7d": 7 * DAY_MS, "30d": 30 * DAY_MS } as const;
-export type MetricsWindow = keyof typeof WINDOWS;
+const WINDOWS = { "24h": DAY_MS, "7d": 7 * DAY_MS, "30d": 30 * DAY_MS } as const;
+type MetricsWindow = keyof typeof WINDOWS;
 export const isWindow = (v: unknown): v is MetricsWindow =>
 	v === "24h" || v === "7d" || v === "30d";
 
@@ -60,7 +60,7 @@ export const TZ_MIN = -840;
 export const TZ_MAX = 840;
 
 /** Rows read at most per request (each carries a usage_json of ~1–2 KB). */
-export const ROW_CAP = 20_000;
+const ROW_CAP = 20_000;
 
 export const COUNTERS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 export type Counter = (typeof COUNTERS)[number];
@@ -74,9 +74,9 @@ const SOURCE: Record<Counter, string> = {
 
 type Sum = { sum: number; n: number };
 type TokenCounters = Partial<Record<Counter, Sum>>;
-export type Spread = { n: number; p50: number | null; max: number | null };
+type Spread = { n: number; p50: number | null; max: number | null };
 
-export interface AgentMetrics {
+interface AgentMetrics {
 	agent: string;
 	finished: number;
 	failed: number;
@@ -91,7 +91,7 @@ export interface AgentMetrics {
 	};
 }
 
-export interface MetricsResult {
+interface MetricsResult {
 	window: MetricsWindow;
 	from: string;
 	to: string;
