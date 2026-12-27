@@ -494,7 +494,7 @@ watchAcpEvents((ev: AcpLiveEvent) => {
 		landWait(ev.wait);
 	} else if (ev.type === "automation-stop" && page) {
 		// Every open page changes without reading again (B1).
-		const by = ev.stopped ? (page.stop?.by ?? null) : null;
+		const by = ev.stopped ? page.stop.by : null;
 		page = { ...page, stop: { stopped: ev.stopped, since: ev.since, by } };
 		render();
 	}
@@ -550,11 +550,10 @@ function render(): void {
 	};
 	openHead.textContent = `Esperas abiertas (${p.open.length})`;
 	const parts: HTMLElement[] = [];
-	if (p.stop) parts.push(renderStop(p));
+	parts.push(renderStop(p));
 	renderDeploy(p);
 	parts.push(repoBox, renderAccess(p, nowMs), modeSet);
-	// An older backend has no continuity: nothing is drawn for it (no control without function).
-	if (p.continuation) parts.push(renderContinuation(p.continuation));
+	parts.push(renderContinuation(p.continuation));
 	parts.push(deploySet, openHead);
 	if (p.open.length) {
 		syncChildren(
@@ -611,7 +610,7 @@ function renderModes(p: AutomationPage): void {
 		r.input.checked = (choosing ?? p.automation) === m.id;
 		const noRepo = m.id !== "off" && !p.repo;
 		// With the stop on, the radios keep the chosen mode; «Activa» says it delivers nothing.
-		const stopped = m.id === "active" && !noRepo && p.stop?.stopped === true;
+		const stopped = m.id === "active" && !noRepo && p.stop.stopped;
 		const why = noRepo
 			? "Definí el repositorio primero."
 			: stopped
@@ -651,13 +650,7 @@ function renderAccess(p: AutomationPage, nowMs: number): HTMLElement {
 		syncChildren(accessBox, [accessLabel, accessNoRepo]);
 		return accessBox;
 	}
-	const a = p.access ?? {
-		projectId: p.projectId,
-		testedAt: null,
-		items: [],
-		failedAt: null,
-		testing: false,
-	};
+	const a = p.access;
 	const testing = a.testing || probingHere;
 	const rows = accessRows(a, p.deploy?.source === "github");
 	const sum = accessSummary({ ...a, testing }, rows, nowMs);
@@ -716,7 +709,7 @@ async function probe(): Promise<void> {
 		const e = err as { status?: number };
 		// No answer from us at all: the same line as GitHub not answering (the block says it).
 		landAccess({
-			...(page.access ?? { projectId: p, testedAt: null, items: [], testing: false }),
+			...page.access,
 			failedAt: new Date().toISOString(),
 			testing: false,
 		});
@@ -941,8 +934,8 @@ function goOf(w: ExternalWait): HTMLButtonElement | null {
 }
 
 function renderStop(p: AutomationPage): HTMLElement {
-	const stop = p.stop ?? { stopped: false, since: null, by: null };
-	const n = p.activeProjects ?? 0;
+	const { stop } = p;
+	const n = p.activeProjects;
 	const line = stop.stopped
 		? {
 				text: `detenida${stop.since ? ` desde ${clock(stop.since)}` : ""}: no se entrega nada; se sigue leyendo y registrando`,
@@ -961,7 +954,7 @@ function renderStop(p: AutomationPage): HTMLElement {
 
 /** No dialog either way: stopping is the safe direction, and resuming delivers nothing that waited. */
 async function toggleStop(): Promise<void> {
-	if (!page?.stop || stopping) return;
+	if (!page || stopping) return;
 	const stop = !page.stop.stopped;
 	stopping = true;
 	render();
@@ -1192,7 +1185,7 @@ function setContError(text: string | null): void {
 /** No optimism (CMP-16): the radios show what the server holds once it answered. */
 async function setContinuation(mode: AutomationMode): Promise<void> {
 	const p = pid;
-	if (!p || !page?.continuation || saving || page.continuation.mode === mode) return;
+	if (!p || !page || saving || page.continuation.mode === mode) return;
 	saving = true;
 	contChoosing = mode;
 	setContError(null);

@@ -6,7 +6,7 @@
 // ones still occupy the disk until «Liberar espacio», so they are said apart
 // — «además, 180 MB en eliminados» — never as part of the quota.
 //
-// Without the data (an older backend, a failed read) the meter is not drawn:
+// Without the data (not read yet, a failed read) the meter is not drawn:
 // never «0 B».
 
 import { formatBytes } from "./sharedRefs.js";

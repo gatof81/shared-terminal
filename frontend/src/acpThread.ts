@@ -1488,8 +1488,8 @@ export class AcpThread {
 			case "conversation": {
 				const c = ev.conversation;
 				if (this.source?.kind !== "conversation" || c.id !== this.source.conversationId) return;
-				// A frame may lack the counts the feed computed: keep what it does not say.
-				this.conversation = { ...this.conversation, ...c } as AcpConversation;
+				// The same view the feed sends (conversationView): it replaces the one read.
+				this.conversation = c;
 				this.changed();
 				return;
 			}

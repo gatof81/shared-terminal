@@ -142,7 +142,7 @@ test.describe("the Biblioteca: the space meter", () => {
 			if (cls) await expect(page.locator(".sh-meter")).toHaveClass(new RegExp(cls));
 		});
 
-	test("deleted files are said apart; without the data there is no meter", async ({
+	test("deleted files are said apart; a failed read draws no meter", async ({
 		app,
 		backend,
 		page,
@@ -155,9 +155,9 @@ test.describe("the Biblioteca: the space meter", () => {
 		await expect(page.locator(".sh-meter-text")).toHaveText(
 			"Usa 1,2 GB de 2 GB · además, 180 MB en eliminados",
 		);
-		backend.librarySpace = null;
+		backend.libraryFailure = 500;
 		await page.reload();
-		await expect(rows(page)).toHaveCount(4);
+		await expect(page.locator(".sl-state")).toContainText("No se pudo cargar la biblioteca.");
 		await expect(page.getByRole("meter")).toHaveCount(0);
 	});
 });

@@ -823,13 +823,7 @@ function onLive(ev: Parameters<Parameters<typeof subscribeAcp>[0]>[0]): void {
 		case "conversation": {
 			const c = ev.conversation;
 			if (c.projectId !== pid) return;
-			const prev = railConversation(c.id);
-			// A frame may lack the counts: keep the list's until it is read again.
-			patchConversation({
-				...c,
-				unread: c.unread ?? prev?.unread,
-				needsAction: c.needsAction ?? prev?.needsAction,
-			});
+			patchConversation(c);
 			soon("convs");
 			return;
 		}
