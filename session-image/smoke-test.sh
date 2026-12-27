@@ -31,7 +31,9 @@
 #      edit, create, rename, delete, upload and batches, inside the container.
 #  12. a ~/.claude.json (and ~/.claude) that stopped being a link while the
 #      workspace copy exists is set aside as .st/*.local-<stamp> on the next
-#      start, never dropped (#592).
+#      start, never dropped (#592); same for ~/.ssh (#1479).
+#  13. a real ~/.ssh whose rescue into the workspace can't land (the state
+#      root not writable) is left in place, unlinked, never dropped (#1479).
 #
 # Phase 6 extracts the wrapper/kill scripts from backend/src/dockerManager.ts
 # via a tsx probe instead of keeping copies here: a copy would drift the day
@@ -54,19 +56,21 @@ C4="st-smoke-d-$SUFFIX"
 C5="st-smoke-e-$SUFFIX"
 C6="st-smoke-f-$SUFFIX"
 C7="st-smoke-g-$SUFFIX"
+C8="st-smoke-h-$SUFFIX"
 WS="$(mktemp -d)"
 WS2="$(mktemp -d)"
 WS3="$(mktemp -d)"
 WS4="$(mktemp -d)"
 WS5="$(mktemp -d)"
+WS6="$(mktemp -d)"
 FAILS=0
 
 cleanup() {
-	docker rm -f "$C1" "$C2" "$C3" "$C4" "$C5" "$C6" "$C7" >/dev/null 2>&1
+	docker rm -f "$C1" "$C2" "$C3" "$C4" "$C5" "$C6" "$C7" "$C8" >/dev/null 2>&1
 	# The workspace contents are uid-1000-owned (written from inside the
 	# containers), so the host user usually can't delete them directly —
 	# empty each dir from a throwaway container first, then drop the shell.
-	for ws in "$WS" "$WS2" "$WS3" "$WS4" "$WS5"; do
+	for ws in "$WS" "$WS2" "$WS3" "$WS4" "$WS5" "$WS6"; do
 		docker run --rm -v "$ws":/ws --entrypoint bash "$IMAGE" \
 			-c 'rm -rf /ws/* /ws/.[!.]* 2>/dev/null; true' >/dev/null 2>&1
 		rm -rf "$ws" 2>/dev/null
@@ -96,7 +100,7 @@ wait_ready() {
 
 # The backend chowns each workspace to WORKSPACE_UID (1000); the test host's
 # runner user usually isn't 1000, so open the dirs up instead.
-chmod 777 "$WS" "$WS2" "$WS3" "$WS4" "$WS5"
+chmod 777 "$WS" "$WS2" "$WS3" "$WS4" "$WS5" "$WS6"
 
 # ── Phase 1: fresh boot, entrypoint clean ────────────────────────────────────
 phase "Phase 1: fresh boot"
@@ -388,7 +392,7 @@ else
 fi
 
 # ── Phase 12: a link replaced by a real file/dir is set aside (#592) ─────────
-phase "Phase 12: ~/.claude{,.json} replaced by real copies, then stop+start"
+phase "Phase 12: ~/.claude{,.json} and ~/.ssh replaced by real copies, then stop+start"
 # The shape from the wild: a tool rewrites ~/.claude.json with its own
 # atomic replace, so the link becomes a plain file in the container layer
 # while the workspace copy is still there. Same for the directory.
@@ -396,7 +400,8 @@ docker run -d --name "$C7" -v "$WS5":/home/developer/workspace "$IMAGE" >/dev/nu
 wait_ready "$C7" || exit 1
 docker exec "$C7" bash -c 'printf ws-json > ~/.claude.json && printf ws-cred > ~/.claude/.credentials.json \
 	&& rm ~/.claude.json ~/.claude && printf local-json > ~/.claude.json \
-	&& mkdir ~/.claude && printf local-cred > ~/.claude/.credentials.json'
+	&& mkdir ~/.claude && printf local-cred > ~/.claude/.credentials.json \
+	&& printf ws-key > ~/.ssh/id_test && rm ~/.ssh && mkdir ~/.ssh && printf local-key > ~/.ssh/id_test'
 docker stop -t 1 "$C7" >/dev/null && docker start "$C7" >/dev/null
 i=0
 until [ "$(docker logs "$C7" 2>&1 | grep -c "container ready")" -ge 2 ]; do
@@ -404,7 +409,7 @@ until [ "$(docker logs "$C7" 2>&1 | grep -c "container ready")" -ge 2 ]; do
 	if [ "$i" -gt 60 ]; then fail "$C7 never re-reached 'container ready'"; docker logs "$C7" 2>&1 | tail -20 >&2; exit 1; fi
 	sleep 0.5
 done
-for l in "/home/developer/.claude.json" "/home/developer/.claude"; do
+for l in "/home/developer/.claude.json" "/home/developer/.claude" "/home/developer/.ssh"; do
 	docker exec "$C7" bash -c "[ -L $l ]" && ok "$l is a link again" || fail "$l is not a link after the restart"
 done
 got=$(docker exec "$C7" cat /home/developer/workspace/.st/claude.json 2>/dev/null)
@@ -417,8 +422,39 @@ got=$(docker exec "$C7" bash -c 'cat /home/developer/workspace/.st/claude.json.l
 got=$(docker exec "$C7" bash -c 'cat /home/developer/workspace/.st/claude-state.local-*/.credentials.json' 2>/dev/null)
 [ "$got" = "local-cred" ] && ok "local ~/.claude kept as .st/claude-state.local-*" \
 	|| fail ".st/claude-state.local-*/.credentials.json = '$got' (want 'local-cred')"
+got=$(docker exec "$C7" cat /home/developer/workspace/.st/ssh/id_test 2>/dev/null)
+[ "$got" = "ws-key" ] && ok "workspace ssh kept its content" || fail ".st/ssh/id_test = '$got' (want 'ws-key')"
+got=$(docker exec "$C7" bash -c 'cat /home/developer/workspace/.st/ssh.local-*/id_test' 2>/dev/null)
+[ "$got" = "local-key" ] && ok "local ~/.ssh kept as .st/ssh.local-*" \
+	|| fail ".st/ssh.local-*/id_test = '$got' (want 'local-key')"
 WARNS=$(docker logs "$C7" 2>&1 | grep -c "\[entrypoint\] WARN: .*kept .*\.local-" || true)
-[ "$WARNS" -eq 2 ] && ok "both set-asides named in a WARN" || fail "$WARNS set-aside WARN(s) (want 2)"
+[ "$WARNS" -eq 3 ] && ok "all three set-asides named in a WARN" || fail "$WARNS set-aside WARN(s) (want 3)"
+
+# ── Phase 13: a rescue that can't land leaves ~/.ssh alone (#1479) ───────────
+phase "Phase 13: real ~/.ssh, workspace state root not writable, then stop+start"
+# No .st/ssh and a read-only .st: neither the copy nor the set-aside can
+# land, so the key stays in the container layer, unlinked — the old shape
+# rm'd it anyway.
+docker run -d --name "$C8" -v "$WS6":/home/developer/workspace "$IMAGE" >/dev/null
+wait_ready "$C8" || exit 1
+docker exec "$C8" bash -c 'rm ~/.ssh && mkdir ~/.ssh && printf local-key > ~/.ssh/id_test \
+	&& rm -rf ~/workspace/.st/ssh && chmod 555 ~/workspace/.st'
+docker stop -t 1 "$C8" >/dev/null && docker start "$C8" >/dev/null
+i=0
+until [ "$(docker logs "$C8" 2>&1 | grep -c "container ready")" -ge 2 ]; do
+	i=$((i + 1))
+	if [ "$i" -gt 60 ]; then fail "$C8 never re-reached 'container ready'"; docker logs "$C8" 2>&1 | tail -20 >&2; exit 1; fi
+	sleep 0.5
+done
+docker exec "$C8" bash -c '[ -d ~/.ssh ] && [ ! -L ~/.ssh ]' && ok "~/.ssh is still a real directory" \
+	|| fail "~/.ssh is not a real directory after the failed rescue"
+got=$(docker exec "$C8" cat /home/developer/.ssh/id_test 2>/dev/null)
+[ "$got" = "local-key" ] && ok "~/.ssh kept its key" || fail "~/.ssh/id_test = '$got' (want 'local-key')"
+docker exec "$C8" bash -c '[ ! -e ~/.ssh/ssh ]' && ok "no link created inside ~/.ssh" || fail "a link landed inside ~/.ssh"
+WARNS=$(docker logs "$C8" 2>&1 | grep -c "\[entrypoint\] WARN: .*left it in place, unlinked" || true)
+[ "$WARNS" -eq 1 ] && ok "the skipped link named in a WARN" || fail "$WARNS 'left it in place' WARN(s) (want 1)"
+# Writable again, or cleanup can't empty the workspace.
+docker exec "$C8" chmod 755 /home/developer/workspace/.st
 
 echo
 if [ "$FAILS" -eq 0 ]; then
