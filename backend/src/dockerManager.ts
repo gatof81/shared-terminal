@@ -282,6 +282,10 @@ interface SharedExec {
 export const RUNTIME_READY_SENTINEL = "/tmp/.st-ready";
 const RUNTIME_READY_CACHE_MAX = 10_000;
 
+// Bound of a one-shot exec (tmux steps, the readiness probe): a few seconds
+// in practice, so this only ever fires on a hang.
+const ONE_SHOT_TIMEOUT_MS = 15_000;
+
 // #384 — host-derived CPU ceiling for the spawn-time clamp. dockerd
 // rejects NanoCpus above the host's core count outright (400 "range of
 // CPUs is from 0.01 to N.00"), so unlike Memory — which Docker accepts
@@ -2015,14 +2019,12 @@ export class DockerManager {
 			throw new Error(`killExecProcessGroup: invalid graceMs ${graceMs}`);
 		}
 		const polls = Math.ceil(graceMs / 200);
-		const { stdout } = await this.execOneShot(sessionId, [
-			"bash",
-			"-c",
-			KILL_PROCESS_GROUP_SCRIPT,
-			"st-kill-pg",
-			String(pgid),
-			String(polls),
-		]);
+		const { stdout } = await this.execOneShot(
+			sessionId,
+			["bash", "-c", KILL_PROCESS_GROUP_SCRIPT, "st-kill-pg", String(pgid), String(polls)],
+			// The script waits up to graceMs on purpose before its SIGKILL.
+			{ timeoutMs: graceMs + ONE_SHOT_TIMEOUT_MS },
+		);
 		const outcome = stdout.trim();
 		if (outcome !== "already-exited" && outcome !== "terminated" && outcome !== "killed") {
 			// The script always exits 0 and prints exactly one token, so
@@ -3347,8 +3349,10 @@ export class DockerManager {
 			cwd?: string;
 			/** Skip the database lookup when the caller already holds the container id. */
 			containerId?: string;
+			timeoutMs?: number;
 		} = {},
-	): Promise<{ stdout: string; exitCode: number }> {
+	): Promise<{ stdout: string; exitCode: number | null }> {
+		const timeoutMs = opts.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
 		const containerId = opts.containerId ?? (await this.sessions.getOrThrow(sessionId)).containerId;
 		if (!containerId) throw new ContainerNotFoundError();
 		const container = this.docker.getContainer(containerId);
@@ -3375,11 +3379,29 @@ export class DockerManager {
 		const stream = await exec.start({ hijack: false, stdin: false });
 		const chunks: Buffer[] = [];
 		stream.on("data", (c: Buffer) => chunks.push(c));
-		await new Promise<void>((resolve, reject) => {
-			stream.on("end", () => resolve());
-			stream.on("close", () => resolve());
-			stream.on("error", reject);
-		});
+		// Every caller runs a short tmux or shell step; one that never ends
+		// (a wedged tmux, a daemon that stops answering mid-stream) used to
+		// hang its caller — attach() among them — forever. Past the bound the
+		// stream is cut and the outcome is unknown (exitCode null). The
+		// process itself may live on: a docker exec cannot be killed via the API.
+		let cut = false;
+		const guard = setTimeout(() => {
+			cut = true;
+			logger.warn(
+				`[docker] one-shot ${cmd[0]} ${cmd[1] ?? ""} in ${sessionId} cut after ${timeoutMs} ms`,
+			);
+			stream.destroy();
+		}, timeoutMs);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				stream.on("end", () => resolve());
+				stream.on("close", () => resolve());
+				stream.on("error", (e: Error) => (cut ? resolve() : reject(e)));
+			});
+		} finally {
+			clearTimeout(guard);
+		}
+		if (cut) return { stdout: "", exitCode: null };
 		const info = await exec.inspect();
 		// `combineStreams: true` is the bootstrap-hook caller (#207
 		// review): npm/tsc/bash diagnostics go to stderr, and a hook
@@ -3393,7 +3415,9 @@ export class DockerManager {
 			stdout: opts.combineStreams
 				? demuxDockerOutputAll(Buffer.concat(chunks))
 				: demuxDockerOutput(Buffer.concat(chunks), 1),
-			exitCode: info.ExitCode ?? 0,
+			// Docker reports null while it has not recorded the exit: unknown,
+			// never success — isRuntimeReady caches a 0 for the container's life.
+			exitCode: info.ExitCode ?? null,
 		};
 	}
 
