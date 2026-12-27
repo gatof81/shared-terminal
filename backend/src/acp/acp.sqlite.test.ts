@@ -8638,18 +8638,30 @@ describe("project secrets (#892)", () => {
 		// 2. A question to the person (AskUserQuestion), its request JSON.
 		const q = await call(as("sec"), "POST", "/runner/questions", {
 			messageId: run,
-			request: { message: said, requestedSchema: { properties: { a: { title: SECRET } } } },
+			// Inside an array too (the options of a choice).
+			request: {
+				message: said,
+				requestedSchema: { properties: { a: { title: SECRET } } },
+				options: [{ label: said, items: [[SECRET]] }],
+			},
 		});
 		expect(q.status).toBe(201);
 		expect(q.body.request).not.toContain(SECRET);
 		expect(JSON.parse(q.body.request).message).toBe(want);
+		expect(JSON.parse(q.body.request).options).toEqual([
+			{ label: want, items: [["[secreto:API_KEY]"]] },
+		]);
 		db.prepare("UPDATE agent_questions SET state = 'withdrawn' WHERE id = ?").run(q.body.id);
 		// 3. Live activity (/ws/acp and what the feeds retain).
 		const at = frames.length;
 		expect(
 			(
 				await call(as("sec"), "POST", "/runner/activity", {
-					events: [{ kind: "text", text: said }],
+					events: [
+						{ kind: "text", text: said },
+						// A tool's content is a list: redacted inside it too.
+						{ kind: "tool", content: [{ type: "text", text: said }, [SECRET]] },
+					],
 				})
 			).status,
 		).toBe(204);
@@ -8659,6 +8671,10 @@ describe("project secrets (#892)", () => {
 		).agent_id;
 		expect(JSON.stringify(acp.activitySince(secId))).toContain("[secreto:API_KEY]");
 		expect(JSON.stringify(acp.activitySince(secId))).not.toContain(SECRET);
+		expect(acp.activitySince(secId).find((e) => e.kind === "tool")?.content).toEqual([
+			{ type: "text", text: want },
+			["[secreto:API_KEY]"],
+		]);
 		// 4. A task's title, description and blocked reason, written by an agent.
 		const t = await call(as("sec"), "POST", "/tasks", { title: said, description: said });
 		expect(t.status).toBeLessThan(300);
