@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC2016,SC2034 # every check is a single-quoted expression evaluated by ok(): what it reads looks unused
 # tests/acceptable.test.sh — bin/verify-acceptable.txt, the list of 05's failures the owner may accept (st-ops
-# `accept-request`, 7P·2), and the two codes owner-approval.sh admits. st-ops refuses a malformed list on its own
+# `accept-request`, 7P·2), and the codes owner-approval.sh admits. st-ops refuses a malformed list on its own
 # (ops/st-ops/test/run.sh); this keeps the list tied to 05: every id is a check 05 runs, once. verify-fail-count
 # never on the list: tests/verify.test.sh. Run: bash tests/acceptable.test.sh
 set -uo pipefail
@@ -41,6 +41,12 @@ code() { bash -c 'source "$1/lib/common.sh"; approval_code_ok "$2"' _ "$HERE" "$
 ok "owner-approval.sh checks the code with approval_code_ok, and nowhere else" '[ "$(grep -c "approval_code_ok" "$HERE/bin/owner-approval.sh")" = 2 ] && grep -qE "^approval_code_ok \"\\\$3\" \|\| usage " "$HERE/bin/owner-approval.sh" && ! grep -qE "=~.*\[0-9a-f\]" "$HERE/bin/owner-approval.sh"'
 ok "admits a deploy's code" 'code r45-0a1b2c3 && code r1-abcdef0 && code r9999-0000000'
 ok "admits an accepted verify's code" 'code r45-0a1b2c3-verify-fail-${H}-bug901 && code r1-abcdef0-verify-fail-000000000000-bug1 && code r45-0a1b2c3-verify-fail-${H}-bug999999'
+ok "admits a rollback's code" 'code r45-0a1b2c3-rollback && code r9999-0000000-rollback'
+for bad in r45-0a1b2c3-rollbackx r45-0a1b2c3-roll r45-0a1b2c3-Rollback rollback-r45-0a1b2c3 r45-rollback \
+	r45-0a1b2c3-rollback-rollback r45-0a1b2c3-verify-fail-${H}-bug901-rollback r45-0a1b2c3-rollback-verify-fail-${H}-bug901 \
+	r45-0a1b2c3-settle kit-0a1b2c3 img-0a1b2c3; do
+	ok "rejects the code [$bad]" '! code "$bad"'
+done
 for bad in '' r45 r045-0a1b2c3 r0-0a1b2c3 r10000-0a1b2c3 r45-0a1b2c 'r45-0a1b2c3 ' R45-0a1b2c3 r45-0A1B2C3 r45-0a1b2c3d \
 	r45-0a1b2c3-verify-fail r45-0a1b2c3-verify-fail-${H} r45-0a1b2c3-verify-fail-${H%?}-bug901 \
 	r45-0a1b2c3-verify-fail-${H}2-bug901 r45-0a1b2c3-verify-fail-${H^^}-bug901 \
