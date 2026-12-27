@@ -69,15 +69,6 @@ vi.mock("./sessionState.js", () => ({
 	},
 	getActiveTerminal: () => null,
 	isMobile: () => false,
-}));
-vi.mock("./main.js", () => ({
-	setServerReachable: vi.fn(),
-	disposeAllCurrentTerminals: () => {
-		mainState.currentTerminals.clear();
-		mainState.currentTabs = [];
-		mainState.currentActiveTabId = null;
-	},
-	maybeInjectSelectionHint: vi.fn(),
 	updateTerminalControls: vi.fn(),
 }));
 

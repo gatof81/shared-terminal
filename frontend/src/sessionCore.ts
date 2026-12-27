@@ -34,15 +34,9 @@ import {
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
-import { serverMissing } from "./connectionBar.js";
+import { serverMissing, setServerReachable } from "./connectionBar.js";
 import { formatBytes, formatCpuCores, formatCpuPercent, listTime } from "./format.js";
 import { transformKeyInput } from "./keyBar.js";
-import {
-	disposeAllCurrentTerminals,
-	maybeInjectSelectionHint,
-	setServerReachable,
-	updateTerminalControls,
-} from "./main.js";
 import { renderSidebarObservables } from "./myGroups.js";
 import { openBootstrapLogModal } from "./newSession.js";
 import { openObserveModalFor } from "./observeModal.js";
@@ -75,6 +69,7 @@ import {
 	type Route,
 	readRoute,
 } from "./router.js";
+import { maybeInjectSelectionHint } from "./selectionHint.js";
 import {
 	type SessionActionContext,
 	type SessionActionId,
@@ -93,8 +88,9 @@ import {
 	setCurrentActiveTabId,
 	setCurrentTabs,
 	setSessions,
+	updateTerminalControls,
 } from "./sessionState.js";
-import { badgeFor, clearBadge, recordOutput } from "./tabActivity.js";
+import { badgeFor, clearAllBadges, clearBadge, recordOutput } from "./tabActivity.js";
 import { openTerminalSession, type SessionStatus } from "./terminal.js";
 import {
 	applyRouteView,
@@ -157,6 +153,27 @@ const tabStrip = document.getElementById("tab-strip") ?? terminalTabs;
 const terminalContainer = document.getElementById("terminal-container")!;
 const emptyState = document.getElementById("empty-state")!;
 const terminalStateEl = document.getElementById("terminal-state")!;
+
+// Tears down the active session's tabs (switching sessions, logout).
+export function disposeAllCurrentTerminals() {
+	for (const { term, pane } of currentTerminals.values()) {
+		term.dispose();
+		pane.remove();
+	}
+	currentTerminals.clear();
+	setCurrentTabs([]);
+	setCurrentActiveTabId(null);
+	closingTabs.clear();
+	// Badge state is keyed by tabId and only meaningful for the tab set
+	// we just tore down — wipe it wholesale so a future session whose
+	// listTabs returns a recycled tabId doesn't inherit a stale dot.
+	clearAllBadges();
+	// Only the chips: #tab-tools (the font/search controls) stays.
+	tabStrip.replaceChildren();
+	terminalTabs.style.display = "none";
+	terminalContainer.style.display = "none";
+	updateTerminalControls();
+}
 
 // Session currently open in Files-only mode (it wasn't running when
 // selected, so no tabs were listed and no terminal attached). Watched by
