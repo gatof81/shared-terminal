@@ -1360,6 +1360,7 @@ done
 said "$idQ" "$rcP-settle"
 expect_rc 0 "settle Q" st qa settle "$idQ" "$m"
 expect_out "^settled $idQ: deploy FAIL by the owner's message $m; the request is closed failed deploy$" "settle closes the request"
+expect_out "^st-ops: check with status which image runs; if it is the new one, rollback $idQ is still there$" "settle of a deploy points at what may still run"
 expect_rc 0 "result Q" st qa result "$idQ"
 expect_line "step deploy: FAIL" "the settled step is FAIL"
 expect_out "^settled: deploy FAIL · firmado por la persona \(mensaje $m\)" "result shows the settle"

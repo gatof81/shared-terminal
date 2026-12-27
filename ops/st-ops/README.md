@@ -167,8 +167,10 @@ mensaje; su `OK` vale si no tiene más de `REQUEST_TTL` segundos (el de `cleanup
   y `requests/<id>/settled/`; nunca reintenta.
 - **`cleanup`**: la lista solo puede tener las imágenes descartables del kit sin contenedor, sus directorios de
   `/var/tmp`, las copias del árbol (`src`, `src.git`) de cada LOG menos el más nuevo (el LOG en sí nunca), y los
-  workspaces con nombre de sesión **sin fila en `sessions`** (se vuelve a comprobar justo antes de borrar cada uno). Con
-  una unidad `st-kit-*` activa se niega. El control posterior «sesiones ⊆ carpetas» es un FAIL si no se cumple.
+  workspaces con nombre de sesión **sin fila en `sessions`** (se vuelve a comprobar justo antes de borrar cada uno; cada
+  línea lleva su último cambio). **Un workspace sin fila no está en ningún backup**: borrarlo es definitivo. El plan dice
+  `WORKSPACES_WITH_ROW` y `WORKSPACES_WITHOUT_ROW`, y se niega si la tabla no tiene ninguna fila y hay carpetas de
+  sesión (un backend sobre otra base, no huérfanos). Con una unidad `st-kit-*` activa se niega. El control posterior «sesiones ⊆ carpetas» es un FAIL si no se cumple.
 
 ### `release-data`: los datos de la release, sin pedírselos a nadie
 

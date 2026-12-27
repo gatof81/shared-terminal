@@ -87,7 +87,9 @@ corre st-ops: `session-image <sha> <mensaje>`.
 `cleanup.sh plan | apply <12 hex>` lista los restos con su tamaño (las imágenes descartables del kit sin contenedor, sus
 directorios de `/var/tmp`, `src` y `src.git` de cada LOG menos el más nuevo, y los workspaces con nombre de sesión sin
 fila en `sessions`) y su plan (12 hex del sha256 de la lista); `apply` la vuelve a calcular, se niega si no es ese plan,
-borra exactamente esa lista (cada workspace, comprobado otra vez antes) y corre el control «sesiones ⊆ carpetas». El LOG
+borra exactamente esa lista (cada workspace, comprobado otra vez antes) y corre el control «sesiones ⊆ carpetas». Un
+workspace sin fila no está en ningún backup: el plan muestra cuántos tienen fila y cuántos no, y el último cambio de cada
+huérfano, y se niega si la tabla `sessions` está vacía y hay carpetas de sesión. El LOG
 de una corrida nunca se borra. Lo corre st-ops: `cleanup-plan` y `cleanup <plan> <mensaje>`.
 
 El LOG es de root: lo que un operador necesita leer de él (las salidas y `.result` de 02b y 04, `build.log`, los logs

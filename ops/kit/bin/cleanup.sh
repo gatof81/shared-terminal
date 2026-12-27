@@ -10,7 +10,9 @@
 #                             session-image's tree)
 #   logsrc <path> <bytes>     the target tree copies (src, src.git) of every LOG but the newest: 02 fetches them again;
 #                             the LOG itself (the run's record) is never removed
-#   workspace <path> <bytes>  a directory of WORKSPACE_ROOT named like a session id with NO row in the sessions table
+#   workspace <path> <bytes> <newest change>  a directory of WORKSPACE_ROOT named like a session id with NO row in the
+#                             sessions table (in no backup: removing it is final). Refused when the table has no row at
+#                             all and there are session folders: that is a backend on another database, not orphans.
 # Refused while a kit step runs as a unit (st-kit-*): its directory would be on the list. A workspace is checked again
 # right before it is removed: a row that appeared meanwhile keeps it. After removing, the control "every session of
 # the database has its folder on disk" (sessions ⊆ folders) runs and is a FAIL if it does not hold.
@@ -79,22 +81,34 @@ plan() {
 	for p in "$WR"/*; do
 		sid=${p##*/}
 		[[ -d $p && ! -L $p && $sid =~ $UUID_RE ]] || continue
-		grep -qxF -- "$sid" <<<"$ids" || echo "workspace $p $(size "$p")"
+		# Its newest change, so whoever approves sees how old it is (part of the list: a change makes another plan).
+		grep -qxF -- "$sid" <<<"$ids" || echo "workspace $p $(size "$p") $(find "$p" -printf '%T@\n' 2>/dev/null | sort -n | tail -1 | cut -d. -f1 | xargs -r -I{} date -u -d @{} +%FT%TZ)"
 	done
 }
+# A sessions table with no row while WORKSPACE_ROOT holds session folders is a backend on the wrong or an empty
+# database (a bad DB_PATH, a restore halfway), not a host where every workspace is an orphan: listing them all would
+# put every workspace on the plan, and a workspace without a row is in no backup.
+uuid_dirs() { local p; for p in "$WR"/*; do [[ -d $p && ! -L $p && ${p##*/} =~ $UUID_RE ]] && echo "$p"; done; }
+IDS0=$(session_ids) || stop "the sessions could not be read: nothing listed or removed"
+NDIRS=$(uuid_dirs | grep -c .)
+[ -n "$IDS0" ] || [ "$NDIRS" = 0 ] ||
+	stop "the sessions table has no row but $WR holds $NDIRS session folders: the backend reads another database? nothing listed or removed"
 LIST=$(plan | LC_ALL=C sort) || stop "the list could not be made (a read failed): nothing removed"
 if [ -n "$LIST" ]; then ID=$(printf '%s\n' "$LIST" | sha256sum | cut -c1-12); else ID=none; fi
 
 if [ "$MODE" = plan ]; then
 	[ -z "$LIST" ] || printf '%s\n' "$LIST" | sed 's/^/  /'
 	echo "TOTAL_BYTES=$(awk '{ s += $3 } END { print s + 0 }' <<<"$LIST")"
+	ORPHANS=$(grep -c '^workspace ' <<<"$LIST")
+	echo "WORKSPACES_WITH_ROW=$((NDIRS - ORPHANS))"
+	echo "WORKSPACES_WITHOUT_ROW=$ORPHANS   (a workspace without a row is in no backup: removing it is final)"
 	echo "PLAN=$ID"
 	exit 0
 fi
 
 [ "$ID" = "$2" ] || stop "the host changed since the plan: it is now $ID, not $2 (run cleanup-plan again); nothing removed"
 echo "── removing plan $ID ──"
-while read -r kind target bytes; do
+while read -r kind target bytes _; do
 	[ -n "$kind" ] || continue
 	case $kind in
 	image) docker image rm "$target" >/dev/null && echo "  removed image $target ($bytes bytes)" || { echo "  FAIL: could not remove image $target"; FAIL=1; } ;;

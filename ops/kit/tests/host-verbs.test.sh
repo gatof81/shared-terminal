@@ -25,6 +25,10 @@ ok "cleanup: a workspace only named like a session id and with no session row" '
 ok "cleanup: the sessions are read from the backend, and a failed read stops the list" 'code | grep -qF "ids=\$(session_ids) || return 1" && code | grep -qF "LIST=\$(plan | LC_ALL=C sort) || stop"'
 ok "cleanup: nothing while a kit step runs as a unit" '[ "$(line "st-kit-\*")" -lt "$(line "^LIST=")" ]'
 ok "cleanup: the plan id is the list's sha256 (12 hex)" 'code | grep -qF "ID=\$(printf '"'"'%s\\n'"'"' \"\$LIST\" | sha256sum | cut -c1-12)"'
+EMPTY=$(line 'the sessions table has no row but')
+ok "cleanup: no session row at all beside session folders is a refusal, before anything is listed" '[ -n "$EMPTY" ] && [ "$EMPTY" -lt "$(line "^LIST=")" ] && sed -n "$((EMPTY - 1))p" "$S" | grep -qF "[ -n \"\$IDS0\" ] || [ \"\$NDIRS\" = 0 ] ||" && grep -qF "IDS0=\$(session_ids) || stop" "$S"'
+ok "cleanup: the plan says how many workspaces have a row and how many do not, and that those are in no backup" 'grep -qF "WORKSPACES_WITH_ROW=" "$S" && grep -qF "WORKSPACES_WITHOUT_ROW=" "$S" && grep -qF "in no backup" "$S"'
+ok "cleanup: each orphan workspace line carries its newest change" 'code | grep -qF "echo \"workspace \$p \$(size \"\$p\") \$(find \"\$p\" -printf"'
 CMP=$(line '^\[ "\$ID" = "\$2" \] \|\| stop ')
 ok "cleanup: apply removes nothing unless the plan computed again is the approved one" '[ -n "$CMP" ] && for w in "rm -rf" "docker image rm"; do [ "$(line "^[^#]*$w")" -gt "$CMP" ] || exit 1; done'
 ok "cleanup: it removes only the listed targets" '[ "$(code | grep -c "rm -rf -- ")" = 2 ] && [ "$(code | grep -c "rm -rf -- \"\$target\"")" = 2 ] && ! code | grep -qE "prune|rmi "'

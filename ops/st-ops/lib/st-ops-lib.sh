@@ -1528,6 +1528,9 @@ verb_settle() {
 	for s in "${steps[@]}"; do echo "FAIL settled by the owner (message $2)" >"$d/steps/$s"; done
 	settle "$d"
 	echo "settled $1: ${steps[*]} FAIL by the owner's message $2; the request is $(request_state "$d")"
+	# A deploy unit that died after its `up` leaves the new image running under a `failed deploy`.
+	[[ " ${steps[*]} " == *" deploy "* ]] && echo "st-ops: check with status which image runs; if it is the new one, rollback $1 is still there"
+	return 0
 }
 # What a kit step's process looks like (st-ops runs them as `bash bin/0N-….sh`, and 02b/04 as units of
 # `/bin/bash <kit>/bin/0N-….sh --detached-child`).
