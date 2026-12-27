@@ -3,46 +3,33 @@
  */
 
 import { withAuthLock } from "./authLock.js";
+import {
+	API_BASE,
+	ApiError,
+	apiError,
+	apiErrorSaying,
+	apiFetch,
+	authEpoch,
+	bumpAuthEpoch,
+	errorFromBody,
+	expireOn401,
+	isAdmin,
+	isLead,
+	isLoggedIn,
+	noAnswer,
+	requestJson,
+	sentAuth,
+	setAuthMirror,
+	WS_BASE,
+} from "./http.js";
 
 export { AuthBusyError } from "./authLock.js";
+// The auth API's own reads: login/logout live here, the mirror in http.ts.
+export { isAdmin, isLead, isLoggedIn, SESSION_EXPIRED_EVENT } from "./http.js";
 
-// VITE_API_URL should point to the backend (via Cloudflare Tunnel or localhost)
-// e.g. https://api.terminal.yourdomain.com
-const BACKEND_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
-const API_BASE = `${BACKEND_URL}/api`;
-// http(s) → ws(s) for the same host. Used by the bootstrap live-tail
-// channel (PR 185b2b) and could be reused by the terminal-attach WS
-// helper if it ever moves into this module.
-const WS_BASE = BACKEND_URL.replace(/^http/, "ws");
-
-// ── Auth state (#18, #50) ───────────────────────────────────────────────────
-//
-// The JWT lives in an httpOnly cookie that JS cannot read. The booleans below
-// are an in-memory mirror so the UI can route (login vs app, hide vs show
-// admin features) without a round-trip per navigation. Hydrated on boot from
-// /auth/status, updated on login/register/logout/401.
-
-let _loggedIn = false;
-let _isAdmin = false;
-let _isLead = false;
-// The auth generation: bumped by every change of the mirror above (and by
-// every logout, changed or not). A request remembers the generation it was
-// sent under, and an answer may only act on the mirror while that is still
-// the current one — an answer that belongs to an earlier account (a 401,
-// a /auth/status, a login a logout overtook) can never touch a later one.
-let authEpoch = 0;
-/** The account's «Pantalla inicial» as last read; null: not read for this account. */
-let _homeScreen: HomeScreen | null = null;
-
-function setAuthMirror(loggedIn: boolean, admin: boolean, lead: boolean): void {
-	if (_loggedIn === loggedIn && _isAdmin === admin && _isLead === lead) return;
-	// Another account (or none): its start screen is not known until read.
-	_homeScreen = null;
-	_loggedIn = loggedIn;
-	_isAdmin = admin;
-	_isLead = lead;
-	authEpoch++;
-}
+/** The account's «Pantalla inicial» as last read, under the auth generation
+ *  it was read in: another account (or none) has not read its own yet. */
+let _homeScreen: { epoch: number; screen: HomeScreen } | null = null;
 
 /** How long a login, register or status probe waits for an auth transition
  *  in flight (in any tab with Web Locks; in this tab only without them)
@@ -60,26 +47,6 @@ let _resourceCaps: { cpuMaxCores: number; memMaxMiB: number } = {
 	memMaxMiB: 16 * 1024,
 };
 
-export function isLoggedIn(): boolean {
-	return _loggedIn;
-}
-
-/** True iff `users.is_admin = 1` for the current session (#50). Gates
- *  invite-mint UI in main.ts. Refreshes on every /auth/status call so a
- *  promotion / demotion takes effect on the next reload. */
-export function isAdmin(): boolean {
-	return _isAdmin;
-}
-
-/** True iff the user leads at least one group (#201e). Gates the
- *  "My groups" button in main.ts. Same refresh shape as `isAdmin()`
- *  — hydrated from /auth/status, login, register; cleared on logout
- *  and on 401. An admin who happens to also lead a group sees both
- *  buttons. */
-export function isLead(): boolean {
-	return _isLead;
-}
-
 /** Effective per-session caps from the backend (#200). Mirrored on
  *  every /auth/status call so an operator change picks up on the next
  *  page reload. The create-session form reads these to set the CPU
@@ -90,10 +57,6 @@ export function isLead(): boolean {
 export function getResourceCaps(): { cpuMaxCores: number; memMaxMiB: number } {
 	return { ..._resourceCaps };
 }
-
-/** Fired by `apiFetch` once per 401-burst after flipping `_loggedIn` to false —
- * main.ts listens to perform UI teardown. See apiFetch for the emit guard. */
-export const SESSION_EXPIRED_EVENT = "st:session-expired";
 
 // ── Auth API ────────────────────────────────────────────────────────────────
 
@@ -127,17 +90,17 @@ export async function checkAuthStatus(): Promise<AuthStatus> {
 }
 
 async function fetchAuthStatus(): Promise<AuthStatus> {
-	const epoch = authEpoch;
+	const epoch = authEpoch();
 	const res = await apiFetch("/auth/status");
 	// An error body says nothing about the account: reading it as a status
 	// would look like "signed out, no setup needed". The mirror stays as it was.
 	if (!res.ok) throw new AuthStatusError(res.status);
 	const data = (await res.json()) as AuthStatus;
-	if (epoch !== authEpoch) {
+	if (epoch !== authEpoch()) {
 		// The mirror changed while this was in flight (a logout, a 401):
 		// the answer describes the account before that change. Answer
 		// with the CURRENT identity so no caller routes on the stale one.
-		return { ...data, authenticated: _loggedIn, isAdmin: _isAdmin, isLead: _isLead };
+		return { ...data, authenticated: isLoggedIn(), isAdmin: isAdmin(), isLead: isLead() };
 	}
 	// The server is the source of truth for cookie presence + admin
 	// + lead status. Mirror all three so isLoggedIn() / isAdmin() /
@@ -156,13 +119,17 @@ async function fetchAuthStatus(): Promise<AuthStatus> {
 			memMaxMiB: data.resourceCaps.memMaxMiB,
 		};
 	}
-	if (data.authenticated) _homeScreen = data.homeScreen === "manager" ? "manager" : "overview";
+	if (data.authenticated)
+		_homeScreen = {
+			epoch: authEpoch(),
+			screen: data.homeScreen === "manager" ? "manager" : "overview",
+		};
 	return data;
 }
 
 /** The account's start screen as last read (null: not read since the last sign-in). */
 export function homeScreenPref(): HomeScreen | null {
-	return _homeScreen;
+	return _homeScreen?.epoch === authEpoch() ? _homeScreen.screen : null;
 }
 
 /**
@@ -170,19 +137,15 @@ export function homeScreenPref(): HomeScreen | null {
  * 409 `no-manager`. The mirror follows the answer, never the request.
  */
 export async function setHomeScreen(homeScreen: HomeScreen): Promise<HomeScreen> {
-	const epoch = authEpoch;
+	const epoch = authEpoch();
 	const res = await apiFetch("/auth/home-screen", {
 		method: "PUT",
 		body: JSON.stringify({ homeScreen }),
 	});
 	const body = (await res.json().catch(() => ({}))) as { homeScreen?: HomeScreen; error?: string };
-	if (!res.ok)
-		throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), {
-			status: res.status,
-			code: body.error,
-		});
+	if (!res.ok) throw errorFromBody(res.status, body, `HTTP ${res.status}`);
 	const saved = body.homeScreen === "manager" ? "manager" : "overview";
-	if (epoch === authEpoch) _homeScreen = saved;
+	if (epoch === authEpoch()) _homeScreen = { epoch, screen: saved };
 	return saved;
 }
 
@@ -236,7 +199,7 @@ async function registerLocked(
 	password: string,
 	inviteCode?: string,
 ): Promise<AuthSuccess> {
-	const epoch = authEpoch;
+	const epoch = authEpoch();
 	const res = await apiFetch("/auth/register", {
 		method: "POST",
 		body: JSON.stringify({ username, password, inviteCode }),
@@ -246,10 +209,10 @@ async function registerLocked(
 		if (res.status === 403) {
 			throw new InviteRequiredError(body.error ?? "Invite code required");
 		}
-		throw new Error(body.error ?? "Registration failed");
+		throw errorFromBody(res.status, body, "Registration failed");
 	}
 	const data = (await res.json()) as AuthSuccess;
-	if (epoch !== authEpoch) throw new AuthSupersededError();
+	if (epoch !== authEpoch()) throw new AuthSupersededError();
 	setAuthMirror(true, data.isAdmin, data.isLead === true);
 	return data;
 }
@@ -263,17 +226,14 @@ export async function login(username: string, password: string): Promise<AuthSuc
 }
 
 async function loginLocked(username: string, password: string): Promise<AuthSuccess> {
-	const epoch = authEpoch;
+	const epoch = authEpoch();
 	const res = await apiFetch("/auth/login", {
 		method: "POST",
 		body: JSON.stringify({ username, password }),
 	});
-	if (!res.ok) {
-		const body = await res.json();
-		throw new Error(body.error ?? "Login failed");
-	}
+	if (!res.ok) throw await apiError(res, "Login failed");
 	const data = (await res.json()) as AuthSuccess;
-	if (epoch !== authEpoch) throw new AuthSupersededError();
+	if (epoch !== authEpoch()) throw new AuthSupersededError();
 	setAuthMirror(true, data.isAdmin, data.isLead === true);
 	return data;
 }
@@ -301,7 +261,7 @@ export async function logout(): Promise<void> {
 	// Bumped even when the mirror was already clear (the session-expired
 	// path clears it first): a login in flight right now must learn that
 	// it was overtaken.
-	authEpoch++;
+	bumpAuthEpoch();
 	// The POST itself waits for the lock, without a deadline: a logout is
 	// never skipped (the cookie must go), and every login/status probe
 	// started after it queues behind it until its answer — its cookie
@@ -379,15 +339,15 @@ async function projectRequest<T>(
 	init: RequestInit | undefined,
 	valid: (body: unknown) => body is T,
 ): Promise<ProjectAnswer<T>> {
-	const epoch = authEpoch;
+	const epoch = authEpoch();
 	let res: Response;
 	try {
 		res = await apiFetch(path, init);
 	} catch {
-		return { ok: false, status: 0, code: epoch !== authEpoch ? "stale" : "network" };
+		return { ok: false, status: 0, code: epoch !== authEpoch() ? "stale" : "network" };
 	}
 	const body: unknown = res.status === 204 ? null : await res.json().catch(() => null);
-	if (epoch !== authEpoch) return { ok: false, status: res.status, code: "stale" };
+	if (epoch !== authEpoch()) return { ok: false, status: res.status, code: "stale" };
 	if (res.ok) {
 		if (res.status === 204 || valid(body)) return { ok: true, status: res.status, body: body as T };
 		return { ok: false, status: res.status, code: "bad-answer" };
@@ -658,10 +618,7 @@ export async function createSession(
 			acpAgent ? { name, envVars, config, acpAgent } : { name, envVars, config },
 		),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? "Failed to create session");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to create session");
 	return res.json();
 }
 
@@ -742,10 +699,7 @@ export async function createTemplate(input: {
 		method: "POST",
 		body: JSON.stringify(input),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string; path?: string };
-		throw new Error(body.error ?? `Failed to create template (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to create template (${res.status})`);
 	return res.json();
 }
 
@@ -783,17 +737,13 @@ export function idleSecondsToFormUnit(seconds: number | undefined): {
 
 export async function listTemplates(): Promise<TemplateSummary[]> {
 	const res = await apiFetch("/templates");
-	if (!res.ok) {
-		throw new Error(`Failed to list templates (${res.status})`);
-	}
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to list templates (${res.status})`);
 	return res.json();
 }
 
 export async function getTemplate(id: string): Promise<Template> {
 	const res = await apiFetch(`/templates/${encodeURIComponent(id)}`);
-	if (!res.ok) {
-		throw new Error(`Failed to load template (${res.status})`);
-	}
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load template (${res.status})`);
 	return res.json();
 }
 
@@ -809,10 +759,7 @@ export async function updateTemplate(
 		method: "PUT",
 		body: JSON.stringify(input),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string; path?: string };
-		throw new Error(body.error ?? `Failed to update template (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to update template (${res.status})`);
 	return res.json();
 }
 
@@ -823,21 +770,19 @@ export async function deleteTemplate(id: string): Promise<void> {
 	// 204 is in the 2xx range, so `res.ok` is already true. Earlier
 	// shape had a redundant `&& res.status !== 204` clause; dropped
 	// per PR #230 round 1 NIT.
-	if (!res.ok) {
-		throw new Error(`Failed to delete template (${res.status})`);
-	}
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to delete template (${res.status})`);
 }
 
 export async function listSessions(includeTerminated = false): Promise<SessionInfo[]> {
 	const path = includeTerminated ? "/sessions?all=true" : "/sessions";
 	const res = await apiFetch(path);
-	if (!res.ok) throw new Error("No se pudo leer la lista de sesiones");
+	if (!res.ok) throw await apiErrorSaying(res, "No se pudo leer la lista de sesiones");
 	return res.json();
 }
 
 export async function getSession(id: string): Promise<SessionInfo> {
 	const res = await apiFetch(`/sessions/${id}`);
-	if (!res.ok) throw new Error("Session not found");
+	if (!res.ok) throw await apiErrorSaying(res, "Session not found");
 	return res.json();
 }
 
@@ -847,10 +792,7 @@ export async function getSession(id: string): Promise<SessionInfo> {
  *  can debug a postCreate/clone failure after the live modal closes. */
 export async function fetchBootstrapLog(id: string): Promise<string | null> {
 	const res = await apiFetch(`/sessions/${id}/bootstrap-log`);
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? "Failed to load bootstrap log");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to load bootstrap log");
 	const data = (await res.json()) as { log: string | null };
 	return data.log;
 }
@@ -862,37 +804,21 @@ export async function deleteSession(id: string, hard = false): Promise<void> {
 	// 204 falls inside `res.ok`; the `&& res.status !== 204` clause
 	// the previous form had was dead code (mirrors the cleanup in
 	// `deleteTemplate` above).
-	if (!res.ok) {
-		// The message stays generic (today's toast); the server's `error`
-		// code rides along so a caller can explain a refusal it knows —
-		// `agent-active` (PROJECTS.md §6: a bound session can't be hard-deleted).
-		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-		const code = typeof body?.error === "string" ? body.error : null;
-		throw new ApiCodeError("Failed to delete session", code, res.status);
-	}
-}
-
-/** A failed request that keeps the server's `error` code (null when it sent none). */
-export class ApiCodeError extends Error {
-	constructor(
-		message: string,
-		readonly code: string | null,
-		readonly status: number,
-	) {
-		super(message);
-		this.name = "ApiCodeError";
-	}
+	// The callers say it in words (`sessionRefusal`): `agent-active`
+	// (PROJECTS.md §6: a bound session can't be hard-deleted), `busy`,
+	// `teardown-failed`…
+	if (!res.ok) throw await apiError(res, "Failed to delete session");
 }
 
 export async function stopSession(id: string): Promise<SessionInfo> {
 	const res = await apiFetch(`/sessions/${id}/stop`, { method: "POST" });
-	if (!res.ok) throw new Error("Failed to stop session");
+	if (!res.ok) throw await apiErrorSaying(res, "Failed to stop session");
 	return res.json();
 }
 
 export async function startSession(id: string): Promise<SessionInfo> {
 	const res = await apiFetch(`/sessions/${id}/start`, { method: "POST" });
-	if (!res.ok) throw new Error("Failed to start session");
+	if (!res.ok) throw await apiErrorSaying(res, "Failed to start session");
 	return res.json();
 }
 
@@ -926,7 +852,7 @@ export interface SessionPorts {
 /** The session's DECLARED exposed-port set (from config, source of truth). */
 export async function getSessionPorts(id: string): Promise<SessionPorts> {
 	const res = await apiFetch(`/sessions/${id}/ports`);
-	if (!res.ok) throw new Error("Failed to load ports");
+	if (!res.ok) throw await apiErrorSaying(res, "Failed to load ports");
 	return res.json();
 }
 
@@ -940,10 +866,7 @@ export async function updateSessionPorts(id: string, ports: PortSpec[]): Promise
 		method: "PATCH",
 		body: JSON.stringify({ ports }),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => null)) as { error?: string } | null;
-		throw new Error(body?.error ?? "Failed to update ports");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to update ports");
 	return res.json();
 }
 
@@ -957,7 +880,7 @@ export interface Tab {
 
 export async function listTabs(sessionId: string): Promise<Tab[]> {
 	const res = await apiFetch(`/sessions/${sessionId}/tabs`);
-	if (!res.ok) throw new Error("Failed to list tabs");
+	if (!res.ok) throw await apiErrorSaying(res, "Failed to list tabs");
 	return res.json();
 }
 
@@ -968,10 +891,7 @@ export async function createTab(sessionId: string, label?: string): Promise<Tab>
 		method: "POST",
 		body: JSON.stringify({ label }),
 	});
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? "Failed to create tab");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to create tab");
 	return res.json();
 }
 
@@ -983,10 +903,7 @@ export async function deleteTab(sessionId: string, tabId: string): Promise<void>
 	if (res.status === 404) {
 		throw new TabNotFoundError();
 	}
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? "Failed to close tab");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to close tab");
 }
 
 export class TabNotFoundError extends Error {
@@ -1013,10 +930,7 @@ export async function searchTabHistory(
 		method: "POST",
 		body: JSON.stringify(body),
 	});
-	if (!res.ok) {
-		const parsed = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(parsed.error ?? "Search failed");
-	}
+	if (!res.ok) throw await apiError(res, "Search failed");
 }
 
 // ── Invites API ─────────────────────────────────────────────────────────────
@@ -1041,16 +955,13 @@ export interface MintedInvite extends Invite {
 
 export async function listInvites(): Promise<Invite[]> {
 	const res = await apiFetch("/invites");
-	if (!res.ok) throw new Error("Failed to list invites");
+	if (!res.ok) throw await apiErrorSaying(res, "Failed to list invites");
 	return res.json();
 }
 
 export async function createInvite(): Promise<MintedInvite> {
 	const res = await apiFetch("/invites", { method: "POST" });
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? "Failed to create invite");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to create invite");
 	return res.json();
 }
 
@@ -1062,10 +973,7 @@ export async function revokeInvite(codeHash: string): Promise<void> {
 	// 204, so swallow it. Without this, two tabs racing on the same code
 	// would show one success and one spurious "not found" toast.
 	if (res.status === 404) return;
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? "Failed to revoke invite");
-	}
+	if (!res.ok) throw await apiError(res, "Failed to revoke invite");
 }
 
 // ── Web Push (#355) ─────────────────────────────────────────────────────────
@@ -1096,14 +1004,14 @@ export class PushSubscribeError extends Error {
 
 export async function fetchVapidKey(): Promise<string> {
 	const res = await apiFetch("/push/vapid-key");
-	if (!res.ok) throw new Error(`Failed to fetch VAPID key (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to fetch VAPID key (${res.status})`);
 	const body = await res.json();
 	return body.key as string;
 }
 
 export async function getPushStatus(): Promise<PushStatus> {
 	const res = await apiFetch("/push/status");
-	if (!res.ok) throw new Error(`Failed to fetch push status (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to fetch push status (${res.status})`);
 	return res.json();
 }
 
@@ -1143,7 +1051,8 @@ export async function unsubscribePush(endpoint: string): Promise<void> {
 	// the push service, or a concurrent unsubscribe). The user-visible outcome
 	// is identical to a 204, so swallow it rather than toasting an error.
 	if (res.status === 404) return;
-	if (!res.ok) throw new Error(`Failed to unsubscribe from notifications (${res.status})`);
+	if (!res.ok)
+		throw await apiErrorSaying(res, `Failed to unsubscribe from notifications (${res.status})`);
 }
 
 /** The notice kinds a push subscription takes (#893 R-B); the server keeps them per subscription. */
@@ -1163,7 +1072,7 @@ async function pushPrefsRequest(method: string, body: unknown): Promise<PushPref
 	const res = await apiFetch("/push/preferences", { method, body: JSON.stringify(body) });
 	const out = (await res.json().catch(() => ({}))) as Partial<PushPrefs> & { error?: string };
 	if (!res.ok || typeof out.question !== "boolean")
-		throw Object.assign(new Error(out.error ?? `HTTP ${res.status}`), { status: res.status });
+		throw errorFromBody(res.status, out, `HTTP ${res.status}`);
 	return out as PushPrefs;
 }
 /** This device's kinds (POST: its endpoint goes in the body, never in a URL). 404: not this account's. */
@@ -1255,13 +1164,13 @@ export interface AdminSession extends SessionInfo {
 
 export async function fetchAdminStats(): Promise<AdminStats> {
 	const res = await apiFetch("/admin/stats");
-	if (!res.ok) throw new Error(`Failed to load admin stats (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load admin stats (${res.status})`);
 	return res.json();
 }
 
 export async function fetchAdminSessions(): Promise<AdminSession[]> {
 	const res = await apiFetch("/admin/sessions");
-	if (!res.ok) throw new Error(`Failed to load admin sessions (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load admin sessions (${res.status})`);
 	return res.json();
 }
 
@@ -1270,10 +1179,7 @@ export async function adminForceStop(sessionId: string): Promise<void> {
 		method: "POST",
 	});
 	if (res.status === 404) return; // race: session removed between list + action
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to force-stop session (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to force-stop session (${res.status})`);
 }
 
 export async function adminForceDelete(sessionId: string, hard: boolean): Promise<void> {
@@ -1282,10 +1188,7 @@ export async function adminForceDelete(sessionId: string, hard: boolean): Promis
 		: `/admin/sessions/${encodeURIComponent(sessionId)}`;
 	const res = await apiFetch(path, { method: "DELETE" });
 	if (res.status === 404) return;
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to force-delete session (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to force-delete session (${res.status})`);
 }
 
 export interface ResourceCaps {
@@ -1350,7 +1253,7 @@ export interface AdminUser {
 
 export async function fetchAdminUsers(): Promise<AdminUser[]> {
 	const res = await apiFetch("/admin/users");
-	if (!res.ok) throw new Error(`Failed to load admin users (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load admin users (${res.status})`);
 	return res.json();
 }
 
@@ -1370,8 +1273,7 @@ export async function adminUpdateUserQuotas(
 		body: JSON.stringify(patch),
 	});
 	if (res.ok) return;
-	const body = (await res.json().catch(() => ({}))) as { error?: string };
-	throw new Error(body.error ?? `Failed to update quotas (${res.status})`);
+	throw await apiError(res, `Failed to update quotas (${res.status})`);
 }
 
 /** The caller's own effective quotas + usage (GET /api/quotas) — powers
@@ -1383,7 +1285,7 @@ export interface MyQuotas {
 
 export async function fetchMyQuotas(): Promise<MyQuotas> {
 	const res = await apiFetch("/quotas");
-	if (!res.ok) throw new Error(`Failed to load quotas (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load quotas (${res.status})`);
 	return res.json();
 }
 
@@ -1429,16 +1331,13 @@ export interface AdminGroupInput {
 
 export async function fetchAdminGroups(): Promise<AdminGroupSummary[]> {
 	const res = await apiFetch("/admin/groups");
-	if (!res.ok) throw new Error(`Failed to load groups (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load groups (${res.status})`);
 	return res.json();
 }
 
 export async function fetchAdminGroup(id: string): Promise<AdminGroupDetail> {
 	const res = await apiFetch(`/admin/groups/${encodeURIComponent(id)}`);
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to load group (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to load group (${res.status})`);
 	return res.json();
 }
 
@@ -1447,10 +1346,7 @@ export async function createAdminGroup(input: AdminGroupInput): Promise<AdminGro
 		method: "POST",
 		body: JSON.stringify(input),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to create group (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to create group (${res.status})`);
 	return res.json();
 }
 
@@ -1462,20 +1358,14 @@ export async function updateAdminGroup(
 		method: "PUT",
 		body: JSON.stringify(input),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to update group (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to update group (${res.status})`);
 	return res.json();
 }
 
 export async function deleteAdminGroup(id: string): Promise<void> {
 	const res = await apiFetch(`/admin/groups/${encodeURIComponent(id)}`, { method: "DELETE" });
 	if (res.status === 404) return; // race: deleted between list + action
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to delete group (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to delete group (${res.status})`);
 }
 
 export async function addAdminGroupMember(groupId: string, userId: string): Promise<void> {
@@ -1483,10 +1373,7 @@ export async function addAdminGroupMember(groupId: string, userId: string): Prom
 		method: "POST",
 		body: JSON.stringify({ userId }),
 	});
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to add member (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to add member (${res.status})`);
 }
 
 export async function removeAdminGroupMember(groupId: string, userId: string): Promise<void> {
@@ -1495,10 +1382,7 @@ export async function removeAdminGroupMember(groupId: string, userId: string): P
 		{ method: "DELETE" },
 	);
 	if (res.status === 404) return; // race: removed between list + action
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to remove member (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to remove member (${res.status})`);
 }
 
 // ── Observe-log (#201e-2) ──────────────────────────────────────────────────
@@ -1531,10 +1415,7 @@ export interface AdminObserveLogEntry extends ObserveLogEntry {
  *  can read; everyone else gets 403. */
 export async function fetchSessionObserveLog(sessionId: string): Promise<ObserveLogEntry[]> {
 	const res = await apiFetch(`/sessions/${encodeURIComponent(sessionId)}/observe-log`);
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: string };
-		throw new Error(body.error ?? `Failed to load observe log (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Failed to load observe log (${res.status})`);
 	return res.json();
 }
 
@@ -1543,7 +1424,7 @@ export async function fetchSessionObserveLog(sessionId: string): Promise<Observe
  *  dropped if the deployment ever hits the cap. */
 export async function fetchAdminObserveLog(): Promise<AdminObserveLogEntry[]> {
 	const res = await apiFetch("/admin/observe-log");
-	if (!res.ok) throw new Error(`Failed to load admin observe log (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load admin observe log (${res.status})`);
 	return res.json();
 }
 
@@ -1597,7 +1478,7 @@ export interface ObservableSession {
  *  backend SQL is the user-scoping; no auth gate beyond requireAuth). */
 export async function fetchMyGroups(): Promise<LeadGroup[]> {
 	const res = await apiFetch("/groups/mine");
-	if (!res.ok) throw new Error(`Failed to load groups (${res.status})`);
+	if (!res.ok) throw await apiErrorSaying(res, `Failed to load groups (${res.status})`);
 	return res.json();
 }
 
@@ -1606,7 +1487,8 @@ export async function fetchMyGroups(): Promise<LeadGroup[]> {
  *  Returns `[]` for a non-lead caller. */
 export async function fetchMyObservableSessions(): Promise<ObservableSession[]> {
 	const res = await apiFetch("/groups/mine/sessions");
-	if (!res.ok) throw new Error(`Failed to load observable sessions (${res.status})`);
+	if (!res.ok)
+		throw await apiErrorSaying(res, `Failed to load observable sessions (${res.status})`);
 	return res.json();
 }
 
@@ -1633,10 +1515,7 @@ export async function uploadSessionFiles(
 		headers: { "X-ST-Upload": "1" },
 		body: fd,
 	});
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? `Upload failed (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Upload failed (${res.status})`);
 	return res.json() as Promise<{ paths: string[] }>;
 }
 
@@ -1661,10 +1540,7 @@ export async function downloadSessionFile(
 	const res = await apiFetch(
 		`/sessions/${sessionId}/files?path=${encodeURIComponent(relPath)}${workQuery(work)}`,
 	);
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? `Download failed (${res.status})`);
-	}
+	if (!res.ok) throw await apiError(res, `Download failed (${res.status})`);
 	const filename = relPath.split("/").filter(Boolean).pop() ?? "download";
 	return { blob: await res.blob(), filename };
 }
@@ -1706,22 +1582,6 @@ export type WorkspacePreview =
 	| (PreviewBase & { kind: "image"; mime: string })
 	| (PreviewBase & { kind: "binary"; reason: "binary" | "too-large" });
 
-/** Carries the HTTP status so the Explorer can render 403-restricted and
- *  404-gone states differently from generic failures. */
-export class WorkspaceFsError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-		/** The backend's `code` (`stale`, `session-not-running`, `outcome-unknown`…). */
-		readonly code: string | null = null,
-		/** On `409 stale`: the hash of what is on disk now. */
-		readonly sha256: string | null = null,
-	) {
-		super(message);
-		this.name = "WorkspaceFsError";
-	}
-}
-
 /**
  * `&work=<id>` (3B F4): the request reads that work's worktree. Only the id
  * travels — never a path under `.st/`; the backend proves the work is this
@@ -1742,14 +1602,7 @@ async function workspaceFsFetch(
 		`/sessions/${encodeURIComponent(sessionId)}/fs/${endpoint}?path=${encodeURIComponent(relPath)}${workQuery(work)}`,
 		{ signal },
 	);
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new WorkspaceFsError(
-			body.error ?? `Request failed (${res.status})`,
-			res.status,
-			typeof body.code === "string" ? body.code : null,
-		);
-	}
+	if (!res.ok) throw await apiError(res, `Request failed (${res.status})`);
 	return res;
 }
 
@@ -1810,21 +1663,16 @@ export async function writeWorkspaceFile(
 			{ method: "PUT", body: JSON.stringify({ path: relPath, content, baseHash }) },
 		);
 	} catch (err) {
-		throw new WorkspaceFsError((err as Error).message, 0);
+		throw noAnswer(err);
 	}
 	const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 	if (!res.ok) {
-		throw new WorkspaceFsError(
-			typeof body.error === "string" ? body.error : `Request failed (${res.status})`,
-			res.status,
-			typeof body.code === "string" ? body.code : null,
-			typeof body.sha256 === "string" ? body.sha256 : null,
-		);
+		throw errorFromBody(res.status, body, `Request failed (${res.status})`);
 	}
 	return body as unknown as WorkspaceWriteResult;
 }
 
-/** A Files write (#895): JSON to `fs/<endpoint>`, a failure as WorkspaceFsError with its code. */
+/** A Files write (#895): JSON to `fs/<endpoint>`, a failure as an ApiError with its code. */
 async function workspaceWrite<T>(
 	sessionId: string,
 	method: "POST" | "DELETE",
@@ -1843,15 +1691,11 @@ async function workspaceWrite<T>(
 			{ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
 		);
 	} catch (err) {
-		throw new WorkspaceFsError((err as Error).message, 0);
+		throw noAnswer(err);
 	}
 	const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
 	if (!res.ok) {
-		throw new WorkspaceFsError(
-			typeof data.error === "string" ? data.error : `Request failed (${res.status})`,
-			res.status,
-			typeof data.code === "string" ? data.code : null,
-		);
+		throw errorFromBody(res.status, data, `Request failed (${res.status})`);
 	}
 	return data as T;
 }
@@ -1906,10 +1750,7 @@ export async function searchWorkspace(
 		`/sessions/${encodeURIComponent(sessionId)}/fs/search?q=${encodeURIComponent(q)}${workQuery(work)}`,
 		{ signal },
 	);
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new WorkspaceFsError(body.error ?? `Request failed (${res.status})`, res.status);
-	}
+	if (!res.ok) throw await apiError(res, `Request failed (${res.status})`);
 	return res.json();
 }
 
@@ -1941,14 +1782,7 @@ export async function planWorkspaceArchive(
 	const res = await apiFetch(
 		`/sessions/${encodeURIComponent(sessionId)}/fs/archive?${archiveQuery(paths, work)}&check=1`,
 	);
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new WorkspaceFsError(
-			body.error ?? `Request failed (${res.status})`,
-			res.status,
-			typeof body.code === "string" ? body.code : null,
-		);
-	}
+	if (!res.ok) throw await apiError(res, `Request failed (${res.status})`);
 	return res.json();
 }
 
@@ -1977,7 +1811,7 @@ export interface WorkspaceUploadResult {
  * never over an existing entry — unless `baseHash` is given: then it
  * replaces the file there only while it still is that content, #147): XHR for its progress, `X-ST-Upload: 1`
  * for the backend's CSRF guard (a multipart POST is otherwise not
- * preflighted). A refusal is a WorkspaceFsError with its code; status 0 =
+ * preflighted). A refusal is an ApiError with its code; status 0 =
  * no answer.
  */
 export function uploadToWorkspace(
@@ -1989,8 +1823,7 @@ export function uploadToWorkspace(
 	onProgress: (percent: number) => void,
 	baseHash?: string,
 ): Promise<WorkspaceUploadResult> {
-	const sentAuth = _loggedIn;
-	const sentEpoch = authEpoch;
+	const sent = sentAuth();
 	return new Promise((resolve, reject) => {
 		const xhr = new XMLHttpRequest();
 		const q = new URLSearchParams({ path: dir });
@@ -2013,19 +1846,10 @@ export function uploadToWorkspace(
 				resolve(body as unknown as WorkspaceUploadResult);
 				return;
 			}
-			if (sentAuth && xhr.status === 401 && _loggedIn && sentEpoch === authEpoch) {
-				setAuthMirror(false, false, false);
-				window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
-			}
-			reject(
-				new WorkspaceFsError(
-					typeof body.error === "string" ? body.error : `HTTP ${xhr.status}`,
-					xhr.status,
-					typeof body.code === "string" ? body.code : null,
-				),
-			);
+			expireOn401(sent, xhr.status);
+			reject(errorFromBody(xhr.status, body, `HTTP ${xhr.status}`));
 		});
-		xhr.addEventListener("error", () => reject(new WorkspaceFsError("network", 0)));
+		xhr.addEventListener("error", () => reject(new ApiError(0, null, "network")));
 		const fd = new FormData();
 		// Fields before the file: multer reads the parts in order.
 		if (baseHash !== undefined) fd.append("baseHashes", JSON.stringify({ [name]: baseHash }));
@@ -2044,7 +1868,7 @@ export interface WorkspaceBatchResult {
  * Move or delete up to 200 entries in one run inside the container
  * (`fs/batch`): each item is resolved and checked on its own and the rest
  * go on. Never across contexts. A refusal of the whole request is a
- * WorkspaceFsError (`session-not-running`, `too-many`, `outcome-unknown`…).
+ * ApiError (`session-not-running`, `too-many`, `outcome-unknown`…).
  */
 export function batchWorkspace(
 	sessionId: string,
@@ -2117,19 +1941,6 @@ export interface GitDiff {
 	binary: boolean;
 }
 
-/** Carries the HTTP status and the backend's error `code` so the Git view
- *  can render not-running / timeout / restricted states distinctly. */
-export class GitApiError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-		readonly code: string | null,
-	) {
-		super(message);
-		this.name = "GitApiError";
-	}
-}
-
 async function gitFetch(
 	sessionId: string,
 	endpoint: string,
@@ -2141,14 +1952,7 @@ async function gitFetch(
 		`/sessions/${encodeURIComponent(sessionId)}/git/${endpoint}${qs ? `?${qs}` : ""}`,
 		{ signal },
 	);
-	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new GitApiError(
-			body.error ?? `Request failed (${res.status})`,
-			res.status,
-			typeof body.code === "string" ? body.code : null,
-		);
-	}
+	if (!res.ok) throw await apiError(res, `Request failed (${res.status})`);
 	return res;
 }
 
@@ -2188,59 +1992,6 @@ export async function fetchGitLog(
 ): Promise<GitCommit[]> {
 	const body = await (await gitFetch(sessionId, "log", gitWhere(dir, work), signal)).json();
 	return body.commits;
-}
-
-// ── Fetch wrapper ───────────────────────────────────────────────────────────
-
-async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
-	// FormData carries its own multipart boundary — letting us set
-	// Content-Type would clobber that and the server would fail to
-	// parse the upload. Skip the JSON default in that case.
-	const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
-	const headers: Record<string, string> = {
-		...(isFormData ? {} : { "Content-Type": "application/json" }),
-		...((init?.headers as Record<string, string>) ?? {}),
-	};
-	// Captured before the fetch so a concurrent flip of `_loggedIn`
-	// between here and the response doesn't change how we classify the
-	// 401 below. `sentAuth` is "we believed we were logged in when this
-	// request started"; only those 401s are treated as "session expired".
-	// A 401 from /auth/login on bad credentials, with `_loggedIn === false`
-	// before the call, must NOT trigger the SESSION_EXPIRED_EVENT.
-	const sentAuth = _loggedIn;
-	// …and under which account: a 401 may only end the generation it was
-	// sent under. One sent for an account that has since logged out (and
-	// another logged in) answers for that old account, not this one.
-	const sentEpoch = authEpoch;
-	// `credentials: "include"` is mandatory for cookie-based auth across
-	// origins (frontend on Pages, backend on Tunnel). Without it the
-	// browser silently drops the auth cookie.
-	const res = await fetch(`${API_BASE}${path}`, {
-		...init,
-		headers,
-		credentials: "include",
-	});
-
-	// Centralised stale-cookie handling (#95). Without this, the 15 s
-	// session poll toasts an error every 15 s forever once the JWT
-	// expires, because nothing else flips `_loggedIn` on 401.
-	//
-	// - sentAuth distinguishes authed 401s from unauthed ones like a
-	//   wrong-password /auth/login on a logged-out session — we mustn't
-	//   pretend a session existed when one didn't.
-	// - 401 is specifically "session stale"; 403 is policy and must not
-	//   trigger a logout.
-	// - `_loggedIn` check dedups concurrent 401 bursts (session poll +
-	//   a user-triggered call racing): the first one through flips it
-	//   false and the rest see false, so the event fires exactly once.
-	// - `sentEpoch` drops a 401 that belongs to an earlier account; it
-	//   also dedups the burst: the first 401 bumps the generation.
-	if (sentAuth && res.status === 401 && _loggedIn && sentEpoch === authEpoch) {
-		setAuthMirror(false, false, false);
-		window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
-	}
-
-	return res;
 }
 
 // ── ACP agents (experimental) ───────────────────────────────────────────────
@@ -2956,8 +2707,7 @@ export async function setAutomationStop(stopped: boolean): Promise<AutomationSto
 		method: "POST",
 	});
 	const body = (await res.json().catch(() => ({}))) as AutomationStop & { error?: string };
-	if (!res.ok)
-		throw Object.assign(new Error(body.error ?? `HTTP ${res.status}`), { status: res.status });
+	if (!res.ok) throw errorFromBody(res.status, body, `HTTP ${res.status}`);
 	return body;
 }
 
@@ -2975,17 +2725,8 @@ export interface AcpTaskSummary {
 	archived: number;
 }
 
-async function acpJson<T>(path: string, init?: RequestInit): Promise<T> {
-	const res = await apiFetch(`/acp${path}`, init);
-	const body = (await res.json().catch(() => ({}))) as T & { error?: string; message?: string };
-	if (!res.ok)
-		throw Object.assign(new Error(body.message ?? body.error ?? `HTTP ${res.status}`), {
-			status: res.status,
-			code: body.error,
-			body,
-		});
-	return body;
-}
+const acpJson = <T>(path: string, init?: RequestInit): Promise<T> =>
+	requestJson<T>(`/acp${path}`, init);
 
 /**
  * `running` as a list of ids. The frontend (Pages) goes live at merge, the
@@ -3530,8 +3271,7 @@ export function acpUploadShared(
 	onProgress: (percent: number) => void,
 ): { done: Promise<AcpSharedFile>; abort: () => void } {
 	const xhr = new XMLHttpRequest();
-	const sentAuth = _loggedIn;
-	const sentEpoch = authEpoch;
+	const sent = sentAuth();
 	const done = new Promise<AcpSharedFile>((resolve, reject) => {
 		const q = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
 		xhr.open("POST", `${API_BASE}/acp/shared${q}`);
@@ -3552,13 +3292,8 @@ export function acpUploadShared(
 				resolve(body as unknown as AcpSharedFile);
 				return;
 			}
-			// The same stale-cookie rule as apiFetch.
-			if (sentAuth && xhr.status === 401 && _loggedIn && sentEpoch === authEpoch) {
-				setAuthMirror(false, false, false);
-				window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
-			}
-			const code = typeof body.error === "string" ? body.error : null;
-			reject(Object.assign(new ApiCodeError(`HTTP ${xhr.status}`, code, xhr.status), { body }));
+			expireOn401(sent, xhr.status);
+			reject(errorFromBody(xhr.status, body, `HTTP ${xhr.status}`));
 		});
 		xhr.addEventListener("error", () => reject(new Error("network")));
 		xhr.addEventListener("abort", () => reject(new Error("aborted")));
@@ -3682,19 +3417,12 @@ export const acpDeleteShared = async (f: Pick<AcpSharedFile, "id" | "projectId">
 	const r = await acpSharedBatch(f.projectId, "delete", [f.id]);
 	// Already deleted or gone: the same outcome.
 	const why = r.skipped[0]?.reason;
-	if (why === "forbidden") throw Object.assign(new Error(why), { status: 403, code: why, body: r });
+	if (why === "forbidden") throw new ApiError(403, why, why, { ...r });
 };
 
 export async function fetchSharedBlob(id: number): Promise<Blob> {
 	const res = await apiFetch(`/acp/shared/${id}`);
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-		throw new ApiCodeError(
-			`HTTP ${res.status}`,
-			typeof body.error === "string" ? body.error : null,
-			res.status,
-		);
-	}
+	if (!res.ok) throw await apiError(res);
 	return res.blob();
 }
 /** A shared file's record (the video frame's size before any download). */
@@ -3711,14 +3439,7 @@ export async function fetchSharedProgress(
 	onProgress: (loaded: number, total: number | null) => void,
 ): Promise<Blob> {
 	const res = await apiFetch(`/acp/shared/${id}`, { signal });
-	if (!res.ok) {
-		const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-		throw new ApiCodeError(
-			`HTTP ${res.status}`,
-			typeof body.error === "string" ? body.error : null,
-			res.status,
-		);
-	}
+	if (!res.ok) throw await apiError(res);
 	const len = Number(res.headers.get("content-length"));
 	const total = Number.isFinite(len) && len > 0 ? len : null;
 	const type = res.headers.get("content-type") ?? "";
@@ -4263,7 +3984,7 @@ export const updateMessageTemplate = (id: number, t: MessageTemplateInput) =>
 export const deleteMessageTemplate = async (id: number): Promise<void> => {
 	const res = await apiFetch(`/acp/message-templates/${id}`, { method: "DELETE" });
 	// 404: already gone — what was asked is true.
-	if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+	if (!res.ok && res.status !== 404) throw await apiErrorSaying(res, `HTTP ${res.status}`);
 };
 /** One insertion counted (`uses` + 1). Nothing waits on it; a failure is dropped. */
 export const useMessageTemplate = (id: number): Promise<void> =>

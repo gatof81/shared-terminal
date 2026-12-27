@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./http.js";
 
 const mainState = vi.hoisted(() => ({
 	activeSessionId: null as string | null,
@@ -36,26 +37,7 @@ vi.mock("./main.js", () => ({
 }));
 
 const api = vi.hoisted(() => {
-	class GitApiError extends Error {
-		constructor(
-			message: string,
-			readonly status: number,
-			readonly code: string | null,
-		) {
-			super(message);
-		}
-	}
-	class WorkspaceFsError extends Error {
-		constructor(
-			message: string,
-			readonly status: number,
-		) {
-			super(message);
-		}
-	}
 	return {
-		GitApiError,
-		WorkspaceFsError,
 		fetchGitStatus: vi.fn(),
 		fetchGitDiff: vi.fn(),
 		fetchGitLog: vi.fn(),
@@ -281,9 +263,7 @@ describe("view switching", () => {
 
 	it("keeps a user-chosen Git view on a stopped session instead of forcing Files", async () => {
 		mainState.currentTerminals = new Map();
-		api.fetchGitStatus.mockRejectedValue(
-			new api.GitApiError("not running", 409, "session-not-running"),
-		);
+		api.fetchGitStatus.mockRejectedValue(new ApiError(409, "session-not-running", "not running"));
 		selectSession("s1", "stopped");
 		await flush();
 		// Stopped → landed on Files; the user picks Git.
@@ -348,7 +328,7 @@ describe("status states", () => {
 
 	it("not a repository: offers found candidates and reloads with dir", async () => {
 		api.fetchGitStatus.mockResolvedValueOnce({ repo: false, candidates: ["app", "lib"] });
-		api.fetchGitLog.mockRejectedValueOnce(new api.GitApiError("no repo", 502, "git-failed"));
+		api.fetchGitLog.mockRejectedValueOnce(new ApiError(502, "git-failed", "no repo"));
 		await openGit();
 		expect($("git-list").textContent).toContain("no es un repositorio git");
 		expect($("git-list").textContent).toContain("Repositorios encontrados");
@@ -363,9 +343,9 @@ describe("status states", () => {
 	it("session not running: explains, offers Start, and reloads once the poll says running", async () => {
 		mainState.currentTerminals = new Map();
 		api.fetchGitStatus.mockRejectedValueOnce(
-			new api.GitApiError("Session is not running", 409, "session-not-running"),
+			new ApiError(409, "session-not-running", "Session is not running"),
 		);
-		api.fetchGitLog.mockRejectedValueOnce(new api.GitApiError("x", 409, "session-not-running"));
+		api.fetchGitLog.mockRejectedValueOnce(new ApiError(409, "session-not-running", "x"));
 		await openGit("s1", "stopped");
 		expect($("git-list").textContent).toContain("no está en marcha");
 		buttonNamed($("git-list"), "Poner en marcha")?.click();
@@ -385,12 +365,10 @@ describe("status states", () => {
 	});
 
 	it("errors: timeout message, generic error with Retry", async () => {
-		api.fetchGitStatus.mockRejectedValueOnce(
-			new api.GitApiError("git status timed out", 504, "timeout"),
-		);
+		api.fetchGitStatus.mockRejectedValueOnce(new ApiError(504, "timeout", "git status timed out"));
 		await openGit();
 		expect($("git-list").textContent).toContain("tardó demasiado");
-		api.fetchGitStatus.mockRejectedValueOnce(new api.GitApiError("boom", 502, "git-failed"));
+		api.fetchGitStatus.mockRejectedValueOnce(new ApiError(502, "git-failed", "boom"));
 		buttonNamed($("git-list"), "Reintentar")?.click();
 		await flush();
 		expect($("git-list").textContent).toContain("El servidor respondió con un error (502).");
@@ -527,12 +505,12 @@ describe("diff", () => {
 	it("explains a 403 and offers Retry on other failures", async () => {
 		api.fetchGitStatus.mockResolvedValue(DIRTY);
 		await openGit();
-		api.fetchGitDiff.mockRejectedValueOnce(new api.GitApiError("restricted", 403, null));
+		api.fetchGitDiff.mockRejectedValueOnce(new ApiError(403, null, "restricted"));
 		rowFor("unstaged:src/app.ts")?.click();
 		await flush();
 		expect($("git-diff").textContent).toContain("restringid");
 		expect(buttonNamed($("git-diff"), "Reintentar")).toBeUndefined();
-		api.fetchGitDiff.mockRejectedValueOnce(new api.GitApiError("nope", 502, "git-failed"));
+		api.fetchGitDiff.mockRejectedValueOnce(new ApiError(502, "git-failed", "nope"));
 		rowFor("staged:src/new.ts")?.click();
 		await flush();
 		expect($("git-diff").textContent).toContain("No se pudo cargar el diff");

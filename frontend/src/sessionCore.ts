@@ -92,6 +92,7 @@ import {
 	sessionActions,
 	terminalState,
 } from "./sessionActions.js";
+import { sessionRefusal } from "./sessionWords.js";
 import { badgeFor, clearBadge, recordOutput } from "./tabActivity.js";
 import { openTerminalSession, type SessionStatus } from "./terminal.js";
 import {
@@ -208,7 +209,8 @@ export async function runSessionAction(s: SessionInfo, id: SessionActionId): Pro
 				await refreshSessions();
 				if (id === "restore") showToast(`Sesión «${s.name}» restaurada`);
 			} catch (err) {
-				showToast((err as Error).message, true);
+				const verb = id === "restore" ? "restaurar" : "poner en marcha";
+				showToast(sessionRefusal(err, `No se pudo ${verb} «${s.name}»`), true);
 			}
 			return;
 		case "stop": {
@@ -227,7 +229,7 @@ export async function runSessionAction(s: SessionInfo, id: SessionActionId): Pro
 				await stopSession(s.sessionId);
 				await refreshSessions();
 			} catch (err) {
-				showToast((err as Error).message, true);
+				showToast(sessionRefusal(err, `No se pudo detener «${s.name}»`), true);
 			}
 			return;
 		}
@@ -291,7 +293,8 @@ export async function runSessionAction(s: SessionInfo, id: SessionActionId): Pro
 				}
 				await refreshSessions();
 			} catch (err) {
-				showToast((err as Error).message, true);
+				const verb = hard ? "eliminar" : "terminar";
+				showToast(sessionRefusal(err, `No se pudo ${verb} «${s.name}»`), true);
 			}
 			return;
 		}

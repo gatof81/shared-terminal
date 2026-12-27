@@ -36,7 +36,7 @@ import {
 	utf8Bytes,
 } from "./knowledgeModel.js";
 import { projectName } from "./projectDirectory.js";
-import { el } from "./ui.js";
+import { el, errorText } from "./ui.js";
 
 export type KnowledgeFormMode =
 	| { kind: "new"; projectId: string }
@@ -565,21 +565,27 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 				text: `No hay una tarea #${sourceRef.value.replace(/^#/, "")} en este proyecto.`,
 			};
 		if (e.code === "bad-source-ref") return { field: "source", text: "Esa fuente no es válida." };
-		if (e.code === "not-found" || e.status === 404) {
+		// Only the entry's own 404 means it is gone: the backend also answers
+		// 404 for the message it cites and for the project.
+		if (e.code === "not-found") {
 			gone = true;
 			return { text: "Esta entrada ya no existe. Lo que escribiste se puede copiar." };
 		}
-		if (e.code === "archived")
-			return { text: "El proyecto está archivado: su conocimiento se puede leer, no cambiar." };
-		if (e.code === "not-live")
-			return { text: "Esta entrada ya no está vigente: se reemplazó o se invalidó." };
-		if (typeof e.status !== "number" || e.status === 0)
-			return { text: "No se pudo guardar: no hay conexión con el servidor. Volvé a intentar." };
-		if (e.status >= 500)
+		if (e.code === "message-not-found")
 			return {
-				text: `No se pudo guardar: el servidor respondió con un error (${e.status}). Volvé a intentar en unos segundos.`,
+				field: "source",
+				text: `No hay un mensaje #${sourceRef.value.replace(/^#/, "")} que se pueda citar.`,
 			};
-		return { text: "No se pudo guardar." };
+		return {
+			text: errorText(e, {
+				failed: "No se pudo guardar",
+				codes: {
+					"project-not-found": "Este proyecto ya no existe.",
+					archived: "El proyecto está archivado: su conocimiento se puede leer, no cambiar.",
+					"not-live": "Esta entrada ya no está vigente: se reemplazó o se invalidó.",
+				},
+			}),
+		};
 	};
 
 	form.addEventListener("submit", (e) => {

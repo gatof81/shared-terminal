@@ -9,18 +9,14 @@
  * until closed, with the reasons in words and only the skipped still marked.
  */
 
-import {
-	batchWorkspace,
-	type WorkspaceBatchResult,
-	type WorkspaceEntry,
-	WorkspaceFsError,
-} from "./api.js";
+import { batchWorkspace, type WorkspaceBatchResult, type WorkspaceEntry } from "./api.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { type MoveItem, openMovePicker } from "./filesMove.js";
+import { ApiError } from "./http.js";
 import { isMobile } from "./main.js";
 import { isLayer, pushLayer } from "./router.js";
 import { button, el } from "./ui.js";
@@ -321,11 +317,11 @@ async function runBatch(
 	running = true;
 	renderBar();
 	let result: WorkspaceBatchResult | null = null;
-	let failure: WorkspaceFsError | null = null;
+	let failure: ApiError | null = null;
 	try {
 		result = await batchWorkspace(sid, op, paths, dest, work);
 	} catch (err) {
-		failure = err instanceof WorkspaceFsError ? err : new WorkspaceFsError(String(err), 0);
+		failure = err instanceof ApiError ? err : new ApiError(0, null, String(err));
 	}
 	running = false;
 	if (sid !== host.sessionId() || work !== host.work()) return;
@@ -392,7 +388,7 @@ function report(
 	sent: string[],
 	drafts: string[],
 	result: WorkspaceBatchResult | null,
-	failure: WorkspaceFsError | null = null,
+	failure: ApiError | null = null,
 ): void {
 	const total = sent.length + drafts.length;
 	const where = dest === null ? "" : ` a ${dest === "" ? "la raíz" : `${dest}/`}`;

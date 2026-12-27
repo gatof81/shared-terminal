@@ -18,7 +18,6 @@
 import {
 	previewWorkspaceFile,
 	startSession,
-	WorkspaceFsError,
 	type WorkspacePreview,
 	writeWorkspaceFile,
 } from "./api.js";
@@ -30,6 +29,7 @@ import { showToast } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
 import { workingIn } from "./filesAgents.js";
 import { clockTime } from "./format.js";
+import { ApiError } from "./http.js";
 import { isMobile, sessions } from "./main.js";
 import { refreshSessions } from "./sessionCore.js";
 import { button, el } from "./ui.js";
@@ -339,7 +339,7 @@ async function save(d: Draft, overwrite?: string): Promise<void> {
 		const r = await writeWorkspaceFile(d.sessionId, d.path, body, overwrite ?? d.baseHash, d.work);
 		saved(d, r.sha256, snapshot);
 	} catch (err) {
-		const e = err instanceof WorkspaceFsError ? err : new WorkspaceFsError(String(err), 0);
+		const e = err instanceof ApiError ? err : new ApiError(0, null, String(err));
 		await failed(d, e, body, snapshot);
 	} finally {
 		d.saving = false;
@@ -365,12 +365,15 @@ function saved(d: Draft, hash: string, snapshot: ReturnType<CodeEditor["snapshot
 
 async function failed(
 	d: Draft,
-	e: WorkspaceFsError,
+	e: ApiError,
 	body: string,
 	snapshot: ReturnType<CodeEditor["snapshot"]>,
 ): Promise<void> {
 	if (e.code === "stale") {
-		d.problem = { kind: "stale", hash: e.sha256 };
+		d.problem = {
+			kind: "stale",
+			hash: typeof e.body.sha256 === "string" ? e.body.sha256 : null,
+		};
 		return;
 	}
 	if (e.code === "session-not-running") {
@@ -521,7 +524,7 @@ async function showDiff(d: Draft): Promise<void> {
 		if (drafts.get(d.key) !== d) return;
 		d.diff = null;
 		showToast(
-			err instanceof WorkspaceFsError && err.status === 404
+			err instanceof ApiError && err.status === 404
 				? "El archivo ya no existe en el disco."
 				: "No se pudo leer la versión del disco. Volvé a intentar.",
 			true,

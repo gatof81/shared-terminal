@@ -22,7 +22,6 @@ import {
 	fetchGitDiff,
 	fetchGitLog,
 	fetchGitStatus,
-	GitApiError,
 	type GitArea,
 	type GitChange,
 	type GitCommit,
@@ -32,6 +31,7 @@ import {
 import { parseUnifiedDiff } from "./diff.js";
 import { appendDiffRows } from "./diffTable.js";
 import { relativeDate } from "./format.js";
+import { ApiError } from "./http.js";
 import { activeSessionId, isMobile, sessions } from "./main.js";
 import { runSessionAction } from "./sessionCore.js";
 import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
@@ -316,8 +316,8 @@ export function refreshRootGitStatus(): void {
 			if (gen !== generation) return;
 			rootStatus = {
 				status: "error",
-				code: err instanceof GitApiError ? err.code : null,
-				httpStatus: err instanceof GitApiError ? err.status : 0,
+				code: err instanceof ApiError ? err.code : null,
+				httpStatus: err instanceof ApiError ? err.status : 0,
 			};
 		} finally {
 			if (gen === generation) {
@@ -432,7 +432,7 @@ async function load(): Promise<void> {
 			},
 			(err: unknown) => {
 				if (stale()) return;
-				const httpStatus = err instanceof GitApiError ? err.status : 0;
+				const httpStatus = err instanceof ApiError ? err.status : 0;
 				// The work is gone: one state over the whole view (toolsView.ts).
 				if (work !== null && (httpStatus === 404 || httpStatus === 403))
 					reportWorkGone(sessionId, work);
@@ -440,7 +440,7 @@ async function load(): Promise<void> {
 					status: "error",
 					message: (err as Error).message,
 					httpStatus,
-					code: err instanceof GitApiError ? err.code : null,
+					code: err instanceof ApiError ? err.code : null,
 				};
 				notifyStatus();
 				renderAll();
@@ -498,8 +498,8 @@ async function openDiff(sel: Selected): Promise<void> {
 			diff = {
 				status: "error",
 				message: (err as Error).message,
-				httpStatus: err instanceof GitApiError ? err.status : 0,
-				code: err instanceof GitApiError ? err.code : null,
+				httpStatus: err instanceof ApiError ? err.status : 0,
+				code: err instanceof ApiError ? err.code : null,
 			};
 		}
 		renderDiff();

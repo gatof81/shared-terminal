@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./http.js";
 
 const fetchSharedBlob = vi.fn();
 const fetchSharedProgress = vi.fn();
@@ -80,7 +81,7 @@ describe("an agent's answer", () => {
 		document.body.replaceChildren();
 	});
 	it("404 is «ya no está disponible» in the same frame", async () => {
-		fetchSharedBlob.mockRejectedValue(Object.assign(new Error("x"), { status: 404 }));
+		fetchSharedBlob.mockRejectedValue(new ApiError(404, "not-found", "x"));
 		const md = markdownBlock("![a.png](shared:4)");
 		document.body.append(md);
 		await vi.waitFor(() =>
@@ -118,8 +119,6 @@ describe("a person's message", () => {
 		expect(body.querySelector(".shared-card-name")?.textContent).toBe("b.log");
 	});
 });
-
-const { ApiCodeError } = await import("./api.js");
 
 describe("a video (Adjuntos II)", () => {
 	const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -190,12 +189,12 @@ describe("a video (Adjuntos II)", () => {
 		expect((signal as AbortSignal | null)?.aborted).toBe(true);
 		expect(frame(root).dataset.state).toBe("idle");
 
-		fetchSharedProgress.mockRejectedValueOnce(new ApiCodeError("HTTP 502", null, 502));
+		fetchSharedProgress.mockRejectedValueOnce(new ApiError(502, null, "HTTP 502"));
 		frame(root).querySelector("button")?.click();
 		await tick();
 		expect(frame(root).dataset.state).toBe("error");
 		expect(frame(root).textContent).toContain("No se pudo cargar a.webm.");
-		fetchSharedProgress.mockRejectedValueOnce(new ApiCodeError("HTTP 404", "not-found", 404));
+		fetchSharedProgress.mockRejectedValueOnce(new ApiError(404, "not-found", "HTTP 404"));
 		[...frame(root).querySelectorAll("button")]
 			.find((b) => b.textContent === "Reintentar")
 			?.click();
@@ -270,7 +269,7 @@ describe("a link whose text names no type: the card reads the record (#463, #598
 		expect(acpSharedMeta).toHaveBeenCalledTimes(1);
 	});
 	it("a deleted file: «ya no está disponible» in place of the buttons", async () => {
-		acpSharedMeta.mockRejectedValue(new ApiCodeError("HTTP 404", "not-found", 404));
+		acpSharedMeta.mockRejectedValue(new ApiError(404, "not-found", "HTTP 404"));
 		const c = card("[el viejo](shared:45)");
 		await vi.waitFor(() => expect(c.dataset.state).toBe("gone"));
 		expect(c.querySelector(".shared-card-acts")?.textContent).toBe(

@@ -16,7 +16,6 @@ import {
 	planWorkspaceArchive,
 	renameWorkspaceEntry,
 	type WorkspaceEntry,
-	WorkspaceFsError,
 	workspaceArchiveUrl,
 } from "./api.js";
 import { linkLabel } from "./appLinks.js";
@@ -31,6 +30,7 @@ import { type MoveItem, movedText, openMovePicker } from "./filesMove.js";
 import { pick } from "./filesUpload.js";
 import { formatBytes } from "./format.js";
 import { showGitChange } from "./gitView.js";
+import { ApiError } from "./http.js";
 import { projectRouteHash, readProjectRoute, routeHash } from "./router.js";
 import { baseName, joinPath, parentPath } from "./workspacePaths.js";
 
@@ -91,7 +91,7 @@ export function nameProblem(name: string): string | null {
 
 /** What a refused write says, in the person's words (never the raw code). */
 function refusal(e: unknown, name: string, dir: string): string {
-	if (!(e instanceof WorkspaceFsError)) return "No se pudo. Volvé a intentar.";
+	if (!(e instanceof ApiError)) return "No se pudo. Volvé a intentar.";
 	switch (e.code) {
 		case "exists":
 			return `Ya existe ${name} en ${dirLabel(dir)}`;
@@ -157,7 +157,7 @@ export function create(dir: string, type: "file" | "dir"): void {
 				created = (await createWorkspaceEntry(sid, path, type, work)).path;
 				return null;
 			} catch (e) {
-				if (e instanceof WorkspaceFsError && e.code === "outcome-unknown") void host.reloadDir(dir);
+				if (e instanceof ApiError && e.code === "outcome-unknown") void host.reloadDir(dir);
 				return refusal(e, name, dir);
 			}
 		},
@@ -209,7 +209,7 @@ export function rename(path: string, entry: WorkspaceEntry): void {
 				renamed = to;
 				return null;
 			} catch (e) {
-				if (e instanceof WorkspaceFsError && e.code === "outcome-unknown") void host.reloadDir(dir);
+				if (e instanceof ApiError && e.code === "outcome-unknown") void host.reloadDir(dir);
 				return refusal(e, name, dir);
 			}
 		},
@@ -256,12 +256,12 @@ export function remove(path: string, entry: WorkspaceEntry): void {
 		try {
 			await deleteWorkspaceEntry(sid, path, isDir, work);
 		} catch (e) {
-			if (e instanceof WorkspaceFsError && e.code === "session-not-running") {
+			if (e instanceof ApiError && e.code === "session-not-running") {
 				edit.whenRunning(() => remove(path, entry));
 				return;
 			}
 			showToast(refusal(e, entry.name, dir), true);
-			if (e instanceof WorkspaceFsError && (e.code === "not-found" || e.code === "outcome-unknown"))
+			if (e instanceof ApiError && (e.code === "not-found" || e.code === "outcome-unknown"))
 				void host.reloadDir(dir);
 			return;
 		}
@@ -339,7 +339,7 @@ export async function downloadPaths(paths: string[], title: string, label: strin
 		plan = await planWorkspaceArchive(sid, paths, work);
 	} catch (e) {
 		showToast(
-			e instanceof WorkspaceFsError && e.status === 404
+			e instanceof ApiError && e.status === 404
 				? `${label} ya no existe. Actualizá el árbol.`
 				: "No se pudo preparar la descarga. Volvé a intentar.",
 			true,
