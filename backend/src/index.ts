@@ -47,7 +47,11 @@ import { DockerManager } from "./dockerManager.js";
 import { prepareDrain } from "./httpDrain.js";
 import { IdleSweeper, listRunningSessionIds } from "./idleSweeper.js";
 import { logger } from "./logger.js";
-import { createPortDispatcher, validatePortProxyBaseDomain } from "./portDispatcher.js";
+import {
+	corsOriginsCoverDispatcher,
+	createPortDispatcher,
+	validatePortProxyBaseDomain,
+} from "./portDispatcher.js";
 import { ProjectDirectory } from "./projects/directory.js";
 import { requestIdMiddleware } from "./requestContext.js";
 import { buildAcpRouter } from "./routes/acp.js";
@@ -232,6 +236,11 @@ let bellSweeper: BellSweeper | null = null;
 // dev/local without a Tunnel keeps working. Logged once here so the
 // unset case is visible at boot.
 const PORT_PROXY_BASE_DOMAIN = validatePortProxyBaseDomain(process.env.PORT_PROXY_BASE_DOMAIN);
+const corsCoversDispatcher = corsOriginsCoverDispatcher(CORS_ORIGINS, PORT_PROXY_BASE_DOMAIN);
+if (corsCoversDispatcher) {
+	logger.error(corsCoversDispatcher);
+	process.exit(1);
+}
 if (PORT_PROXY_BASE_DOMAIN) {
 	logger.info(`[server] port dispatcher enabled at *.${PORT_PROXY_BASE_DOMAIN}`);
 	// PR #223 round 6 SHOULD-FIX. With port exposure on, the JWT

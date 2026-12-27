@@ -40,7 +40,7 @@ import type {
 } from "node:http";
 import type { Duplex } from "node:stream";
 import httpProxy from "http-proxy";
-import { AUTH_COOKIE_NAME, isAllowedWsOrigin, verifyJwt } from "./auth.js";
+import { AUTH_COOKIE_NAME, isAllowedWsOrigin, originMatches, verifyJwt } from "./auth.js";
 import { logger } from "./logger.js";
 import { lookupDispatchTarget } from "./portMappings.js";
 import type { JwtPayload } from "./types.js";
@@ -178,6 +178,38 @@ export function makeHostParser(
 		}
 		return { containerPort, sessionId: m[2]!.toLowerCase() };
 	};
+}
+
+/**
+ * Startup check: `CORS_ORIGINS` must not cover the dispatcher's own
+ * hostnames. Those pages serve whatever runs inside a session, so an
+ * allowlist entry that matches them (typically a `*` glob over the base
+ * domain) would hand them the API's credentialed CORS and the WS origin
+ * check. Returns the error message, or null when the config is fine or
+ * the dispatcher is off.
+ *
+ * The sample host is built for the real parser and the real matcher is
+ * asked about it, so the check can't drift from either.
+ */
+export function corsOriginsCoverDispatcher(
+	allowedOrigins: readonly string[],
+	baseDomain: string | null,
+): string | null {
+	if (!baseDomain) return null;
+	const host = `p8080-00000000-0000-4000-8000-000000000000.${baseDomain}`;
+	if (!makeHostParser(baseDomain)(host)) {
+		throw new Error(`sample dispatcher host ${host} does not parse`);
+	}
+	for (const origin of [`https://${host}`, `http://${host}`]) {
+		if (originMatches(origin, allowedOrigins)) {
+			return (
+				`[server] CORS_ORIGINS accepts ${origin}, a port-dispatcher host under ` +
+				`PORT_PROXY_BASE_DOMAIN=${baseDomain}. List the frontend's origins ` +
+				"explicitly, without a pattern that covers the dispatcher's subdomains."
+			);
+		}
+	}
+	return null;
 }
 
 /**
