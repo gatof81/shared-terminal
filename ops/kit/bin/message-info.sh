@@ -32,6 +32,9 @@ conf_file_safe "$KIT_ETC/host.conf" || usage "$KIT_ETC/host.conf must be root's 
 conf_load "$KIT_ETC/host.conf" HOST_SCHEMA || usage "invalid $KIT_ETC/host.conf"
 conf_into H
 docker inspect "${H[APP_CONTAINER]}" >/dev/null 2>&1 || stop "app container ${H[APP_CONTAINER]} not found"
+# With the backend down the same SELECT reads the database file (lib/common.sh, kit_db_auto): the operator's
+# message that was running when it fell is still `running` in it.
+kit_db_auto
 ROWS=$(q "SELECT m.id, m.to_id, m.from_id, m.kind, m.state,
   (SELECT COUNT(*) FROM acp_agents a WHERE a.name = m.to_id AND a.owner_user_id = m.owner_user_id) AS agent,
   CASE WHEN m.owner_user_id = ? THEN 1 ELSE 0 END AS mine

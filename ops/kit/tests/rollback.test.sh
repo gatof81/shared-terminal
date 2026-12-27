@@ -50,6 +50,58 @@ ok "the running count read answered an error text: refused" '[ "$(rc "$out")" = 
 out=$(gate '[ "$2" != none ] && printf "end\t0\n"' '[ "$2" != none ] && echo 0' "")
 ok "no app container: both reads fail and the gate refuses" '[ "$(rc "$out")" = "gate rc=1" ] && [ "$(sort -u "$T/g/docker.args")" = none ]'
 
+# ── the backend down: the same reads on the database file (KIT_DB=stopped, db_node) ──
+IMG=sha256:$(printf 'b%.0s' {1..64})
+# stopped <body> [<app container id>] — a stubbed docker: inspect answers the app's image and its database mount
+# ($T/s/mount, empty = none), run records its argv and answers what $T/s/answer says.
+stopped() {
+	rm -rf "$T/s" && mkdir "$T/s"
+	printf '%s' "${MOUNT-/srv/db-dir}" >"$T/s/mount"
+	bash -c '
+source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"
+S=$2 IMG=$3 APP=$5
+app_id() { printf "%s" "$APP"; }
+docker() {
+	case $1 in
+	inspect) case "$*" in *Mounts*) cat "$S/mount" ;; *.Image*) echo "$IMG" ;; *State*) cat "$S/state" ;; esac ;;
+	run) printf "%s\n" "$@" >"$S/run.args"; [ -f "$S/answer" ] && sh -c "$(cat "$S/answer")" ;;
+	exec) echo exec >>"$S/exec.log" ;;
+	esac
+}
+KIT_DB=stopped
+eval "$4"' _ "$HERE" "$T/s" "$IMG" "$1" "${2-app1}"
+}
+args() { paste -sd' ' "$T/s/run.args"; }
+echo 'echo "[{\"n\":3}]"' >"$T/answer-n3"
+out=$(stopped 'cp "$S/../answer-n3" "$S/answer"; q "SELECT COUNT(*) AS n FROM sessions WHERE status = ?" running')
+ok "stopped: q answers the rows the file gives" '[ "$out" = "[{\"n\":3}]" ]'
+ok "stopped: a throwaway container of the app's image, no network, never pulled" '[[ "$(args)" == "run --rm --pull never --network none "* ]] && grep -qx -- "--entrypoint" "$T/s/run.args" && [ "$(grep -A1 -x -- "--entrypoint" "$T/s/run.args" | tail -1)" = node ] && [ "$(grep -A2 -x -- "--entrypoint" "$T/s/run.args" | tail -1)" = "$IMG" ]'
+ok "stopped: the app's database mount, at its own path, with DB_PATH there" 'grep -qxF -- "/srv/db-dir:/var/lib/shared-terminal/db" "$T/s/run.args" && grep -qxF -- "DB_PATH=/var/lib/shared-terminal/db/db.sqlite" "$T/s/run.args"'
+ok "stopped: the SQL and its parameters as data, never spliced" 'grep -qxF -- "SQL=SELECT COUNT(*) AS n FROM sessions WHERE status = ?" "$T/s/run.args" && grep -qxF -- "PARAMS=[\"running\"]" "$T/s/run.args"'
+ok "stopped: read-only, node:sqlite, never the db layer of the backend (openDb migrates)" 'grep -qF "readOnly:true" "$T/s/run.args" && ! grep -qF "dist/db.js" "$T/s/run.args"'
+ok "stopped: no docker exec into the app" '[ ! -e "$T/s/exec.log" ]'
+ok "stopped: no environment of the app is passed (its secrets)" '! grep -qE -- "--env-file|SECRETS|JWT" "$T/s/run.args"'
+out=$(stopped 'echo "exit 1" >"$S/answer"; q "SELECT 1"')
+ok "stopped: a failed read is an ERR text, never an empty answer" '[[ $out == ERR* ]]'
+out=$(MOUNT='' stopped 'q "SELECT 1"; echo; db_node "x"; echo "rc=$?"')
+ok "stopped: no database mount on the app container: ERR, and no container run" '[[ $(head -1 <<<"$out") == ERR* ]] && grep -qx "rc=1" <<<"$out" && [ ! -e "$T/s/run.args" ]'
+out=$(MOUNT=relative stopped 'db_node "x"; echo "rc=$?"')
+ok "stopped: a mount source that is not an absolute path: refused" 'grep -qx "rc=1" <<<"$out" && [ ! -e "$T/s/run.args" ]'
+out=$(stopped 'db_node "x"; echo "rc=$?"' "")
+ok "stopped: no app container: refused" 'grep -qx "rc=1" <<<"$out" && [ ! -e "$T/s/run.args" ]'
+out=$(stopped 'printf "%s" "printf \"jefe\\trunning\\nend\\t1\\n\"" >"$S/answer"; mkdir "$S/g"; manager_gate_reads "$S/g"; echo 0 >"$S/g/running.txt"; manager_rollback_gate "$S/g/managers.tsv" "$S/g/running.txt"; echo "gate rc=$?"')
+ok "stopped: the Manager reads come from the file, and the gate still refuses a running Manager" '[ "$(tail -1 <<<"$out")" = "gate rc=1" ] && grep -qF "Manager [jefe]" <<<"$out" && [ ! -e "$T/s/exec.log" ]'
+out=$(stopped 'mkdir "$S/g"; manager_gate_reads "$S/g"; manager_rollback_gate "$S/g/managers.tsv" "$S/g/running.txt"; echo "gate rc=$?"')
+ok "stopped: an unreadable file is a refusal of the Manager gate, never no Manager" '[ "$(tail -1 <<<"$out")" = "gate rc=1" ]'
+auto() { stopped "echo \"$1\" >\"\$S/state\"; declare -A H=([APP_CONTAINER]=app); kit_db_auto; echo \$KIT_DB"; }
+ok "kit_db_auto: a running app container is read through the backend" '[ "$(auto "true false")" = live ]'
+ok "kit_db_auto: a stopped one from the file" '[ "$(auto "false false")" = stopped ]'
+ok "kit_db_auto: one between two restarts from the file" '[ "$(auto "true true")" = stopped ]'
+ok "kit_db_auto: an unreadable state from the file (the read refuses if that fails too)" '[ "$(auto "")" = stopped ]'
+for f in owner-approval.sh message-info.sh; do
+	ok "$f chooses where to read (kit_db_auto) before its SELECT" '[ "$(grep -n "^kit_db_auto$" "$HERE/bin/$f" | cut -d: -f1)" -lt "$(grep -n "q \"SELECT" "$HERE/bin/$f" | cut -d: -f1)" ]'
+done
+
 # ── where bin/rollback.sh calls it ──
 S=$HERE/bin/rollback.sh
 line() { grep -nE -- "$1" "$S" | head -1 | cut -d: -f1; }
@@ -62,6 +114,13 @@ done
 ok "the gate is skipped only for an image that knows the Manager or a schema without it" '[ "$(grep -c "not needed:" "$S")" = 2 ] && grep -qF "\"\$OLDMAX\" -ge \"\$MANAGER_SCHEMA\"" "$S"'
 ok "--check leaves after the gates, before anything moves" '[ "$(line "--check: every gate passed")" -gt "$GATE" ] && [ "$(line "--check: every gate passed")" -lt "$(line "^[^#]*gw checkout")" ]'
 ok "an unreadable schema is a refusal" 'grep -qF "stop \"could not read the live schema\"" "$S"'
+# The backend down: the gates read the file, from the health check on; the old backend answers for the checks after.
+DOWN=$(line '^[[:space:]]*KIT_DB=stopped$')
+ok "a backend that does not answer is no refusal: the gates read the file (KIT_DB=stopped)" '[ -n "$DOWN" ] && ! grep -qF "does not answer and these gates read through it" "$S"'
+ok "the backend down is decided by its health, right before the gates that read" 'sed -n "$((DOWN - 4))p" "$S" | grep -qE "^if .*curl -sf .*API/health" && [ "$DOWN" -lt "$(line "^gate_or_exit ")" ] && [ "$DOWN" -lt "$GATE" ]'
+ok "nothing moves before it decides where the gates read" '[ "$DOWN" -lt "$(line "^[^#]*gw checkout")" ] && [ "$DOWN" -lt "$(line "^[^#]*docker tag ")" ]'
+UP=$(line '^KIT_DB=live$')
+ok "after the up, once health answers, every read goes through the old backend again" '[ -n "$UP" ] && [ "$UP" -gt "$(line "health did not come back")" ] && [ "$UP" -lt "$(line "ledger \(migrations are not undone\)")" ] && [ "$UP" -lt "$(line "^acp_slots_check ")" ]'
 
 echo "rollback.test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

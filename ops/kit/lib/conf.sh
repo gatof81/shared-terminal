@@ -222,6 +222,7 @@ HOST_SCHEMA=(
 	"NAS_MANUAL_DIR:name:1"
 	"RECENT_SESSION_MINUTES:uint:1"
 	"MIN_FREE_GIB:uint:1"
+	"RESTORE_TEST_MIN_FREE_GIB:uint:?"
 )
 
 # shellcheck disable=SC2034

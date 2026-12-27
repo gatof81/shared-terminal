@@ -49,6 +49,8 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `diag <tema>` | lectura acotada de una lista cerrada de temas (abajo), a lo sumo `DIAG_MAX_LINES` líneas y con el filtro de secretos | no |
 | `nightly-status` | el último estado del backup nocturno (su `status.json`) y si el script instalado es el `ops/backup/st-backup-nas.sh` de `main`; `NIGHTLY=OK` y exit 0, o `NIGHTLY=FAIL (<motivos>)` y exit 1 | no |
 | `rollback-check <id> [<mensaje>]` | `bin/rollback.sh --check <LOG del pedido> [--exclude-message <id>]` del kit, bajo el lock de st-ops: las puertas del rollback, sin mover nada. Siempre `--check`; el kit tiene que estar en el `kit-head` del pedido (`ERROR kit`); el mensaje, como en `preflight`, solo el propio y `running` | no |
+| `rollback <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK r<RELEASE>-<sha7>-rollback`, posterior al `propose` y nunca usado; entonces `bin/rollback.sh <LOG del pedido>` del kit (nunca `--check`), bajo el lock y con el kit en el `kit-head` del pedido. También con el backend caído (abajo). Una vez por pedido | **es la aprobación del rollback** |
+| `restore-test <id>` | `bin/restore-test.sh <LOG del pedido>` del kit: el backup previo al deploy restaurado de verdad en un directorio aparte, con la migración del TARGET dos veces y los invariantes ACP. Con el pedido activo, después de `backup` OK y antes de `acceptance`; repetible (vale el último) | no (no escribe en producción) |
 
 ### Verbos de lectura e identidades de solo lectura
 
@@ -76,8 +78,9 @@ del proyecto (JWT, GitHub, Anthropic…), un bloque de clave privada y toda tira
 dígitos como un token aleatorio (el hex —commits, ids de imagen, sha256— no tiene mayúsculas y queda).
 
 `nightly-status` lee `NIGHTLY_STATUS` (el `status.json` del backup), el sha256 de `NIGHTLY_SCRIPT` y el del
-`ops/backup/st-backup-nas.sh` de `main` (trae `main` al espejo de st-ops, como `propose`); un backup publicado hace más
-de `NIGHTLY_MAX_AGE` segundos no está fresco. No lee la configuración del backup (tiene el destino en el NAS) ni el NAS.
+`ops/backup/st-backup-nas.sh` de `main` (trae `main` al espejo de st-ops, como `propose`, y como él con el lock de
+st-ops, solo alrededor del fetch: dos fetch a la vez fallan; si otra operación lo tiene, no espera y lo dice:
+`another st-ops operation holds the lock`); un backup publicado hace más de `NIGHTLY_MAX_AGE` segundos no está fresco. No lee la configuración del backup (tiene el destino en el NAS) ni el NAS.
 Cada dato ilegible es `unknown`, nunca `yes`.
 
 `st-ops-version` en `status`: los tres programas instalados (`st-ops-dispatch`, `st-ops-root`, `st-ops-lib.sh`) como
@@ -91,8 +94,47 @@ desacoplado se juzga por su `<LOG>/<nombre>.result` (`RESULT=OK` y `RC=0`). **BU
 `RESULT=BUSY` en el `.result`) significa "el gate del kit no cambió nada": el paso no se consume y se puede volver a
 pedir (su salida queda en `steps/<paso>.busy-<epoch>.out`). Un resultado desconocido nunca se reintenta. La salida de
 cada paso llega tal cual (más la línea `RESULT`) y el código de salida del verbo es el del kit; un paso sin línea
-`RESULT` es FAIL. `07-mint-ui-token.sh`, rollback, `.env`, flags, imagen de sesión, recreaciones y cambios del kit
-no tienen verbo.
+`RESULT` es FAIL. `07-mint-ui-token.sh`, `.env`, flags, imagen de sesión, recreaciones y cambios del kit
+no tienen verbo. Ningún verbo acepta un comando libre ni tiene modo de ensayo.
+
+### `rollback` y `restore-test`
+
+**El código nombra qué aprueba.** El de un rollback es `r<RELEASE>-<sha7 del TARGET>-rollback`: el `OK` que aprobó el
+deploy (`r<RELEASE>-<sha7>`), el de una aceptación (`…-verify-fail-…`) o el rollback de otra release no lo aprueban,
+porque `owner-approval.sh` exige que el texto sea exactamente `ok <código>` (y `approval_code_ok` del kit admite cada
+forma y ninguna otra). Un mensaje firma una sola cosa: el que aprobó un pedido, una aceptación o un intento de
+rollback ya no sirve para otro (`message_used`: todo registro de una firma guarda su mensaje en un archivo `message`).
+
+**`rollback <id> <mensaje>`**, bajo el lock, en este orden y sin correr nada si algo falla: `WRITE_VERBS=on`, una
+identidad con agente, el pedido existe y no tiene ya un `rollback/`, ningún **otro** pedido activo (volver atrás una
+release por debajo de otra en curso), ningún paso `RUNNING`, `deploy` corrió (`OK` o `FAIL`: un 04 que reinició la app
+y después falló también se vuelve atrás), el LOG del pedido es válido, el kit está en el `kit-head` del pedido
+(**no hay rollback con un kit distinto al del LOG**: el kit además rechaza un LOG de otro commit), y la firma del
+owner. El mensaje del owner es el que el operador está trabajando: si `message-info.sh` prueba que es su mensaje
+`running`, va como `--exclude-message`; si no, el gate lo espera como a cualquier otro. Después:
+
+- El kit corre con la salida a `requests/<id>/rollback-attempts/<epoch>-<mensaje>/out` (y al operador), con su
+  `message`, `by`, `outcome` y `at`.
+- Si el kit movió algo (`<LOG>/rollback-started.txt`: reinició la app), el intento pasa a ser `requests/<id>/rollback/`,
+  el registro único del pedido: un pedido activo queda `closed rolled-back`; uno ya cerrado conserva su cierre, y
+  `release-data` (y el `from-accepted` de `propose`) ya no lo cuentan como el que dice qué corre.
+- Si no movió nada (BUSY, o una puerta lo negó), el intento queda como intento, el mensaje queda usado y otro intento
+  pide otro `OK` del owner. `result <id>` dice `rollback: OK · firmado por la persona (mensaje <m>) · <UTC>` o cuántos
+  intentos no movieron nada; `result <id> rollback`, la salida del registro o del último intento.
+
+**Con el backend caído** (su `/health` no responde: lo que deja un deploy cuyo backend nuevo nunca vuelve), el kit lee
+sus puertas de la base detenida: el gate de operaciones (mensajes y bootstrap) y las dos lecturas del control del
+Manager abren el archivo de la base en modo solo lectura, en un contenedor descartable de la imagen del `app`, sin red y
+sin su entorno (`KIT_DB=stopped`, `ops/kit/lib/common.sh`); después del `up` vuelve a leer por el backend viejo.
+`owner-approval.sh` y `message-info.sh` hacen lo mismo cuando el contenedor del `app` no está corriendo: una
+aprobación escrita antes de la caída sigue en la base. Con el backend caído ningún agente recibe mensajes ni el owner
+tiene la web: este camino sirve para una aprobación ya escrita; si no, el rollback lo corre root en el host.
+
+**`restore-test <id>`** (`WRITE_VERBS=on`, bajo el lock, el pedido activo, `backup` OK, `acceptance` sin correr, el kit
+y los datos como en el pedido): `bin/restore-test.sh <LOG>`. Su piso de disco es `RESTORE_TEST_MIN_FREE_GIB` del
+`host.conf` del kit, medido antes de escribir nada (`ops/kit/README.md`). Registra `steps/restore-test` (`OK` o
+`FAIL rc=<n>`; sin línea `RESULT`, FAIL) y `steps/restore-test.out`; no es un paso del orden ni lo habilita: `result <id>`
+muestra `restore-test: …` y `result <id> restore-test`, la salida.
 
 ### `release-data`: los datos de la release, sin pedírselos a nadie
 
@@ -259,7 +301,7 @@ aparece recién en `result` (paso 4, `chain: stopped: deploy BUSY`): el operador
 mensaje actual>`, que arranca otra cadena, y termina el turno. **FAIL** cierra el camino: el operador no sigue e informa con la
 salida. **Si el operador se interrumpe** a mitad de un mensaje, no se reenvía ese mensaje: se le pide `result <id>`
 en uno nuevo y se sigue desde el paso que falte (el despachador no deja repetir uno ya corrido). **Un `verify` en FAIL** tiene tres salidas y decide el owner: repetir `verify` (falla
-transitoria), rollback (manual, de root, como siempre) o aceptarlo (abajo). **Un pedido que
+transitoria), rollback (`rollback <id> <mensaje>` con su propio `OK r<NN>-<sha7>-rollback`) o aceptarlo (abajo). **Un pedido que
 quedó a medias** (por ejemplo deployado y con un verify que falló por un error del kit, ya juzgado por el owner) se
 cierra con `cancel <id>`: no deshace nada y deja proponer el siguiente.
 
@@ -339,7 +381,7 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
    El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
-   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`).
+   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback` y `restore-test` se niegan.
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
    - `/etc/st-ops/authorized_keys`: `restrict,from="<sessions-subnet>" ssh-ed25519 AAAA… st-ops@<operador>`
    - `/etc/st-ops/identities`: `<operador> SHA256:… <operador>`
@@ -418,8 +460,9 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
   tenga el login del owner (o root en el host) puede aprobar: con un solo usuario, es el mismo límite que antes tenía
   la clave de firma en su máquina.
 - Un pedido se aprueba antes de `expires` y sus pasos que escriben corren dentro de `approval-valid-for` desde la
-  aprobación (`APPROVAL_TTL`). Un paso que murió sin registrar su resultado (`RUNNING`) bloquea nuevos pedidos
-  aunque la aprobación venza, hasta que root lo revise y lo cierre a mano
+  aprobación (`APPROVAL_TTL`); el rollback no vence con ella (lo aprueba su propio código). Un paso que murió sin
+  registrar su resultado (`RUNNING`) bloquea nuevos pedidos (y el rollback) aunque la aprobación venza, hasta que root
+  lo revise y lo cierre a mano
   (`echo "<motivo>" > /var/lib/st-ops/requests/<id>/closed`): st-ops nunca reintenta un resultado incierto.
 - Un corte de SSH no mata un paso: `st-ops-root` ignora SIGHUP y el kit lo hereda **ignorado** (una señal ignorada
   al entrar a bash no se puede re-atrapar, así que el `trap … HUP` del kit no actúa); la salida sigue en
@@ -434,6 +477,9 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
   una lista cerrada y ninguno lee la configuración del host.
 - `rollback-check` corre el kit como root, como cualquier paso: deja en el LOG del pedido las lecturas de la puerta del
   Manager (`manager-gate/`), que el rollback real vuelve a escribir.
+- Con el backend caído, las lecturas de la base detenida corren junto a un backend que puede estar reiniciándose
+  (`restart: unless-stopped`): las hace seguras el locking de SQLite, como a cualquier segundo lector, y no la
+  ausencia de otro proceso.
 
 ## Tests
 
@@ -483,4 +529,12 @@ cada tema (docker y systemctl simulados), `backend-log` con `n` fuera de rango, 
 ilegible o enlace, rutas relativas rechazadas. `st-ops-version`: el último de `main`, uno más viejo, uno que no es de
 `main`, un archivo que falta y sin espejo. `rollback-check`: siempre `--check` con el LOG del pedido y `ST_KIT_ETC`,
 OK/FAIL/BUSY del kit, sin línea `RESULT`, el mensaje propio excluido y el ajeno o sin agente rechazado, LOG ausente o
-ajeno, kit movido (sin correr el kit) y el lock.
+ajeno, kit movido (sin correr el kit) y el lock; `nightly-status` con el lock tomado (no compara, lo dice, y lo
+suelta). `rollback`: identidad `read`, `WRITE_VERBS=off`, identidad sin agente, palabras de menos o inválidas, antes del
+deploy, con el deploy `RUNNING`, con otro pedido activo, con el kit movido; el código de otro tipo rechazado (el `OK`
+del deploy, el de una aceptación, el rollback de otra release o de otro commit), el mensaje que aprobó el deploy, y un
+mensaje ya usado por un intento; BUSY y una puerta que niega sin mover nada (intento guardado, pedido intacto); el
+rollback con su mensaje excluido y sin él, su argv (nunca `--check`) y `ST_KIT_ETC`, el registro único, `closed
+rolled-back`, `result`, la auditoría, sin línea `RESULT`; un pedido `closed done` que se vuelve atrás deja de ser el
+último hecho. `restore-test`: antes del backup, argv y `ST_KIT_ETC`, OK, FAIL y sin `RESULT` (vale el último),
+repetible, `WRITE_VERBS=off`, kit movido, después del rollback.
