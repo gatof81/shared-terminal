@@ -1320,7 +1320,12 @@ function bgCheck(sessionId) {
 			current.usage.push(turnUsage(r));
 			checkIdle();
 		})
-		.catch(() => {});
+		.catch((err) => {
+			// Refused, the check left promptOpen set: checkIdle would never settle the
+			// message and the slot would stay held until the adapter died. The check ran
+			// after the turn's work, so it is the main prompt's case: cut mid-way.
+			if (current?.msg === msg) current.abandon(`check error: ${err.message}`);
+		});
 }
 
 // ── Recovery ──────────────────────────────────────────────────────────────
