@@ -546,6 +546,42 @@ describe("handleWsConnection observe-mode (#201d)", () => {
 		expect(docker.resize).toHaveBeenCalledWith(expect.any(String), 100, 30);
 	});
 
+	it("a malformed frame is refused without throwing or reaching docker", async () => {
+		// Each of these threw inside ws's 'message' listener (msg.type on
+		// null) or later in a stream write (non-string input): an uncaught
+		// exception that takes the whole backend down.
+		const ws = makeFakeWs();
+		const { sessions, docker } = makeMocks({ ownerId: "user-1" });
+		const req = makeReq("/ws/sessions/s-1?tab=tab-1", true);
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		handleWsConnection(ws as any, req as any, sessions, docker);
+		await vi.waitFor(() => {
+			expect(docker.attach).toHaveBeenCalled();
+		});
+		const onMessage = ws.on.mock.calls.find((c) => c[0] === "message")![1] as (
+			raw: unknown,
+		) => void;
+		ws.send.mockClear();
+		const frames = [
+			"null",
+			"5",
+			'"input"',
+			"[]",
+			JSON.stringify({ type: "input", data: 5 }),
+			JSON.stringify({ type: "input" }),
+			JSON.stringify({ type: "resize", cols: "100", rows: 30 }),
+			JSON.stringify({ type: "resize", cols: 1e9, rows: 30 }),
+			JSON.stringify({ type: "resize", cols: 80.5, rows: 30 }),
+		];
+		for (const f of frames) expect(() => onMessage(f)).not.toThrow();
+		expect(docker.write).not.toHaveBeenCalled();
+		expect(docker.resize).not.toHaveBeenCalled();
+		expect(ws.send).toHaveBeenCalledTimes(frames.length);
+		for (const c of ws.send.mock.calls) {
+			expect(JSON.parse(c[0] as string)).toEqual({ type: "error", message: "Invalid message" });
+		}
+	});
+
 	// ── Admin-operate (non-observe attach on a foreign session) ──────────────
 	// An admin attaching WITHOUT ?observe=true drives the session for real:
 	// authorized via assertCanOperate, writes NOT dropped, but audited with
