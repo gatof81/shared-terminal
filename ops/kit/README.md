@@ -52,7 +52,16 @@ adelante: el de operaciones y, si la imagen a la que se vuelve es anterior al Ma
 `manager_rollback_gate` (`ops/lib/checks.sh`); si ese control se niega, no mueve nada. Después del `up` comprueba
 la imagen, el dist, health y que los archivos del runner sean los de ese backend (`[acp] runner installed in …` en
 el arranque y el mismo `CONTRACT`). Lee a través del backend: si el backend no responde, `ROLLBACK.md` a mano. Con
-`--check` corre solo los gates y no mueve nada: responde si ese rollback se podría hacer ahora.
+`--check` corre solo los gates y no mueve nada: responde si ese rollback se podría hacer ahora. Esa forma, y solo esa,
+la alcanza st-ops: `ssh st-ops rollback-check <id> [<mensaje>]` la corre sobre el LOG del pedido, siempre con
+`--check`, bajo su lock y con el kit en el `kit-head` del pedido (también una identidad de solo lectura). El rollback
+que mueve algo sigue sin verbo.
+
+El LOG es de root: lo que un operador necesita leer de él (las salidas y `.result` de 02b y 04, `build.log`, los logs
+del `app` alrededor del reinicio y del rollback, `ROLLBACK.md`…) lo lee con `ssh st-ops diag log <id> <archivo>`, de
+una lista cerrada, con tope de líneas y filtro de secretos; nunca `host.conf`, `release.conf`, `run.conf` ni los
+`env-*` (`ops/st-ops/README.md`, «Verbos de lectura»). Un archivo nuevo del kit que haga falta leer así se agrega a
+`DIAG_LOG_FILES` de `ops/st-ops/lib/st-ops-lib.sh`.
 
 `02c-finish.sh <LOG>` es solo para recuperar: vuelve a correr el final de 02 cuando 02 se detuvo después de que su
 manifiesto ya había pasado.
