@@ -23,6 +23,7 @@ const STATUS = {
 	authenticated: true,
 	isAdmin: false,
 	isLead: false,
+	resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
 };
 
 let fetchSpy: ReturnType<typeof vi.fn>;

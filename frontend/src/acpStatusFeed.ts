@@ -36,11 +36,7 @@ import {
 	setAcpAgents,
 } from "./acpRegistry.js";
 import { type AcpAgentInfo, acpListAgents, acpManagerProfile, isLoggedIn } from "./api.js";
-import {
-	managerProfileSupported,
-	setManagerIdentity,
-	setManagerProfileSupported,
-} from "./personalSpace.js";
+import { setManagerIdentity } from "./personalSpace.js";
 
 const PERIOD_MS = 30_000;
 const WATCHED_PERIOD_MS = 15_000;
@@ -117,28 +113,18 @@ export function readAcpAgents(): Promise<void> {
 	lastAttempt = Date.now();
 	const ticket = acpReadTicket();
 	inFlightTicket = ticket;
-	// A backend without the profile (8B, before its deploy) is not asked again.
-	const withIdentity = identityDue && managerProfileSupported() !== false;
+	const withIdentity = identityDue;
 	identityDue = false;
 	// One read at a time: answers land in the order they were sent, so an
 	// older list never lands over a newer one. The profile travels with the
 	// list, so the screens repaint once with both (never «Manager» first and
 	// its name a moment later); a failed profile read leaves the last one
-	// and is tried with the next list — but a backend without the route
-	// (404: 8B, before its deploy) is not asked again on this page, and its
-	// absence is no error: «Manager» in its colour of today.
+	// and is tried with the next list.
 	const profile = withIdentity
-		? acpManagerProfile().then(
-				(p) => {
-					setManagerProfileSupported(true);
-					return p;
-				},
-				(err: { status?: number }) => {
-					if (err.status === 404) setManagerProfileSupported(false);
-					else identityDue = true;
-					return null;
-				},
-			)
+		? acpManagerProfile().catch(() => {
+				identityDue = true;
+				return null;
+			})
 		: Promise.resolve(null);
 	inFlight = Promise.all([acpListAgents(), profile])
 		.then(
