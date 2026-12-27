@@ -77,7 +77,7 @@ function on(backend: MockBackend) {
 const AS_IPHONE = "WebKit runs as an iPhone: the menu offers to install the app instead";
 
 test.describe("Notificaciones en este dispositivo", () => {
-	test("on: the five kinds, each saved at once by its subscription; none left says so", async ({
+	test("on: the seven kinds, each saved at once by its subscription; none left says so", async ({
 		app,
 		backend,
 		page,
@@ -97,7 +97,11 @@ test.describe("Notificaciones en este dispositivo", () => {
 			"Termina una épica",
 			"Una sesión de terminal pide atención",
 			"Un resultado de GitHub necesita tu decisión",
+			"Manager te recuerda algo que le pediste",
+			"Llega un resumen de Manager",
 		]);
+		// The digest starts off on a device that never chose (pushKinds.ts).
+		await expect(box(page, "Llega un resumen de Manager")).not.toBeChecked();
 		await expect(card).toContainText(
 			"No se avisa mientras la app está visible en este dispositivo.",
 		);
@@ -109,6 +113,7 @@ test.describe("Notificaciones en este dispositivo", () => {
 			"Se interrumpe una ejecución y hay que revisarla",
 			"Una sesión de terminal pide atención",
 			"Un resultado de GitHub necesita tu decisión",
+			"Manager te recuerda algo que le pediste",
 		]) {
 			await box(page, l).uncheck();
 			await expect(card.locator(".notif-status")).toHaveText("Guardado");

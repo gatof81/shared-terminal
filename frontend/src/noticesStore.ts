@@ -2,11 +2,7 @@
 // its page (managerNotices.ts), its rail link and its topics
 // (managerThread.ts): the digest's state and the person's reminders.
 //
-// Pages publishes this frontend before the backend's deploy: a backend
-// before 8D has no `/manager/digest`. Its 404 is the answer «not here» —
-// said nowhere, never retried: the page, its link and the lines simply do
-// not appear (@architect's rule of 8B.1-a). Any other failure leaves it
-// unknown and the next visit reads again; nothing loops.
+// A failed read is said on the page and read again on the next visit.
 
 import { watchAcpEvents } from "./acpLive.js";
 import {
@@ -18,7 +14,6 @@ import {
 	acpManagerReminders,
 } from "./api.js";
 
-let supported: boolean | null = null;
 let status: AcpDigestStatus | null = null;
 let profile: AcpManagerProfile | null = null;
 let list: AcpReminder[] | null = null;
@@ -26,11 +21,6 @@ let reading: Promise<void> | null = null;
 let failed = false;
 let gen = 0;
 const listeners = new Set<() => void>();
-
-/** True: the backend has 8D; false: it answered 404 (before 8D); null: not known yet. */
-export function noticesSupported(): boolean | null {
-	return supported;
-}
 
 export function digestStatus(): AcpDigestStatus | null {
 	return status;
@@ -57,7 +47,7 @@ export function reminders(): AcpReminder[] | null {
 	return list;
 }
 
-/** The last read failed for another reason than a 404. */
+/** The last read failed. */
 export function noticesFailed(): boolean {
 	return failed;
 }
@@ -71,29 +61,22 @@ function tell(): void {
 	for (const l of listeners) l();
 }
 
-/**
- * Reads the digest's state, then the reminders (once at a time). After a
- * 404 it does nothing: the backend will not grow the route until a deploy,
- * which reloads the app.
- */
+/** Reads the digest's state, then the reminders and the profile (once at a time). */
 export function readNotices(): Promise<void> {
-	if (supported === false) return Promise.resolve();
 	const g = gen;
 	reading ??= (async () => {
 		try {
 			const s = await acpManagerDigest();
 			if (g !== gen) return;
-			supported = true;
 			status = s;
 			const [r, p] = await Promise.all([acpManagerReminders(), acpManagerProfile()]);
 			if (g !== gen) return;
 			list = r;
 			profile = p;
 			failed = false;
-		} catch (err) {
+		} catch {
 			if (g !== gen) return;
-			if ((err as { status?: number }).status === 404 && supported !== true) supported = false;
-			else failed = true;
+			failed = true;
 		} finally {
 			reading = null;
 			if (g === gen) tell();
@@ -128,7 +111,8 @@ export function remindersOf(messageId: number): AcpReminder[] {
 let soon: ReturnType<typeof setTimeout> | null = null;
 if (typeof window !== "undefined")
 	watchAcpEvents((ev) => {
-		if (supported !== true) return;
+		// Never read here (no page, no topic of the Manager's): nothing to refresh.
+		if (status === null) return;
 		if (ev.type !== "reminder" && !(ev.type === "open" && !ev.initial)) return;
 		if (soon) return;
 		soon = setTimeout(() => {
@@ -140,7 +124,6 @@ if (typeof window !== "undefined")
 /** Logout: nothing of this account stays. */
 export function resetNotices(): void {
 	gen++;
-	supported = null;
 	status = null;
 	profile = null;
 	list = null;

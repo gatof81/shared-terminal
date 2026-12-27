@@ -44,8 +44,6 @@ const DEFAULTS: PushPrefs = {
 	reminder: true,
 	digest: false,
 };
-/** Rows the server's answer names: a backend before 8D knows no `reminder`/`digest`. */
-let known = new Set<PushKind>(KINDS.slice(0, 5).map(([k]) => k));
 
 let dialog: Dialog | null = null;
 let stateEl: HTMLElement;
@@ -61,7 +59,7 @@ let state: PushToggleState = "unsupported";
 let endpoint: string | null = null;
 let prefs: PushPrefs = { ...DEFAULTS };
 let busy = false;
-const rows = new Map<PushKind, { row: HTMLElement; label: HTMLElement }>();
+const labels = new Map<PushKind, HTMLElement>();
 
 export function openNotifications(opener?: Element | null): void {
 	if (dialog?.isOpen()) return;
@@ -90,7 +88,6 @@ async function read(): Promise<void> {
 	// server's «subscribed» is about the account, any device.
 	state = s === "on" && !(sub && p) ? "off" : s;
 	endpoint = sub && p ? sub.endpoint : null;
-	if (p) known = new Set(KINDS.map(([k]) => k).filter((k) => typeof p[k] === "boolean"));
 	prefs = { ...DEFAULTS, ...(p ?? {}) };
 	paint();
 }
@@ -135,7 +132,7 @@ function build(): void {
 		row.append(box, text);
 		kindsBox.append(row);
 		boxes[k] = box;
-		rows.set(k, { row, label: text });
+		labels.set(k, text);
 	}
 	statusEl = el("p", "notif-status");
 	statusEl.setAttribute("role", "status");
@@ -154,7 +151,7 @@ function build(): void {
 
 function paint(): void {
 	const on = state === "on";
-	const none = on && KINDS.every(([k]) => !known.has(k) || !prefs[k]);
+	const none = on && KINDS.every(([k]) => !prefs[k]);
 	const words =
 		state === "on"
 			? none
@@ -177,16 +174,8 @@ function paint(): void {
 	for (const [k, label] of KINDS) {
 		boxes[k].checked = prefs[k];
 		boxes[k].disabled = !on || busy;
-		rows.get(k)!.label.textContent = label();
+		labels.get(k)!.textContent = label();
 	}
-	// Only the kinds the server names are rows at all (not hidden ones): a
-	// backend before 8D has five.
-	const shownRows = KINDS.filter(([k]) => known.has(k)).map(([k]) => rows.get(k)!.row);
-	if (
-		shownRows.some((r, i) => kindsBox.children[i + 1] !== r) ||
-		kindsBox.childElementCount !== shownRows.length + 1
-	)
-		kindsBox.replaceChildren(kindsBox.querySelector("legend")!, ...shownRows);
 	const apple = endpoint !== null && isApplePush(endpoint);
 	noteEl.replaceChildren(
 		el(
