@@ -22,8 +22,8 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | --- | --- |
 | Cuenta `st-ops` | sistema, sin contraseña, sin home, **fuera de `docker`/`sudo`/`adm`** (install.sh se detiene si no) |
 | `/etc/st-ops/authorized_keys` | root 0644: la cuenta no puede añadir claves |
-| `/etc/st-ops/identities` | `<nombre> <SHA256:huella> [<agente ACP>]`: una clave no listada no ejecuta nada |
-| `/etc/st-ops/st-ops.conf` | repo, clon del kit (`KIT_CLONE`), workflow y checks de CI requeridos, vencimiento, `WRITE_VERBS=off\|on` |
+| `/etc/st-ops/identities` | `<nombre> <SHA256:huella> [<agente ACP>] [read]`: una clave no listada no ejecuta nada; con `read` al final, solo los verbos de lectura (abajo) |
+| `/etc/st-ops/st-ops.conf` | repo, clon del kit (`KIT_CLONE`), workflow y checks de CI requeridos, vencimiento, `WRITE_VERBS=off\|on`; los valores de los verbos de lectura (`DIAG_MAX_LINES`, `NIGHTLY_*`) |
 | Programas | root 0755 en `/usr/local/lib/st-ops/`; `st-ops-root` fija las rutas (salvo el clon, de `st-ops.conf`) y revalida cada palabra |
 | Datos del kit | `/etc/st-deploy-kit/` (`host.conf`…): `st-ops-root` lo fija igual que el valor por defecto del kit y se lo pasa a cada paso como `ST_KIT_ETC`, así st-ops y el kit leen el mismo |
 | Estado | `/var/lib/st-ops/` root 0700: espejo git propio, pedidos (`requests/<id>/`) |
@@ -33,7 +33,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 
 | Verbo | Efecto | Aprobación |
 | --- | --- | --- |
-| `help`, `status` | commit del kit, `app` desplegado, último pedido y su estado | no |
+| `help`, `status` | commit del kit, qué st-ops corre (`st-ops-version`, abajo), `app` desplegado, último pedido y su estado | no |
 | `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
 | `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; el commit del kit (`kit-head`) también en la cadena first-parent de `main` y con CI verde (si no, `ERROR kit`); imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
@@ -46,6 +46,44 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta, no cancela ni hace rollback. Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
 | `result <id> [<paso>\|accept]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena), y `accepted:` o `accept-request:` si los hay; con `verify` o `acceptance`, la salida que imprimió el kit (`steps/<paso>.out`, solo lectura); con un paso desacoplado, su `.result`; con `accept`, el registro de la aceptación (o la solicitud pendiente) | no |
 | `cancel <id>` | cierra un pedido activo, también después de pasos que escriben (no deshace nada; solo deja de aceptar pasos); se niega mientras un paso esté `RUNNING` | no |
+| `diag <tema>` | lectura acotada de una lista cerrada de temas (abajo), a lo sumo `DIAG_MAX_LINES` líneas y con el filtro de secretos | no |
+| `nightly-status` | el último estado del backup nocturno (su `status.json`) y si el script instalado es el `ops/backup/st-backup-nas.sh` de `main`; `NIGHTLY=OK` y exit 0, o `NIGHTLY=FAIL (<motivos>)` y exit 1 | no |
+| `rollback-check <id> [<mensaje>]` | `bin/rollback.sh --check <LOG del pedido> [--exclude-message <id>]` del kit, bajo el lock de st-ops: las puertas del rollback, sin mover nada. Siempre `--check`; el kit tiene que estar en el `kit-head` del pedido (`ERROR kit`); el mensaje, como en `preflight`, solo el propio y `running` | no |
+
+### Verbos de lectura e identidades de solo lectura
+
+Una identidad con `read` al final de su línea (`qa SHA256:… read`, o `qa SHA256:… qa read` si además necesita
+excluir su propio mensaje en `rollback-check`) solo puede `help`, `status`, `release-data`, `request-text`, `result`,
+`diag`, `nightly-status` y `rollback-check`. Lo impone st-ops-root antes de leer la configuración: cualquier otro verbo
+es `ERROR denied: identity <nombre> is read-only: …`, sin efecto y con su línea de auditoría. `read` nunca es un nombre
+de agente, y cualquier otra palabra después de la huella es un rechazo (`ERROR denied: bad identities line`).
+
+`diag <tema>` (`DIAG_MAX_LINES` en `st-ops.conf`; sin ella, `ERROR conf`):
+
+| Tema | Qué lee |
+| --- | --- |
+| `containers` | `docker ps -a` con nombre, imagen y estado (nunca `inspect`: ni `Env` ni montajes) |
+| `units` | `systemctl list-units --all` de `st-ops-chain-*` (la cadena) y `st-kit-*` (los pasos desacoplados del kit) |
+| `disk` | `df -B1` de `/`, el estado de st-ops, la raíz de los LOG, `WORKSPACE_ROOT` (del montaje del `app`) y la raíz de Docker; una línea por sistema de archivos |
+| `backend-log [<n>]` | `docker logs --tail <n> --timestamps <APP_CONTAINER>` (`host.conf` del kit), `n` ≤ `DIAG_MAX_LINES` |
+| `log <id> <archivo>` | las últimas `DIAG_MAX_LINES` líneas de un archivo de una lista cerrada (`DIAG_LOG_FILES`: salidas y `.result` de 02b y 04, `build.log`, `up.log`, los logs del `app` alrededor del reinicio y del rollback, `ROLLBACK.md`…) en el LOG que st-ops registró para ese pedido. Nunca `host.conf`, `release.conf`, `run.conf`, los `env-*`/`compose-env-*` ni los árboles de fuente; un enlace es un rechazo |
+
+Todo texto que `diag` y `nightly-status` no componen (un log, un estado, el mensaje del backup) pasa por el filtro
+(`FILTER_PY`): tope de líneas, 400 caracteres por línea, solo caracteres imprimibles (ni control ni bidi) y secretos
+reemplazados por `[redacted]` según su forma: el valor junto a una clave que nombra un secreto (`…SECRET…=`, `token:`,
+`password`…), las cabeceras `Authorization`/`Cookie`, credenciales en una URL, los formatos de token de los servicios
+del proyecto (JWT, GitHub, Anthropic…), un bloque de clave privada y toda tira larga que mezcla mayúsculas, minúsculas y
+dígitos como un token aleatorio (el hex —commits, ids de imagen, sha256— no tiene mayúsculas y queda).
+
+`nightly-status` lee `NIGHTLY_STATUS` (el `status.json` del backup), el sha256 de `NIGHTLY_SCRIPT` y el del
+`ops/backup/st-backup-nas.sh` de `main` (trae `main` al espejo de st-ops, como `propose`); un backup publicado hace más
+de `NIGHTLY_MAX_AGE` segundos no está fresco. No lee la configuración del backup (tiene el destino en el NAS) ni el NAS.
+Cada dato ilegible es `unknown`, nunca `yes`.
+
+`st-ops-version` en `status`: los tres programas instalados (`st-ops-dispatch`, `st-ops-root`, `st-ops-lib.sh`) como
+blobs de git, buscados en el espejo de `main` tal como quedó en su último fetch (`status` no hace fetch): el commit más
+nuevo de la cadena first-parent cuyos tres archivos son exactamente esos, y si `main` ya tiene uno más nuevo. Sin espejo,
+con un archivo que falta o con archivos que no son de ningún commit: `unknown (<motivo>)`.
 
 Un pedido activo a la vez. Termina con su primer paso fallido (`closed failed <paso>`), con `acceptance` OK
 (`closed done`; `closed accepted-with-failure verify` si el owner aceptó el FAIL de `verify`: nunca `done`), con `cancel` o cuando vence su aprobación (`expired (approval)`, salvo que un paso siga en `RUNNING`); un paso
@@ -301,10 +339,11 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
    El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
-   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result` y `cancel`.
+   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`).
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
    - `/etc/st-ops/authorized_keys`: `restrict,from="<sessions-subnet>" ssh-ed25519 AAAA… st-ops@<operador>`
    - `/etc/st-ops/identities`: `<operador> SHA256:… <operador>`
+   - una identidad que solo lee (valida, no opera): `<nombre> SHA256:… read`
 2. **Escritura**, tras probar la etapa 1: `WRITE_VERBS=on` en `/etc/st-ops/st-ops.conf`. La identidad del operador
    tiene que nombrar su agente (`<operador> SHA256:… <operador>`): la aprobación es un mensaje del owner a ESE agente. El kit
    instalado tiene que traer `bin/owner-approval.sh`.
@@ -390,6 +429,11 @@ del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin
 - El kit no tiene un modo "solo validar datos": `propose` lee solo `RELEASE`, `FROM`, `TARGET` y `P_DIST_FILE`, y la
   validación completa de los datos ocurre en `preflight` (01). Un dato inválido cierra el pedido allí.
 - `from="<sessions-subnet>"` admite cualquier contenedor de `sessions-net`: identifica la clave, no la IP.
+- El filtro de `diag` reconoce secretos por su forma, no por su valor (st-ops no lee `.env` ni el `Env` de un
+  contenedor): un secreto corto, sin un nombre de clave al lado y sin forma de token puede pasar. Por eso los temas son
+  una lista cerrada y ninguno lee la configuración del host.
+- `rollback-check` corre el kit como root, como cualquier paso: deja en el LOG del pedido las lecturas de la puerta del
+  Manager (`manager-gate/`), que el rollback real vuelve a escribir.
 
 ## Tests
 
@@ -429,3 +473,14 @@ y los tres exec; nunca el `Env`), que el script del ledger es de solo lectura, `
 y cada dato ilegible ⇒ `unknown` con motivo y exit 1 (excepciones, checkout adelante
 del último pedido o escribible por otros, dist ilegible, ledger con huecos o ilegible, gate roto, app detenida, sin
 `host.conf` en el directorio de datos del kit (uno dentro del árbol no cuenta) o con un valor que no es simple, token rechazado o mal instalado).
+Los verbos de lectura: identidades `read` (con y sin agente) rechazadas en cada verbo que no es de lectura, sin pedido
+ni kit corrido y con auditoría; líneas de `identities` con palabras de más, `read` como agente o en mayúsculas. `diag`:
+sin `DIAG_MAX_LINES` o con un valor inválido, sin tema o con uno fuera de la lista, el tope de líneas, el argv exacto de
+cada tema (docker y systemctl simulados), `backend-log` con `n` fuera de rango, docker fallando y sin `host.conf`,
+`log` con archivos fuera de la lista, un enlace, un LOG fuera de la raíz, un pedido sin LOG o inexistente, el filtro
+(clave=valor, cabecera, URL con credenciales, token de GitHub) y que no escribe nada. `nightly-status`: OK, viejo,
+último run fallido (su mensaje filtrado), script distinto del de `main`, `main` ilegible, `status.json` ausente,
+ilegible o enlace, rutas relativas rechazadas. `st-ops-version`: el último de `main`, uno más viejo, uno que no es de
+`main`, un archivo que falta y sin espejo. `rollback-check`: siempre `--check` con el LOG del pedido y `ST_KIT_ETC`,
+OK/FAIL/BUSY del kit, sin línea `RESULT`, el mensaje propio excluido y el ajeno o sin agente rechazado, LOG ausente o
+ajeno, kit movido (sin correr el kit) y el lock.

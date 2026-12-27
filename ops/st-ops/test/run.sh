@@ -24,7 +24,7 @@ expect_no() { grep -qE -- "$1" "$T/out" && ko "$2: output has /$1/" || ok; }
 expect_line() { grep -qxF -- "$1" "$T/out" && ok || ko "$2: output lacks the line [$1]: $(head -c 400 "$T/out")"; }
 
 # ── Keys (the operator identities' SSH keys) ──
-for k in other qa ops2 arq; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$T/$k"; done
+for k in other qa ops2 arq ro roag; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$T/$k"; done
 fp() { ssh-keygen -lf "$T/$1.pub" | awk '{print $2}'; }
 fp_qa=$(fp qa) fp_ops2=$(fp ops2)
 
@@ -119,6 +119,8 @@ kit_script 04-deploy.sh "$detached"
 kit_script 05-verify.sh '[[ -f $T/v05.sh ]] && { source "$T/checks.sh"; FAIL=0; source "$T/v05.sh"; }'
 kit_script 06-acp-acceptance.sh ''
 kit_script 07-mint-ui-token.sh 'touch "$T/07-ran"'
+# rollback.sh: $T/rb-noresult makes it end without a RESULT line.
+kit_script rollback.sh '[[ -e $T/rb-noresult ]] && { echo "gates: something"; exit 0; }; echo "  --check: every gate passed; nothing moved"'
 # message-info.sh answers from $T/msg/<id> (its stdout) and $T/msg/<id>.rc; no file = not found.
 cat >"$KITDIR/bin/message-info.sh" <<EOF
 #!/bin/bash
@@ -148,7 +150,7 @@ git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -q -
 kit_move() { git -C "$KITDIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved; }
 
 # ── Config ──
-printf 'qa %s qa\nops2 %s\narq-ops %s arq\n' "$fp_qa" "$fp_ops2" "$(fp arq)" >"$ST_OPS_ETC/identities"
+printf 'qa %s qa\nops2 %s\narq-ops %s arq\nro %s read\nro-ag %s roag read\n' "$fp_qa" "$fp_ops2" "$(fp arq)" "$(fp ro)" "$(fp roag)" >"$ST_OPS_ETC/identities"
 conf() { # $1 = WRITE_VERBS, $2 = its key name (SIGNED_VERBS before the chat approval)
 	cat >"$ST_OPS_ETC/st-ops.conf" <<EOF
 REPO_URL=https://github.com/example/shared-terminal.git
@@ -159,6 +161,7 @@ APPROVAL_TTL=21600
 COMPOSE_PROJECT=shared-terminal
 KIT_CLONE=$up
 ${2:-WRITE_VERBS}=$1
+${CONF_EXTRA:-}
 EOF
 }
 conf on
@@ -1507,6 +1510,270 @@ expect_rc 2 "release-data takes no arguments" st qa release-data x
 expect_rc 2 "release-data needs a known key" st other release-data
 rm -f "$T/st-extra.sh" "$tok" "$ST_OPS_KIT_ETC/host.conf"
 conf on
+
+# ── Read-only identities: the `read` column ──
+RID=20261227T100000Z-aaaaaaaaaaaa
+nreq=$(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l)
+: >"$T/kit.log"
+expect_rc 0 "read identity: status" st ro status
+expect_rc 0 "read identity: help" st ro help
+for v in propose "preflight $RID" "approve $RID 1" "step $RID backup" "verify $RID" "cancel $RID" "accept-request $RID 5" \
+	"accept $RID 1" "chain $RID" deploy-now; do
+	# shellcheck disable=SC2086 # the verb and its words
+	expect_rc 2 "read identity refused: $v" st ro $v </dev/null
+	expect_out "^ERROR denied: identity ro is read-only: ${v%% *} is not one of its verbs" "read identity: $v names the refusal"
+done
+expect_rc 2 "read identity with an agent refused: step" st roag step "$RID" backup
+expect_out "^ERROR denied: identity ro-ag is read-only" "read identity with an agent: refusal"
+expect_rc 2 "read identity with an agent refused: preflight with its message" st roag preflight "$RID" 77
+[[ $(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l) == "$nreq" && ! -s $T/kit.log ]] && ok ||
+	ko "a refused read identity left a request or ran the kit"
+grep -q "ident=ro verb=propose .*code=denied" "$T/audit.log" && ok || ko "the refusal of a read identity is audited"
+cp "$ST_OPS_ETC/identities" "$T/identities.keep"
+for line in "read extra" "qa qa" "read read" "READ" "qa read read"; do
+	printf 'ro %s %s\n' "$(fp ro)" "$line" >"$ST_OPS_ETC/identities"
+	expect_rc 2 "identities: [$line] after the fingerprint is refused" st ro status
+	expect_out "^ERROR denied: bad (identities line|agent name)" "identities: [$line] refusal"
+done
+cp "$T/identities.keep" "$ST_OPS_ETC/identities"
+
+# ── diag ──
+ROS=$T/state-ro
+mkdir -m 0700 "$ROS"
+echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
+printf 'ST_DIR=%s\nAPP_CONTAINER=shared-terminal-app-1\n' "$H/co" >"$ST_OPS_KIT_ETC/host.conf"
+expect_rc 2 "diag without DIAG_MAX_LINES" st ro diag containers
+expect_out "^ERROR conf: diag needs DIAG_MAX_LINES" "diag: its cap is the host's"
+CONF_EXTRA=DIAG_MAX_LINES=5000x conf on
+expect_rc 2 "DIAG_MAX_LINES must be a number" st ro status
+CONF_EXTRA=DIAG_MAX_LINES=5 conf on
+expect_rc 2 "diag without a topic" st ro diag
+expect_out "containers \| units \| disk" "diag lists its topics"
+expect_rc 2 "diag: a topic not on the list" st ro diag env
+mkdir -p "$T/dockerroot"
+printf '%s\n' '2026-12-27T10:00:01Z boot' 'JWT_SECRET=leakedvalue1' 'Authorization: Bearer abcdefghijklmnop' \
+	'line 4' 'line 5' 'line 6' 'line 7' 'token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 last' >"$T/applog"
+cat >"$T/fakebin/docker" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/docker.log"
+case \$1 in
+ps) [[ \$# == 4 && \$2 == -a && \$3 == --format && \$4 == '{{.Names}}\t{{.Image}}\t{{.Status}}' ]] || exit 9
+	for i in 1 2 3 4 5 6 7; do printf 'c%s\timg\tUp 2 hours\n' "\$i"; done
+	echo 'evil	img	Exited (1) DB_PASSWORD=hunter2' ;;
+logs) [[ \$# == 5 && \$2 == --tail && \$4 == --timestamps && \$5 == shared-terminal-app-1 ]] || exit 9
+	[[ -e $T/logs-fail ]] && { echo "Error: No such container" >&2; exit 1; }
+	tail -n "\$3" "$T/applog" ;;
+info) echo "$T/dockerroot" ;;
+inspect) echo "$APP $IMG true 4242 $H/ws" ;;
+*) exit 9 ;;
+esac
+EOF
+cat >"$T/fakebin/systemctl" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/systemctl.log"
+echo 'st-ops-chain-x.service loaded failed failed st-ops chain'
+EOF
+chmod +x "$T/fakebin/docker" "$T/fakebin/systemctl"
+: >"$T/docker.log"
+expect_rc 0 "diag containers" st ro diag containers
+expect_line "c1	img	Up 2 hours" "diag containers: name, image, status"
+expect_line "diag: cut at 5 lines (3 more)" "diag containers: the line cap"
+expect_no "c6" "diag containers: nothing past the cap"
+[[ $(cat "$T/docker.log") == "ps -a --format {{.Names}}\t{{.Image}}\t{{.Status}}" ]] && ok || ko "diag containers ran another docker command: $(cat "$T/docker.log")"
+CONF_EXTRA=DIAG_MAX_LINES=50 conf on
+expect_rc 0 "diag containers (all)" st ro diag containers
+expect_line "evil	img	Exited (1) DB_PASSWORD=[redacted]" "diag containers: a secret in a status is redacted"
+expect_no "hunter2" "diag containers: no secret"
+expect_rc 0 "diag units" st ro diag units
+expect_out "^st-ops-chain-x.service loaded failed" "diag units: the list"
+[[ $(cat "$T/systemctl.log") == "list-units --all --plain --no-legend --no-pager st-ops-chain-* st-kit-*" ]] && ok || ko "diag units: argv $(cat "$T/systemctl.log")"
+expect_rc 2 "diag units takes no argument" st ro diag units x
+expect_rc 0 "diag disk" st ro diag disk
+expect_out "^Mounted on +1B-blocks" "diag disk: df in bytes"
+expect_no "not measured" "diag disk: workspaces and docker root measured"
+CONF_EXTRA=DIAG_MAX_LINES=5 conf on
+: >"$T/docker.log"
+expect_rc 0 "diag backend-log" st ro diag backend-log
+[[ $(cat "$T/docker.log") == "logs --tail 5 --timestamps shared-terminal-app-1" ]] && ok || ko "backend-log: argv $(cat "$T/docker.log")"
+[[ $(wc -l <"$T/out") == 5 ]] && ok || ko "backend-log: the last 5 lines: $(cat "$T/out")"
+expect_line "token [redacted] last" "backend-log: a GitHub token redacted"
+expect_rc 0 "diag backend-log 3" st ro diag backend-log 3
+expect_line "line 6" "backend-log 3: the last 3"
+expect_no "line 5" "backend-log 3: only 3"
+expect_rc 0 "diag backend-log 5" st ro diag backend-log 5
+for n in 6 0 x 99999; do expect_rc 2 "diag backend-log $n refused" st ro diag backend-log "$n"; done
+CONF_EXTRA=DIAG_MAX_LINES=8 conf on
+expect_rc 0 "diag backend-log 8" st ro diag backend-log 8
+expect_line "JWT_SECRET=[redacted]" "backend-log: a key=value secret redacted"
+expect_line "Authorization: [redacted]" "backend-log: a header redacted"
+expect_no "leakedvalue1|abcdefghijklmnop|ghp_" "backend-log: no secret"
+touch "$T/logs-fail"
+expect_rc 2 "diag backend-log with docker failing" st ro diag backend-log
+expect_out "^Error: No such container$" "backend-log: docker's own error, through the filter"
+expect_out "^ERROR diag: docker answered rc=1$" "backend-log: the failure"
+rm "$T/logs-fail"
+mv "$ST_OPS_KIT_ETC/host.conf" "$T/host.conf.keep"
+expect_rc 2 "diag backend-log without host.conf" st ro diag backend-log
+expect_out "^ERROR diag: no .*host.conf" "backend-log: names the missing host.conf"
+mv "$T/host.conf.keep" "$ST_OPS_KIT_ETC/host.conf"
+# diag log: a request with its LOG, the files on the list and the ones that are not.
+CONF_EXTRA=DIAG_MAX_LINES=5 conf on
+LOG40=$ST_OPS_LOG_BASE/st-deploy-r40-abcdef0-20261227T100000Z
+ID40=20261227T100000Z-abcdef012345 ID41=20261227T110000Z-abcdef012345 ID42=20261227T120000Z-abcdef012345
+mkdir -p "$LOG40" "$ROS/requests/$ID40" "$ROS/requests/$ID41" "$ROS/requests/$ID42"
+printf 'step %s\n' 1 2 3 4 5 6 7 8 9 >"$LOG40/04-deploy.out"
+echo 'curl https://kit:pa55word@example.org/x' >>"$LOG40/04-deploy.out"
+echo 'SECRET=x' >"$LOG40/host.conf"; echo 'JWT_SECRET' >"$LOG40/env-full-before.txt"; echo x >"$LOG40/run.conf"
+ln -s /etc/hostname "$LOG40/up.log"
+echo "$LOG40" >"$ROS/requests/$ID40/log"
+echo "$T/elsewhere/st-deploy-r40-abcdef0-20261227T100000Z" >"$ROS/requests/$ID41/log"
+for i in "$ID40" "$ID41" "$ID42"; do printf 'st-ops kit request v1\nid: %s\nkit-head: %s\n' "$i" "$(git -C "$KITDIR" rev-parse HEAD)" >"$ROS/requests/$i/request.txt"; done
+rosnap() { find "$ROS" "$ST_OPS_LOG_BASE" -printf '%p %s %m %T@\n' | sort; find "$ROS" "$ST_OPS_LOG_BASE" -type f -exec sha256sum {} + | sort; }
+before=$(rosnap)
+expect_rc 0 "diag log 04-deploy.out" st ro diag log "$ID40" 04-deploy.out
+expect_line "curl https://[redacted]@example.org/x" "diag log: credentials in a URL redacted"
+expect_line "step 6" "diag log: the last lines"
+expect_no "step 5|pa55word" "diag log: within the cap, no secret"
+for f in host.conf env-full-before.txt run.conf release.conf src; do
+	expect_rc 2 "diag log: $f is not on the list" st ro diag log "$ID40" "$f"
+	expect_out "^ERROR usage: diag log: $f is not one of" "diag log: $f refusal"
+done
+expect_rc 2 "diag log: a file on the list that is a link" st ro diag log "$ID40" up.log
+expect_out "^ERROR diag: no up.log in the request's LOG" "diag log: link refused"
+expect_rc 2 "diag log: a file on the list not written yet" st ro diag log "$ID40" build.log
+expect_rc 2 "diag log: a LOG outside the kit's root" st ro diag log "$ID41" 04-deploy.out
+expect_out "^ERROR request: request $ID41 has no valid LOG" "diag log: foreign LOG refused"
+expect_rc 2 "diag log: a request without LOG" st ro diag log "$ID42" 04-deploy.out
+expect_rc 2 "diag log: no such request" st ro diag log 20261227T130000Z-abcdef012345 04-deploy.out
+expect_rc 2 "diag log: a path, not a request id" st ro diag log "$LOG40" 04-deploy.out
+[[ $(rosnap) == "$before" ]] && ok || ko "diag wrote something: $(diff <(echo "$before") <(rosnap) | head -5)"
+
+# ── nightly-status ──
+expect_rc 2 "nightly-status without its keys" st ro nightly-status
+expect_out "^ERROR conf: nightly-status needs NIGHTLY_SCRIPT, NIGHTLY_STATUS and NIGHTLY_MAX_AGE" "nightly-status: the host's values"
+mkdir -p "$up/ops/backup" "$T/nightly"
+cp "$here/../backup/st-backup-nas.sh" "$up/ops/backup/"
+git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -q -m backup
+cp "$here/../backup/st-backup-nas.sh" "$T/nightly/"
+CONF_EXTRA="NIGHTLY_SCRIPT=$T/nightly/st-backup-nas.sh
+NIGHTLY_STATUS=$T/nightly/status.json
+NIGHTLY_MAX_AGE=93600" conf on
+nightly() { # $1 = result, $2 = seconds since the last publication, $3 = message
+	printf '{"lastRunAt":"%s","lastResult":"%s","lastMessage":"%s","lastPublished":"2026-12-27T01-00-00-000Z","lastPublishedAt":"%s"}\n' \
+		"$(date -u +%FT%TZ)" "$1" "$3" "$(date -u -d "@$(($(date -u +%s) - $2))" +%FT%TZ)" >"$T/nightly/status.json"
+}
+nightly ok 3600 "published; retention applied"
+expect_rc 0 "nightly-status OK" st ro nightly-status
+expect_line "NIGHTLY=OK" "nightly-status: verdict"
+expect_line "NIGHTLY_LAST_RESULT=ok" "nightly-status: the last result"
+expect_line "NIGHTLY_LAST_PUBLISHED=2026-12-27T01-00-00-000Z" "nightly-status: the last published"
+expect_line "NIGHTLY_SCRIPT_IS_MAIN=yes" "nightly-status: the installed script is main's"
+expect_line "NIGHTLY_MAIN_COMMIT=$(git -C "$up" rev-parse HEAD)" "nightly-status: main's commit"
+expect_out "^NIGHTLY_PUBLISHED_AGE_SECONDS=[0-9]+$" "nightly-status: the age"
+expect_line "NIGHTLY_FRESH=yes" "nightly-status: fresh"
+nightly ok 200000 "published; retention applied"
+expect_rc 1 "nightly-status: stale" st ro nightly-status
+expect_out "^NIGHTLY=FAIL \(no backup published in the last 93600s\)$" "stale: reason"
+nightly failed 3600 "rsync failed for token=abc123"
+expect_rc 1 "nightly-status: last run failed" st ro nightly-status
+expect_line "NIGHTLY_LAST_MESSAGE=rsync failed for token=[redacted]" "failed: its message, filtered"
+expect_out "^NIGHTLY=FAIL \(the last run is not ok\)$" "failed: reason"
+nightly ok 3600 "ok"
+echo '# local edit' >>"$T/nightly/st-backup-nas.sh"
+expect_rc 1 "nightly-status: the installed script is not main's" st ro nightly-status
+expect_line "NIGHTLY_SCRIPT_IS_MAIN=no" "script differs"
+cp "$here/../backup/st-backup-nas.sh" "$T/nightly/"
+echo "mirror_fetch() { return 2; }" >>"$T/st-extra.sh"
+expect_rc 1 "nightly-status: main cannot be fetched" st ro nightly-status
+expect_line "NIGHTLY_SCRIPT_IS_MAIN=unknown" "no fetch: unknown, never yes"
+echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
+rm "$T/nightly/status.json"
+expect_rc 1 "nightly-status: no status.json" st ro nightly-status
+expect_out "^NIGHTLY=FAIL \(.*status.json is missing" "no status: reason"
+echo 'not json' >"$T/nightly/status.json"
+expect_rc 1 "nightly-status: status.json unreadable" st ro nightly-status
+ln -sf "$T/nightly/st-backup-nas.sh" "$T/nightly/status.json.link"
+CONF_EXTRA="NIGHTLY_SCRIPT=$T/nightly/st-backup-nas.sh
+NIGHTLY_STATUS=$T/nightly/status.json.link
+NIGHTLY_MAX_AGE=93600" conf on
+expect_rc 1 "nightly-status: status.json as a link" st ro nightly-status
+CONF_EXTRA="NIGHTLY_SCRIPT=relative/path" conf on
+expect_rc 2 "NIGHTLY_SCRIPT must be absolute" st ro status
+
+# ── status: which st-ops runs ──
+CONF_EXTRA='' conf on
+mkdir -p "$up/ops/st-ops/bin" "$up/ops/st-ops/lib" "$T/inst"
+cp "$here/bin/st-ops-dispatch" "$here/bin/st-ops-root" "$up/ops/st-ops/bin/"
+cp "$here/lib/st-ops-lib.sh" "$up/ops/st-ops/lib/"
+git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -q -m 'st-ops v1'
+v1=$(git -C "$up" rev-parse HEAD)
+gc -m 'unrelated'
+git -C "$ROS/mirror.git" fetch -q --no-tags "$up" '+refs/heads/main:refs/heads/main'
+cp "$here/bin/st-ops-dispatch" "$here/bin/st-ops-root" "$here/lib/st-ops-lib.sh" "$T/inst/"
+echo "ST_OPS_STATE=$ROS ST_OPS_LIB=$T/inst" >"$T/st-extra.sh"
+expect_rc 0 "status: the version" st ro status
+expect_out "^st-ops-version: $v1 \(main's latest st-ops as of [0-9T:-]+Z\)$" "status: the installed st-ops is main's latest"
+echo '# v2' >>"$up/ops/st-ops/lib/st-ops-lib.sh"
+git -C "$up" -c user.name=t -c user.email=t@t commit -q -am 'st-ops v2'
+git -C "$ROS/mirror.git" fetch -q --no-tags "$up" '+refs/heads/main:refs/heads/main'
+expect_rc 0 "status: an older st-ops" st ro status
+expect_out "^st-ops-version: $v1 \(main has a newer st-ops, $(git -C "$up" rev-parse --short=12 HEAD)," "status: older than main's"
+echo '# local' >>"$T/inst/st-ops-dispatch"
+expect_rc 0 "status: an st-ops that is no commit of main" st ro status
+expect_out "^st-ops-version: unknown \(the installed files are no commit of main" "status: unknown version"
+rm "$T/inst/st-ops-dispatch"
+expect_rc 0 "status: an installation without the dispatcher" st ro status
+expect_out "^st-ops-version: unknown \(no $T/inst/st-ops-dispatch\)$" "status: missing file"
+echo "ST_OPS_STATE=$T/state-none ST_OPS_LIB=$T/inst" >"$T/st-extra.sh"
+expect_rc 0 "status without a mirror" st ro status
+expect_out "^st-ops-version: unknown \(no mirror of main yet" "status: no mirror"
+rm -rf "$T/state-none"
+
+# ── rollback-check ──
+echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
+for i in "$ID40" "$ID41" "$ID42"; do printf 'st-ops kit request v1\nid: %s\nkit-head: %s\n' "$i" "$(git -C "$KITDIR" rev-parse HEAD)" >"$ROS/requests/$i/request.txt"; done
+: >"$T/kit.log"; : >"$T/kit-etc.log"
+expect_rc 0 "rollback-check" st ro rollback-check "$ID40"
+[[ $(cat "$T/kit.log") == "rollback.sh --check $LOG40" ]] && ok || ko "rollback-check argv: $(cat "$T/kit.log")"
+grep -qx "rollback.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "rollback-check: the kit gets its data dir"
+expect_line "RESULT rollback OK rc=0" "rollback-check: the kit's RESULT"
+expect_line "  --check: every gate passed; nothing moved" "rollback-check: the kit's output"
+touch "$T/fail-rollback.sh"
+expect_rc 1 "rollback-check: a gate refuses" st ro rollback-check "$ID40"
+expect_line "RESULT rollback FAIL rc=1" "rollback-check: FAIL passes through"
+rm "$T/fail-rollback.sh"; touch "$T/busy-rollback.sh"
+expect_rc 3 "rollback-check: BUSY" st ro rollback-check "$ID40"
+touch "$T/rb-noresult"
+expect_rc 1 "rollback-check: no RESULT line" st ro rollback-check "$ID40"
+expect_out "^st-ops: RESULT rollback-check FAIL rc=0 \(the kit printed no RESULT line\)$" "rollback-check: no RESULT is FAIL"
+rm "$T/rb-noresult"
+: >"$T/kit.log"
+expect_rc 2 "rollback-check: a message from an identity without agent" st ro rollback-check "$ID40" 78
+expect_out "^ERROR message: identity ro has no agent" "rollback-check: exclusion needs an agent"
+msg 78 roag running yes yes
+expect_rc 0 "rollback-check: the caller's own running message excluded" st roag rollback-check "$ID40" 78
+grep -qx "rollback.sh --check $LOG40 --exclude-message 78" "$T/kit.log" && ok || ko "rollback-check: --exclude-message: $(cat "$T/kit.log")"
+msg 79 qa running yes yes
+expect_rc 2 "rollback-check: another agent's message" st roag rollback-check "$ID40" 79
+expect_out "^ERROR message: message 79 is not proven" "rollback-check: foreign message refused"
+: >"$T/kit.log"
+expect_rc 2 "rollback-check: a LOG outside the kit's root" st ro rollback-check "$ID41"
+expect_rc 2 "rollback-check: no LOG" st ro rollback-check "$ID42"
+expect_out "^ERROR request: request $ID42 has no valid LOG" "rollback-check: no LOG refused"
+expect_rc 2 "rollback-check: no such request" st ro rollback-check 20261227T130000Z-abcdef012345
+expect_rc 2 "rollback-check: bad id" st ro rollback-check x
+printf 'st-ops kit request v1\nid: %s\nkit-head: %s\n' "$ID40" "$base" >"$ROS/requests/$ID40/request.txt"
+expect_rc 2 "rollback-check: the kit moved since the request" st ro rollback-check "$ID40"
+expect_out "^ERROR kit: the kit is not at the request's commit ${base:0:12}" "rollback-check: kit moved refused"
+[[ ! -s $T/kit.log ]] && ok || ko "a refused rollback-check ran the kit: $(cat "$T/kit.log")"
+printf 'st-ops kit request v1\nid: %s\nkit-head: %s\n' "$ID40" "$(git -C "$KITDIR" rev-parse HEAD)" >"$ROS/requests/$ID40/request.txt"
+exec 8>"$ROS/st-ops.lock"
+flock -n 8
+expect_rc 2 "rollback-check while another st-ops operation runs" st ro rollback-check "$ID40"
+expect_out "^ERROR busy" "rollback-check: under the lock"
+exec 8>&-
+rm -f "$T/st-extra.sh" "$ST_OPS_KIT_ETC/host.conf"
+CONF_EXTRA='' conf on
 
 # ── install.sh grants nothing (static) ──
 inst="$here/install.sh"
