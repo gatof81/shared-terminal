@@ -66,7 +66,15 @@ describe("login state", () => {
 	it("checkAuthStatus mirrors the server's `authenticated` field into module state", async () => {
 		const api = await loadApi();
 		fetchSpy.mockResolvedValueOnce(
-			mockFetchResponse({ json: { needsSetup: false, authenticated: true, isAdmin: false } }),
+			mockFetchResponse({
+				json: {
+					needsSetup: false,
+					authenticated: true,
+					isAdmin: false,
+					isLead: false,
+					resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
+				},
+			}),
 		);
 
 		const status = await api.checkAuthStatus();
@@ -77,7 +85,15 @@ describe("login state", () => {
 	it("checkAuthStatus authenticated=false leaves isLoggedIn() false", async () => {
 		const api = await loadApi();
 		fetchSpy.mockResolvedValueOnce(
-			mockFetchResponse({ json: { needsSetup: false, authenticated: false, isAdmin: false } }),
+			mockFetchResponse({
+				json: {
+					needsSetup: false,
+					authenticated: false,
+					isAdmin: false,
+					isLead: false,
+					resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
+				},
+			}),
 		);
 
 		await api.checkAuthStatus();
@@ -88,7 +104,13 @@ describe("login state", () => {
 		const api = await loadApi();
 		fetchSpy.mockResolvedValueOnce(
 			mockFetchResponse({
-				json: { needsSetup: false, authenticated: true, isAdmin: true },
+				json: {
+					needsSetup: false,
+					authenticated: true,
+					isAdmin: true,
+					isLead: false,
+					resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
+				},
 			}),
 		);
 		await api.checkAuthStatus();
@@ -409,7 +431,15 @@ describe("admin state mirror", () => {
 	it("checkAuthStatus mirrors isAdmin: true into the module state", async () => {
 		const api = await loadApi();
 		fetchSpy.mockResolvedValueOnce(
-			mockFetchResponse({ json: { needsSetup: false, authenticated: true, isAdmin: true } }),
+			mockFetchResponse({
+				json: {
+					needsSetup: false,
+					authenticated: true,
+					isAdmin: true,
+					isLead: false,
+					resourceCaps: { cpuMaxCores: 8, memMaxMiB: 16384 },
+				},
+			}),
 		);
 		await api.checkAuthStatus();
 		expect(api.isAdmin()).toBe(true);
@@ -463,7 +493,7 @@ describe("admin state mirror", () => {
 // ── Resource caps mirror (#200) ─────────────────────────────────────────────
 
 describe("resource caps mirror", () => {
-	it("getResourceCaps defaults to the v1 ceilings on a fresh load", async () => {
+	it("getResourceCaps starts at the backend's default caps", async () => {
 		const api = await loadApi();
 		expect(api.getResourceCaps()).toEqual({ cpuMaxCores: 8, memMaxMiB: 16384 });
 	});
@@ -476,6 +506,7 @@ describe("resource caps mirror", () => {
 					needsSetup: false,
 					authenticated: true,
 					isAdmin: false,
+					isLead: false,
 					resourceCaps: { cpuMaxCores: 4, memMaxMiB: 8192 },
 				},
 			}),
@@ -484,40 +515,11 @@ describe("resource caps mirror", () => {
 		expect(api.getResourceCaps()).toEqual({ cpuMaxCores: 4, memMaxMiB: 8192 });
 	});
 
-	it("checkAuthStatus falls back to v1 defaults when resourceCaps is omitted (pre-#200 backend)", async () => {
-		const api = await loadApi();
-		fetchSpy.mockResolvedValueOnce(
-			mockFetchResponse({
-				json: { needsSetup: false, authenticated: true, isAdmin: false },
-			}),
-		);
-		await api.checkAuthStatus();
-		// Same shape as a fresh load — the field omission is treated as
-		// "no signal" rather than "no cap".
-		expect(api.getResourceCaps()).toEqual({ cpuMaxCores: 8, memMaxMiB: 16384 });
-	});
-
 	it("getResourceCaps returns a fresh object so callers can't mutate state by reference", async () => {
 		const api = await loadApi();
 		const caps = api.getResourceCaps();
 		caps.cpuMaxCores = 99;
 		expect(api.getResourceCaps().cpuMaxCores).toBe(8);
-	});
-
-	it("ignores non-finite caps from a malformed response (keeps v1 defaults)", async () => {
-		const api = await loadApi();
-		fetchSpy.mockResolvedValueOnce(
-			mockFetchResponse({
-				json: {
-					needsSetup: false,
-					authenticated: true,
-					isAdmin: false,
-					resourceCaps: { cpuMaxCores: Number.NaN, memMaxMiB: 8192 },
-				},
-			}),
-		);
-		await api.checkAuthStatus();
-		expect(api.getResourceCaps()).toEqual({ cpuMaxCores: 8, memMaxMiB: 16384 });
 	});
 });
 

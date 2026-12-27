@@ -32,7 +32,6 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { readManifest, verifyBackupDatabase } from "./backup.js";
 import { closeDb, MIGRATIONS, type Migration, migrateDb, openDb } from "./db.js";
 import {
@@ -45,6 +44,7 @@ import {
 	quoteIdent,
 	tableNames,
 } from "./dbSnapshot.js";
+import type { DatabaseSync } from "./sqliteTypes.js";
 
 // ── Report ──────────────────────────────────────────────────────────────────
 

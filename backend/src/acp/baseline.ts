@@ -26,9 +26,9 @@
  */
 
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { openSnapshot } from "../dbSnapshot.js";
 import { parseDbUtc } from "../dbTime.js";
+import type { DatabaseSync } from "../sqliteTypes.js";
 import { COUNTERS, type Counts, modelUsageOf } from "./metrics.js";
 
 // ── Statistics ──────────────────────────────────────────────────────────────
