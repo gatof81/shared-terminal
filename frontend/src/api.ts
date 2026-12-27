@@ -39,9 +39,8 @@ let _homeScreen: { epoch: number; screen: HomeScreen } | null = null;
 export const AUTH_WAIT_MS = 10_000;
 // #200 — effective per-session resource caps mirrored from /auth/status
 // so the create-session form's CPU input `max` and the bounds hint can
-// reflect operator-lowered caps. Defaults match the v1 ceilings so a
-// pre-cap-aware backend (or a status fetch that hasn't completed yet)
-// surfaces the same numbers the form would have shown before #200.
+// reflect operator-lowered caps. The initial value is the backend's own
+// default, shown until the first status answer arrives.
 let _resourceCaps: { cpuMaxCores: number; memMaxMiB: number } = {
 	cpuMaxCores: 8,
 	memMaxMiB: 16 * 1024,
@@ -64,16 +63,11 @@ export interface AuthStatus {
 	needsSetup: boolean;
 	authenticated: boolean;
 	isAdmin: boolean;
-	/** Surfaced alongside isAdmin (#201e). Always present in fresh
-	 *  responses; older backends (pre-#201e) omit it — fall back to
-	 *  `false` defensively when the field is missing so a stale cached
-	 *  client + new server, or vice versa, doesn't surface undefined. */
-	isLead?: boolean;
-	/** Effective per-session resource caps (#200). Same backwards-
-	 *  compatible shape — pre-#200 backends omit the field and the
-	 *  client falls back to the hardcoded v1 ceilings. Units mirror
-	 *  the form: cores (decimal) and MiB (integer). */
-	resourceCaps?: { cpuMaxCores: number; memMaxMiB: number };
+	/** The user leads at least one group (#201e). */
+	isLead: boolean;
+	/** Effective per-session resource caps (#200). Units mirror the
+	 *  form: cores (decimal) and MiB (integer). */
+	resourceCaps: { cpuMaxCores: number; memMaxMiB: number };
 	/** Etapa 8B (spec-8b-ajustes §9.1): the person's start screen, with a session only. */
 	homeScreen?: HomeScreen;
 }
@@ -105,20 +99,11 @@ async function fetchAuthStatus(): Promise<AuthStatus> {
 	// The server is the source of truth for cookie presence + admin
 	// + lead status. Mirror all three so isLoggedIn() / isAdmin() /
 	// isLead() can answer instantly thereafter.
-	setAuthMirror(data.authenticated, data.isAdmin, data.isLead === true);
-	// #200: mirror caps if present. A pre-#200 backend omits the field
-	// and leaves the v1 defaults in place — same hardcoded ceilings the
-	// form would have used before this PR.
-	if (
-		data.resourceCaps &&
-		Number.isFinite(data.resourceCaps.cpuMaxCores) &&
-		Number.isFinite(data.resourceCaps.memMaxMiB)
-	) {
-		_resourceCaps = {
-			cpuMaxCores: data.resourceCaps.cpuMaxCores,
-			memMaxMiB: data.resourceCaps.memMaxMiB,
-		};
-	}
+	setAuthMirror(data.authenticated, data.isAdmin, data.isLead);
+	_resourceCaps = {
+		cpuMaxCores: data.resourceCaps.cpuMaxCores,
+		memMaxMiB: data.resourceCaps.memMaxMiB,
+	};
 	if (data.authenticated)
 		_homeScreen = {
 			epoch: authEpoch(),
@@ -167,9 +152,7 @@ export class InviteRequiredError extends Error {
 export interface AuthSuccess {
 	userId: string;
 	isAdmin: boolean;
-	/** Same defensive optionality as `AuthStatus.isLead` — older
-	 *  backends omit it, new accounts via /auth/register hardcode false. */
-	isLead?: boolean;
+	isLead: boolean;
 }
 
 /** A logout (or an expiry) started while this login/register was in flight:
@@ -213,7 +196,7 @@ async function registerLocked(
 	}
 	const data = (await res.json()) as AuthSuccess;
 	if (epoch !== authEpoch()) throw new AuthSupersededError();
-	setAuthMirror(true, data.isAdmin, data.isLead === true);
+	setAuthMirror(true, data.isAdmin, data.isLead);
 	return data;
 }
 
@@ -234,7 +217,7 @@ async function loginLocked(username: string, password: string): Promise<AuthSucc
 	if (!res.ok) throw await apiError(res, "Login failed");
 	const data = (await res.json()) as AuthSuccess;
 	if (epoch !== authEpoch()) throw new AuthSupersededError();
-	setAuthMirror(true, data.isAdmin, data.isLead === true);
+	setAuthMirror(true, data.isAdmin, data.isLead);
 	return data;
 }
 
@@ -3202,7 +3185,7 @@ export interface AgentMemory {
 	/** Flagged first, then MEMORY.md, then the rest by path (the backend's order). */
 	files: AgentMemoryFile[];
 	/** Its index (`MEMORY.md`, 8B.1-a), as written; null without one. */
-	index?: { path: string; text: string; truncated: boolean } | null;
+	index: { path: string; text: string; truncated: boolean } | null;
 }
 export const acpAgentMemory = (name: string) =>
 	acpJson<AgentMemory>(`/agents/${encodeURIComponent(name)}/memory`);
