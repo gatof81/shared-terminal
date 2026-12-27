@@ -178,7 +178,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl", "rb"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -426,6 +426,36 @@ describe("runner: a turn cut by the adapter goes through the recovery", () => {
 			// The report ran in A's session, right after the cut prompt.
 			expect(count(r)).toBe(before + 2);
 		}, 90_000);
+});
+
+describe("runner: the [st-check] prompt refused (#1522)", () => {
+	afterAll(() => {
+		runners.get("rb")?.kill("SIGKILL");
+	});
+
+	it("is a cut turn: left running, the restarted runner marks it uncertain; the slot is not held forever", async () => {
+		const flag = path.join(stateOf("rb"), "test-agent", "fail-check");
+		mkdirSync(path.dirname(flag), { recursive: true });
+		writeFileSync(flag, "");
+		const p = startRunner("rb", 1, undefined, undefined, { BG_CHECK_MS: "1000" });
+		const exited = new Promise((ok) => p.once("exit", ok));
+		const m = await post("rb", "segundo plano 30", A);
+		await until("check asked", () => (logs.get("rb") ?? "").includes("asking about 1 open task"));
+		// Swallowed, the refusal left promptOpen set: the message never settled and the runner
+		// held its slot until the adapter died.
+		await Promise.race([
+			exited,
+			new Promise((_, no) =>
+				setTimeout(() => no(new Error(`runner still holds #${m.id}`)), 10_000),
+			),
+		]);
+		expect(msg(m.id).state).toBe("running");
+		rmSync(flag);
+		startRunner("rb");
+		const u = await settled(m.id);
+		expect(u.state).toBe("uncertain");
+		expect(u.note).toContain("check error");
+	}, 60_000);
 });
 
 describe("runner: what the adapter does on its own (#757)", () => {

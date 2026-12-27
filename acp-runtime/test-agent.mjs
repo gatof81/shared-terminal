@@ -75,6 +75,8 @@
 //   anything else            → an echo of the first line
 // Two adapters with the same session open are recorded in
 // <state>/test-agent/violations.ndjson (see `holderOf`).
+// With `<state>/test-agent/fail-check` present, the runner's [st-check] prompt
+// is refused with -32603 (the adapter stays up).
 // With `<state>/test-agent/lose-sessions` present, every prompt drops its
 // session and is refused with -32002 (a session that dies again on reopen).
 // Attachments the header lists (« · adjuntos: …») show in that context too,
@@ -630,6 +632,8 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 		}
 		else if (method === "session/prompt" && existsSync(`${DIR}/require-auth`) && !existsSync(CREDS))
 			throw Object.assign(new Error("Authentication required"), { code: -32000 });
+		else if (method === "session/prompt" && params.prompt[0]?.text?.startsWith("[st-check") && existsSync(`${DIR}/fail-check`))
+			throw Object.assign(new Error("Internal error"), { code: -32603 });
 		else if (method === "session/prompt" && (!loaded.has(params.sessionId) || existsSync(`${DIR}/lose-sessions`))) {
 			// Like claude-agent-acp's startTurn for a session not in its map.
 			unload(params.sessionId);
