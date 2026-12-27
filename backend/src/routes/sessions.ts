@@ -375,8 +375,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		// unenforced for this one request): gating every create on the
 		// quota read would turn a database blip into a create outage, and the
 		// count cap still holds — its check lives inside the INSERT
-		// itself. Same availability-over-correctness call as
-		// loadConfigForSpawn.
+		// itself.
 		let effectiveMaxSessions: number | undefined;
 		try {
 			// #420 — quotas run against the TARGET owner (the account the

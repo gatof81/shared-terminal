@@ -985,10 +985,6 @@ describe("DockerManager.reconcile", () => {
 		try {
 			const sessions = makeFakeSessions();
 			const dm = new DockerManager(sessions);
-			vi.spyOn(
-				dm as unknown as { loadConfigForSpawn: () => Promise<null> },
-				"loadConfigForSpawn",
-			).mockResolvedValue(null);
 			const inspect = vi
 				.fn()
 				.mockRejectedValueOnce(new Error("ECONNREFUSED"))
@@ -1172,7 +1168,7 @@ describe("DockerManager.reconcile", () => {
 			results: [{ session_id: "s-running", container_id: "container-running" }],
 			meta: { changes: 0 },
 		});
-		// The running branch loads session config (loadConfigForSpawn) to
+		// The running branch loads session config (getSessionConfig) to
 		// get the declared ports + per-port public flag.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
@@ -1416,7 +1412,7 @@ describe("DockerManager.startContainer", () => {
 	it("refreshes sessions_port_mappings from config after restarting a stopped Case-2 container", async () => {
 		const sessions = makeFakeSessions();
 		const dm = new DockerManager(sessions);
-		// Config load (loadConfigForSpawn) is the first database call in
+		// Config load (getSessionConfig) is the first database call in
 		// startContainer — seed the declared ports.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
@@ -1451,6 +1447,27 @@ describe("DockerManager.startContainer", () => {
 			(c[0] as string).match(/^INSERT INTO sessions_port_mappings/),
 		);
 		expect(insertCall?.[1]).toEqual(["s1", 3000, 3000, 0]);
+	});
+
+	// #1525: a failed session_configs read used to be swallowed into "no
+	// config" and the container started without its env vars, secrets and
+	// caps — a running session missing DATABASE_URL, with only a warn log.
+	it("a failed config read fails the start: nothing is started and the status is not touched", async () => {
+		const sessions = makeFakeSessions();
+		const dm = new DockerManager(sessions);
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database is locked"));
+		const inspect = vi.fn(async () => ({
+			State: { Running: false },
+			HostConfig: { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], Init: true },
+		}));
+		const start = vi.fn(async () => {});
+		(dm as unknown as { docker: unknown }).docker = {
+			getContainer: vi.fn(() => ({ inspect, start })),
+		};
+
+		await expect(dm.startContainer("s1")).rejects.toThrow("database is locked");
+		expect(start).not.toHaveBeenCalled();
+		expect(sessions.updateStatus).not.toHaveBeenCalled();
 	});
 
 	// Sub-branch: container was already running (e.g. operator did

@@ -609,39 +609,6 @@ export class DockerManager {
 		return `${sessionId}:${tabId}`;
 	}
 
-	/**
-	 * Read the typed session config row for `sessionId`, used by `spawn`
-	 * to apply env vars / resource caps at `docker run` time.
-	 *
-	 * Returns null when no row exists (legitimate "no config supplied"
-	 * state — bare-create sessions). When that read fails, logs a warning and returns null so we
-	 * fall back to defaults — availability over correctness.
-	 *
-	 * **Concrete trade-off** (PR #210 round 4): null from a transient
-	 * means the spawned container loses NOT JUST the cpu/mem caps but
-	 * also every config-supplied env var — both `plain` and `secret`
-	 * entries from `session_configs.env_vars_json`. A session whose
-	 * postCreate or app process expects `DATABASE_URL` / `OPENAI_KEY`
-	 * to be present will start, fail to find the var, and either
-	 * crash or misbehave with no error surfaced to the user beyond
-	 * this warn-level log. Failing the spawn instead would gate every
-	 * session creation on that read — worse trade — so we accept the
-	 * correctness gap and rely on the operator catching the warn.
-	 * Future work: a getSessionConfig that distinguishes "no row" from
-	 * "database error" could throw on the latter for sessions that have
-	 * envVars and fall back to defaults on the former.
-	 */
-	private async loadConfigForSpawn(sessionId: string): Promise<SessionConfigRecord | null> {
-		try {
-			return await getSessionConfig(sessionId);
-		} catch (err) {
-			logger.warn(
-				`[docker] session_configs read failed for ${sessionId}, falling back to defaults: ${(err as Error).message}`,
-			);
-			return null;
-		}
-	}
-
 	// ── Container lifecycle ─────────────────────────────────────────────────
 
 	async spawn(sessionId: string): Promise<string> {
@@ -650,7 +617,7 @@ export class DockerManager {
 		// start branches pre-load the config so they can pass it through
 		// to `runPostStartIfConfigured` without a second database hop, and
 		// they call `spawnWithConfig` directly. See #207 round 1 NIT.
-		const config = await this.loadConfigForSpawn(sessionId);
+		const config = await getSessionConfig(sessionId);
 		return this.spawnWithConfig(sessionId, config);
 	}
 
@@ -663,8 +630,9 @@ export class DockerManager {
 	 *
 	 * When no row exists, `config === null` and we fall back to today's
 	 * defaults — bare-create sessions stay byte-identical to pre-185
-	 * behaviour. Any database transient was already downgraded to a warning
-	 * inside `loadConfigForSpawn` rather than failing the spawn.
+	 * behaviour. A failed read is not "no row": it propagates and fails
+	 * the spawn, never a container started without its env vars,
+	 * secrets and caps (#1525).
 	 */
 	private async spawnWithConfig(
 		sessionId: string,
@@ -1582,7 +1550,7 @@ export class DockerManager {
 	async startContainer(sessionId: string): Promise<void> {
 		const meta = await this.sessions.getOrThrow(sessionId);
 
-		const config = await this.loadConfigForSpawn(sessionId);
+		const config = await getSessionConfig(sessionId);
 
 		// The row's id, or — when it is NULL or Docker no longer knows it —
 		// the session's own container found under its deterministic name
@@ -1647,10 +1615,8 @@ export class DockerManager {
 
 	/**
 	 * Look up `session_configs.post_start_cmd` and run it if present.
-	 * Wrapper that keeps `startContainer` readable and centralises the
-	 * config-read + warn-on-database-error pattern, mirroring
-	 * `loadConfigForSpawn`. Doesn't throw — a failed postStart is
-	 * logged inside `runPostStart` and the container stays usable.
+	 * Wrapper that keeps `startContainer` readable. A failed postStart
+	 * is logged inside `runPostStart` and the container stays usable.
 	 *
 	 * Accepts an optional pre-loaded `config` so `startContainer` can
 	 * thread its single top-of-function load through here without a
@@ -1662,7 +1628,7 @@ export class DockerManager {
 		preLoadedConfig?: SessionConfigRecord | null,
 	): Promise<void> {
 		const config =
-			preLoadedConfig !== undefined ? preLoadedConfig : await this.loadConfigForSpawn(sessionId);
+			preLoadedConfig !== undefined ? preLoadedConfig : await getSessionConfig(sessionId);
 		if (!config?.postStartCmd) return;
 		try {
 			await this.runPostStart(sessionId, config.postStartCmd);
@@ -3660,16 +3626,10 @@ export class DockerManager {
 					// without follow-up INSERTs is the practical worst case).
 					// Best-effort: a failure here logs and lets the rest of
 					// reconcile finish; the next /start writes a fresh row.
+					// A failed config read lands in the catch below: the rows
+					// stay as they are, never cleared on a read we did not get.
 					try {
-						let ports: ReadonlyArray<{ container: number; public: boolean }> = [];
-						try {
-							const cfg = await this.loadConfigForSpawn(row.session_id);
-							ports = cfg?.ports ?? [];
-						} catch (err) {
-							logger.warn(
-								`[docker] reconcile config reload failed for ${row.session_id}: ${(err as Error).message}`,
-							);
-						}
+						const ports = (await getSessionConfig(row.session_id))?.ports ?? [];
 						if (ports.length > 0) {
 							await setPortMappings(row.session_id, mappingsFromConfig(ports));
 						} else {
