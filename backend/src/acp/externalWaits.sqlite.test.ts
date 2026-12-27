@@ -2386,6 +2386,30 @@ describe("delivery (5C, spec §7–§11)", () => {
 		expect((await call(OWNER, "POST", `/waits/${lost}/review`)).status).toBe(200);
 	});
 
+	// #1481: the once-per-process mark held a met deploy whose record failed until it expired.
+	it("deploy <sha>: a met deploy whose record fails is read again next round, and the round's other waits still close", async () => {
+		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
+		const r1 = new WaitReader(acp, fakeFetch, { ...waitConfigFromEnv({}), buildSha: HEAD });
+		useServerDeploys();
+		running("dev");
+		const first = (await declare("dev", "deploy", HEAD)).body.id;
+		const second = (await declare("dev", "deploy", HEAD2)).body.id;
+		gh.compare = "ahead";
+		db.exec(
+			`CREATE TRIGGER fail_once BEFORE UPDATE OF state ON external_waits
+			 WHEN NEW.id = ${Number(first)} AND NEW.state = 'met' BEGIN SELECT RAISE(ABORT, 'disk I/O'); END`,
+		);
+		try {
+			await r1.tick();
+		} finally {
+			db.exec("DROP TRIGGER IF EXISTS fail_once");
+		}
+		expect(row(first)).toMatchObject({ state: "open" });
+		expect(row(second)).toMatchObject({ state: "met", outcome: "success" });
+		await r1.tick();
+		expect(row(first)).toMatchObject({ state: "met", outcome: "success" });
+	});
+
 	it("deploy source per project (#338): PATCH, a change cancels open deploy waits, github deployments decide, 403 refuses", async () => {
 		const { WaitReader, waitConfigFromEnv } = await import("./externalWaits.js");
 		const auto = (body: unknown) => call(OWNER, "PATCH", "/projects/p-1/automation", body);

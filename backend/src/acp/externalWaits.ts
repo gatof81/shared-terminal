@@ -2353,7 +2353,18 @@ export class WaitReader {
 				continue;
 			}
 			read++;
-			if (ev) await this.apply(p, w, ev);
+			if (!ev) continue;
+			try {
+				await this.apply(p, w, ev);
+			} catch (err) {
+				// The read is good but its record is not: a deploy's once-per-process
+				// mark must not outlive it, or a met deploy stays open until it expires
+				// as «no llegó» (#1481). One failing record does not cut the round.
+				this.deployRead.delete(w.id);
+				logger.warn(
+					`[waits] project ${p.project_id} wait ${w.id}: record failed (${(err as Error).message})`,
+				);
+			}
 		}
 		if (read) await this.setRead(p, "ok", null);
 		else if (failed) await this.setRead(p, "retrying", "network");
