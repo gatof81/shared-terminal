@@ -243,7 +243,15 @@ export function buildAcpRouter(
 	const identify = async (req: Request, res: Response, next: NextFunction) => {
 		const auth = req.headers.authorization ?? "";
 		if (auth.startsWith("Bearer acp1.")) {
-			const v = await acp.verifyToken(auth.slice(7)).catch(() => null);
+			// A failed read is not a refused credential: a 401 here is final for
+			// its caller (`st`'s browser proxy stops for good), a 500 is retried.
+			let v: Awaited<ReturnType<typeof acp.verifyToken>>;
+			try {
+				v = await acp.verifyToken(auth.slice(7));
+			} catch (err) {
+				logger.error(`[acp] agent credential check failed: ${(err as Error).message}`);
+				return void res.status(500).json({ error: "Internal server error" });
+			}
 			if (!v) return void res.status(401).json({ error: "bad-agent-token" });
 			const runner = req.path.startsWith("/runner/");
 			if (runner !== (v.key === null))
