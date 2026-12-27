@@ -17,7 +17,6 @@ import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
-import { waitDeliverySql } from "./acp/waitDelivery.js";
 import { logger } from "./logger.js";
 
 interface DbQueryResult<T = Record<string, unknown>> {
@@ -2461,7 +2460,11 @@ const EXTERNAL_WAITS_DDL: readonly string[] = [
  * `automation_stop`: the server-wide stop (one row = stopped, admin). The
  * reader keeps reading and recording; nothing is delivered.
  */
-const TASK_DEPS_DELIVERY = waitDeliverySql("t.project_id", "a.name");
+// The delivery and note of v47's and v52's internal wait, written out: the text
+// acp/waitDelivery.ts gave for ("t.project_id", "a.name") when they shipped. A
+// shipped migration's SQL never comes from a runtime helper: a change to the
+// helper would silently rewrite it, and a database created by initDb would get
+// other triggers than one migrated in production (#1527).
 
 const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 	`CREATE TABLE IF NOT EXISTS automation_stop (
@@ -2526,7 +2529,10 @@ const EXTERNAL_WAITS_V47_DDL: readonly string[] = [
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 			-- No agent assignee: left to deliver all the same; the delivery pass holds it
 			-- (no-recipient / no-assignee) and that emits the frame and the push.
-			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
+			CASE WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'stopped' WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' THEN NULL ELSE 'suppressed' END, CASE WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' AND NOT EXISTS (SELECT 1 FROM automation_stop) THEN NULL
+			WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'automatización detenida en el servidor: no se entrega'
+			WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'observe' THEN 'modo observación: se habría entregado a @' || COALESCE(a.name, '(nadie)')
+			ELSE 'automatización apagada: no se entrega' END, NULL, NULL,
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM task_links l
 		JOIN tasks t ON t.id = l.task_id AND t.owner_user_id = l.owner_user_id
@@ -2564,7 +2570,10 @@ const TASK_DEPS_UNLINKED_DDL: readonly string[] = [
 			'task-deps', CAST(t.id AS TEXT), 'met', 'success', CAST(o.id AS TEXT),
 			json_object('task', t.id, 'unblockedBy', o.id, 'assignee', t.assignee, 'removed', json('true')),
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-			${TASK_DEPS_DELIVERY.delivery}, ${TASK_DEPS_DELIVERY.note}, NULL, NULL,
+			CASE WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'stopped' WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' THEN NULL ELSE 'suppressed' END, CASE WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'active' AND NOT EXISTS (SELECT 1 FROM automation_stop) THEN NULL
+			WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'automatización detenida en el servidor: no se entrega'
+			WHEN (SELECT p.automation FROM projects p WHERE p.project_id = t.project_id) = 'observe' THEN 'modo observación: se habría entregado a @' || COALESCE(a.name, '(nadie)')
+			ELSE 'automatización apagada: no se entrega' END, NULL, NULL,
 			strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 		FROM tasks t
 		JOIN tasks o ON o.id = CAST(OLD.ref AS INTEGER) AND o.owner_user_id = OLD.owner_user_id AND o.status != 'done'
@@ -2898,10 +2907,6 @@ export const ACP_TASKS_DDL: readonly string[] = [
 	END`,
 ];
 
-/** A type's rank (v45): a parent's is strictly greater than its child's. */
-export const TASK_RANK_SQL = (x: string) =>
-	`(CASE ${x} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
-
 /**
  * v45. HIERARCHY (Etapa 5E, issue #1022 + its Addendum 1): epic / story /
  * task / bug on the same `tasks` table. No rebuild of `tasks` (a DROP and
@@ -2985,8 +2990,8 @@ async function rebuildTaskLinks(): Promise<void> {
 	await dbQuery(TASK_LINK_ADDED_TRIGGER);
 }
 
-const RANK = TASK_RANK_SQL;
-
+// A type's rank in v45's triggers (a parent's strictly greater than its child's),
+// written out like v47's delivery above; the runtime's copy is acp/tasks.ts's RANK_SQL.
 export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 	// The archived epics of a project, newest first («Archivadas (N)»).
 	`CREATE INDEX IF NOT EXISTS idx_tasks_archived ON tasks(owner_user_id, project_id, archived_at, id)
@@ -2996,15 +3001,15 @@ export const ACP_TASK_HIERARCHY_DDL: readonly string[] = [
 	WHEN NEW.parent_id IS NOT NULL
 	BEGIN
 		SELECT RAISE(ABORT, 'hierarchy') WHERE NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = NEW.parent_id
-			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND ${RANK("p.type")} > ${RANK("NEW.type")});
+			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND (CASE p.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END) > (CASE NEW.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END));
 	END`,
 	`CREATE TRIGGER IF NOT EXISTS trg_task_rank_update
 	BEFORE UPDATE OF parent_id, type, project_id ON tasks
 	BEGIN
 		SELECT RAISE(ABORT, 'hierarchy') WHERE NEW.parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.id = NEW.parent_id
-			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND ${RANK("p.type")} > ${RANK("NEW.type")});
+			AND p.owner_user_id = NEW.owner_user_id AND p.project_id = NEW.project_id AND (CASE p.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END) > (CASE NEW.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END));
 		SELECT RAISE(ABORT, 'hierarchy') WHERE EXISTS (SELECT 1 FROM tasks c WHERE c.owner_user_id = NEW.owner_user_id
-			AND c.parent_id = NEW.id AND ${RANK("c.type")} >= ${RANK("NEW.type")});
+			AND c.parent_id = NEW.id AND (CASE c.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END) >= (CASE NEW.type WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END));
 	END`,
 	`CREATE TRIGGER IF NOT EXISTS trg_task_root
 	AFTER INSERT ON tasks

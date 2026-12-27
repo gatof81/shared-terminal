@@ -39,7 +39,7 @@
  * A page derives all its tasks in four statements, each by the task.
  */
 
-import { dbQuery, TASK_RANK_SQL } from "../db.js";
+import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
 import { budgetWarn, budgetWarnSql, spendOf } from "./budgets.js";
 import type { ContextFacts } from "./contextBlock.js";
@@ -415,7 +415,9 @@ async function noteText(ownerUserId: string, actor: TaskActor, v: unknown): Prom
 
 const actorName = (a: TaskActor) => (a.kind === "owner" ? "owner" : a.agent.name);
 
-const RANK_SQL = TASK_RANK_SQL;
+/** A type's rank: a parent's is strictly greater than its child's (v45's triggers hold the same rule). */
+const RANK_SQL = (x: string) =>
+	`(CASE ${x} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
 
 /**
  * Who CONTROLS an element (v45, the coordinator's powers: create children,
