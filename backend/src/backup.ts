@@ -42,7 +42,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import {
 	backupPerms,
@@ -64,6 +63,7 @@ import {
 } from "./dbSnapshot.js";
 import { logger } from "./logger.js";
 import { decryptSecret, type EncryptedSecret } from "./secrets.js";
+import type { DatabaseSync } from "./sqliteTypes.js";
 
 const execFileP = promisify(execFile);
 

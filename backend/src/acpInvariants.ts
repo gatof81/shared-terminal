@@ -37,8 +37,8 @@
  */
 
 import { existsSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./dbSnapshot.js";
+import type { DatabaseSync } from "./sqliteTypes.js";
 
 type InvariantClass = "violation" | "blocked" | "waiting" | "info";
 

@@ -21,6 +21,14 @@
 			"style": {
 				"noNonNullAssertion": "off",
 				"useImportType": "error",
+				"noRestrictedImports": {
+					"level": "error",
+					"options": {
+						"paths": {
+							"node:sqlite": "Import DatabaseSync/StatementSync from sqliteTypes.ts: it drops get() and iterate(), which report a failed commit as success (#865)."
+						}
+					}
+				},
 				"useNodejsImportProtocol": "error",
 				"useTemplate": "error"
 			},
@@ -43,6 +51,22 @@
 		}
 	},
 	"overrides": [
+		{
+			"includes": [
+				"src/dbWorker.ts",
+				"src/dbSnapshot.ts",
+				"src/sqliteTypes.ts",
+				"**/*.test.ts",
+				"**/*.testutil.ts"
+			],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": "off"
+					}
+				}
+			}
+		},
 		{
 			"includes": ["**/*.test.ts"],
 			"linter": {
