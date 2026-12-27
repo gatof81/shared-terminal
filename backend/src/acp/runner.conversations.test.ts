@@ -159,6 +159,9 @@ const post = async (to: string, body: string, conversationId: string) =>
 
 let A = "";
 let B = "";
+let activityHold = false;
+let activityMaxHeld = 0;
+const held: import("express").Response[] = [];
 
 beforeAll(async () => {
 	vi.stubEnv("SECRETS_ENCRYPTION_KEY", Buffer.alloc(32, 7).toString("base64"));
@@ -187,6 +190,13 @@ beforeAll(async () => {
 		tokens[name] = acp.tokenFor(a.agent_id);
 	}
 	const app = express();
+	// #1523: while `activityHold` is set, rc's activity posts get no answer (a backend that
+	// does not respond); how many wait at once is the measure.
+	app.use("/api/acp/runner/activity", (req, res, next) => {
+		if (!activityHold || req.headers.authorization !== `Bearer ${tokens.rc}`) return next();
+		held.push(res);
+		activityMaxHeld = Math.max(activityMaxHeld, held.filter((r) => !r.writableEnded).length);
+	});
 	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
 	server = app.listen(0, "127.0.0.1");
 	startDrain = prepareDrain(server);
@@ -455,6 +465,23 @@ describe("runner: the [st-check] prompt refused (#1522)", () => {
 		const u = await settled(m.id);
 		expect(u.state).toBe("uncertain");
 		expect(u.note).toContain("check error");
+	}, 60_000);
+});
+
+describe("runner: the activity feed while the backend does not answer (#1523)", () => {
+	it("one post in flight at a time, never a new one per second", async () => {
+		activityHold = true;
+		try {
+			// A tool call that takes 3 s: its start and its end go out in different ticks.
+			const m = await settled((await post("rc", "esperá 3", A)).id);
+			expect(m.state).toBe("done");
+			await new Promise((ok) => setTimeout(ok, 1_500));
+			expect(held.length).toBeGreaterThan(0);
+			expect(activityMaxHeld).toBe(1);
+		} finally {
+			activityHold = false;
+			for (const r of held.splice(0)) if (!r.writableEnded) r.status(204).end();
+		}
 	}, 60_000);
 });
 
