@@ -712,6 +712,33 @@ describe("exec operate-tier (#416)", () => {
 		expect(bump).not.toHaveBeenCalled();
 	});
 
+	it("a 403 or 404 on a session id never bumps the idle sweeper", async () => {
+		// A probe of someone else's session (403) or of an id that does not exist
+		// (404) must not count as activity: only a healthy response (< 400) does.
+		const { docker } = makeFakeDocker(async () => ({ exitCode: 0 }));
+		const bump = vi.fn();
+		const sweeper: RouteIdleSweeper = { bump, forget: vi.fn() };
+		for (const [err, status] of [
+			[new ForbiddenError("Forbidden"), 403],
+			[new NotFoundError("Session not found"), 404],
+		] as const) {
+			const sessions = {
+				assertCanOperate: vi.fn(async () => {
+					throw err;
+				}),
+			} as unknown as SessionManager;
+			await spinUp(sessions, docker, sweeper);
+			const res = await fetch(`${baseUrl}/api/sessions/sess-1/exec/e_0000000000000000`);
+			expect(res.status).toBe(status);
+			await new Promise((r) => setImmediate(r));
+			await new Promise<void>((resolve, reject) => {
+				server?.close((e) => (e ? reject(e) : resolve()));
+			});
+			server = null;
+		}
+		expect(bump).not.toHaveBeenCalled();
+	});
+
 	it("owner exec still bumps the idle sweeper on finish", async () => {
 		const { docker } = makeFakeDocker(async (_sid, opts) => {
 			opts.onProcessGroup?.(26);
