@@ -30,8 +30,8 @@ import { fileIcon } from "./fileIcons.js";
 import { workingIn } from "./filesAgents.js";
 import { clockTime } from "./format.js";
 import { ApiError } from "./http.js";
-import { isMobile, sessions } from "./main.js";
 import { refreshSessions } from "./sessionCore.js";
+import { isMobile, sessions } from "./sessionState.js";
 import { button, el } from "./ui.js";
 import { baseName, parentPath } from "./workspacePaths.js";
 

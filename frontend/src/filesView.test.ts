@@ -21,7 +21,7 @@ vi.mock("./components/toast.js", () => ({
 	showToast: mainState.showToast,
 	showCopySuccessToast: vi.fn(),
 }));
-vi.mock("./main.js", () => ({
+vi.mock("./sessionState.js", () => ({
 	get activeSessionId() {
 		return mainState.activeSessionId;
 	},
@@ -33,6 +33,8 @@ vi.mock("./main.js", () => ({
 	},
 	getActiveTerminal: () => ({ focus: mainState.focus }),
 	isMobile: () => mainState.mobile,
+}));
+vi.mock("./main.js", () => ({
 	updateTerminalControls: vi.fn(),
 }));
 

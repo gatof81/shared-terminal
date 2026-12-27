@@ -37,7 +37,7 @@ vi.mock("./components/toast.js", () => ({
 	showToast: mainState.showToast,
 	showCopySuccessToast: vi.fn(),
 }));
-vi.mock("./main.js", () => ({
+vi.mock("./sessionState.js", () => ({
 	get sessions() {
 		return mainState.sessions;
 	},
@@ -56,7 +56,6 @@ vi.mock("./main.js", () => ({
 	get closingTabs() {
 		return mainState.closingTabs;
 	},
-	setServerReachable: vi.fn(),
 	setSessions: (v: Sess[]) => {
 		mainState.sessions = v;
 	},
@@ -69,13 +68,16 @@ vi.mock("./main.js", () => ({
 	setCurrentActiveTabId: (v: string | null) => {
 		mainState.currentActiveTabId = v;
 	},
+	getActiveTerminal: () => null,
+	isMobile: () => false,
+}));
+vi.mock("./main.js", () => ({
+	setServerReachable: vi.fn(),
 	disposeAllCurrentTerminals: () => {
 		mainState.currentTerminals.clear();
 		mainState.currentTabs = [];
 		mainState.currentActiveTabId = null;
 	},
-	getActiveTerminal: () => null,
-	isMobile: () => false,
 	maybeInjectSelectionHint: vi.fn(),
 	updateTerminalControls: vi.fn(),
 }));

@@ -14,8 +14,8 @@
 import { listTabs, type Tab } from "./api.js";
 import { confirmDialog, createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { currentFontSize } from "./main.js";
 import { nextObserveMode, type ObserveMode } from "./observeMode.js";
+import { currentFontSize } from "./sessionState.js";
 import { openTerminalSession, type TerminalSession } from "./terminal.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────

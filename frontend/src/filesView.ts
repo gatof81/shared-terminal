@@ -39,9 +39,9 @@ import { formatBytes, libraryDate } from "./format.js";
 import { onRootGitStatus, showGitChange } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
 import { ApiError } from "./http.js";
-import { activeSessionId, isMobile, sessions } from "./main.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
+import { activeSessionId, isMobile, sessions } from "./sessionState.js";
 import { inTools, onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
 import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
 import {

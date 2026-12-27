@@ -32,8 +32,8 @@ import { parseUnifiedDiff } from "./diff.js";
 import { appendDiffRows } from "./diffTable.js";
 import { relativeDate } from "./format.js";
 import { ApiError } from "./http.js";
-import { activeSessionId, isMobile, sessions } from "./main.js";
 import { runSessionAction } from "./sessionCore.js";
+import { activeSessionId, isMobile, sessions } from "./sessionState.js";
 import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
 import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
 import {
