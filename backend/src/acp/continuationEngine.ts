@@ -301,17 +301,29 @@ export class ContinuationEngine {
 
 	// ── E4: the backend started ───────────────────────────────────────────
 
-	/** One per agent with something actionable and nothing queued; `startKey` makes a repeat a no-op. */
+	/**
+	 * One per agent with something actionable and nothing queued; `startKey` makes a repeat a no-op.
+	 * Never rejects (the boot fires it and moves on): a failure is logged, and one agent's
+	 * does not cut the pass for the agents after it.
+	 */
 	async afterStart(startKey: string): Promise<void> {
-		const agents = await dbQuery<{ owner_user_id: string; name: string }>(
-			"SELECT owner_user_id, name FROM acp_agents WHERE project_id IS NOT NULL ORDER BY owner_user_id, name",
-		);
-		for (const a of agents.results) {
-			const next = await this.nextActionable(a.owner_user_id, a.name);
-			if (next !== null)
-				await this.write(a.owner_user_id, next, a.name, "E4", "restart", startKey, null);
+		try {
+			const agents = await dbQuery<{ owner_user_id: string; name: string }>(
+				"SELECT owner_user_id, name FROM acp_agents WHERE project_id IS NOT NULL ORDER BY owner_user_id, name",
+			);
+			for (const a of agents.results) {
+				try {
+					const next = await this.nextActionable(a.owner_user_id, a.name);
+					if (next !== null)
+						await this.write(a.owner_user_id, next, a.name, "E4", "restart", startKey, null);
+				} catch (err) {
+					logger.warn(`[continuation] E4 for @${a.name} failed: ${(err as Error).message}`);
+				}
+			}
+			await this.deliver();
+		} catch (err) {
+			logger.warn(`[continuation] E4 after start failed: ${(err as Error).message}`);
 		}
-		await this.deliver();
 	}
 
 	// ── The write ─────────────────────────────────────────────────────────

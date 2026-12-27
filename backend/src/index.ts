@@ -227,6 +227,10 @@ const idleSweeper = new IdleSweeper({
 // #355 — bell sweeper (Web Push). Module-scoped (like idleSweeper) so
 // shutdown() can stop it; assigned in start() only when push is enabled.
 let bellSweeper: BellSweeper | null = null;
+// The unsubscribes of the ACP continuations and push, for shutdown(); set in
+// start() (push only when enabled).
+let stopContinuations: (() => void) | null = null;
+let stopAcpPush: (() => void) | null = null;
 
 // #190 PR 190c — port-exposure dispatcher. Resolves Host:
 // `p<container>-<sessionId>.<base>` to the runtime mapping in
@@ -548,7 +552,7 @@ async function start() {
 		waitReader.start();
 		// 6B (#521): continuations on the board's and the runs' events, and E4 (its key: this start).
 		const continuations = new ContinuationEngine(acpAgents, () => waitReader.deliverPending());
-		continuations.start();
+		stopContinuations = continuations.start();
 		// E4 on EVERY start: the deploy kit does not pause the claims yet, and the
 		// dead time after a deploy is the start itself (#1207 review).
 		void continuations.afterStart(new Date().toISOString());
@@ -590,7 +594,7 @@ async function start() {
 		bellSweeper.start();
 		logger.info("[server] bell sweeper started (Web Push notifications)");
 		// #893: what waits for the person in ACP (question, interruption, goal done).
-		startAcpPush(acpAgents, sendToUser);
+		stopAcpPush = startAcpPush(acpAgents, sendToUser);
 	}
 
 	server.listen(PORT, () => {
@@ -637,6 +641,12 @@ function shutdown() {
 	// (never started). PR #417 review SHOULD-FIX.
 	bellSweeper?.stop();
 	browsers.stopSweeper();
+	// Same reason, ACP: a watchdog tick relaunches runners (ensureRunner), and
+	// a continuation or a push reacts to an event with database writes, docker
+	// execs or a push — all while closeDb runs.
+	acpAgents.stopWatchdog();
+	stopContinuations?.();
+	stopAcpPush?.();
 
 	// Actively close live WS clients. `wss.close()` alone only stops accepting
 	// new upgrades — existing connections stay open, which keeps `server.close()`
