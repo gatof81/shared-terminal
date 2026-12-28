@@ -1462,7 +1462,7 @@ only in an `active` project with the server not stopped (5C, below).
   (100 a page); a missing issue is `not-found`.
 - **Closed lists in code (v55):** `kind`, `outcome` and `held_reason` have no closed list in the
   database any more (only «not empty»): `STORED_WAIT_KINDS`, `WAIT_OUTCOMES` and `HELD_REASONS` in
-  `acp/externalWaits.ts` are the lists, and a test checks every value a trigger or the code writes is
+  `acp/waitRow.ts` are the lists, and a test checks every value a trigger or the code writes is
   in them. A new kind of wait needs no migration of data. `state` and `delivery` keep their CHECK.
 - **task-deps (#1022, internal):** when the last open `dep` of a task closes, `trg_task_deps_met`
   writes in that statement a wait already `met` (`kind = 'task-deps'`, `ref` = the task, `outcome_sha` =

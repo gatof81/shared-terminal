@@ -34,7 +34,7 @@
 import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow } from "./agents.js";
 import { UNREAD_SQL } from "./conversations.js";
-import { externalText } from "./externalWaits.js";
+import { externalText } from "./externalText.js";
 import { redactorFor } from "./projectSecrets.js";
 
 export class ChangesError extends Error {

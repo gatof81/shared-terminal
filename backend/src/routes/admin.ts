@@ -1,7 +1,8 @@
 import { statfs } from "node:fs/promises";
 import type { Request, Response, Router } from "express";
 import { claimPause, pauseClaims, resumeClaims } from "../acp/claimPause.js";
-import { automationSummary, closingWaits, setAutomationStop } from "../acp/externalWaits.js";
+import { automationSummary, setAutomationStop } from "../acp/externalWaits.js";
+import { closingWaits } from "../acp/waitRow.js";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
 import { getDbCallsSinceBoot, getDbFileBytes, getWalBytes } from "../db.js";

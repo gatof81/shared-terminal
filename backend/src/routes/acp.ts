@@ -56,7 +56,7 @@ import {
 	type Recipients,
 } from "../acp/conversations.js";
 import { Digests } from "../acp/digest.js";
-import { closingWaits, ExternalWaits, WaitError, waitView } from "../acp/externalWaits.js";
+import { ExternalWaits, WaitError } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
@@ -97,6 +97,7 @@ import {
 	sharedView,
 } from "../acp/shared.js";
 import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
+import { closingWaits, waitView } from "../acp/waitRow.js";
 import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
 import type { BrowserManager } from "../browser/manager.js";
@@ -1465,8 +1466,8 @@ export function buildAcpRouter(
 			const saved = await acp.setManagerProfile(owner, r.patch);
 			if (saved) {
 				// 8D: the digest re-armed now, not at the next round (spec-8d §4).
-				await waits
-					.reconcileDigest(owner)
+				await digests
+					.reconcile(owner)
 					.catch((err) => logger.warn(`[digest] reconcile on save: ${(err as Error).message}`));
 				return void res.json(saved);
 			}

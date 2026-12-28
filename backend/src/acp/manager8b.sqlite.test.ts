@@ -2171,8 +2171,8 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 	});
 
 	it("8D digest: one open per person, guaranteed by the base — concurrent reconciliations arm one, a changed rule rewrites it in place, a stale round writes nothing back, off cancels", async () => {
-		const { ExternalWaits } = await import("./externalWaits.js");
-		const waits = new ExternalWaits(acp);
+		const { Digests } = await import("./digest.js");
+		const digests = new Digests(acp);
 		const TZ = "America/Argentina/Buenos_Aires";
 		const now = Date.parse("2026-12-24T10:00:00Z");
 		const open = () =>
@@ -2183,11 +2183,9 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				.all(OWNER) as Array<{ id: number; ref: string; expires_at: string }>;
 		db.prepare("DELETE FROM manager_profile WHERE owner_user_id = ?").run(OWNER);
 		// Off by default: nothing armed.
-		expect(await waits.reconcileDigest(OWNER, now)).toBeNull();
+		expect(await digests.reconcile(OWNER, now)).toBeNull();
 		await acp.setManagerProfile(OWNER, { digestOn: true, timezone: TZ });
-		const all = await Promise.all(
-			Array.from({ length: 6 }, () => waits.reconcileDigest(OWNER, now)),
-		);
+		const all = await Promise.all(Array.from({ length: 6 }, () => digests.reconcile(OWNER, now)));
 		expect(open()).toEqual([
 			{
 				id: expect.any(Number),
@@ -2210,17 +2208,17 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 				.run(OWNER, SPACE),
 		).toThrow(/UNIQUE/);
 		// Overdue with the same rule (a long outage): kept, not pushed to tomorrow.
-		await waits.reconcileDigest(OWNER, Date.parse("2026-12-27T10:00:00Z"));
+		await digests.reconcile(OWNER, Date.parse("2026-12-27T10:00:00Z"));
 		expect(open()).toMatchObject([{ id, ref: `2026-12-24T11:00Z@08:00/1234567/${TZ}` }]);
 		// A changed rule: the same row, the new instant, however many rounds at once.
 		const before = await acp.managerProfile(OWNER);
 		await acp.setManagerProfile(OWNER, { digestTime: "09:30", digestDays: [1, 2, 3, 4, 5] });
-		await Promise.all(Array.from({ length: 4 }, () => waits.reconcileDigest(OWNER, now)));
+		await Promise.all(Array.from({ length: 4 }, () => digests.reconcile(OWNER, now)));
 		expect(open()).toMatchObject([{ id, ref: `2026-12-24T12:30Z@09:30/12345/${TZ}` }]);
 		// A round that read the profile before that save writes nothing back.
 		const spy = vi.spyOn(acp, "managerProfile").mockResolvedValueOnce(before);
 		try {
-			await waits.reconcileDigest(OWNER, now);
+			await digests.reconcile(OWNER, now);
 		} finally {
 			spy.mockRestore();
 		}
@@ -2228,10 +2226,10 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		// Off: cancelled, and a stale «on» round does not arm it again.
 		const on = await acp.managerProfile(OWNER);
 		await acp.setManagerProfile(OWNER, { digestOn: false });
-		await waits.reconcileDigest(OWNER, now);
+		await digests.reconcile(OWNER, now);
 		const spy2 = vi.spyOn(acp, "managerProfile").mockResolvedValueOnce(on);
 		try {
-			expect(await waits.reconcileDigest(OWNER, now)).toBeNull();
+			expect(await digests.reconcile(OWNER, now)).toBeNull();
 		} finally {
 			spy2.mockRestore();
 		}

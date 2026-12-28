@@ -7,7 +7,6 @@
 // removes it; the cut shrinks that file in the same PR. A new cycle is
 // cut, not added there — accepting one is @architect's call.
 //
-//   acp/agents → acp/changes → acp/digest → acp/externalWaits: #1515.
 //   auth → groups → sessionManager: goes with the multi-user removal (X1).
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {

@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 import type { NextFunction, Request, Response, Router } from "express";
 import multer from "multer";
 import { agentNameError, effortOf } from "../acp/agents.js";
-import { closingWaits } from "../acp/externalWaits.js";
+import { closingWaits } from "../acp/waitRow.js";
 import type { AuthedRequest } from "../auth.js";
 import { isUserAdmin, requireAuth } from "../auth.js";
 import { runAsyncBootstrap } from "../bootstrap.js";

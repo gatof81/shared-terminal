@@ -31,7 +31,6 @@ import type { AgentProfile } from "../wire.js";
 import { WARN_CROSSED_SQL } from "./budgets.js";
 import { claimPause } from "./claimPause.js";
 import { maxContinuationsFromEnv } from "./continuation.js";
-import { closingWaits } from "./externalWaits.js";
 import {
 	DEFAULT_MANAGER_PROFILE,
 	type ManagerProfile,
@@ -41,6 +40,7 @@ import { redactDeep, redactorFor, redactSecrets } from "./projectSecrets.js";
 import { RUNNER_FILES } from "./runnerFiles.js";
 import { usageJson } from "./usage.js";
 import { type Wait, waitReasons } from "./waitReason.js";
+import { closingWaits } from "./waitRow.js";
 
 /** Slots an agent runs: 1..max_concurrency (bounded, whatever the row says). */
 const slotsOf = (agent: AgentRow) =>

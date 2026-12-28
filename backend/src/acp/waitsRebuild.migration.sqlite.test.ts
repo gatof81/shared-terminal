@@ -217,7 +217,7 @@ describe("v55: external_waits rebuilt without closed lists", () => {
 	});
 
 	it("every kind, outcome and held reason the table holds is in the lists the code keeps", async () => {
-		const { STORED_WAIT_KINDS, WAIT_OUTCOMES, HELD_REASONS } = await import("./externalWaits.js");
+		const { STORED_WAIT_KINDS, WAIT_OUTCOMES, HELD_REASONS } = await import("./waitRow.js");
 		const distinct = (col: string) =>
 			(
 				db

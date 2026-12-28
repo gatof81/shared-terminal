@@ -50,9 +50,10 @@ import {
 	type NotActionable,
 	nextFor,
 } from "./continuation.js";
-import { automationStop, closingWaits, ExternalWaits, waitView } from "./externalWaits.js";
+import { automationStop, ExternalWaits } from "./externalWaits.js";
 import { sumTokens } from "./metrics.js";
 import { redactorFor } from "./projectSecrets.js";
+import { closingWaits, waitView } from "./waitRow.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
