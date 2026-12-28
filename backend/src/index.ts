@@ -8,7 +8,6 @@
 import { promises as fs } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import Dockerode from "dockerode";
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { WebSocketServer } from "ws";
@@ -42,6 +41,7 @@ import {
 } from "./browser/manager.js";
 import { BrowserTunnel, dockerExecPipe, execPipe, relayScript } from "./browser/tunnel.js";
 import { closeDb, migrateDb, openDb } from "./db.js";
+import { dockerClient } from "./dockerClient.js";
 import { DockerManager } from "./dockerManager.js";
 import { prepareDrain } from "./httpDrain.js";
 import { IdleSweeper, listRunningSessionIds } from "./idleSweeper.js";
@@ -135,18 +135,16 @@ try {
 // ── Singletons ────────────────────────────────────────────────────────────────
 
 const sessions = new SessionManager();
-const docker = new DockerManager(sessions);
+// One connection to the daemon, shared by the sessions and the browsers.
+const dockerApi = dockerClient();
+const docker = new DockerManager(sessions, dockerApi);
 
 const WORKSPACE_ROOT = process.env.WORKSPACE_ROOT ?? "/var/shared-terminal/workspaces";
 // ACP agents (acp/agents.ts).
 const acpAgents = new AcpAgents(acpConfigFromEnv(WORKSPACE_ROOT, PORT), docker);
 const acpWorks = new AcpWorks(acpAgents.config, docker);
-// The agents' isolated browsers (#576 phase 1). Its own Dockerode, connected
-// the way DockerManager's is (DOCKER_HOST when set, else the socket).
-const browserDocker = new Dockerode(
-	process.env.DOCKER_HOST ? undefined : { socketPath: "/var/run/docker.sock" },
-);
-const browserExec = execPipe(browserDocker);
+// The agents' isolated browsers (#576 phase 1).
+const browserExec = execPipe(dockerApi);
 const portForwarder = new PortForwarder({
 	// The mux reports on stderr a port it could not listen on (muxScript).
 	openMux: (id, ports) =>
@@ -156,7 +154,7 @@ const portForwarder = new PortForwarder({
 	openRelay: (id, port) => browserExec(id, relayScript(port, "localhost")),
 });
 const browsers = new BrowserManager({
-	docker: dockerodeBrowserDocker(browserDocker),
+	docker: dockerodeBrowserDocker(dockerApi),
 	// The authorised ports reach the agent's OWN container (its session's).
 	onReady: async (containerId, view, owner) => {
 		if (view.ports.length === 0) return;
@@ -174,7 +172,7 @@ const browserTunnel = new BrowserTunnel({
 	verifyToken: (token) => acpAgents.verifyToken(token),
 	runningIn: async (agent, key) => (await acpAgents.runningIn(agent, key)) !== null,
 	browsers,
-	openPipe: dockerExecPipe(browserDocker),
+	openPipe: dockerExecPipe(dockerApi),
 });
 // Stage 5B: reads GitHub state for the open external waits (acp/externalWaits.ts).
 const waitReader = new WaitReader(acpAgents);
