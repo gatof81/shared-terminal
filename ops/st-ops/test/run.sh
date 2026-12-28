@@ -122,9 +122,11 @@ kit_script 07-mint-ui-token.sh 'touch "$T/07-ran"'
 # rollback.sh: $T/rb-noresult makes it end without a RESULT line. Without --check it restarts the app (its
 # rollback-started.txt in the LOG) unless $T/rb-nomove says a gate refused first (or it answers BUSY).
 kit_script rollback.sh '[[ -e $T/rb-noresult ]] && { echo "gates: something"; exit 0; }
+[[ $1 == --auto ]] && shift
 if [[ $1 == --check ]]; then echo "  --check: every gate passed; nothing moved"
 elif [[ ! -e $T/rb-nomove && ! -e $T/busy-rollback.sh ]]; then date -u >"$1/rollback-started.txt"; echo "  rolled back"; fi'
-kit_script restore-test.sh 'echo "  restored and migrated twice"'
+# $T/rt-evidence: what restore-test prints as its evidence line (the previous image on the migrated copy).
+kit_script restore-test.sh 'echo "  restored and migrated twice"; [[ -f $T/rt-evidence ]] && cat "$T/rt-evidence"'
 kit_script session-image.sh 'echo "  built by its gated script"'
 # cleanup.sh plan prints a list and PLAN=<$T/plan-id, else 0123456789ab>; apply prints the control.
 kit_script cleanup.sh 'if [[ $1 == plan ]]; then echo "  image st-backup-tool:x 10"; echo "TOTAL_BYTES=10"; echo "PLAN=$(cat "$T/plan-id" 2>/dev/null || echo 0123456789ab)"
@@ -697,12 +699,14 @@ touch "$T/fail-04" "$T/sdrun-fail"
 expect_rc 0 "deploy I launches (its .result says FAIL)" upto_deploy "$idI"
 rm "$T/fail-04" "$T/sdrun-fail"
 expect_out "WARNING the chain unit could not be created" "unit failure reported"
-expect_rc 2 "chain I stops on deploy FAIL" st qa chain "$idI"
+expect_rc 1 "chain I stops on deploy FAIL" st qa chain "$idI"
 logI=$(cat "$ST_OPS_STATE/requests/$idI/log")
 grep -q "05-verify.sh $logI" "$T/kit.log" && ko "verify ran after a failed deploy" || ok
+grep -q "^rollback.sh" "$T/kit.log" && ko "a deploy that restarted nothing was rolled back" || ok
 expect_rc 0 "result I" st qa result "$idI"
 expect_out "^state: closed failed deploy$" "I closed by the deploy"
-expect_out "^chain: stopped: request is closed failed deploy$" "chain stopped on deploy"
+expect_out "^chain: stopped: deploy FAIL$" "chain stopped on deploy"
+expect_line "notify: not sent: no notify-url on this host" "no notify-url: nothing sent, and result says so"
 
 # ── Accepting a failed verify (7P·2): the classification of steps/verify.out ──
 # classify_verify on its own, against lists committed to the kit (it reads the list at the request's kit commit,
@@ -1886,7 +1890,7 @@ nreq=$(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l)
 expect_rc 0 "read identity: status" st ro status
 expect_rc 0 "read identity: help" st ro help
 for v in propose "preflight $RID" "approve $RID 1" "step $RID backup" "verify $RID" "cancel $RID" "accept-request $RID 5" \
-	"accept $RID 1" "chain $RID" "rollback $RID 1" "restore-test $RID" "close $RID 1" "kit-update $base 1" \
+	"accept $RID 1" "chain $RID" "rollback $RID 1" "restore-test $RID" "auto-rollback $RID 1" "close $RID 1" "kit-update $base 1" \
 	"session-image $base 1" "settle $RID 1" cleanup-plan "cleanup 0123456789ab 1" deploy-now; do
 	# shellcheck disable=SC2086 # the verb and its words
 	expect_rc 2 "read identity refused: $v" st ro $v </dev/null
@@ -2153,6 +2157,210 @@ expect_out "^ERROR busy" "rollback-check: under the lock"
 exec 8>&-
 rm -f "$T/st-extra.sh" "$ST_OPS_KIT_ETC/host.conf"
 CONF_EXTRA='' conf on
+
+# ── The chain's notice (/etc/st-ops/notify-url) and the automatic rollback (OK r<N>-<sha7>-auto-rollback) ──
+cancel_active
+: >"$T/n-out"
+# Every output of this section is kept: the notify URL must be in none of them.
+run() { expect_rc "$@"; cat "$T/out" >>"$T/n-out"; }
+# A fake curl for the notice: argv to curl.argv, the -K config to curl.k, the body to curl.data; it answers the HTTP
+# code in $T/notify-code (200) or exits with $T/notify-rc.
+cat >"$T/fakebin/curl" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/curl.argv"
+args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == -K ]] && cat "\${args[i+1]}" >>"$T/curl.k"; done
+cat >>"$T/curl.data"
+[[ -f $T/notify-rc ]] && exit "\$(cat "$T/notify-rc")"
+printf '%s' "\$(cat "$T/notify-code" 2>/dev/null || echo 200)"
+EOF
+chmod +x "$T/fakebin/curl"
+SECRET_TOPIC='st-topic-Zq8vN3kP0wXy7'
+NURL=https://ntfy.example.org/$SECRET_TOPIC
+nurl=$ST_OPS_ETC/notify-url
+notify_reset() { rm -f "$T/curl.argv" "$T/curl.k" "$T/curl.data" "$T/notify-rc" "$T/notify-code"; }
+IMGF=sha256:$(printf 'f%.0s' {1..64})
+release_ev() { release "$base" "$two"; printf 'FROM_IMAGE=%s\nMIGRATION=none\nLEDGER_VERSION=61\n' "$IMGF"; }
+evidence() { echo "ROLLBACK_EVIDENCE=yes image=${1:-$IMGF} ledger=${2:-61} manager-gate=not-needed" >"$T/rt-evidence"; }
+upto_backup() { # $1 = request id: preflight, the owner's OK, backup
+	sleep 1
+	st qa preflight "$1" >/dev/null 2>&1; approve "$1" >/dev/null 2>&1; st qa step "$1" backup >/dev/null 2>&1
+}
+deploy_fails() { # $1 = request id, $2 = files 04 leaves in the LOG: 04 restarted the app and FAILED
+	local f
+	for s in offhost rollback-proof; do st qa step "$1" "$s" >/dev/null 2>&1; done
+	touch "$T/fail-04"
+	st qa step "$1" deploy >/dev/null 2>&1
+	rm "$T/fail-04"
+	for f in $2; do date -u +%Y-%m-%dT%H:%M:%SZ >"$(cat "$ST_OPS_STATE/requests/$1/log")/$f"; done
+}
+# The owner's "OK $2" to qa, written $3 (default: right after the release's evidence).
+said_ev() {
+	next_msg=$((next_msg + 1))
+	appr "$next_msg" owner qa request yes "${3:-$(($(cat "$ST_OPS_STATE/requests/$1/steps/rollback-evidence.at" 2>/dev/null || date -u +%s) + 1))}"
+	echo "$2" >"$T/appr/$next_msg.code"
+	m=$next_msg
+}
+arc=r7-${two:0:7}-auto-rollback
+
+release_ev | st qa propose >"$T/out" 2>&1
+idA=$(new_id)
+upto_backup "$idA"
+DA=$ST_OPS_STATE/requests/$idA
+rm -f "$T/rt-evidence"
+run 0 "restore-test without the evidence line" st qa restore-test "$idA"
+expect_line "st-ops: no rollback evidence from this run: the automatic rollback is not offered for this release" "no evidence: not offered"
+expect_no "auto-rollback" "no evidence: no code offered"
+run 0 "result without evidence" st qa result "$idA"
+expect_line "rollback-evidence: none (the automatic rollback is not offered)" "result: no evidence"
+said_ev "$idA" "$arc" "$(date -u +%s)"
+run 2 "auto-rollback without evidence: refused" st qa auto-rollback "$idA" "$m"
+expect_out "^ERROR evidence: this release has no rollback evidence .*: the automatic rollback is not offered$" "no evidence, no automatic rollback"
+# Evidence of another image, of another ledger, twice, or from a run that failed: none of them is this release's.
+for e in "sha256:$(printf 'e%.0s' {1..64}) 61" "$IMGF 62" "$IMGF 61 twice" "$IMGF 61 failed"; do
+	read -r eimg eled _ <<<"$e"
+	evidence "$eimg" "$eled"
+	[[ $e == *twice ]] && cat "$T/rt-evidence" "$T/rt-evidence" >"$T/rt2" && mv "$T/rt2" "$T/rt-evidence"
+	[[ $e == *failed ]] && touch "$T/fail-restore"
+	run "$([[ $e == *failed ]] && echo 1 || echo 0)" "restore-test with evidence [$e]" st qa restore-test "$idA"
+	rm -f "$T/fail-restore"
+	[[ ! -e $DA/steps/rollback-evidence ]] && ok || ko "evidence [$e] was recorded"
+done
+evidence
+run 0 "restore-test with this release's evidence" st qa restore-test "$idA"
+expect_line "st-ops: rollback evidence recorded: the previous image boots on the migrated copy" "evidence recorded"
+expect_out "OK $arc$" "the owner is offered the automatic rollback, with its own code"
+run 0 "result with evidence" st qa result "$idA"
+expect_line "rollback-evidence: yes · image=$IMGF ledger=61 manager-gate=not-needed" "result shows the evidence"
+# An OK without enabling it does not enable it: the deploy's, the rollback's, another release's, an old one.
+for other in "r7-${two:0:7}" "r7-${two:0:7}-rollback" "r8-${two:0:7}-auto-rollback" "r7-${three:0:7}-auto-rollback"; do
+	said_ev "$idA" "$other"
+	run 2 "auto-rollback refused: the owner wrote OK $other" st qa auto-rollback "$idA" "$m"
+	expect_out "^ERROR approval: message $m is not the owner's \"OK $arc\" to qa, written after the evidence" "OK $other refused"
+done
+said_ev "$idA" "$arc" "$(($(cat "$DA/steps/rollback-evidence.at") - 200))"
+run 2 "auto-rollback refused: an OK written before the evidence" st qa auto-rollback "$idA" "$m"
+run 2 "auto-rollback refused: the message that approved the deploy" st qa auto-rollback "$idA" "$(cat "$DA/approved/message")"
+said_ev "$idA" "$arc"
+conf off
+run 2 "stage 1: auto-rollback refused" st qa auto-rollback "$idA" "$m"
+expect_out "^ERROR disabled" "auto-rollback is a write verb"
+conf on
+run 2 "auto-rollback: an identity without agent" st ops2 auto-rollback "$idA" "$m"
+run 2 "auto-rollback: a read identity" st roag auto-rollback "$idA" "$m"
+expect_out "^ERROR denied: identity ro-ag is read-only" "auto-rollback: read identity refused"
+[[ ! -e $DA/auto-rollback ]] && ok || ko "a refused auto-rollback left a record"
+run 0 "auto-rollback with the owner's OK" st qa auto-rollback "$idA" "$m"
+mA=$m
+run 0 "result: enabled" st qa result "$idA"
+expect_out "^auto-rollback: enabled · firmado por la persona \(mensaje $mA\)" "result shows it enabled"
+said_ev "$idA" "$arc"
+run 2 "auto-rollback twice" st qa auto-rollback "$idA" "$m"
+expect_out "^ERROR order: the automatic rollback is already enabled" "once"
+# The backend did not come back: the chain rolls back by itself, with --auto, and notifies.
+printf '%s\n' "$NURL" >"$nurl"; chmod 0600 "$nurl"
+notify_reset
+deploy_fails "$idA" "deploy-started.txt backend-down.txt"
+logA=$(cat "$DA/log")
+: >"$T/kit.log"
+run 1 "chain A: the backend did not come back" st qa chain "$idA"
+[[ $(grep '^rollback.sh' "$T/kit.log") == "rollback.sh --auto $logA" ]] && ok || ko "the chain runs rollback.sh --auto on the LOG: $(cat "$T/kit.log")"
+run 0 "result A" st qa result "$idA"
+expect_out "^rollback: OK · automática \(backend caído\) · firmado por la persona \(mensaje $mA\)" "the automatic rollback is recorded, signed by the enabling OK"
+expect_line "chain: stopped: the backend did not come back; automatically rolled back: OK" "chain note"
+expect_out "^notify: sent \(HTTP 200\)" "the notice was sent"
+[[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; vuelta automática hecha" ]] && ok || ko "notice text: $(cat "$T/curl.data")"
+[[ $(cat "$T/curl.k") == "url = \"$NURL\"" ]] && ok || ko "the URL reaches curl as its config: $(cat "$T/curl.k")"
+grep -qF "$SECRET_TOPIC" "$T/curl.argv" && ko "the URL is in curl's argv" || ok
+grep -qE -- '(^| )-s( |$)' "$T/curl.argv" && ! grep -qE -- '(^| )-S|--show-error|-v( |$)|--verbose' "$T/curl.argv" && ok || ko "curl runs silent: $(cat "$T/curl.argv")"
+run 1 "chain A again: one rollback per request" st qa chain "$idA"
+[[ $(grep -c '^rollback.sh' "$T/kit.log") == 1 ]] && ok || ko "the chain rolled back twice"
+# Not enabled: nothing moves, the owner is told.
+release_ev | st qa propose >"$T/out" 2>&1
+idB=$(new_id)
+upto_backup "$idB"
+evidence
+st qa restore-test "$idB" >/dev/null 2>&1
+notify_reset
+deploy_fails "$idB" "deploy-started.txt backend-down.txt"
+: >"$T/kit.log"
+run 1 "chain B: the backend did not come back, automatic rollback not enabled" st qa chain "$idB"
+grep -q '^rollback.sh' "$T/kit.log" && ko "an OK that did not enable it rolled back" || ok
+run 0 "result B" st qa result "$idB"
+expect_line "chain: stopped: the backend did not come back; no automatic rollback (not enabled)" "not enabled"
+[[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; sin vuelta automática (no habilitada): decide la persona" ]] && ok || ko "notice B: $(cat "$T/curl.data")"
+# Enabled, then a later restore-test without the evidence: disabled.
+release_ev | st qa propose >"$T/out" 2>&1
+idC=$(new_id)
+upto_backup "$idC"
+evidence
+st qa restore-test "$idC" >/dev/null 2>&1
+said_ev "$idC" "$arc"
+run 0 "auto-rollback C" st qa auto-rollback "$idC" "$m"
+rm -f "$T/rt-evidence"
+st qa restore-test "$idC" >/dev/null 2>&1
+deploy_fails "$idC" "deploy-started.txt backend-down.txt"
+: >"$T/kit.log"
+run 1 "chain C: enabled on an evidence that is gone" st qa chain "$idC"
+grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back without the evidence" || ok
+run 0 "result C" st qa result "$idC"
+expect_line "chain: stopped: the backend did not come back; no automatic rollback (the evidence it was enabled on is gone)" "evidence gone"
+# Enabled, but 04 restarted nothing, or the backend came back: not the case the automatic rollback is for.
+for files in "" "deploy-started.txt"; do
+	release_ev | st qa propose >"$T/out" 2>&1
+	idD=$(new_id)
+	upto_backup "$idD"
+	evidence
+	st qa restore-test "$idD" >/dev/null 2>&1
+	said_ev "$idD" "$arc"
+	st qa auto-rollback "$idD" "$m" >/dev/null 2>&1
+	deploy_fails "$idD" "$files"
+	: >"$T/kit.log"
+	run 1 "chain D [$files]: deploy FAIL, the backend not reported down" st qa chain "$idD"
+	grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back a backend not reported down [$files]" || ok
+done
+run 0 "result D" st qa result "$idD"
+expect_line "chain: stopped: deploy FAIL after the restart" "the backend came back: the owner decides"
+# A chain that ends: its notice. The notify-url as the host keeps it, or refused without curl (on A: a stopped chain
+# is repeatable).
+release_ev | st qa propose >"$T/out" 2>&1
+idE=$(new_id)
+notify_reset
+run 0 "deploy E" upto_deploy "$idE"
+run 0 "chain E done" st qa chain "$idE"
+[[ $(cat "$T/curl.data") == "Shared Terminal r7: deploy terminado" ]] && ok || ko "notice E: $(cat "$T/curl.data")"
+for bad in mode link lines url; do
+	notify_reset
+	rm -f "$nurl"
+	case $bad in
+	mode) printf '%s\n' "$NURL" >"$nurl"; chmod 0644 "$nurl" ;;
+	link) printf '%s\n' "$NURL" >"$T/nurl-target"; chmod 0600 "$T/nurl-target"; ln -s "$T/nurl-target" "$nurl" ;;
+	lines) printf '%s\n%s\n' "$NURL" "$NURL" >"$nurl"; chmod 0600 "$nurl" ;;
+	url) printf '%s\n' "$NURL\" -o /tmp/x" >"$nurl"; chmod 0600 "$nurl" ;;
+	esac
+	run 1 "chain A again with a notify-url [$bad]" st qa chain "$idA"
+	run 0 "result A [$bad]" st qa result "$idA"
+	expect_out "^notify: not sent: notify-url rejected \(" "notify-url [$bad] rejected"
+	[[ ! -e $T/curl.argv ]] && ok || ko "notify-url [$bad]: curl was called"
+done
+rm -f "$nurl"
+printf '%s\n' "$NURL" >"$nurl"; chmod 0400 "$nurl"
+notify_reset
+echo 6 >"$T/notify-rc"
+st qa chain "$idA" >/dev/null 2>&1
+run 0 "result A: curl failed" st qa result "$idA"
+expect_out "^notify: not sent: curl rc=6" "a failed send is said, without the URL"
+notify_reset
+echo 500 >"$T/notify-code"
+st qa chain "$idA" >/dev/null 2>&1
+run 0 "result A: the service answered 500" st qa result "$idA"
+expect_out "^notify: not sent: curl rc=0, HTTP 500" "an HTTP error is said"
+# The URL is a secret: in no output of this section, no audit line, nothing st-ops keeps.
+grep -qF "$SECRET_TOPIC" "$T/n-out" && ko "the notify URL reached an output" || ok
+grep -qF "$SECRET_TOPIC" "$T/audit.log" && ko "the notify URL reached the audit" || ok
+grep -rqF "$SECRET_TOPIC" "$ST_OPS_STATE" && ko "the notify URL reached st-ops's state" || ok
+rm -f "$nurl" "$T/rt-evidence"
+cancel_active
 
 # ── install.sh grants nothing (static) ──
 inst="$here/install.sh"

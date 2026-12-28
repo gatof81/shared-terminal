@@ -5,7 +5,10 @@
 #
 # Gates, before anything moves: 02 complete; the NAS copy fully verified (02b); rollback tag on the running
 # image; HEAD = FROM; worktree = the approved exception; sessions, MAIN Claude processes, app container, .env,
-# compose environment and .env key names exactly as 01 recorded; the operations gate clear.
+# compose environment and .env key names exactly as 01 recorded; the operations gate clear — under the backend's
+# claim pause, which 04 orders first: pending messages wait for the new backend, and 04 waits up to
+# CLAIM_DRAIN_SECONDS (host.conf) for the running ones to end (BUSY if they do not). A 04 that stops before the
+# restart lifts the pause; the new backend starts without it.
 # If a gate fails AFTER the checkout/build (re-checks before the restart), 04 puts the checkout back at FROM and
 # :latest back on the running image before it exits: a FAIL or BUSY of 04 never leaves a half-prepared deploy.
 # Never retries, never rolls back automatically once the container was recreated (see <LOG>/ROLLBACK.md).
@@ -68,7 +71,8 @@ pstop() {
 }
 pgate() {
 	local rc=0
-	ops_gate "${EXCLUDE[@]}" || rc=$?
+	claims_pause
+	ops_gate_drained "${EXCLUDE[@]}" || rc=$?
 	case $rc in
 	0) return 0 ;;
 	3)
@@ -81,8 +85,9 @@ pgate() {
 }
 expected_worktree() { [ -n "$EXC" ] && echo " M $EXC;"; }
 # Also on a signal (unit stopped, RuntimeMaxSec) between the checkout and the restart.
+# The pause is lifted only by a 04 that did not restart the app: the new backend starts without it.
 # shellcheck disable=SC2154 # _rc is assigned inside the trap string itself
-trap '_rc=$?; put_back; (exit $_rc); _kit_exit' EXIT
+trap '_rc=$?; put_back; [ -e "$LOG/deploy-started.txt" ] || claims_resume; (exit $_rc); _kit_exit' EXIT
 
 echo "── gates ──"
 test -s "$LOG/M-dist-all.txt" || stop "M-dist-all.txt missing (02 did not complete)"
@@ -106,6 +111,7 @@ compose_env_snapshot | diff -q "$LOG/compose-env-before.txt" - >/dev/null || sto
 GL=${H[BACKUP_GROUP_LINE]}
 [ "$(getent group "${GL%%:*}")" = "$GL" ] || stop "backup group not as host.conf says"
 echo "  ok: checkout, exception, sessions, Claude processes, app container, .env, compose env, backup group as in 01"
+claims_pause
 gate_or_exit "${EXCLUDE[@]}"
 
 echo "── checkout $TARGET ──"
@@ -187,7 +193,12 @@ for _ in $(seq 1 60); do
 	[ "$(curl -sf "$API/health")" = '{"ok":true}' ] && break
 	sleep 2
 done
-[ "$(curl -sf "$API/health")" = '{"ok":true}' ] || stop "health did not come back in 120 s — NOT rolling back automatically: $LOG/ROLLBACK.md"
+# backend-down.txt tells st-ops's chain that the backend did not come back (its automatic rollback, if the owner
+# enabled it, is a separate run of rollback.sh --auto that checks it again).
+[ "$(curl -sf "$API/health")" = '{"ok":true}' ] || {
+	date -u +%Y-%m-%dT%H:%M:%SZ >"$LOG/backend-down.txt"
+	stop "health did not come back in 120 s — NOT rolling back here: $LOG/ROLLBACK.md"
+}
 NEW=$(app_id)
 docker inspect "$NEW" --format '{{.Image}}' >"$LOG/new-image.txt"
 echo "$NEW" >"$LOG/app-container-after.txt"

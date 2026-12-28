@@ -704,6 +704,64 @@ CHAIN_WAIT=7200   # how long the chain waits for 04 before it stops (04 itself i
 chain_note() { # $1 = request dir, $2 = text. One line, the newest wins; `result` shows it.
 	echo "$2" >"$1/steps/chain"
 }
+
+# The notice outside Shared Terminal: when the chain ends or stops, the host sends ONE HTTP POST to the URL the
+# owner keeps in $ST_OPS_ETC/notify-url (a phone notification service: whoever has the URL can post to it, so it is
+# a secret). Like the GitHub token, it reaches curl as a config file on a descriptor (`-K /dev/fd/N`), never in an
+# argv, a variable that is printed, the output, the audit line or the request's state; curl runs silent (`-s`
+# without `-S`: none of its error messages, which can name the host) and only the HTTP status comes back. The text
+# is minimal and fixed — the release and what happened, no host data. No file: nothing is sent, and `result` says so.
+NOTIFY_URL_RE='^https?://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]+$'
+notify() { # $1 = request dir, $2 = text
+	local f=$ST_OPS_ETC/notify-url url code rc why=''
+	if [[ ! -e $f && ! -L $f ]]; then
+		echo "not sent: no notify-url on this host" >"$1/steps/chain-notify"
+		return 0
+	fi
+	if [[ -L $f || ! -f $f || $(stat -c %u "$f") != "$EUID" || ! $(stat -c %a "$f") =~ ^[46]00$ ]]; then
+		why="it must be a regular file of root, mode 0600 or 0400"
+	elif [[ $(grep -c '' "$f") != 1 ]]; then
+		why="it must be one line"
+	else
+		url=$(<"$f")
+		[[ $url =~ $NOTIFY_URL_RE ]] || why="it is not one http(s) URL"
+	fi
+	if [[ -n $why ]]; then
+		echo "not sent: notify-url rejected ($why)" >"$1/steps/chain-notify"
+		return 0
+	fi
+	set +e
+	code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --proto =http,https -K <(printf 'url = "%s"\n' "$url") \
+		--data-binary @- <<<"$2" 2>/dev/null)
+	rc=$?
+	set -e
+	if ((rc == 0)) && [[ $code =~ ^2[0-9][0-9]$ ]]; then
+		echo "sent (HTTP $code) at $(date -u +%FT%TZ)" >"$1/steps/chain-notify"
+	else
+		echo "not sent: curl rc=$rc, HTTP ${code:-none} at $(date -u +%FT%TZ)" >"$1/steps/chain-notify"
+	fi
+	return 0
+}
+
+# The evidence that makes the automatic rollback possible for a release: the last line `ROLLBACK_EVIDENCE=yes …` of
+# its last restore-test that passed (the kit's bin/restore-test.sh: the previous image answered /health on the
+# migrated copy, and the Manager gate does not concern its rollback), for THIS release's FROM_IMAGE and the ledger it
+# leaves. Without it the owner is not offered the automatic rollback, and an OK for it is refused: the host says so.
+EVIDENCE_RE='^ROLLBACK_EVIDENCE=yes image=(sha256:[0-9a-f]{64}) ledger=([0-9]+) manager-gate=not-needed$'
+record_evidence() { # $1 = request dir; after a restore-test (steps/restore-test, steps/restore-test.out)
+	local d=$1 line img mig want
+	rm -f "$d/steps/rollback-evidence" "$d/steps/rollback-evidence.at"
+	[[ $(<"$d/steps/restore-test") == OK ]] || return 1
+	[[ $(grep -c '^ROLLBACK_EVIDENCE=' "$d/steps/restore-test.out") == 1 ]] || return 1
+	line=$(grep '^ROLLBACK_EVIDENCE=' "$d/steps/restore-test.out")
+	[[ $line =~ $EVIDENCE_RE ]] || return 1
+	img=$(data_value "$(data_file "$d")" FROM_IMAGE '^sha256:[0-9a-f]{64}$') && [[ ${BASH_REMATCH[1]} == "$img" ]] || return 1
+	mig=$(data_value "$(data_file "$d")" MIGRATION '^(none|[0-9]+)$') || return 1
+	if [[ $mig == none ]]; then want=$(data_value "$(data_file "$d")" LEDGER_VERSION '^[0-9]+$') || return 1; else want=$mig; fi
+	[[ ${BASH_REMATCH[2]} == "$want" ]] || return 1
+	echo "$line" >"$d/steps/rollback-evidence"
+	now_epoch >"$d/steps/rollback-evidence.at"
+}
 # A transient root unit, so the chain outlives the SSH connection and the operator's turn. It is st-ops-root again,
 # with the caller's own key fingerprint: the identity, the audit line and every check are the verb's.
 chain_spawn() { # $1 = request id
@@ -1272,7 +1330,7 @@ verb_rollback() {
 	is_request_id "$1" || die usage "invalid request id"
 	is_msg_id "$2" || die usage "invalid message id"
 	[[ -n $ST_OPS_AGENT ]] || die message "identity $ST_OPS_IDENT has no agent: only an agent's owner can approve to it"
-	local d log head code created a out rc last other
+	local d log head code created other
 	with_lock
 	d=$(request_dir "$1")
 	[[ -f $d/request.txt ]] || die request "no such request"
@@ -1294,33 +1352,49 @@ verb_rollback() {
 	# own running message, as for deploy; otherwise the gate waits for it like for any other.
 	EXCLUDE=()
 	message_is_own_running "$2" "$ST_OPS_AGENT" && EXCLUDE=(--exclude-message "$2")
-	a=$d/rollback-attempts/$(now_epoch)-$2
+	rollback_attempt "$d" "$log" "$2" "$2" "$log" "${EXCLUDE[@]}"
+	if ((RB_MOVED)); then
+		echo "st-ops: rollback $RB_OUTCOME: the app was restarted on the old image; recorded (result $1 rollback)"
+	else
+		echo "st-ops: rollback $RB_OUTCOME before anything moved: the app was not touched; another try needs another OK $code"
+	fi
+	return "$STEP_RC"
+}
+
+# One run of the kit's bin/rollback.sh for request dir $1 (LOG $2), signed by message $3: an attempt under
+# rollback-attempts/<epoch>-$4 (message, by, out, outcome, at) that becomes the request's `rollback/` record when the
+# kit moved something (its rollback-started.txt), which closes an active request `rolled-back`. The verb `rollback`
+# and the chain's automatic one (`--auto`, signed by the owner's OK that enabled it) both go through here. Sets
+# STEP_RC, RB_OUTCOME (OK | BUSY | FAIL rc=<n>) and RB_MOVED (0|1).
+rollback_attempt() { # $1 = request dir, $2 = LOG, $3 = message id, $4 = attempt suffix, rest = rollback.sh's argv
+	local d=$1 log=$2 a last
+	a=$d/rollback-attempts/$(now_epoch)-$4
 	mkdir -p "$d/rollback-attempts"
 	mkdir "$a" || die busy "attempt $a exists"
-	echo "$2" >"$a/message"
+	echo "$3" >"$a/message"
 	echo "$ST_OPS_IDENT" >"$a/by"
+	shift 4
+	[[ ${1-} == --auto ]] && touch "$a/auto"
 	trap '' HUP
 	set +e
-	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/rollback.sh "$log" "${EXCLUDE[@]}" </dev/null 2>&1) | tee -p "$a/out"
-	rc=${PIPESTATUS[0]}
+	(cd "$ST_OPS_KIT" && ST_KIT_ETC=$ST_OPS_KIT_ETC bash bin/rollback.sh "$@" </dev/null 2>&1) | tee -p "$a/out"
+	STEP_RC=${PIPESTATUS[0]}
 	set -e
 	last=$(tail -n 1 "$a/out")
 	if [[ ! $last =~ ^RESULT\ rollback\ (OK|FAIL|USAGE|BUSY)\ rc=[0-9]+$ ]]; then
-		echo "st-ops: RESULT rollback FAIL rc=$rc (the kit printed no RESULT line)"
-		((rc != 0)) || rc=1
+		echo "st-ops: RESULT rollback FAIL rc=$STEP_RC (the kit printed no RESULT line)"
+		((STEP_RC != 0)) || STEP_RC=1
 	fi
-	if ((rc == 0)) && [[ $last =~ \ OK\ rc=0$ ]]; then out=OK; else out="FAIL rc=$rc"; fi
-	((rc == 3)) && [[ $last =~ \ BUSY\ rc=3$ ]] && out=BUSY
-	echo "$out" >"$a/outcome"
+	if ((STEP_RC == 0)) && [[ $last =~ \ OK\ rc=0$ ]]; then RB_OUTCOME=OK; else RB_OUTCOME="FAIL rc=$STEP_RC"; fi
+	((STEP_RC == 3)) && [[ $last =~ \ BUSY\ rc=3$ ]] && RB_OUTCOME=BUSY
+	echo "$RB_OUTCOME" >"$a/outcome"
 	now_epoch >"$a/at"
+	RB_MOVED=0
 	if [[ -e $log/rollback-started.txt ]]; then
+		RB_MOVED=1
 		mv -T "$a" "$d/rollback"
 		[[ -e $d/closed || -e $d/cancelled ]] || echo "rolled-back" >"$d/closed"
-		echo "st-ops: rollback $out: the app was restarted on the old image; recorded (result $1 rollback)"
-	else
-		echo "st-ops: rollback $out before anything moved: the app was not touched; another try needs another OK $code"
 	fi
-	return "$rc"
 }
 
 # The release's pre-deploy backup restored for real and migrated, twice, with the ACP invariants (the kit's
@@ -1347,7 +1421,46 @@ verb_restore_test() {
 		((STEP_RC != 0)) || STEP_RC=1
 		echo "FAIL rc=$STEP_RC" >"$D/steps/restore-test"
 	fi
+	# The last run counts for the evidence too: one without it takes the earlier one away.
+	if record_evidence "$D"; then
+		echo "st-ops: rollback evidence recorded: the previous image boots on the migrated copy"
+		echo "Owner (optional, before deploy): to let the chain roll back by itself a backend that does not come back:"
+		echo "                  a chat message to the operator saying: OK $(approval_code "$D/request.txt")-auto-rollback"
+		echo "Operator:         ssh st-ops auto-rollback $1 <id of that message>"
+	else
+		echo "st-ops: no rollback evidence from this run: the automatic rollback is not offered for this release"
+	fi
 	return "$STEP_RC"
+}
+
+# The owner enables, before the deploy, the chain's automatic rollback of a backend that does not come back — only
+# for a release whose restore-test left its evidence (record_evidence), and with its own code
+# `r<N>-<sha7>-auto-rollback`, written after that evidence: the OK that approved the deploy never enables it. The
+# record auto-rollback/ keeps the evidence it was given; the chain uses it only while the release's evidence is still
+# that one (a later restore-test without it, or with another, disables it).
+verb_auto_rollback() {
+	(($# == 2)) || die usage "auto-rollback <id> <message id>   (the owner's chat message: OK <release code>-auto-rollback)"
+	approval_gate "$2"
+	local code tmp
+	with_lock
+	open_request "$1"
+	[[ -e $D/approved ]] || die approval "request not approved by the owner"
+	[[ -e $D/auto-rollback ]] && die order "the automatic rollback is already enabled for this request"
+	[[ $(step_outcome "$D" deploy) == NONE ]] || die order "deploy already ran: the automatic rollback is enabled before it"
+	[[ -f $D/steps/rollback-evidence && -f $D/steps/rollback-evidence.at ]] ||
+		die evidence "this release has no rollback evidence (restore-test: the previous image on the migrated copy): the automatic rollback is not offered"
+	assert_request_inputs "$D"
+	code=$(approval_code "$D/request.txt") || die request "request $1 names no release or target"
+	code+=-auto-rollback
+	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$(<"$D/steps/rollback-evidence.at")" ||
+		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT, written after the evidence and never used"
+	tmp=$(mktemp -d "$D/auto-rollback.XXXXXX")
+	echo "$2" >"$tmp/message"
+	echo "$ST_OPS_IDENT" >"$tmp/by"
+	now_epoch >"$tmp/at"
+	cp "$D/steps/rollback-evidence" "$tmp/evidence"
+	mv -T "$tmp" "$D/auto-rollback"
+	echo "auto-rollback enabled for $1 by the owner's message $2: if the backend does not come back after the deploy, the chain rolls it back and notifies"
 }
 
 # ── Verbs with the owner's approval: close, kit-update, session-image, settle, cleanup ──
@@ -1626,14 +1739,18 @@ st-ops verbs:
   verify <id>                         kit 05 (read-only), after deploy OK, until the request closes; repeatable, required before acceptance
   accept-request <id> <bug>           a failed verify whose failures are all on the kit's list; reason on stdin; prints the code
   accept <id> <message id>            the owner's chat message "OK <that code>" to this agent; enables acceptance, never done
-  chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it)
+  chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it);
+                                      notifies the owner when it ends or stops (/etc/st-ops/notify-url)
   result <id> [<step>|accept|...]     state of a request; verify/acceptance/restore-test/rollback: their output; a detached step: its .result; accept: the record
   cancel <id>                         close a request (refused while a step's outcome is unknown)
   diag <topic> [...]                  read-only: containers | units | disk | backend-log [<n>] | log <id> <file>
   nightly-status                      read-only: the nightly backup's last run, and whether its script is main's
   rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
   rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
-  restore-test <id>                   the request's backup restored and migrated (twice) in a throwaway dir; repeatable
+  restore-test <id>                   the request's backup restored and migrated (twice) in a throwaway dir, then the
+                                      previous image on it (the evidence for an automatic rollback); repeatable
+  auto-rollback <id> <message id>     the owner's "OK <code>-auto-rollback", before deploy, only with that evidence:
+                                      the chain rolls back by itself a backend that does not come back
   close <id> <message id>             the owner's "OK <code>-close": no rollback of that release from now on
   kit-update <sha> <message id>       the owner's "OK kit-<sha7>": the kit forward to that commit of main (last release closed)
   session-image <sha> <message id>    the owner's "OK img-<sha7>": the session image from that commit, by its gated script
@@ -1830,10 +1947,71 @@ verb_step() {
 	return "$STEP_RC"
 }
 
-# On any exit the chain leaves its last word in `result`, and the verb's audit line is written as for every verb.
+# On any exit the chain leaves its last word in `result`, sends the notice (CHAIN_NOTICE, or one of two fixed texts),
+# and the verb's audit line is written as for every verb.
+CHAIN_NOTICE=''
 chain_exit() { # $1 = exit code
+	local rel
 	[[ -f $D/steps/chain.done ]] || chain_note "$D" "stopped (rc=$1${ST_OPS_CODE:+ $ST_OPS_CODE}) at $(date -u +%FT%TZ)"
+	rel=$(request_field "$D/request.txt" release 2>/dev/null) || rel='?'
+	if [[ -z $CHAIN_NOTICE ]]; then
+		if [[ $(<"$D/steps/chain") == done* ]]; then CHAIN_NOTICE="deploy terminado"; else CHAIN_NOTICE="la cadena del deploy se detuvo"; fi
+	fi
+	notify "$D" "Shared Terminal $rel: $CHAIN_NOTICE"
 	st_ops_audit "rc=$1 ${ST_OPS_CODE:+code=$ST_OPS_CODE}"
+}
+chain_stop() { # $1 = note, $2 = notice; the caller returns its code
+	chain_note "$D" "$1"
+	CHAIN_NOTICE=$2
+	touch "$D/steps/chain.done"
+}
+
+# A deploy that did not end OK. If 04 restarted the app and the backend did not come back (04's backend-down.txt),
+# the chain rolls back by itself only when the owner enabled it for this release (auto-rollback/) on the evidence the
+# release still has; then it is bin/rollback.sh --auto, which goes back only if the backend still does not answer
+# AUTO_ROLLBACK_DOWN_SECONDS after the restart. Anything else is the owner's: the chain only says what happened.
+chain_deploy_failed() { # $1 = request id, $2 = deploy's outcome
+	local log
+	log=$(<"$D/log")
+	if [[ $2 != FAIL || ! -e $log/deploy-started.txt ]]; then
+		chain_stop "stopped: deploy $2" "el deploy se detuvo sin reiniciar el backend ($2)"
+		return 1
+	fi
+	if [[ ! -e $log/backend-down.txt ]]; then
+		chain_stop "stopped: deploy FAIL after the restart" "el deploy falló después del reinicio: decide la persona"
+		return 1
+	fi
+	if [[ ! -d $D/auto-rollback ]]; then
+		chain_stop "stopped: the backend did not come back; no automatic rollback (not enabled)" \
+			"el backend no volvió; sin vuelta automática (no habilitada): decide la persona"
+		return 1
+	fi
+	if [[ ! -f $D/steps/rollback-evidence ]] || ! cmp -s "$D/auto-rollback/evidence" "$D/steps/rollback-evidence"; then
+		chain_stop "stopped: the backend did not come back; no automatic rollback (the evidence it was enabled on is gone)" \
+			"el backend no volvió; sin vuelta automática (cambió la evidencia): decide la persona"
+		return 1
+	fi
+	if [[ -e $D/rollback || -d $D/rollback-attempts ]]; then
+		chain_stop "stopped: the backend did not come back; a rollback was already tried for this request" \
+			"el backend no volvió; ya hubo un intento de vuelta: decide la persona"
+		return 1
+	fi
+	[[ $(kit_head) == "$(request_field "$D/request.txt" kit-head)" ]] || {
+		chain_stop "stopped: the backend did not come back; the kit moved: no automatic rollback" \
+			"el backend no volvió; sin vuelta automática (el kit cambió): decide la persona"
+		return 1
+	}
+	chain_note "$D" "the backend did not come back: automatic rollback (enabled by the owner's message $(<"$D/auto-rollback/message"))"
+	rollback_attempt "$D" "$log" "$(<"$D/auto-rollback/message")" auto --auto "$log"
+	if ((RB_MOVED)) && [[ $RB_OUTCOME == OK ]]; then
+		chain_stop "stopped: the backend did not come back; automatically rolled back: OK" "el backend no volvió; vuelta automática hecha"
+	elif ((RB_MOVED)); then
+		chain_stop "stopped: the backend did not come back; automatic rollback $RB_OUTCOME" "el backend no volvió; la vuelta automática falló: decide la persona"
+	else
+		chain_stop "stopped: the backend did not come back; the automatic rollback moved nothing ($RB_OUTCOME)" \
+			"el backend no volvió; la vuelta automática no movió nada: decide la persona"
+	fi
+	return 1
 }
 
 # The chain (see chain_spawn). Holds the st-ops lock from start to end (blocking: `step deploy` still holds it when
@@ -1851,8 +2029,9 @@ verb_chain() {
 	[[ -e $D/approved ]] || die approval "request not approved by the owner"
 	local st
 	st=$(request_state "$D")
-	if [[ $st != active ]]; then
-		# A deploy whose .result already said FAIL closed the request before the unit ran: say so where the operator looks.
+	# A deploy whose .result already said FAIL closed the request before the unit ran: that is the case the chain is
+	# for when the backend does not come back.
+	if [[ $st != active && $st != "closed failed deploy" ]]; then
 		[[ $st == "closed done" ]] || chain_note "$D" "stopped: request is $st"
 		die request "request is $st"
 	fi
@@ -1861,31 +2040,32 @@ verb_chain() {
 	while :; do
 		out=$(step_outcome "$D" deploy)
 		[[ $out == RUNNING ]] || break
-		((waited < CHAIN_WAIT)) || { chain_note "$D" "stopped: deploy still RUNNING after ${CHAIN_WAIT}s (run: chain $1)"; touch "$D/steps/chain.done"; return 1; }
+		((waited < CHAIN_WAIT)) || { chain_stop "stopped: deploy still RUNNING after ${CHAIN_WAIT}s (run: chain $1)" "el deploy sigue sin resultado"; return 1; }
 		chain_note "$D" "waiting for deploy (${waited}s)"
 		sleep "$CHAIN_POLL"
 		waited=$((waited + CHAIN_POLL))
 	done
-	[[ $out == OK ]] || { chain_note "$D" "stopped: deploy $out"; touch "$D/steps/chain.done"; settle "$D"; return 1; }
+	settle "$D"
+	[[ $out == OK ]] || { chain_deploy_failed "$1" "$out"; return 1; }
 	# An accepted verify FAIL is never run again: the owner signed that output.
 	if [[ $(step_outcome "$D" verify) != OK && ! -e $D/accepted ]]; then
 		chain_note "$D" "running verify"
 		assert_request_inputs "$D"
 		run_verify "$D"
-		[[ $KIT_OUTCOME == OK ]] || { chain_note "$D" "stopped: verify $KIT_OUTCOME rc=$STEP_RC"; touch "$D/steps/chain.done"; return "$STEP_RC"; }
+		[[ $KIT_OUTCOME == OK ]] || { chain_stop "stopped: verify $KIT_OUTCOME rc=$STEP_RC" "verify $KIT_OUTCOME: decide la persona"; return "$STEP_RC"; }
 	fi
 	case $(step_outcome "$D" acceptance) in
 	OK) ;;
 	NONE | BUSY)
-		approval_expired "$D" && { chain_note "$D" "stopped: the owner's approval lapsed before acceptance"; touch "$D/steps/chain.done"; return 1; }
+		approval_expired "$D" && { chain_stop "stopped: the owner's approval lapsed before acceptance" "venció la aprobación antes de acceptance"; return 1; }
 		[[ $(step_outcome "$D" acceptance) == BUSY ]] && forget_busy "$D" acceptance
 		chain_note "$D" "running acceptance"
 		assert_request_inputs "$D"
 		run_step "$D" acceptance
 		settle "$D"
-		[[ $KIT_OUTCOME == OK ]] || { chain_note "$D" "stopped: acceptance $KIT_OUTCOME rc=$STEP_RC"; touch "$D/steps/chain.done"; return "$STEP_RC"; }
+		[[ $KIT_OUTCOME == OK ]] || { chain_stop "stopped: acceptance $KIT_OUTCOME rc=$STEP_RC" "acceptance $KIT_OUTCOME: decide la persona"; return "$STEP_RC"; }
 		;;
-	*) chain_note "$D" "stopped: acceptance already $(step_outcome "$D" acceptance)"; touch "$D/steps/chain.done"; return 1 ;;
+	*) chain_stop "stopped: acceptance already $(step_outcome "$D" acceptance)" "acceptance ya había corrido"; return 1 ;;
 	esac
 	if [[ -e $D/accepted ]]; then
 		chain_note "$D" "done: deploy OK, verify $(step_outcome "$D" verify) accepted by the owner (bug #$(<"$D/accepted/bug")), acceptance OK"
@@ -1998,11 +2178,15 @@ verb_result() {
 	[[ -f $d/log ]] && echo "log: $(<"$d/log")"
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
 	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
+	[[ -f $d/steps/chain-notify ]] && echo "notify: $(<"$d/steps/chain-notify")"
 	[[ -f $d/steps/restore-test ]] && echo "restore-test: $(<"$d/steps/restore-test")"
+	if [[ -f $d/steps/rollback-evidence ]]; then echo "rollback-evidence: yes · $(cut -d' ' -f2- "$d/steps/rollback-evidence")"
+	elif [[ -f $d/steps/restore-test ]]; then echo "rollback-evidence: none (the automatic rollback is not offered)"; fi
+	[[ -d $d/auto-rollback ]] && echo "auto-rollback: enabled · firmado por la persona (mensaje $(<"$d/auto-rollback/message")) · $(date -u -d "@$(<"$d/auto-rollback/at")" +%FT%TZ)"
 	[[ -d $d/settled ]] && echo "settled: $(paste -sd' ' "$d/settled/steps") FAIL · firmado por la persona (mensaje $(<"$d/settled/message"))"
 	[[ -d $d/release-closed ]] && echo "release-closed: firmado por la persona (mensaje $(<"$d/release-closed/message")) · $(date -u -d "@$(<"$d/release-closed/at")" +%FT%TZ)"
 	if [[ -d $d/rollback ]]; then
-		echo "rollback: $(<"$d/rollback/outcome") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
+		echo "rollback: $(<"$d/rollback/outcome")$([[ -e $d/rollback/auto ]] && echo " · automática (backend caído)") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
 	elif [[ -d $d/rollback-attempts ]]; then
 		echo "rollback: not run; attempts that moved nothing: $(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 	fi
@@ -2102,6 +2286,7 @@ st_ops_main() {
 	rollback-check) verb_rollback_check "$@" ;;
 	rollback) verb_rollback "$@" ;;
 	restore-test) verb_restore_test "$@" ;;
+	auto-rollback) verb_auto_rollback "$@" ;;
 	close) verb_close "$@" ;;
 	kit-update) verb_kit_update "$@" ;;
 	session-image) verb_session_image "$@" ;;

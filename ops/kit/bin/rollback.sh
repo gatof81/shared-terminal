@@ -1,7 +1,7 @@
 #!/bin/bash
 # rollback.sh — put the backend back on the image 03 protected for this run (the release's FROM), over the
-# database as the new build left it. Never automatic and not a verb of st-ops: a person decides it and operation
-# runs it, as root (st-ops `rollback <id> <message>`, with the owner's `OK r<N>-<sha7>-rollback`). It is
+# database as the new build left it. A person decides it, as root (st-ops `rollback <id> <message>`, with the
+# owner's `OK r<N>-<sha7>-rollback`), or decided it beforehand for a backend that does not come back (--auto). It is
 # <LOG>/ROLLBACK.md's own order, with its gates in front and its checks after.
 # With the backend down (its /health does not answer: the case a deploy leaves when the new backend never comes
 # back) the gates read the database FILE instead, read-only, in a throwaway container of the app's image
@@ -21,8 +21,13 @@
 # included: until then no agent claims a message.
 # Never retries and puts nothing back: once the container was recreated, what is wrong is for a person to read.
 # --check: every gate and nothing else — the answer to "may this run be rolled back now?", before anyone decides.
+# --auto: st-ops's chain, only when the owner enabled the automatic rollback for this release and its restore-test
+# left the evidence (the old image boots on the migrated copy). It is for ONE case, a backend that does not come
+# back: it waits until AUTO_ROLLBACK_DOWN_SECONDS (host.conf) after 04's restart and refuses, moving nothing, the
+# moment /health answers (a backend that is up with a failed check is the owner's decision); then the same gates,
+# read from the database file, and the same rollback.
 #
-# Usage: bash bin/rollback.sh [--check] <LOG> [--exclude-message <id>]...
+# Usage: bash bin/rollback.sh [--check|--auto] <LOG> [--exclude-message <id>]...
 # Last line: RESULT rollback <OK|FAIL|USAGE|BUSY> rc=<n>   (exit 0 / 1 / 2 / 3)
 set -uo pipefail
 KIT=$(cd "$(dirname "$0")/.." && pwd)
@@ -33,9 +38,12 @@ source "$KIT/lib/conf.sh"
 # shellcheck source=lib/common.sh
 source "$KIT/lib/common.sh"
 kit_begin rollback
-CHECK=0
-[ "${1-}" = --check ] && CHECK=1 && shift
-[ $# -ge 1 ] || usage "rollback.sh [--check] <LOG> [--exclude-message <id>]..."
+CHECK=0 AUTO=0
+case ${1-} in
+--check) CHECK=1 && shift ;;
+--auto) AUTO=1 && shift ;;
+esac
+[ $# -ge 1 ] || usage "rollback.sh [--check|--auto] <LOG> [--exclude-message <id>]..."
 LOGARG=$1
 shift
 load_run "$LOGARG"
@@ -55,7 +63,20 @@ CUR=$(docker inspect "$APP" --format '{{.Image}}')
 [ "$CUR" != "$OLD" ] || stop "the app already runs the old image"
 [ "$(g rev-parse HEAD)" = "$TARGET" ] || stop "HEAD is not the target"
 [ "$(g status --porcelain --untracked-files=all | tr '\n' ';')" = "$([ -n "$EXC" ] && echo " M $EXC;")" ] || stop "the worktree is not exactly the approved exception"
+if [ "$AUTO" = 1 ]; then
+	DOWN=${H[AUTO_ROLLBACK_DOWN_SECONDS]-}
+	[ -n "$DOWN" ] || stop "host.conf has no AUTO_ROLLBACK_DOWN_SECONDS: no automatic rollback on this host"
+	STARTED=$(date -u -d "$(cat "$LOG/deploy-started.txt")" +%s) || stop "could not read when 04 restarted the app"
+	echo "  --auto: only a backend that does not come back; waiting until ${DOWN}s after 04's restart"
+	while :; do
+		[ "$(curl -sf "$API/health")" = '{"ok":true}' ] && stop "the backend answers: no automatic rollback (a person decides)"
+		[ "$(date -u +%s)" -ge $((STARTED + DOWN)) ] && break
+		sleep 5
+	done
+	echo "  the backend still does not answer ${DOWN}s after the restart"
+fi
 if [ "$(curl -sf "$API/health")" = '{"ok":true}' ]; then
+	[ "$AUTO" = 0 ] || stop "the backend answers: no automatic rollback (a person decides)"
 	echo "  ok: the backend answers: the gates read through it"
 else
 	# shellcheck disable=SC2034 # read by q and db_node (lib/common.sh)

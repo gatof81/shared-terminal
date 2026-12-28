@@ -49,8 +49,8 @@ nada más: cada código nombra qué aprueba. Qué
 fallas de 05 se pueden aceptar lo dice `bin/verify-acceptable.txt` (`ops/st-ops/README.md`, «Aceptar un `verify` en
 FAIL»), que st-ops lee del commit del pedido y nunca ejecuta.
 
-`rollback.sh [--check] <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
-protegió 03, y solo se corre cuando el owner lo decide. Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
+`rollback.sh [--check|--auto] <LOG> [--exclude-message <id>]...` no es parte del orden: es el rollback del backend a la imagen que
+protegió 03, y solo se corre cuando el owner lo decide (o lo decidió de antemano: `--auto`, abajo). Hace lo que dice `<LOG>/ROLLBACK.md`, con sus gates
 adelante: el de operaciones y, si la imagen a la que se vuelve es anterior al Manager (8B), las dos lecturas y
 `manager_rollback_gate` (`ops/lib/checks.sh`); si ese control se niega, no mueve nada. Después del `up` comprueba
 la imagen, el dist, health y que los archivos del runner sean los de ese backend (`[acp] runner installed in …` en
@@ -65,18 +65,26 @@ hasta 5 s un bloqueo breve (`busy_timeout`: el de un backend que arranca y recup
 formas, sobre el LOG del pedido, bajo su lock y con el kit en el `kit-head` del pedido (un LOG de otro commit del kit lo
 rechaza `load_run`: no hay rollback con un kit distinto): `rollback-check <id> [<mensaje>]`, siempre `--check` (también
 una identidad de solo lectura), y `rollback <id> <mensaje>`, sin `--check`, con el `OK r<RELEASE>-<sha7>-rollback` del
-owner (`ops/st-ops/README.md`).
+owner (`ops/st-ops/README.md`). La tercera, `--auto`, es la de la cadena de st-ops cuando la persona habilitó la vuelta
+automática de esa release y el backend no volvió del deploy: espera hasta `AUTO_ROLLBACK_DOWN_SECONDS` (`host.conf`;
+sin ella, se niega) desde el reinicio de 04 (`deploy-started.txt`) y se niega sin mover nada en cuanto `/health` responde
+(un backend arriba lo decide la persona); después, el mismo rollback, con las puertas leídas del archivo de la base.
 
 `restore-test.sh <LOG>` tampoco es parte del orden: después de 02 y antes de 06 (que quita el backup del host),
 restaura de verdad el backup previo al deploy del LOG en `/var/tmp/st-restore-test-r<N>-<UTC>/`, con una imagen del
 TARGET construida del árbol que dejó 02 (`<LOG>/src`), sin red ni socket de Docker; corre `db:migrate-check` sobre el
 backup (si la release migra), la restauración (`npm run restore`, con la `SECRETS_ENCRYPTION_KEY` del contenedor del
 `app` directo a su entorno, como 02b), `db:migrate` dos veces sobre la copia (la segunda no cambia nada: esquema, filas,
-ledger) y `acp:invariants` (`--counts`). Comprueba integridad, ledger antes y después, que cada tabla tenga las filas
+ledger) y `acp:invariants` (`--counts`); al final levanta la **imagen anterior** (`FROM_IMAGE`, la del rollback) sobre esa
+copia migrada, sin red ni socket de Docker y con un `JWT_SECRET` descartable, y comprueba su `/health` desde adentro de su
+contenedor. Comprueba integridad, ledger antes y después, que cada tabla tenga las filas
 del manifiesto y las conserve tras la migración (salvo las que la release declara borradas) y ninguna violación de
 claves foráneas ni de invariantes. Antes de escribir nada mide el disco contra `RESTORE_TEST_MIN_FREE_GIB`. Al terminar,
 pase lo que pase, borra el directorio y la imagen; los logs y las fotos (solo números y hashes) quedan en
-`<LOG>/restore-test-<UTC>/`. Lo corre st-ops: `restore-test <id>`.
+`<LOG>/restore-test-<UTC>/`. Si todo pasó, la imagen anterior respondió y el control del Manager no aplica a ese
+rollback (la imagen anterior llega a `MANAGER_SCHEMA`), imprime la evidencia de la vuelta automática,
+`ROLLBACK_EVIDENCE=yes image=<FROM_IMAGE> ledger=<v> manager-gate=not-needed`, y la deja en `rollback-evidence.txt`:
+sin esa línea, st-ops no ofrece la vuelta automática. Lo corre st-ops: `restore-test <id>`.
 
 `session-image.sh <sha40>` reconstruye la imagen de sesión desde ese commit de `main` por el camino con puerta del repo:
 mide el disco contra `SESSION_IMAGE_MIN_FREE_GIB` (en la raíz de Docker), trae el commit por sha a un directorio
@@ -107,14 +115,14 @@ manifiesto ya había pasado.
 | 02 | escribe un backup | Fetch del TARGET por sha, herramienta de backup construida desde ese árbol, backup de la base y los workspaces hecho por el backend que corre, manifiesto verificado, `M-dist-all.txt`, el paso de migración (`<LOG>/migrate-check.txt`: versión del backup y del TARGET, y lo que borra = `MIGRATION_DROPS`), copia de `.st-control`. |
 | 02b | escribe en el NAS | Copia el backup a `<NAS>/manual/<backup>/`, compara checksums en el NAS, lo vuelve a descargar con sha256 de cada archivo y prueba restaurar `RESTORE_TEST_SESSION`. |
 | 03 | agrega una etiqueta | `rollback-<FROM7>` en la imagen que corre. Lo prueba en un proyecto compose aislado y escribe `<LOG>/ROLLBACK.md`. |
-| 04 | **cambia producción** | Gates, cambios de build/config = los declarados, checkout de TARGET, build con `ST_BUILD_SHA=<TARGET>` y verificación (dist = M, marcadores, migración, pins; si la imagen declara `ST_BUILD_SHA`, tiene que ser el TARGET, y 05 exige lo mismo de `GET /api/version`). Después, `up --no-deps --no-build` solo de la app. |
+| 04 | **cambia producción** | Pausa de claims (abajo), gates, cambios de build/config = los declarados, checkout de TARGET, build con `ST_BUILD_SHA=<TARGET>` y verificación (dist = M, marcadores, migración, pins; si la imagen declara `ST_BUILD_SHA`, tiene que ser el TARGET, y 05 exige lo mismo de `GET /api/version`). Después, `up --no-deps --no-build` solo de la app. Si el backend no responde, deja `backend-down.txt` (para la cadena de st-ops) y FAIL. |
 | 05 | solo lectura | Compara con las fotos de 01 y con los datos de la release. |
 | 06 | datos de prueba | Aceptación ACP por la API con `st-test-agent`. Al final borra sus dos sesiones y archiva su proyecto. |
 | 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. Sin verbo de st-ops: solo root. |
-| rollback | **cambia producción** | Solo con el `OK …-rollback` del owner. Gates (operaciones, Manager; con el backend caído, leídos del archivo de la base), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
+| rollback | **cambia producción** | Solo con el `OK …-rollback` del owner, o con `--auto` (la vuelta automática que habilitó). Gates (operaciones, Manager; con el backend caído, leídos del archivo de la base), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
 | session-image | construye una imagen | La del commit aprobado, por su `scripts/build-session-image.sh` (puerta de pins). No borra nada. |
 | cleanup | **borra** | Solo la lista del plan aprobado; después, sesiones ⊆ carpetas. |
-| restore-test | escribe en `/var/tmp` (y lo borra) | El backup del LOG restaurado y migrado dos veces en un directorio aparte, con los invariantes ACP. Nada de producción. |
+| restore-test | escribe en `/var/tmp` (y lo borra) | El backup del LOG restaurado y migrado dos veces en un directorio aparte, con los invariantes ACP, y la imagen anterior levantada sobre esa copia. Nada de producción. |
 
 ## Códigos de salida y última línea
 
@@ -161,6 +169,15 @@ Reemplaza a `b_idle`: ya no mira ninguna sesión en particular. Lo ocupado es:
 
 Si alguna sonda falla, el gate no decide y el paso devuelve FAIL (falla cerrado, nunca BUSY). 04 lo corre antes del
 checkout y otra vez justo antes del `up`.
+
+**Pausa de claims (04).** Antes de su primer gate, 04 ordena la pausa de claims del backend (`claims_pause`:
+`docker exec <APP_CONTAINER> node dist/claimPauseCli.js pause`, que tiene que responder exactamente
+`CLAIM_PAUSE=on until=… by=kit`) y la renueva antes del gate del reinicio. Con la pausa confirmada, un `pending` se
+lista y no se espera (`KIT_PENDING_HELD=1`: ningún runner lo toma, y el backend nuevo, que arranca sin la pausa, lo
+toma); lo que ocupa es lo que corre. Si el gate da BUSY, 04 lo repite cada 10 s, renovando la pausa, hasta
+`CLAIM_DRAIN_SECONDS` (≤ 1500, bajo los 30 min de la pausa; sin la clave, una sola vez); un gate que no decide no se
+repite. Un 04 que termina sin reiniciar la app la levanta. 01 no la ordena pero lista los `pending` igual (04 la va a
+ordenar). Sin confirmación del backend, los `pending` se esperan como antes. `rollback.sh` no la usa.
 
 ## Archivos de datos
 
@@ -238,6 +255,8 @@ Tipos, todos con regex anclada:
 | `NAS_SSH_KEY`, `NAS_KNOWN_HOSTS`, `NAS_MANUAL_DIR` | Clave rrsync y known_hosts del nocturno, y el directorio del NAS para las copias de los deploys. |
 | `RECENT_SESSION_MINUTES`, `MIN_FREE_GIB` | Umbrales del gate de bootstrap y del disco. |
 | `SESSION_IMAGE_MIN_FREE_GIB` ? | Piso de disco de `session-image.sh`: GiB libres en la raíz de Docker, antes del build. Sin él, se niega. |
+| `CLAIM_DRAIN_SECONDS` ? | Segundos que 04 espera, bajo la pausa de claims, a que terminen los mensajes que corren (≤ 1500). Sin ella, el gate se pregunta una vez. |
+| `AUTO_ROLLBACK_DOWN_SECONDS` ? | Segundos desde el reinicio de 04 que el backend tiene que seguir sin responder para que `rollback.sh --auto` vuelva atrás. Sin ella, `--auto` se niega. |
 | `RESTORE_TEST_MIN_FREE_GIB` ? | Piso de disco de `restore-test.sh`: GiB libres en `/var/tmp`, donde restaura, medidos antes de escribir nada. Sin él, `restore-test.sh` se niega (los demás pasos no lo usan). Como todo `host.conf`, cuenta el que congeló 01 en el LOG. |
 
 ## Registro de recursos
@@ -288,6 +307,8 @@ Un cambio en `host.conf` (una clave nueva en `.env`, otra sesión de prueba) se 
 - el parser y los tipos, y que ningún valor se ejecute;
 - el protocolo de resultado;
 - `--exclude-message`;
+- la pausa de claims de 04 (`tests/claim-pause.test.sh`), la vuelta automática de `rollback.sh --auto` y la evidencia de
+  `restore-test.sh`;
 - las reglas que cruzan claves;
 - el nombre del LOG;
 - `NAS_DEST`;
