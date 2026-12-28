@@ -520,6 +520,60 @@ interface Built {
 	cancelBtn: HTMLButtonElement;
 }
 
+export interface DialogShellOptions {
+	/** The title (`<h2>`, the dialog's name through `aria-labelledby`). */
+	title: string;
+	/** Classes added to `.modal` (the root). */
+	className?: string;
+	/** Classes added to `.modal-card`. */
+	cardClass?: string;
+	/** Classes added to `.modal-header`. */
+	headerClass?: string;
+	/** A fixed id for the title (a dialog built once); else one is generated. */
+	titleId?: string;
+	role?: "dialog" | "alertdialog";
+	/** The × button's accessible name. */
+	closeLabel?: string;
+}
+
+export interface DialogShell {
+	root: HTMLElement;
+	card: HTMLElement;
+	header: HTMLElement;
+	titleEl: HTMLHeadingElement;
+	close: HTMLButtonElement;
+}
+
+/**
+ * The box every dialog repeats: `.modal` (hidden) > `.modal-backdrop` +
+ * `.modal-card[role=dialog][aria-modal]` > `.modal-header` (the `<h2>` and
+ * ×, both closing through `data-close-modal`). The caller appends its body
+ * to `card` after the header, puts `root` in the page and hands it to
+ * `createDialog` — this builds the structure, `createDialog` the behaviour.
+ */
+export function dialogShell(o: DialogShellOptions): DialogShell {
+	const titleId = o.titleId ?? `dialog-${++dialogSeq}-title`;
+	const root = el("div", o.className ? `modal ${o.className}` : "modal");
+	root.setAttribute("aria-hidden", "true");
+	const backdrop = el("div", "modal-backdrop");
+	backdrop.setAttribute("data-close-modal", "");
+	const card = el("div", o.cardClass ? `modal-card ${o.cardClass}` : "modal-card");
+	card.setAttribute("role", o.role ?? "dialog");
+	card.setAttribute("aria-modal", "true");
+	card.setAttribute("aria-labelledby", titleId);
+	const header = el("div", o.headerClass ? `modal-header ${o.headerClass}` : "modal-header");
+	const titleEl = el("h2", undefined, o.title);
+	titleEl.id = titleId;
+	const close = el("button", "modal-close", "×");
+	close.type = "button";
+	close.setAttribute("aria-label", o.closeLabel ?? "Cerrar");
+	close.setAttribute("data-close-modal", "");
+	header.append(titleEl, close);
+	card.append(header);
+	root.append(backdrop, card);
+	return { root, card, header, titleEl, close };
+}
+
 function buildCard(
 	title: string,
 	message: string | undefined,
@@ -527,26 +581,11 @@ function buildCard(
 	cancelLabel: string | null,
 	danger: boolean,
 ): Built {
-	const id = `dialog-${++dialogSeq}`;
-	const root = el("div", "modal");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	root.appendChild(backdrop);
-	const card = el("div", "modal-card dialog-card");
-	card.setAttribute("role", danger ? "alertdialog" : "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", `${id}-title`);
-	const header = el("div", "modal-header");
-	const h2 = el("h2", undefined, title);
-	h2.id = `${id}-title`;
-	header.appendChild(h2);
-	const closeBtn = el("button", "modal-close", "×");
-	closeBtn.type = "button";
-	closeBtn.setAttribute("aria-label", "Close");
-	closeBtn.setAttribute("data-close-modal", "");
-	header.appendChild(closeBtn);
-	card.appendChild(header);
+	const { root, card } = dialogShell({
+		title,
+		cardClass: "dialog-card",
+		role: danger ? "alertdialog" : "dialog",
+	});
 	const form = el("form", "dialog-form");
 	form.noValidate = true;
 	const body = el("div", "dialog-body");
@@ -566,7 +605,6 @@ function buildCard(
 	actions.appendChild(confirmBtn);
 	form.appendChild(actions);
 	card.appendChild(form);
-	root.appendChild(card);
 	return { root, form, body, actions, confirmBtn, cancelBtn };
 }
 

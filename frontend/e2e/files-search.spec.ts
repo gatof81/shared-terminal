@@ -106,7 +106,8 @@ test.describe("Files search and download", () => {
 		await menuItem(page, "Descargar todo").click();
 		const dialog = page.getByRole("dialog");
 		await expect(dialog).toContainText("el tope para descargar desde acá");
-		await dialog.getByRole("button", { name: "Cerrar" }).click();
+		// The action «Cerrar», not the header's × (its name is «Cerrar» too).
+		await dialog.getByRole("button", { name: "Cerrar" }).last().click();
 		expect(backend.archiveReads.every((r) => r.check)).toBe(true);
 	});
 });

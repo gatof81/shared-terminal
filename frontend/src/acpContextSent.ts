@@ -6,7 +6,7 @@
 
 import { type AcpMessage, acpMessageContext } from "./api.js";
 import { copyText } from "./clipboard.js";
-import { createDialog } from "./components/dialog.js";
+import { createDialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { libraryDate } from "./format.js";
 import { el } from "./ui.js";
@@ -20,25 +20,13 @@ export function hasContextSent(m: Pick<AcpMessage, "context_sent">): boolean {
 
 export function openContextSent(m: AcpMessage, opener: Element | null): void {
 	const id = `acp-ctx-${++seq}`;
-	const root = el("div", "modal acp-review acp-ctx");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
 	// dialog-card: the shared action row (right-aligned, the dialog gap, 44 px on a phone).
-	const card = el("div", "modal-card dialog-card acp-review-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", `${id}-title`);
-	root.append(backdrop, card);
-
-	const header = el("div", "modal-header");
-	const h2 = el("h2", undefined, `Contexto que recibió @${m.to_id}`);
-	h2.id = `${id}-title`;
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar");
-	close.setAttribute("data-close-modal", "");
-	header.append(h2, close);
+	const { root, card } = dialogShell({
+		title: `Contexto que recibió @${m.to_id}`,
+		titleId: `${id}-title`,
+		className: "acp-review acp-ctx",
+		cardClass: "dialog-card acp-review-card",
+	});
 
 	const when = libraryDate(m.started_at ?? m.created_at);
 	const body = el("div", "acp-review-body");
@@ -98,7 +86,7 @@ export function openContextSent(m: AcpMessage, opener: Element | null): void {
 
 	const scroll = el("div", "acp-review-scroll");
 	scroll.append(body);
-	card.append(header, scroll, foot);
+	card.append(scroll, foot);
 	document.body.append(root);
 	const dialog = createDialog(root, {
 		initialFocus: () => closeBtn,

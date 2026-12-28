@@ -8,7 +8,7 @@
  */
 
 import { listWorkspaceDir, renameWorkspaceEntry, type WorkspaceEntry } from "./api.js";
-import { createDialog } from "./components/dialog.js";
+import { createDialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import { ApiError } from "./http.js";
@@ -85,26 +85,15 @@ export function openMovePicker(
 		let focusPath = "";
 		let busy = false;
 
-		const modal = el("div", "modal files-move");
-		modal.setAttribute("aria-hidden", "true");
-		const backdrop = el("div", "modal-backdrop");
-		backdrop.setAttribute("data-close-modal", "");
-		const card = el("div", "modal-card dialog-card files-move-card");
-		card.setAttribute("role", "dialog");
-		card.setAttribute("aria-modal", "true");
-		card.setAttribute("aria-labelledby", "files-move-title");
-		const header = el("div", "modal-header");
-		const h2 = el(
-			"h2",
-			undefined,
-			items.length === 1 ? `Mover ${baseName(items[0]!.path)}` : `Mover ${items.length} elementos`,
-		);
-		h2.id = "files-move-title";
-		const x = el("button", "modal-close", "×");
-		x.type = "button";
-		x.setAttribute("aria-label", "Cerrar");
-		x.setAttribute("data-close-modal", "");
-		header.append(h2, x);
+		const { root: modal, card } = dialogShell({
+			title:
+				items.length === 1
+					? `Mover ${baseName(items[0]!.path)}`
+					: `Mover ${items.length} elementos`,
+			titleId: "files-move-title",
+			className: "files-move",
+			cardClass: "dialog-card files-move-card",
+		});
 		const where = el(
 			"p",
 			"modal-hint files-move-where",
@@ -132,10 +121,9 @@ export function openMovePicker(
 		const go = el("button", "modal-primary-action", w ? "Mover igual" : "Mover aquí");
 		go.type = "button";
 		actions.append(cancel, go);
-		card.append(header, where);
+		card.append(where);
 		if (busyLine) card.append(busyLine);
 		card.append(tree, error, dest, actions);
-		modal.append(backdrop, card);
 		document.body.appendChild(modal);
 
 		const find = (path: string, n: Node = root): Node | null => {

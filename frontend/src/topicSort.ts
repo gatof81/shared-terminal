@@ -26,7 +26,13 @@ import {
 	acpReadMany,
 	type BatchResult,
 } from "./api.js";
-import { type AlertLine, confirmDialog, createDialog, type Dialog } from "./components/dialog.js";
+import {
+	type AlertLine,
+	confirmDialog,
+	createDialog,
+	type Dialog,
+	dialogShell,
+} from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { relativeDate } from "./format.js";
 import { projectName } from "./projectDirectory.js";
@@ -105,26 +111,20 @@ async function load(): Promise<void> {
 
 function build(): void {
 	if (root) return;
-	root = el("div", "modal topic-sort");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card topic-sort-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "topic-sort-title");
-	const head = el("div", "modal-header");
-	titleEl = el("h2");
-	titleEl.id = "topic-sort-title";
+	const shell = dialogShell({
+		title: "",
+		titleId: "topic-sort-title",
+		className: "topic-sort",
+		cardClass: "topic-sort-card",
+	});
+	root = shell.root;
+	const card = shell.card;
+	titleEl = shell.titleEl;
 	const sub = el("p", "topic-sort-sub");
 	sub.id = "topic-sort-sub";
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar");
-	close.setAttribute("data-close-modal", "");
 	const titles = el("div", "topic-sort-titles");
 	titles.append(titleEl, sub);
-	head.append(titles, close);
+	shell.header.prepend(titles);
 
 	const strip = el("div", "acp-inbox-tabs topic-sort-tabs");
 	strip.setAttribute("role", "tablist");
@@ -182,8 +182,7 @@ function build(): void {
 	actsEl = el("div", "topic-sort-acts");
 	footEl.append(resultEl, actsEl);
 
-	card.append(head, strip, allRow, listEl, footEl);
-	root.append(backdrop, card);
+	card.append(strip, allRow, listEl, footEl);
 	document.body.append(root);
 	dialog = createDialog(root, {
 		initialFocus: () => tabEls[tab],

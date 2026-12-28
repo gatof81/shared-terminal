@@ -11,7 +11,7 @@
 // A dialog (components/dialog.ts; a sheet on a phone): the terminal keeps its box.
 
 import { getPushPrefs, type PushKind, type PushPrefs, patchPushPrefs } from "./api.js";
-import { createDialog, type Dialog } from "./components/dialog.js";
+import { createDialog, type Dialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { managerLabel } from "./personalSpace.js";
 import {
@@ -94,22 +94,12 @@ async function read(): Promise<void> {
 
 function build(): void {
 	if (dialog) return;
-	const root = el("div", "modal notif");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card notif-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "notif-title");
-	const head = el("div", "modal-header");
-	const h2 = el("h2", undefined, "Notificaciones en este dispositivo");
-	h2.id = "notif-title";
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar");
-	close.setAttribute("data-close-modal", "");
-	head.append(h2, close);
+	const { root, card } = dialogShell({
+		title: "Notificaciones en este dispositivo",
+		titleId: "notif-title",
+		className: "notif",
+		cardClass: "notif-card",
+	});
 
 	stateEl = el("div", "notif-state");
 	stateText = el("p", "notif-state-text");
@@ -138,8 +128,7 @@ function build(): void {
 	statusEl.setAttribute("role", "status");
 	noteEl = el("div", "notif-note");
 
-	card.append(head, stateEl, kindsBox, statusEl, noteEl);
-	root.append(backdrop, card);
+	card.append(stateEl, kindsBox, statusEl, noteEl);
 	document.body.append(root);
 	dialog = createDialog(root, {
 		initialFocus: () => actionBtn,

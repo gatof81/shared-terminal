@@ -13,7 +13,7 @@ import {
 	updateMessageTemplate,
 } from "./api.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, createDialog } from "./components/dialog.js";
+import { confirmDialog, createDialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import {
 	BODY_MAX,
@@ -148,26 +148,16 @@ let seq = 0;
 export function openTemplateEditor(o: EditorOptions): void {
 	const id = `mt-edit-${++seq}`;
 	const editing = o.template ?? null;
-	const root = el("div", "modal mt-editor");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card dialog-card mt-editor-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", `${id}-title`);
-	const header = el("div", "modal-header");
-	const h2 = el(
-		"h2",
-		undefined,
-		editing ? "Editar plantilla de mensaje" : "Plantilla de mensaje nueva",
-	);
-	h2.id = `${id}-title`;
-	const x = el("button", "modal-close", "×");
-	x.type = "button";
-	x.setAttribute("aria-label", "Cerrar");
-	x.setAttribute("data-close-modal", "");
-	header.append(h2, x);
+	const {
+		root,
+		card,
+		close: x,
+	} = dialogShell({
+		title: editing ? "Editar plantilla de mensaje" : "Plantilla de mensaje nueva",
+		titleId: `${id}-title`,
+		className: "mt-editor",
+		cardClass: "dialog-card mt-editor-card",
+	});
 
 	const form = el("form", "dialog-form mt-editor-form");
 	form.noValidate = true;
@@ -262,8 +252,7 @@ export function openTemplateEditor(o: EditorOptions): void {
 	save.type = "submit";
 	foot.append(cancel, save);
 	form.append(body, foot);
-	card.append(header, form);
-	root.append(backdrop, card);
+	card.append(form);
 	document.body.append(root);
 
 	const initial = `${name.value}\n${scope.value}\n${text.value}`;

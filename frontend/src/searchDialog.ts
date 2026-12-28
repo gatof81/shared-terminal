@@ -30,7 +30,7 @@ import {
 	type SearchTask,
 	type SearchTopic,
 } from "./api.js";
-import { createDialog, type Dialog } from "./components/dialog.js";
+import { createDialog, type Dialog, dialogShell } from "./components/dialog.js";
 import { fileIcon } from "./fileIcons.js";
 import { formatBytes, libraryDate } from "./format.js";
 import { authorText, CATEGORY_WORD, STATE_TONE, STATE_WORD } from "./knowledgeModel.js";
@@ -146,22 +146,16 @@ function fillProjects(): void {
 
 function build(): void {
 	if (root) return;
-	root = el("div", "modal search-modal");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card search-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "search-title");
-	const head = el("div", "modal-header search-head");
-	const title = el("h2", undefined, "Buscar");
-	title.id = "search-title";
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar la búsqueda");
-	close.setAttribute("data-close-modal", "");
-	head.append(title, close);
+	const shell = dialogShell({
+		title: "Buscar",
+		titleId: "search-title",
+		className: "search-modal",
+		cardClass: "search-card",
+		headerClass: "search-head",
+		closeLabel: "Cerrar la búsqueda",
+	});
+	root = shell.root;
+	const card = shell.card;
 
 	const field = el("div", "search-field");
 	const lens = el("span", "search-lens");
@@ -209,8 +203,7 @@ function build(): void {
 		filtersEl.classList.toggle("is-open", open);
 	});
 	statusEl.setAttribute("role", "status");
-	card.append(head, field, filtersToggle, filtersEl, lineEl, bodyEl, statusEl);
-	root.append(backdrop, card);
+	card.append(field, filtersToggle, filtersEl, lineEl, bodyEl, statusEl);
 	document.body.append(root);
 	dialog = createDialog(root, {
 		history: true,

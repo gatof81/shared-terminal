@@ -53,7 +53,7 @@ import {
 	acpSetProject,
 	isLoggedIn,
 } from "./api.js";
-import { createDialog, type Dialog } from "./components/dialog.js";
+import { createDialog, type Dialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { projects } from "./projectDirectory.js";
 import { setSessionMenuExtras } from "./sessionCore.js";
@@ -206,29 +206,22 @@ export function openAgentSettings(name: string, opener?: Element | null): void {
 
 function build(): void {
 	if (dialog) return;
-	const root = el("div", "modal acp-settings-dialog");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card acp-settings-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "acp-settings-title");
-	const header = el("div", "modal-header");
-	titleEl = el("h2", undefined, "Ajustes del agente");
-	titleEl.id = "acp-settings-title";
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar ajustes");
-	close.setAttribute("data-close-modal", "");
-	header.append(titleEl, close);
+	const shell = dialogShell({
+		title: "Ajustes del agente",
+		titleId: "acp-settings-title",
+		className: "acp-settings-dialog",
+		cardClass: "acp-settings-card",
+		closeLabel: "Cerrar ajustes",
+	});
+	const { root, card, close } = shell;
+	titleEl = shell.titleEl;
 	body = el("div", "acp-settings");
 	panels = {
 		general: body,
 		instructions: el("div", "acp-settings-panel agent-disk"),
 		skills: el("div", "acp-settings-panel agent-disk"),
 	};
-	card.append(header, tabStrip());
+	card.append(tabStrip());
 	for (const t of TABS) {
 		const p = panels[t.id];
 		p.id = `acp-settings-panel-${t.id}`;
@@ -236,7 +229,6 @@ function build(): void {
 		p.setAttribute("aria-labelledby", `acp-settings-tab-${t.id}`);
 		card.append(p);
 	}
-	root.append(backdrop, card);
 	document.body.append(root);
 	dialog = createDialog(root, {
 		initialFocus: () => tabEls?.[tab] ?? close,

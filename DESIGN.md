@@ -255,6 +255,7 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 - **Para qué:** una decisión o un formulario que interrumpe. **Es la única forma de abrir un modal.**
 - **No se ocupa de:** las acciones de un objeto (menú, CMP-5); confirmar algo que ya pasó (toast, CMP-6).
 - **Variantes:** `confirmDialog`, `promptDialog` y `alertDialog` reemplazan a los nativos. Escritorio: tarjeta centrada. Teléfono: hoja a pantalla completa con su scroll interno.
+- **Estructura:** `dialogShell({ title, className, cardClass, headerClass, titleId, closeLabel })` arma la caja de todo diálogo armado en TS: `.modal` > `.modal-backdrop` + `.modal-card[role=dialog][aria-modal][aria-labelledby]` > `.modal-header` (el `<h2>` y la ×, «Cerrar» por defecto). El llamador agrega su cuerpo a `card` y se la pasa a `createDialog`, que pone el comportamiento. No armes esa caja a mano. Quedan fuera los modales estáticos de `index.html` y el visor de `sharedViewer.ts`, que no tiene cabecera.
 - **Estados:** entrada y salida de la receta de §12.
 - **Teclado y foco:** la pila (Escape y el fondo cierran solo el de arriba), el foco atrapado y devuelto al que lo abrió, `inert` en lo cubierto, `[data-close-modal]`, `role="dialog"` + `aria-modal` (A11Y-3, A11Y-4).
 - **Hacé / no hagas:** usá `dialog.ts` en lugar de `<dialog>` nativo: el top layer rompe la escala de capas y jsdom no lo implementa (DEC-4).
