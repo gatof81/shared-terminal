@@ -9,7 +9,6 @@
 //
 //   acp/agents → acp/changes → acp/digest → acp/externalWaits: #1515.
 //   auth → groups → sessionManager: goes with the multi-user removal (X1).
-//   acp/knowledge ↔ acp/search: task to be opened by @architect.
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
 	forbidden: [

@@ -98,36 +98,6 @@
   },
   {
     "type": "cycle",
-    "from": "src/acp/knowledge.ts",
-    "to": "src/acp/search.ts",
-    "unresolvedTo": "./search.js",
-    "dependencyTypes": [
-      "local",
-      "require"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/acp/search.ts",
-        "dependencyTypes": [
-          "local",
-          "require"
-        ]
-      },
-      {
-        "name": "src/acp/knowledge.ts",
-        "dependencyTypes": [
-          "local",
-          "require"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
     "from": "src/auth.ts",
     "to": "src/groups.ts",
     "unresolvedTo": "./groups.js",
