@@ -1670,7 +1670,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			// nor two rounds at once notify the same delivery twice. A snooze clears it.
 			await addColumnIfMissing("external_waits", "notified_at TEXT");
 			// One open digest per person, guaranteed by the base and not by the
-			// reconciliation that arms it (ExternalWaits.reconcileDigest): two
+			// reconciliation that arms it (Digests.reconcile): two
 			// rounds at once, or a round and a save, cannot leave two.
 			await dbQuery(
 				`CREATE UNIQUE INDEX IF NOT EXISTS idx_external_waits_one_digest

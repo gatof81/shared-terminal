@@ -4,8 +4,8 @@
  */
 
 import type { Request, Response, Router } from "express";
-import { closingWaits } from "../acp/externalWaits.js";
 import { forgetRedactor } from "../acp/projectSecrets.js";
+import { closingWaits } from "../acp/waitRow.js";
 import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { logger } from "../logger.js";

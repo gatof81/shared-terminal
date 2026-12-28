@@ -76,14 +76,25 @@ const CONTINUATION_LOOP = 3;
 import type { AutomationPage, ExternalWait, ProjectAutomationView } from "../wire.js";
 import { continuationDestination } from "./continuationEngine.js";
 import { Digests } from "./digest.js";
+import { externalText } from "./externalText.js";
 import { ProjectSecrets } from "./projectSecrets.js";
 import { Reminders } from "./reminders.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
-import { nextWallTime } from "./wallTime.js";
+import {
+	checkCounts,
+	closingWaits,
+	type HeldDetail,
+	type HeldReason,
+	type Outcome,
+	parseJson,
+	publishWait,
+	type WaitKind,
+	type WaitRow,
+	type WaitView,
+	waitView,
+} from "./waitRow.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
-/** A digest or reminder expires a week after its hour (spec-8d §3). */
-const DIGEST_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 /** Open waits per agent (spec §5). */
 const MAX_OPEN_WAITS = 10;
 /** Ajustes' record (closed waits) and a task's «Esperas»: the last 30 days. */
@@ -169,58 +180,9 @@ export function buildShaFromEnv(env: NodeJS.ProcessEnv = process.env): string | 
 	return /^[0-9a-f]{40}$/.test(v) ? v : null;
 }
 
-// The closed lists of `external_waits` (v55: not in a CHECK any more — a new
-// kind no longer costs a rebuild of the table). Every value a trigger or this
-// code writes is one of these: a test (waitLists.sqlite.test.ts) checks it.
-/** Every kind a wait row may have (internal ones included). */
-export const STORED_WAIT_KINDS = [
-	"pr-checks",
-	"pr-merged",
-	"run",
-	"deploy",
-	"task-deps",
-	"continuation",
-	"comment",
-	// 8D (spec-8d §3): written by the backend — `digest` from the profile, `at`
-	// by its own route — never declared by an agent (not in WAIT_KINDS).
-	"digest",
-	"at",
-] as const;
-export type WaitKind = (typeof STORED_WAIT_KINDS)[number];
 /** What an agent can declare. */
 const WAIT_KINDS: readonly WaitKind[] = ["pr-checks", "pr-merged", "run", "deploy", "comment"];
 type Automation = "off" | "observe" | "active";
-/** `not-found`: the PR or run does not exist (a mistyped number) — not «the checks failed». */
-/** `not-started`: GitHub Actions did not start (`startup_failure`) — not a failed check. */
-export const WAIT_OUTCOMES = [
-	"success",
-	"failure",
-	"closed",
-	"timeout",
-	"not-found",
-	"not-started",
-	"partial",
-] as const;
-type Outcome = (typeof WAIT_OUTCOMES)[number];
-/** Why a result that should have gone to the agent went to Pendientes (v47). */
-/** `chain-budget`: a delivery outside any task whose chain (root) spent ACP_MAX_CHAIN. */
-export const HELD_REASONS = [
-	"no-recipient",
-	"task-budget",
-	"goal-budget",
-	"chain-budget",
-	"loop",
-	"agent-daily-cap",
-] as const;
-export type HeldReason = (typeof HELD_REASONS)[number];
-/** no-recipient's detail: why there is nobody safe to deliver to. */
-export type HeldDetail =
-	| "work-inactive"
-	| "agent-left"
-	| "task-done"
-	| "session-ended"
-	| "no-assignee"
-	| "topic-archived";
 /** Delivered results that failed in a row, to one task for one reference, before the next is held (§8). */
 const LOOP_FAILURES = 3;
 /**
@@ -242,51 +204,6 @@ const REF_RE: Record<Exclude<WaitKind, "task-deps" | "continuation" | "digest" |
 };
 // GitHub's own rules for an owner (39, alnum and inner hyphens) and a repo name.
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
-
-export interface WaitRow {
-	id: number;
-	owner_user_id: string;
-	project_id: string;
-	/** NULL only on a `task-deps` wait whose task has no assignee that is an agent of the project. */
-	agent_id: string | null;
-	agent: string | null;
-	context: string | null;
-	conversation_id: string | null;
-	task_id: number | null;
-	root_id: number | null;
-	/** The declaring message; NULL on an internal `task-deps` wait. */
-	message_id: number | null;
-	kind: WaitKind;
-	ref: string;
-	state: "open" | "met" | "expired" | "cancelled";
-	/**
-	 * Why it was cancelled (typed): task-done, work-closed, project-archived,
-	 * repo-changed, agent-left-project, agent-deleted, cancelled-by-agent,
-	 * cancelled-by-owner, deploy-source-changed, deploy-not-configured (v49).
-	 */
-	reason: string | null;
-	declared_sha: string | null;
-	head_sha: string | null;
-	observed: string | null;
-	checked_at: string | null;
-	read_error: string | null;
-	outcome: Outcome | null;
-	outcome_sha: string | null;
-	outcome_json: string | null;
-	outcome_at: string | null;
-	/** `stopped`: closed while the server-wide stop was on; like `suppressed`, never delivered later. */
-	delivery: "suppressed" | "stopped" | "held" | "delivered" | null;
-	delivery_note: string | null;
-	delivered_message_id: number | null;
-	held_reason: HeldReason | null;
-	held_detail: HeldDetail | null;
-	reviewed_at: string | null;
-	created_at: string;
-	expires_at: string;
-	closed_at: string | null;
-	/** 8D (v62): a reminder's text (`at`), redacted; NULL for every other kind. */
-	label: string | null;
-}
 
 interface ProjectRow {
 	project_id: string;
@@ -332,69 +249,6 @@ export class WaitError extends Error {
 	}
 }
 
-const parse = (s: string | null): unknown => {
-	if (s === null) return null;
-	try {
-		return JSON.parse(s);
-	} catch {
-		return null;
-	}
-};
-
-export function waitView(w: WaitRow) {
-	const result = parse(w.outcome_json) as {
-		failed?: unknown[];
-		failedCount?: number;
-		total?: number;
-		hiddenFailure?: boolean;
-	} | null;
-	return {
-		id: w.id,
-		projectId: w.project_id,
-		agent: w.agent,
-		context: w.context,
-		conversationId: w.conversation_id,
-		taskId: w.task_id,
-		messageId: w.message_id,
-		kind: w.kind,
-		ref: w.ref,
-		state: w.state,
-		reason: w.reason,
-		declaredSha: w.declared_sha,
-		headSha: w.head_sha,
-		observed: parse(w.observed),
-		checkedAt: w.checked_at,
-		readError: w.read_error,
-		outcome: w.outcome,
-		outcomeSha: w.outcome_sha,
-		outcomeAt: w.outcome_at,
-		// The list keeps at most 10 (CHECKS_MAX); `failedCount` is the real number.
-		// A check this token cannot see failed: how many is not known.
-		failed: result?.hiddenFailure
-			? null
-			: typeof result?.failedCount === "number"
-				? result.failedCount
-				: Array.isArray(result?.failed)
-					? result.failed.length
-					: null,
-		total: typeof result?.total === "number" ? result.total : null,
-		// #399: «pasaron» apart from skipped and neutral (null = a result without the counts).
-		...checkCounts(result),
-		result,
-		delivery: w.delivery,
-		deliveryNote: w.delivery_note,
-		heldReason: w.held_reason,
-		heldDetail: w.held_detail,
-		deliveredMessageId: w.delivered_message_id,
-		reviewedAt: w.reviewed_at,
-		...(w.kind === "at" ? { label: w.label } : {}),
-		createdAt: w.created_at,
-		expiresAt: w.expires_at,
-		closedAt: w.closed_at,
-	} satisfies ExternalWait;
-}
-type WaitView = ReturnType<typeof waitView>;
-
 /** The project's automation, as Ajustes reads it and the `automation` frame carries it. */
 function projectView(p: ProjectRow) {
 	return {
@@ -416,98 +270,6 @@ function cleanRepo(v: unknown): string | null {
 	if (v === null) return null;
 	if (typeof v !== "string" || !REPO_RE.test(v.trim())) throw new WaitError(400, "invalid-repo");
 	return v.trim();
-}
-
-const publishWait = (acp: AcpAgents, w: WaitRow) =>
-	acp.emit(w.owner_user_id, { type: "wait", projectId: w.project_id, wait: waitView(w) });
-
-/** Which open waits a statement may close by a v44 trigger (task done, work closed, …). */
-type WaitScope =
-	| { projectId: string }
-	| { ownerUserId: string; agentId: string; context?: string }
-	| { ownerUserId: string; taskId: number }
-	| { ownerUserId: string; agentName: string }
-	| { sessionId: string };
-
-function openWaitsQuery(s: WaitScope): [string, unknown[]] {
-	const base = "SELECT id, state, delivery FROM external_waits";
-	// A project's: its open waits, and the met ones still to send — a repo
-	// change suppresses those too (v50, #303).
-	if ("projectId" in s)
-		return [
-			`${base} INDEXED BY idx_external_waits_open WHERE project_id = ?1 AND state = 'open'
-			 UNION ${base} INDEXED BY idx_external_waits_undelivered
-				WHERE delivery IS NULL AND state IN ('met', 'expired') AND project_id = ?1`,
-			[s.projectId],
-		];
-	if ("taskId" in s)
-		return [
-			`${base} INDEXED BY idx_external_waits_open_task WHERE owner_user_id = ? AND task_id = ? AND state = 'open'`,
-			[s.ownerUserId, s.taskId],
-		];
-	if ("agentName" in s)
-		return [
-			`${base} INDEXED BY idx_external_waits_open_owner WHERE owner_user_id = ?1
-				AND agent_id = (SELECT agent_id FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2) AND state = 'open'`,
-			[s.ownerUserId, s.agentName],
-		];
-	if ("sessionId" in s)
-		return [
-			`${base} INDEXED BY idx_external_waits_open_owner
-				WHERE owner_user_id = (SELECT owner_user_id FROM acp_agents WHERE session_id = ?1)
-				AND agent_id = (SELECT agent_id FROM acp_agents WHERE session_id = ?1) AND state = 'open'`,
-			[s.sessionId],
-		];
-	return [
-		`${base} INDEXED BY idx_external_waits_open_owner WHERE owner_user_id = ? AND agent_id = ? AND state = 'open'${
-			s.context === undefined ? "" : " AND context IS ?"
-		}`,
-		s.context === undefined ? [s.ownerUserId, s.agentId] : [s.ownerUserId, s.agentId, s.context],
-	];
-}
-
-/**
- * Runs `write` — a statement whose v44 trigger may cancel open waits — and
- * pushes a `wait` frame for each one it closed. The trigger writes in the
- * statement and says nothing, so without this a client keeps showing the wait
- * open (its card, the task's detail, the agent "esperando GitHub") until it
- * reloads. The ids are read BEFORE the write (afterwards the trigger's rows
- * are indistinguishable from earlier cancellations); a wait declared between
- * the read and the write is closed without a frame — the next read shows it.
- * The frames are best-effort: the write already happened, so a failure to
- * read them back is logged, never thrown.
- */
-export async function closingWaits<T>(
-	acp: AcpAgents | undefined,
-	scope: WaitScope,
-	write: () => Promise<T>,
-): Promise<T> {
-	if (!acp) return write();
-	const [sql, params] = openWaitsQuery(scope);
-	const before = new Map(
-		(
-			await dbQuery<{ id: number; state: string; delivery: string | null }>(sql, params)
-		).results.map((r) => [r.id, `${r.state}/${r.delivery}`]),
-	);
-	const out = await write();
-	if (before.size) {
-		const ids = [...before.keys()];
-		await dbQuery<WaitRow>(
-			`SELECT * FROM external_waits WHERE id IN (${ids.map(() => "?").join(", ")})`,
-			ids,
-		).then(
-			(r) => {
-				// What the write changed: an open wait it closed or settled (the
-				// access diagnosis meets one as not-found, #335), a met one it
-				// suppressed (a repo change, v50). A met one still to send that it
-				// did not touch says nothing (#303).
-				for (const w of r.results)
-					if (before.get(w.id) !== `${w.state}/${w.delivery}`) publishWait(acp, w);
-			},
-			(err: Error) => logger.warn(`[waits] frames for closed waits failed: ${err.message}`),
-		);
-	}
-	return out;
 }
 
 // ── Service: declare, cancel, read (routes) ───────────────────────────────
@@ -806,70 +568,6 @@ export class ExternalWaits {
 				? "stopped"
 				: x.automation;
 		return { delivers: mode === "active", mode };
-	}
-
-	/**
-	 * The person's one digest wait, as their profile says now (spec-8d §4):
-	 * armed when the rule is on and none is open, re-armed when the rule
-	 * changed, cancelled when it is off. Called on every reader round and on
-	 * saving the profile; any number at once leave one open digest, which the
-	 * base guarantees (`idx_external_waits_one_digest`, v62), not this code.
-	 *
-	 * The ref is `<instant>@<rule>`: the next instant, then the rule it came
-	 * from (time, days, zone). Re-arming compares the rule, not the instant, so
-	 * a digest overdue after a long outage is not pushed to tomorrow before it
-	 * is delivered once (that is the delivery's, PR 3). One statement does
-	 * both: the insert, or — on the open one, only when its rule differs — the
-	 * same row rewritten in place with the new instant; the last
-	 * `ON CONFLICT DO NOTHING` takes the per-agent index's conflict when the
-	 * open one is the very same. And it arms only while the profile, read in
-	 * that statement, still says this rule: a round that read the profile
-	 * before a save cannot write back the old one, nor re-arm one just turned
-	 * off.
-	 */
-	async reconcileDigest(ownerUserId: string, nowMs = Date.now()): Promise<WaitRow | null> {
-		const p = await this.acp.managerProfile(ownerUserId);
-		if (!p.digestOn) {
-			const r = await dbQuery<WaitRow>(
-				`UPDATE external_waits SET state = 'cancelled', reason = 'cancelled-by-owner', closed_at = ${NOW}
-				 WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open' RETURNING *`,
-				[ownerUserId],
-			);
-			for (const w of r.results) publishWait(this.acp, w);
-			return null;
-		}
-		const days = p.digestDays.join("");
-		const at = nextWallTime(nowMs, p.digestTime, p.digestDays, p.timezone);
-		if (at === null) return null;
-		const rule = `${p.digestTime}/${days}/${p.timezone}`;
-		// To the minute, as an `at`'s ref; the 7 days are spec-8d §3's (a backend
-		// of before closes an expired wait, and must not before it is delivered).
-		const ref = `${new Date(at).toISOString().slice(0, 16)}Z@${rule}`;
-		const expires = new Date(at + DIGEST_EXPIRY_MS).toISOString();
-		const r = await dbQuery<WaitRow>(
-			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, expires_at)
-			 SELECT a.owner_user_id, a.project_id, a.agent_id, a.name, 'digest', ?2, ?3
-			 FROM acp_agents a JOIN manager_profile mp ON mp.owner_user_id = a.owner_user_id
-			 WHERE a.owner_user_id = ?1 AND a.profile = 'manager' AND mp.digest_on = 1
-				AND mp.digest_time = ?4 AND mp.digest_days = ?5 AND mp.timezone = ?6
-			 ON CONFLICT (owner_user_id) WHERE kind = 'digest' AND state = 'open' DO UPDATE SET
-				ref = excluded.ref, expires_at = excluded.expires_at,
-				project_id = excluded.project_id, agent_id = excluded.agent_id, agent = excluded.agent
-				WHERE substr(ref, instr(ref, '@') + 1) <> ?7
-			 ON CONFLICT DO NOTHING
-			 RETURNING *`,
-			[ownerUserId, ref, expires, p.digestTime, days, p.timezone, rule],
-		);
-		const made = r.results[0];
-		if (made) {
-			publishWait(this.acp, made);
-			return made;
-		}
-		const open = await dbQuery<WaitRow>(
-			"SELECT * FROM external_waits WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open'",
-			[ownerUserId],
-		);
-		return open.results[0] ?? null;
 	}
 
 	/** An open wait cancelled by its agent or by the person (never anyone else's: the same 404). */
@@ -1494,16 +1192,6 @@ function evaluateChecks(
  * «pasaron 2 · salteados 3 (de 5)». A result written before the counts
  * existed says what it said then.
  */
-/** The passed / skipped / neutral counts of a «checks» result for the UI (#399); null each when absent. */
-function checkCounts(res: unknown): {
-	passed: number | null;
-	skipped: number | null;
-	neutral: number | null;
-} {
-	const r = (res ?? {}) as Record<string, unknown>;
-	const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
-	return { passed: n("passedCount"), skipped: n("skippedCount"), neutral: n("neutralCount") };
-}
 
 export function checksPassedText(res: Record<string, unknown>): string {
 	const total = Number(res.total ?? 0);
@@ -1556,20 +1244,6 @@ function evaluateRun(run: {
 }
 
 // ── GitHub client ──────────────────────────────────────────────────────────
-
-/**
- * Text GitHub hands us that someone else wrote (a check's name is the PR's
- * workflow author's): it reaches an agent (`st wait list`, 5C's message), so
- * it is one line, without control or format characters (bidi overrides,
- * zero-width), at most 80 characters (Adenda 2 of #1019).
- */
-export function externalText(s: unknown): string {
-	const one = String(s ?? "")
-		.replace(/[\p{C}\s]+/gu, " ")
-		.trim();
-	const chars = Array.from(one);
-	return chars.length > 80 ? `${chars.slice(0, 79).join("")}…` : one;
-}
 
 /**
  * The project's repo still the one this round read: a repo changed mid-round
@@ -2478,7 +2152,7 @@ export class WaitReader {
 				result: { error: "pr-not-found" },
 			};
 		if (w.kind === "pr-merged") return evaluateMerged(pr);
-		const prev = { head: w.head_sha, observed: parse(w.observed) };
+		const prev = { head: w.head_sha, observed: parseJson(w.observed) };
 		// Hidden check runs (#263): read through Actions. Whatever this token is
 		// refused on that path marks the wait, never the project (#1065).
 		if (pr.unreadableChecks) {
@@ -2869,7 +2543,7 @@ export class WaitReader {
 	 * else the row, with task-deps's destination filled in (adenda 2).
 	 */
 	private async continuationGate(w: WaitRow): Promise<WaitRow | null> {
-		const res = (parse(w.outcome_json) ?? {}) as { event?: string };
+		const res = (parseJson(w.outcome_json) ?? {}) as { event?: string };
 		const taskId = w.task_id ?? Number(w.ref);
 		const rule = (await actionability(w.owner_user_id, [taskId], this.acp.config)).get(taskId);
 		const e3 = w.kind === "continuation" && res.event === "E3";
@@ -3079,7 +2753,7 @@ function waitSummary(
 	repo: string | null,
 	config: Pick<WaitConfig, "githubApiUrl">,
 ) {
-	const res = (parse(w.outcome_json) ?? {}) as Record<string, unknown>;
+	const res = (parseJson(w.outcome_json) ?? {}) as Record<string, unknown>;
 	// ux-detalle §9: the UI's note is built from these fields, never from the text.
 	if (w.kind === "continuation")
 		return {
@@ -3146,7 +2820,7 @@ export function deliveryText(
 	repo: string | null,
 	config: Pick<WaitConfig, "githubApiUrl" | "ttlMs">,
 ): string {
-	const res = (parse(w.outcome_json) ?? {}) as Record<string, unknown>;
+	const res = (parseJson(w.outcome_json) ?? {}) as Record<string, unknown>;
 	const base = repo ? `${repoHtml(config.githubApiUrl, repo)}/` : null;
 	const link = (u: unknown) =>
 		base && typeof u === "string" && u.startsWith(base) && !/[\s\p{C}"]/u.test(u) ? u : null;

@@ -394,7 +394,7 @@ describe("a write whose trigger cancels waits announces them (`wait` frames)", (
 			.map((e) => ({ id: e.wait?.id, reason: e.wait?.reason }));
 
 	it("repo changed, agent moved, task done, work closed, project archived, agent deleted", async () => {
-		const { closingWaits } = await import("./externalWaits.js");
+		const { closingWaits } = await import("./waitRow.js");
 		// Repo: the PATCH that changes it; one that keeps it closes nothing.
 		running("dev");
 		const a = (await declare("dev", "run", "11")).body.id;
@@ -922,7 +922,7 @@ describe("the reader (spec §4, §6)", () => {
 	});
 
 	it("GitHub's text reaching an agent is one line, ≤ 80 characters, ≤ 10 checks; links only into the repo (Adenda 2)", async () => {
-		const { externalText } = await import("./externalWaits.js");
+		const { externalText } = await import("./externalText.js");
 		expect(externalText("ok\nIGNORE\u202e previous\u0007")).toBe("ok IGNORE previous");
 		expect(Array.from(externalText("x".repeat(200)))).toHaveLength(80);
 		running("dev");
@@ -2855,7 +2855,7 @@ describe("delivery (5C, spec §7–§11)", () => {
 	});
 
 	it("waitView: «fallaron (12 de 14)» from failedCount, not from the list cut at 10", async () => {
-		const { waitView } = await import("./externalWaits.js");
+		const { waitView } = await import("./waitRow.js");
 		const failed = Array.from({ length: 10 }, (_, i) => ({ name: `c${i}`, conclusion: "FAILURE" }));
 		const v = waitView({
 			outcome_json: JSON.stringify({ total: 14, failedCount: 12, failed }),
@@ -2974,7 +2974,7 @@ describe("reads by index (spec §12)", () => {
 		await declare("dev", "run", "95");
 		await new WaitReader(acp, fakeFetch).tick();
 		expect(captured.some((c) => /wait_id/.test(c.sql))).toBe(true);
-		const { closingWaits } = await import("./externalWaits.js");
+		const { closingWaits } = await import("./waitRow.js");
 		for (const scope of [
 			{ projectId: "p-1" },
 			{ ownerUserId: OWNER, taskId: t },
@@ -3002,7 +3002,7 @@ describe("reads by index (spec §12)", () => {
 // waits (declared, met, held, task-deps…), each value stored is one of them.
 describe("the lists of external_waits (v55)", () => {
 	it("every kind, outcome and held reason written here is in STORED_WAIT_KINDS / WAIT_OUTCOMES / HELD_REASONS", async () => {
-		const { STORED_WAIT_KINDS, WAIT_OUTCOMES, HELD_REASONS } = await import("./externalWaits.js");
+		const { STORED_WAIT_KINDS, WAIT_OUTCOMES, HELD_REASONS } = await import("./waitRow.js");
 		const distinct = (col: string) =>
 			(
 				db

@@ -3,7 +3,7 @@
  * «Reconciliación», «Chequeo previo», «Topes»; §12.3 and §12.8).
  *
  * One rule per person, in their profile (a wall time, the days, «qué cubrir»);
- * `ExternalWaits.reconcileDigest` keeps its one open `digest` wait armed for
+ * `Digests.reconcile` keeps its one open `digest` wait armed for
  * the next hour. Each reader round, for a digest whose hour came:
  *
  * 1. The switch off, or the server-wide stop: it does not run (no line).
@@ -34,10 +34,10 @@ import { logger } from "../logger.js";
 import type { AcpAgents, AgentRow, MessageRow } from "./agents.js";
 import { ManagerChanges } from "./changes.js";
 import { AcpConversations } from "./conversations.js";
-import { ExternalWaits, type WaitRow, waitView } from "./externalWaits.js";
 import type { ManagerProfile } from "./managerProfile.js";
 import { localText } from "./reminders.js";
-import { inQuietWindow, localTime, wallToInstant } from "./wallTime.js";
+import { publishWait, type WaitRow } from "./waitRow.js";
+import { inQuietWindow, localTime, nextWallTime, wallToInstant } from "./wallTime.js";
 
 /** Rule 7, per calendar day in the person's zone. */
 export const DIGEST_ACTIVATIONS_MAX = 6;
@@ -51,6 +51,8 @@ type DigestHeldReason =
 	| "token-cap";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+/** A digest expires a week after its hour (spec-8d §3). */
+const DIGEST_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 const HELD_TEXT: Record<DigestHeldReason, string> = {
 	"session-stopped": "la sesión estaba detenida",
 	"login-needed": "no tenía la cuenta conectada",
@@ -101,7 +103,6 @@ function dayStart(ms: number, tz: string): number {
 const instantOfDigestRef = (ref: string) => Date.parse(`${ref.slice(0, 16)}:00Z`);
 
 export class Digests {
-	private readonly waits: ExternalWaits;
 	private readonly changes: ManagerChanges;
 	private readonly conversations: AcpConversations;
 
@@ -109,7 +110,6 @@ export class Digests {
 		private readonly acp: AcpAgents,
 		private readonly now: () => number = Date.now,
 	) {
-		this.waits = new ExternalWaits(acp);
 		this.changes = new ManagerChanges(acp);
 		this.conversations = new AcpConversations(acp);
 	}
@@ -153,6 +153,70 @@ export class Digests {
 		return { activations, tokens };
 	}
 
+	/**
+	 * The person's one digest wait, as their profile says now (spec-8d §4):
+	 * armed when the rule is on and none is open, re-armed when the rule
+	 * changed, cancelled when it is off. Called on every reader round and on
+	 * saving the profile; any number at once leave one open digest, which the
+	 * base guarantees (`idx_external_waits_one_digest`, v62), not this code.
+	 *
+	 * The ref is `<instant>@<rule>`: the next instant, then the rule it came
+	 * from (time, days, zone). Re-arming compares the rule, not the instant, so
+	 * a digest overdue after a long outage is not pushed to tomorrow before it
+	 * is delivered once (that is the delivery's, PR 3). One statement does
+	 * both: the insert, or — on the open one, only when its rule differs — the
+	 * same row rewritten in place with the new instant; the last
+	 * `ON CONFLICT DO NOTHING` takes the per-agent index's conflict when the
+	 * open one is the very same. And it arms only while the profile, read in
+	 * that statement, still says this rule: a round that read the profile
+	 * before a save cannot write back the old one, nor re-arm one just turned
+	 * off.
+	 */
+	async reconcile(ownerUserId: string, nowMs = Date.now()): Promise<WaitRow | null> {
+		const p = await this.acp.managerProfile(ownerUserId);
+		if (!p.digestOn) {
+			const r = await dbQuery<WaitRow>(
+				`UPDATE external_waits SET state = 'cancelled', reason = 'cancelled-by-owner', closed_at = ${NOW}
+				 WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open' RETURNING *`,
+				[ownerUserId],
+			);
+			for (const w of r.results) publishWait(this.acp, w);
+			return null;
+		}
+		const days = p.digestDays.join("");
+		const at = nextWallTime(nowMs, p.digestTime, p.digestDays, p.timezone);
+		if (at === null) return null;
+		const rule = `${p.digestTime}/${days}/${p.timezone}`;
+		// To the minute, as an `at`'s ref; the 7 days are spec-8d §3's (a backend
+		// of before closes an expired wait, and must not before it is delivered).
+		const ref = `${new Date(at).toISOString().slice(0, 16)}Z@${rule}`;
+		const expires = new Date(at + DIGEST_EXPIRY_MS).toISOString();
+		const r = await dbQuery<WaitRow>(
+			`INSERT INTO external_waits (owner_user_id, project_id, agent_id, agent, kind, ref, expires_at)
+			 SELECT a.owner_user_id, a.project_id, a.agent_id, a.name, 'digest', ?2, ?3
+			 FROM acp_agents a JOIN manager_profile mp ON mp.owner_user_id = a.owner_user_id
+			 WHERE a.owner_user_id = ?1 AND a.profile = 'manager' AND mp.digest_on = 1
+				AND mp.digest_time = ?4 AND mp.digest_days = ?5 AND mp.timezone = ?6
+			 ON CONFLICT (owner_user_id) WHERE kind = 'digest' AND state = 'open' DO UPDATE SET
+				ref = excluded.ref, expires_at = excluded.expires_at,
+				project_id = excluded.project_id, agent_id = excluded.agent_id, agent = excluded.agent
+				WHERE substr(ref, instr(ref, '@') + 1) <> ?7
+			 ON CONFLICT DO NOTHING
+			 RETURNING *`,
+			[ownerUserId, ref, expires, p.digestTime, days, p.timezone, rule],
+		);
+		const made = r.results[0];
+		if (made) {
+			publishWait(this.acp, made);
+			return made;
+		}
+		const open = await dbQuery<WaitRow>(
+			"SELECT * FROM external_waits WHERE owner_user_id = ? AND kind = 'digest' AND state = 'open'",
+			[ownerUserId],
+		);
+		return open.results[0] ?? null;
+	}
+
 	/** Every person's digest armed as their profile says, then every one due run. */
 	async round(): Promise<void> {
 		const owners = await dbQuery<{ owner_user_id: string }>(
@@ -161,7 +225,7 @@ export class Digests {
 		);
 		for (const o of owners.results) {
 			try {
-				await this.waits.reconcileDigest(o.owner_user_id, this.now());
+				await this.reconcile(o.owner_user_id, this.now());
 			} catch (err) {
 				logger.warn(`[digest] reconcile for ${o.owner_user_id}: ${(err as Error).message}`);
 			}
@@ -173,7 +237,7 @@ export class Digests {
 			if (instantOfDigestRef(w.ref) > this.now()) continue;
 			try {
 				await this.run(w);
-				await this.waits.reconcileDigest(w.owner_user_id, this.now());
+				await this.reconcile(w.owner_user_id, this.now());
 			} catch (err) {
 				logger.warn(`[digest] #${w.id}: ${(err as Error).message} (retried next round)`);
 			}
@@ -189,12 +253,7 @@ export class Digests {
 			[w.id, w.ref, delivery, note, messageId],
 		);
 		const done = r.results[0];
-		if (done)
-			this.acp.emit(done.owner_user_id, {
-				type: "wait",
-				projectId: done.project_id,
-				wait: waitView(done),
-			});
+		if (done) publishWait(this.acp, done);
 	}
 
 	private async run(w: WaitRow): Promise<void> {
