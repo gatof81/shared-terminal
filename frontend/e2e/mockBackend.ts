@@ -632,6 +632,13 @@ export class MockBackend {
 	/** Every PATCH /push/preferences body. */
 	pushPrefWrites: Array<Record<string, unknown>> = [];
 	requests: Array<{ method: string; path: string }> = [];
+	/**
+	 * Requests no route of the mock knows: answered 501 `not-mocked` and kept
+	 * here, so the `backend` fixture fails the test (#1510). A 404 would read
+	 * as a real answer — the app takes a 404 as "already gone" in places
+	 * (api.ts), so a spec could pass on a route that does not exist.
+	 */
+	unmocked: Array<{ method: string; path: string }> = [];
 	/** Bodies of `PATCH /admin/sessions/:id/resources`. */
 	resourcePatches: Array<Record<string, unknown>> = [];
 	terminalSockets: TerminalSocket[] = [];
@@ -4485,7 +4492,7 @@ export class MockBackend {
 			await json(200, this.projectSummary(live));
 			return true;
 		}
-		await json(404, { error: `No mock for ${method} ${path}` });
+		await this.notMocked(method, path, json);
 		return true;
 	}
 
@@ -5885,7 +5892,7 @@ export class MockBackend {
 			}
 			if (path === "/admin/groups") return json(200, []);
 			if (path === "/admin/observe-log") return json(200, []);
-			return json(404, { error: "Not found" });
+			return this.notMocked(method, path, json);
 		}
 
 		// ── projects ──
@@ -6382,7 +6389,16 @@ export class MockBackend {
 				}
 			}
 		}
-		return json(404, { error: `No mock for ${method} ${path}` });
+		return this.notMocked(method, path, json);
+	}
+
+	private notMocked(
+		method: string,
+		path: string,
+		json: (status: number, body: unknown) => Promise<void>,
+	): Promise<void> {
+		this.unmocked.push({ method, path });
+		return json(501, { error: "not-mocked" });
 	}
 
 	// ── Serializers ─────────────────────────────────────────────────────────

@@ -256,6 +256,18 @@ async function disableWebGl(page: Page): Promise<void> {
 	});
 }
 
+/**
+ * Requests a test may make without a mock route, as exact "METHOD /path"
+ * (no query string). Only for admin/*, invites, templates and
+ * auth/register, which are not mocked on purpose: they wait on X1's
+ * decision about multi-user («espera la decisión de X1 sobre el
+ * multiusuario») — if those screens go away, a mock would be deleted with
+ * them. Today no spec requests any of them, so the list is empty. A spec
+ * that requests one in passing (loading a screen) adds it here, with that
+ * reason, instead of a mock route; anything else gets a mock route.
+ */
+const UNMOCKED_TOLERATED: ReadonlySet<string> = new Set<string>([]);
+
 export const test = base.extend<{ backend: MockBackend; app: App }>({
 	backend: async ({ page, browserName }, use) => {
 		const backend = new MockBackend();
@@ -264,6 +276,13 @@ export const test = base.extend<{ backend: MockBackend; app: App }>({
 		if (browserName === "webkit") await disableWebGl(page);
 		await page.clock.setFixedTime(FIXED_NOW);
 		await use(backend);
+		// A route the mock does not know answers 501 (mockBackend.ts,
+		// `notMocked`); a test that got one passed against an answer no
+		// backend gives. Mock the route with the backend's real shape.
+		const unmocked = backend.unmocked
+			.map((r) => `${r.method} ${r.path}`)
+			.filter((r) => !UNMOCKED_TOLERATED.has(r));
+		expect(unmocked, "requests the e2e mock does not know (501 not-mocked)").toEqual([]);
 	},
 	app: async ({ page, backend, isMobile }, use) => {
 		const app = new App(page, backend, isMobile === true);
