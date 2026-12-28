@@ -224,6 +224,8 @@ HOST_SCHEMA=(
 	"MIN_FREE_GIB:uint:1"
 	"RESTORE_TEST_MIN_FREE_GIB:uint:?"
 	"SESSION_IMAGE_MIN_FREE_GIB:uint:?"
+	"CLAIM_DRAIN_SECONDS:uint:?"
+	"AUTO_ROLLBACK_DOWN_SECONDS:uint:?"
 )
 
 # shellcheck disable=SC2034

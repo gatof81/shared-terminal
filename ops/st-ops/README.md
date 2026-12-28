@@ -43,7 +43,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible mientras el pedido siga abierto (vale el último), obligatorio antes de `acceptance`. Con el pedido cerrado (`closed …` o `cancelled`) no corre: `ERROR closed: pedido cerrado (…): … resultado registrado: …`, exit 2, sin tocar lo registrado (06 pudo quitar del host el backup que 05 compara) | no |
 | `accept-request <id> <bug>` (bug: 1 a 6 dígitos; stdin: motivo, ASCII, 30–4096 bytes) | ante un `verify` en `FAIL`: clasifica `steps/verify.out` contra la lista del kit (abajo); si todo lo que falló es aceptable, guarda la solicitud (`requests/<id>/accept-request/`: motivo, bug, sha256 de la salida, ids) e imprime las líneas en FAIL, el motivo y el código `r<NN>-<sha7>-verify-fail-<12 hex>-bug<N>`. No cambia nada del deploy; repetible hasta la firma (vale la última); un `verify` nuevo la descarta | tras `approve` |
 | `accept <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <ese código>`, posterior a la solicitud, nunca usado (ni por un `approve`); vuelve a clasificar y exige la misma salida, motivo y bug. Escribe una vez `requests/<id>/accepted/` y habilita `step <id> acceptance`. `verify` ya no corre en ese pedido | **es la aceptación** |
-| `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta, no cancela ni hace rollback. Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
+| `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta ni cancela. Hace un rollback en un solo caso: el backend no volvió del deploy y la persona habilitó la vuelta automática de esa release (`auto-rollback`, abajo). Al terminar o detenerse manda el aviso externo (abajo). Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
 | `result <id> [<paso>\|accept]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena), y `accepted:` o `accept-request:` si los hay; con `verify` o `acceptance`, la salida que imprimió el kit (`steps/<paso>.out`, solo lectura); con un paso desacoplado, su `.result`; con `accept`, el registro de la aceptación (o la solicitud pendiente) | no |
 | `cancel <id>` | cierra un pedido activo, también después de pasos que escriben (no deshace nada; solo deja de aceptar pasos); se niega mientras un paso esté `RUNNING` | no |
 | `diag <tema>` | lectura acotada de una lista cerrada de temas (abajo), a lo sumo `DIAG_MAX_LINES` líneas y con el filtro de secretos | no |
@@ -56,7 +56,8 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `settle <id> <mensaje>` | el `OK r<RELEASE>-<sha7>-settle` del owner: un paso `RUNNING` que el host comprueba muerto (bajo el lock, sin proceso de un paso del kit, su unidad no activa) queda `FAIL`; el pedido cierra `failed <paso>` | **es la aprobación** |
 | `cleanup-plan` | `bin/cleanup.sh plan` del kit: los restos con su tamaño y el código del plan (`clean-<12 hex>` del sha256 de la lista); sin pedido activo | no |
 | `cleanup <plan> <mensaje>` | el `OK clean-<plan>` del owner, posterior al plan: `bin/cleanup.sh apply <plan>`, que vuelve a calcular la lista, se niega si cambió, borra exactamente esa y después corre el control «sesiones de la base ⊆ carpetas en disco» | **es la aprobación** |
-| `restore-test <id>` | `bin/restore-test.sh <LOG del pedido>` del kit: el backup previo al deploy restaurado de verdad en un directorio aparte, con la migración del TARGET dos veces y los invariantes ACP. Con el pedido activo, después de `backup` OK y antes de `acceptance`; repetible (vale el último) | no (no escribe en producción) |
+| `restore-test <id>` | `bin/restore-test.sh <LOG del pedido>` del kit: el backup previo al deploy restaurado de verdad en un directorio aparte, con la migración del TARGET dos veces, los invariantes ACP y la imagen anterior levantada sobre esa copia (su `/health`). Si deja la evidencia de la vuelta automática, la registra y ofrece su código. Con el pedido activo, después de `backup` OK y antes de `acceptance`; repetible (vale el último, también para la evidencia) | no (no escribe en producción) |
+| `auto-rollback <id> <mensaje>` | el `OK r<RELEASE>-<sha7>-auto-rollback` del owner, antes del `deploy` y solo si la release tiene la evidencia de `restore-test`: habilita que la cadena vuelva sola a la imagen anterior si el backend no vuelve del deploy. Sin evidencia, `ERROR evidence` (no se ofrece). Una vez por pedido | **es la habilitación** |
 
 ### Verbos de lectura e identidades de solo lectura
 
@@ -142,7 +143,55 @@ tiene la web: este camino sirve para una aprobación ya escrita; si no, el rollb
 y los datos como en el pedido): `bin/restore-test.sh <LOG>`. Su piso de disco es `RESTORE_TEST_MIN_FREE_GIB` del
 `host.conf` del kit, medido antes de escribir nada (`ops/kit/README.md`). Registra `steps/restore-test` (`OK` o
 `FAIL rc=<n>`; sin línea `RESULT`, FAIL) y `steps/restore-test.out`; no es un paso del orden ni lo habilita: `result <id>`
-muestra `restore-test: …` y `result <id> restore-test`, la salida.
+muestra `restore-test: …` y `result <id> restore-test`, la salida. Si esa corrida pasó y su salida trae la línea de
+evidencia del kit, también `rollback-evidence: yes · image=… ledger=… manager-gate=not-needed` (abajo); si no,
+`rollback-evidence: none`.
+
+### La vuelta automática y el aviso externo (paso 4 de la propuesta)
+
+**La evidencia** la deja un comando del host, no la palabra de un agente: el último paso de `bin/restore-test.sh` levanta
+la imagen anterior (`FROM_IMAGE`, a la que vuelve un rollback) sobre la copia ya migrada dos veces, sin red ni socket de
+Docker, y pide su `/health` desde adentro de su contenedor. Si todo el ensayo pasó, esa imagen respondió y el control
+del Manager no aplica a ese rollback (la imagen anterior ya conoce el Manager: sus migraciones llegan a
+`MANAGER_SCHEMA`), el kit imprime `ROLLBACK_EVIDENCE=yes image=<FROM_IMAGE> ledger=<v> manager-gate=not-needed`.
+`restore-test` la registra (`steps/rollback-evidence`) solo si es exactamente una línea, de una corrida OK, con el
+`FROM_IMAGE` de los datos del pedido y el ledger que deja la release (`MIGRATION`, o `LEDGER_VERSION` si no migra); la
+corrida siguiente la reemplaza o la borra. Si el control del Manager aplica, no hay evidencia: la vuelta la decide la
+persona.
+
+**La habilitación** es aparte del OK del deploy, porque la evidencia existe recién después del backup (que viene
+después del `approve`): `restore-test` imprime el código `r<RELEASE>-<sha7>-auto-rollback` y `auto-rollback <id>
+<mensaje>` acepta solo ese código, escrito después de registrada la evidencia, antes del `deploy` y una vez
+(`auto-rollback/`: `message`, `by`, `at` y la `evidence` sobre la que se habilitó). El OK del deploy, el de un rollback
+o el de otra release no la habilitan (`approval_code_ok` del kit admite la forma y ninguna otra).
+
+**La vuelta.** Si 04 reinició el backend y este no respondió (04 deja `<LOG>/backend-down.txt` antes de su FAIL), la
+cadena corre `bin/rollback.sh --auto <LOG>` solo si se cumple todo: `auto-rollback/` existe, la evidencia vigente del
+pedido es la misma con que se habilitó, no hubo ya un rollback ni un intento en ese pedido, y el kit sigue en el
+`kit-head` del pedido. `--auto` espera hasta `AUTO_ROLLBACK_DOWN_SECONDS` (del `host.conf` del kit) desde el reinicio
+de 04 y se niega sin mover nada en cuanto `/health` responde: un backend arriba con un check en FAIL lo decide la
+persona. Después, las mismas puertas que el rollback a mano (leídas del archivo de la base) y los mismos checks. El
+intento queda como el de `rollback` (`rollback-attempts/<epoch>-auto/`, o `rollback/` si movió algo, con `auto`), firmado
+por el mensaje que la habilitó; `result` dice `rollback: OK · automática (backend caído) · …`. Un deploy que falló sin
+reiniciar, o con el backend arriba, no se vuelve atrás solo.
+
+**El aviso.** Al terminar o detenerse, la cadena manda un POST HTTP a la URL que la persona guarda en
+`/etc/st-ops/notify-url` (por ejemplo un tema de ntfy). El texto es mínimo y fijo: `Shared Terminal r<N>: <qué pasó>`
+(`deploy terminado`, `verify FAIL: decide la persona`, `el backend no volvió; vuelta automática hecha`, `el backend no
+volvió; sin vuelta automática (no habilitada): decide la persona`…), sin datos del host. La URL es un secreto (quien la
+tiene puede publicar en el tema): llega a curl como su archivo de configuración por un descriptor (`-K /dev/fd/N`),
+nunca en un argv, la salida, la auditoría ni el estado de un pedido, y curl corre en silencio (`-s` sin `-S`: ningún
+mensaje de error suyo, que puede nombrar el host). `result <id>` muestra `notify: sent (HTTP <código>) …`, `not sent:
+curl rc=<n>, HTTP <código>` o `not sent: notify-url rejected (<motivo>)`; sin archivo, `not sent: no notify-url on this
+host`. La persona lo instala, una vez y a mano, como el token de GitHub:
+
+```
+sudo install -o root -g root -m 0600 /dev/null /etc/st-ops/notify-url
+sudoedit /etc/st-ops/notify-url     # una sola línea: la URL http(s) del servicio, sin comillas ni espacios
+```
+
+Archivo regular (no un enlace) de root, `0600` o `0400`, una línea, una URL `http(s)://` con caracteres de URL y nada
+más; si no, no se manda nada y `result` dice por qué (sin la URL).
 
 ### `close`, `kit-update`, `session-image`, `settle` y `cleanup`
 
@@ -322,13 +371,15 @@ y el gate da BUSY. En el tablero hay una sola tarea de aprobación por release, 
    aprobación; el owner no descarga ni firma nada; cualquier otro texto en el mismo mensaje lo invalida. Plazo: `REQUEST_TTL` (24 h) desde el `propose`.
 3. **Desplegar** (el operador, trabajando en ESE mensaje, `<msg>` = su id): `approve <id> <msg>`; `step <id>
    backup`; `step <id> offhost` y `result <id> offhost` hasta `RESULT=OK`; `step <id> rollback-proof`; y solo si
-   los tres dieron OK, `step <id> deploy <msg>` — y termina el turno: el deploy reinicia el backend. `step deploy`
+   los tres dieron OK, `step <id> deploy <msg>` — y termina el turno: el deploy reinicia el backend. Opcional, antes
+   del deploy: `restore-test <id>`; si deja la evidencia, la persona puede habilitar la vuelta automática con su propio
+   `OK rNN-<sha7>-auto-rollback` y el operador corre `auto-rollback <id> <msg>`. `step deploy`
    deja corriendo la cadena (`chain`): cuando 04 termina OK, `verify` y después `acceptance` corren solos, sin otro
    mensaje del owner y aunque el reinicio corte el turno del operador. Si la release trae una migración, en la
    respuesta incluye la línea `PASS migration step` de `<LOG>/migrate-check.txt` y las tablas del backup. Plazo:
    `APPROVAL_TTL` (24 h) desde el `approve`.
-4. **Informar** (el operador, en su próximo mensaje, o cuando el owner pregunte): `result <id>` muestra deploy,
-   verify, acceptance y la línea `chain:`; con `chain: done` el pedido queda `closed done`. Si la cadena paró
+4. **Informar** (el operador, en su próximo mensaje, o cuando el owner pregunte; la persona ya recibió el aviso externo
+   de la cadena): `result <id>` muestra deploy, verify, acceptance y las líneas `chain:` y `notify:`; con `chain: done` el pedido queda `closed done`. Si la cadena paró
    (`chain: stopped: …`), el operador informa con la salida (`result <id> verify`, `result <id> acceptance`) y no
    repite nada sin que el owner lo decida; `verify` y `step acceptance` a mano siguen existiendo para ese caso.
 
@@ -419,7 +470,7 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
    El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
-   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback`, `restore-test`, `close`, `kit-update`,
+   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback`, `restore-test`, `auto-rollback`, `close`, `kit-update`,
    `session-image`, `settle`, `cleanup-plan` y `cleanup` se niegan.
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
    - `/etc/st-ops/authorized_keys`: `restrict,from="<sessions-subnet>" ssh-ed25519 AAAA… st-ops@<operador>`
@@ -467,17 +518,20 @@ Contrastado con el kit real (por quien lo mantiene):
 `message-info.sh <id>` sigue el contrato revisado. Existe una forma alternativa declarada,
 `message-info.sh <id> <agente>`, con exit 0 solo para un mensaje `running` a ese agente existente; todavía no está revisada.
 
-### Pausa de claims (#513): definida, no adoptada
+### Pausa de claims (#513): la usa 04
 
 El backend tiene una pausa de claims para los deploys (spec v2 §7.3): mientras dura, ningún claim de ningún agente
 toma nada; lo que corre termina; lo que espera queda `pending`, sin cancelarse. Vence sola a los 30 min de la última
-orden (tope fijo) y un backend que arranca la borra: el nuevo arranca sin ella. **Ni la puerta ni el kit la usan
-todavía**: adoptarla (que 01 y 04 la ordenen y que la puerta pase de «nada pendiente» a «nada corriendo» con un tope
-de espera, y BUSY si no se cumple) es decisión del operador y de la persona, después de los escenarios 19.13 y 19.14
-en el laboratorio.
+orden (tope fijo) y un backend que arranca la borra: el nuevo arranca sin ella. **04 la ordena** justo antes de su
+primera puerta y la renueva antes de la del reinicio; con la pausa confirmada por el backend, la puerta pasa de «nada
+pendiente» a «nada corriendo»: un `pending` se lista y no se espera (lo toma el backend nuevo), y un `running` o un
+`uncertain` sin revisar siguen ocupando. 04 espera hasta `CLAIM_DRAIN_SECONDS` (del `host.conf` del kit; sin ella,
+una sola vez) a que terminen, renovando la pausa cada 10 s, y si no, BUSY. Un 04 que termina sin reiniciar la levanta.
+01 no la ordena (no cambia nada) pero ya lista los `pending` sin esperarlos, porque 04 la va a ordenar. Si el backend
+no la confirma, los `pending` se esperan como antes. `rollback.sh` no la usa.
 
-Cómo la ordenaría el kit: el mismo `docker exec` fijo que ya usa `release-data` contra `APP_CONTAINER`, sin red ni
-cookie, una línea de salida:
+Cómo la ordena el kit (`claims_pause`, `ops/kit/lib/common.sh`): el mismo `docker exec` fijo que ya usa `release-data`
+contra `APP_CONTAINER`, sin red ni cookie, una línea de salida:
 
 ```
 docker exec <APP_CONTAINER> node dist/claimPauseCli.js pause    # CLAIM_PAUSE=on until=<ISO> by=kit (renueva 30 min)
@@ -486,10 +540,8 @@ docker exec <APP_CONTAINER> node dist/claimPauseCli.js resume   # CLAIM_PAUSE=of
 ```
 
 La orden es un archivo en el `/tmp` del contenedor del backend (`/tmp/st-claim-pause.json`; nunca un volumen ni la
-base) que el backend lee en cada claim. Un backend anterior a #513 no lo lee: ordenarla ahí no hace nada (la puerta
-actual sigue siendo la garantía). Un `trap` de salida del kit que la levante es opcional: si el deploy se corta antes
-del reinicio, vence sola; si el backend se reinicia, no queda. Una persona admin la ve y la levanta desde
-`/api/admin/claims/pause|resume` (`claimPause` en `/admin/stats`).
+base) que el backend lee en cada claim. Solo cuenta la respuesta exacta `CLAIM_PAUSE=on until=… by=kit`. Una persona
+admin la ve y la levanta desde `/api/admin/claims/pause|resume` (`claimPause` en `/admin/stats`).
 
 ## Límites conocidos
 
@@ -583,3 +635,11 @@ activo; `close` de un pedido activo, sin deploy o dos veces, y el rollback despu
 sin cerrar, al commit actual, hacia atrás, fuera de `main`, con CI rojo y con un `OK` viejo (el kit no se mueve), y su
 registro; `settle` con la unidad activa, con un proceso del kit vivo y sin nada `RUNNING`; `cleanup` de un plan que no
 existe y con un `OK` anterior al plan; el mensaje de un registro de `ops/` ya usado.
+La vuelta automática y el aviso: `restore-test` sin línea de evidencia (no se ofrece), con la de otra imagen, otro
+ledger, dos líneas o de una corrida en FAIL (no se registra); `auto-rollback` sin evidencia, con el `OK` del deploy, del
+rollback, de otra release o de otro commit, uno anterior a la evidencia, el mensaje que aprobó el deploy, `WRITE_VERBS=off`,
+identidad sin agente o `read`, dos veces; la cadena con el backend caído y la vuelta habilitada (`rollback.sh --auto`,
+el registro firmado por el mensaje que la habilitó, una sola vez), sin habilitar (nada se mueve), habilitada sobre una
+evidencia que cambió, y con un deploy que no reinició o un backend que respondió (nada se mueve); el aviso de cada caso
+(texto exacto), sin `notify-url`, con permisos abiertos, enlace, dos líneas o algo que no es una URL (curl ni se llama),
+curl que falla y un HTTP 500; y la URL en ninguna salida, ni en el argv de curl, la auditoría o el estado.

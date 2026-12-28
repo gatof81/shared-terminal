@@ -215,6 +215,9 @@ dc logs --no-color --timestamps "${H[APP_SERVICE]}" >"$LOG/app-before.log" 2>&1
 
 echo "── operations gate ──"
 GATE=0
+# 01 changes nothing and orders no pause: 04 does, right before its gates. So a pending message is only listed
+# here; what runs is what has to end before the restart.
+KIT_PENDING_HELD=1
 ops_gate "${EXCLUDE[@]}" || GATE=$?
 [ "$FAIL" = 0 ] || exit 1
 case $GATE in
