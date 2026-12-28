@@ -69,6 +69,7 @@ import { createDialog, type Dialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { continuationWhat, waitContinuation } from "./continuationModel.js";
 import { relativeDate } from "./format.js";
+import { registerInboxOpener } from "./inboxOpen.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject } from "./router.js";
 import { refsAsText } from "./sharedRefs.js";
@@ -228,6 +229,8 @@ export function openInbox(opener?: Element | null, opts: { question?: number } =
 	// After the dialog's own first focus (its close button).
 	if (focusQuestion !== null) requestAnimationFrame(focusAskedQuestion);
 }
+// taskParts and topicActions open it through inboxOpen.ts (#1535).
+registerInboxOpener(openInbox);
 
 /** The question `openInbox` was asked for, until its card took the focus once. */
 let focusQuestion: number | null = null;

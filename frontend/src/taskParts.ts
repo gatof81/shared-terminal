@@ -1,12 +1,13 @@
 // taskParts.ts — the pieces the board's cards and a task's detail draw alike
 // (4B): an agent's name, a task's link and id, its signals and lines of «Ahora».
 
-import { openInbox } from "./acpInbox.js";
 import { inboxNow } from "./acpInboxStore.js";
 import { agentHue, boardWait, questionForm, waitOf } from "./acpModel.js";
 import { openReview } from "./acpReview.js";
 import { acpAgentsList } from "./acpStatusFeed.js";
 import type { AcpTask, TaskProgress, TaskType } from "./api.js";
+import { createDialog, dialogShell } from "./components/dialog.js";
+import { openInbox } from "./inboxOpen.js";
 import { agentStopped, topicTitle } from "./projectRail.js";
 import { navigateProject, projectRouteHash, readProjectRoute } from "./router.js";
 import { type IconName, icon } from "./taskIcons.js";
@@ -287,4 +288,53 @@ export function pathEl(
 		nav.append(item);
 	});
 	return nav;
+}
+
+// ── Dialogs ─────────────────────────────────────────────────────────────────
+
+let seq = 0;
+
+/**
+ * A card with a title, its content, and Cancelar + the action (disabled until
+ * it can be made). `key`: unique per card, for the ids and radio names inside.
+ */
+export function card(title: string, okLabel: string) {
+	const key = ++seq;
+	const id = `tb-dialog-${key}`;
+	const { root, card: box, close } = dialogShell({ title, titleId: id, cardClass: "tb-dialog" });
+	const body = el("div", "tb-dialog-body");
+	const ok = button(okLabel, "btn primary", () => {});
+	ok.disabled = true;
+	const cancel = button("Cancelar", "btn", () => dialog.close());
+	const foot = el("div", "tb-dialog-foot");
+	foot.append(cancel, ok);
+	box.append(body, foot);
+	document.body.append(root);
+	let sending = false;
+	const dialog = createDialog(root, {
+		initialFocus: () => body.querySelector<HTMLElement>("input:not(:disabled)") ?? cancel,
+		canDismiss: () => !sending,
+		onClose: () => root.remove(),
+	});
+	return {
+		key,
+		body,
+		ok,
+		open: () => dialog.open(document.activeElement),
+		close: () => dialog.close(),
+		isOpen: () => dialog.isOpen(),
+		setSending: (on: boolean) => {
+			sending = on;
+			cancel.disabled = on;
+			close.disabled = on;
+			if (on) ok.setAttribute("aria-busy", "true");
+			else ok.removeAttribute("aria-busy");
+		},
+	};
+}
+
+export function warnBox(...nodes: Array<Node | string>): HTMLElement {
+	const w = el("p", "tb-warnbox");
+	w.append(...nodes);
+	return w;
 }

@@ -152,7 +152,6 @@ import {
 } from "./sharedLibrary.js";
 import { releaseShared } from "./sharedStore.js";
 import { setTitlePage } from "./tabTitle.js";
-import { resetActions } from "./taskActions.js";
 import {
 	boardHeaderEl,
 	boardPage,
@@ -162,6 +161,7 @@ import {
 	suspendBoard,
 } from "./taskBoard.js";
 import { resetTasks, stopTasks } from "./taskStore.js";
+import { resetActions } from "./taskWrite.js";
 import {
 	hideTools,
 	leaveTools,

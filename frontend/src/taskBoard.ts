@@ -12,7 +12,7 @@ import type { AcpTask } from "./api.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { skipLink } from "./skipLink.js";
-import { configureActions, moveTask, openBudget, openTaskMenu } from "./taskActions.js";
+import { moveTask, openBudget, openTaskMenu } from "./taskActions.js";
 import { boardView, closeBar, configureBar, filterOf, syncBar } from "./taskBar.js";
 import {
 	detailEl,
@@ -69,6 +69,7 @@ import {
 	toggleAllTree,
 	treeParts,
 } from "./taskTreeView.js";
+import { configureActions } from "./taskWrite.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
 import { button, el, syncChildren } from "./ui.js";
 import { inboxWaits, interruptionDecides } from "./waitsModel.js";

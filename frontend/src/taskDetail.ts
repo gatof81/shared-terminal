@@ -30,9 +30,6 @@ import { TOKENS_NOTE } from "./metricsModel.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
 import {
-	conflictOf,
-	dropConflict,
-	isBusy,
 	moveTask,
 	openBudget,
 	openCoordinator,
@@ -81,6 +78,7 @@ import {
 	who,
 } from "./taskParts.js";
 import { boardNow, onTasks, onTaskWritten, tasksNow } from "./taskStore.js";
+import { conflictOf, dropConflict, isBusy } from "./taskWrite.js";
 import { openTools } from "./toolsView.js";
 import { button, el, segmentedKeys, setPressed, syncChildren } from "./ui.js";
 import { openWaitMenu } from "./waitActions.js";
