@@ -86,10 +86,15 @@ done
 gitq -C "$GC" commit -qm loose
 packs() { find "$GC/.git/objects/pack" -name '*.pack' | wc -l; }
 p0=$(packs)
-l0=$(find "$GC/.git/objects/17" -type f | wc -l)
-ok "g fetch with gc.auto=1 starts no gc (loose objects and packs as they were)" 'lib "$GC" "g fetch -q origin" && [ "$(find "$GC/.git/objects/17" -type f | wc -l)" = "$l0" ] && [ "$(packs)" = "$p0" ]'
-# The control's gc may run detached (that is the hazard): wait for it.
-gcwait() { local i; for i in $(seq 1 100); do [ "$(find "$GC/.git/objects/17" -type f 2>/dev/null | wc -l)" -lt "$l0" ] && return 0; sleep 0.1; done; return 1; }
+# The loose objects of objects/17 by name, not by count: the fetch itself brings commit «two» in loose (fewer
+# objects than transfer.unpackLimit), and its hash depends on the clock — about one run in 256 it lands in
+# objects/17 too, a count goes up by one with no gc at all (#1548). What gc does is pack and remove these.
+find "$GC/.git/objects/17" -type f >"$T/loose17"
+gone17() { local f n=0; while read -r f; do [ -e "$f" ] || n=$((n + 1)); done <"$T/loose17"; echo "$n"; }
+ok "g fetch with gc.auto=1 starts no gc (loose objects and packs as they were)" 'lib "$GC" "g fetch -q origin" && [ "$(gone17)" = 0 ] && [ "$(packs)" = "$p0" ]'
+# The control's gc may run detached (that is the hazard): wait for it to pack them and to finish (gc.pid gone),
+# or the trap's rm races its last writes.
+gcwait() { local i; for i in $(seq 1 100); do [ "$(gone17)" -gt 0 ] && [ ! -e "$GC/.git/gc.pid" ] && return 0; sleep 0.1; done; return 1; }
 ok "(control) without it, the same fetch packs them" 'git -c safe.directory="$GC" -C "$GC" fetch -q origin 2>/dev/null; gcwait'
 
 # ── part 2: the real thing, as root ──
