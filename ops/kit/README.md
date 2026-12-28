@@ -43,7 +43,9 @@ mensaje del operador que se excluye del gate) y `owner-approval.sh <id> <agente>
 lo escribió el owner desde su login, `from_id = owner`, va a ese agente y su texto es exactamente `ok <código>`, o
 `@<agente> ok <código>` como lo escribe Project Chat: la aprobación del pedido de st-ops; nunca una subcadena).
 `<código>` es `r<RELEASE>-<sha7>` (un deploy), `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (aceptar un `verify` en
-FAIL, 7P·2) o `r<RELEASE>-<sha7>-rollback` (un rollback), nada más: cada código nombra qué aprueba. Qué
+FAIL, 7P·2), `r<RELEASE>-<sha7>-rollback`, `-settle` o `-close` (volver atrás, cerrar un paso muerto, cerrar la
+release), `kit-<sha7>` (mover el kit), `img-<sha7>` (la imagen de sesión) o `clean-<12 hex>` (un plan de limpieza),
+nada más: cada código nombra qué aprueba. Qué
 fallas de 05 se pueden aceptar lo dice `bin/verify-acceptable.txt` (`ops/st-ops/README.md`, «Aceptar un `verify` en
 FAIL»), que st-ops lee del commit del pedido y nunca ejecuta.
 
@@ -76,6 +78,20 @@ claves foráneas ni de invariantes. Antes de escribir nada mide el disco contra 
 pase lo que pase, borra el directorio y la imagen; los logs y las fotos (solo números y hashes) quedan en
 `<LOG>/restore-test-<UTC>/`. Lo corre st-ops: `restore-test <id>`.
 
+`session-image.sh <sha40>` reconstruye la imagen de sesión desde ese commit de `main` por el camino con puerta del repo:
+mide el disco contra `SESSION_IMAGE_MIN_FREE_GIB` (en la raíz de Docker), trae el commit por sha a un directorio
+descartable y corre **su** `scripts/build-session-image.sh` con compose apuntando al proyecto desplegado (la puerta
+`images:pins` corre en el `app`); comprueba que la etiqueta viva sea la imagen recién construida y nunca borra nada. Lo
+corre st-ops: `session-image <sha> <mensaje>`.
+
+`cleanup.sh plan | apply <12 hex>` lista los restos con su tamaño (las imágenes descartables del kit sin contenedor, sus
+directorios de `/var/tmp`, `src` y `src.git` de cada LOG menos el más nuevo, y los workspaces con nombre de sesión sin
+fila en `sessions`) y su plan (12 hex del sha256 de la lista); `apply` la vuelve a calcular, se niega si no es ese plan,
+borra exactamente esa lista (cada workspace, comprobado otra vez antes) y corre el control «sesiones ⊆ carpetas». Un
+workspace sin fila no está en ningún backup: el plan muestra cuántos tienen fila y cuántos no, y el último cambio de cada
+huérfano, y se niega si la tabla `sessions` está vacía y hay carpetas de sesión. El LOG
+de una corrida nunca se borra. Lo corre st-ops: `cleanup-plan` y `cleanup <plan> <mensaje>`.
+
 El LOG es de root: lo que un operador necesita leer de él (las salidas y `.result` de 02b y 04, `build.log`, los logs
 del `app` alrededor del reinicio y del rollback, `ROLLBACK.md`…) lo lee con `ssh st-ops diag log <id> <archivo>`, de
 una lista cerrada, con tope de líneas y filtro de secretos; nunca `host.conf`, `release.conf`, `run.conf` ni los
@@ -96,6 +112,8 @@ manifiesto ya había pasado.
 | 06 | datos de prueba | Aceptación ACP por la API con `st-test-agent`. Al final borra sus dos sesiones y archiva su proyecto. |
 | 07 | solo lectura | Token de dueño de 15 minutos hacia un pipe, para el check de navegador. Sin verbo de st-ops: solo root. |
 | rollback | **cambia producción** | Solo con el `OK …-rollback` del owner. Gates (operaciones, Manager; con el backend caído, leídos del archivo de la base), checkout de FROM, `:latest` a la etiqueta de rollback, `up --no-deps --no-build` solo de la app, y los checks de imagen, dist, health y runner. No migra ni restaura datos. |
+| session-image | construye una imagen | La del commit aprobado, por su `scripts/build-session-image.sh` (puerta de pins). No borra nada. |
+| cleanup | **borra** | Solo la lista del plan aprobado; después, sesiones ⊆ carpetas. |
 | restore-test | escribe en `/var/tmp` (y lo borra) | El backup del LOG restaurado y migrado dos veces en un directorio aparte, con los invariantes ACP. Nada de producción. |
 
 ## Códigos de salida y última línea
@@ -219,6 +237,7 @@ Tipos, todos con regex anclada:
 | `NAS_CONF` | Configuración del nocturno. 02b lee de ahí **solo** `NAS_DEST`. |
 | `NAS_SSH_KEY`, `NAS_KNOWN_HOSTS`, `NAS_MANUAL_DIR` | Clave rrsync y known_hosts del nocturno, y el directorio del NAS para las copias de los deploys. |
 | `RECENT_SESSION_MINUTES`, `MIN_FREE_GIB` | Umbrales del gate de bootstrap y del disco. |
+| `SESSION_IMAGE_MIN_FREE_GIB` ? | Piso de disco de `session-image.sh`: GiB libres en la raíz de Docker, antes del build. Sin él, se niega. |
 | `RESTORE_TEST_MIN_FREE_GIB` ? | Piso de disco de `restore-test.sh`: GiB libres en `/var/tmp`, donde restaura, medidos antes de escribir nada. Sin él, `restore-test.sh` se niega (los demás pasos no lo usan). Como todo `host.conf`, cuenta el que congeló 01 en el LOG. |
 
 ## Registro de recursos
