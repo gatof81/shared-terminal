@@ -22,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import express from "express";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { relaxedRateLimits } from "./rateLimit.testutil.js";
 
 const WORKSPACE_ROOT = vi.hoisted(() => {
 	const dir = `/tmp/st-workroot-ws-${process.pid}-${Date.now()}`;
@@ -219,23 +220,12 @@ async function spinUp() {
 			},
 		),
 	} as unknown as DockerManager;
-	const lim = { ipMax: 1000, ipWindowMs: 60_000 };
-	const router = buildRouter(new SessionManager(), docker, {} as BootstrapBroadcaster, {
-		login: { ...lim, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: lim,
-		invitesCreate: lim,
-		invitesList: lim,
-		invitesRevoke: lim,
-		fileUpload: lim,
-		logout: lim,
-		authStatus: lim,
-		adminStats: lim,
-		adminAction: lim,
-		exec: lim,
-		fileBrowse: lim,
-		fileRaw: lim,
-		git: lim,
-	});
+	const router = buildRouter(
+		new SessionManager(),
+		docker,
+		{} as BootstrapBroadcaster,
+		relaxedRateLimits(),
+	);
 	const app = express();
 	app.use(express.json());
 	app.use("/api", router);
