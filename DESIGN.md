@@ -460,9 +460,9 @@ Cómo se arma una pantalla entera con las fichas de arriba. Cada receta tiene un
 - **Lo verifica:** `e2e/overview.spec.ts`.
 - **Métricas** (`metricsView.ts`, `#/metrics?period=&project=`) es la otra cara: a pedido, sin frames; el período (segmentado de CMP-9 con `aria-pressed`) y el proyecto en la dirección (`replaceState`); al cambiar de período lo anterior queda al 60 % con «Leyendo …»; una relectura fallida lo deja marcado «sin actualizar» (STA-8). Escritorio: tabla con cabeceras que ordenan (`aria-sort`) y el detalle por modelo como subfila («por modelo ▸», `aria-expanded`, solo con dos modelos o más); teléfono: una tarjeta por agente y «Ordenar» como `select`. Lo verifica `e2e/metrics.spec.ts`.
 
-#### CMP-22 Editor de texto — `filesEdit.ts` (Files), `agentInstructions.ts` (instrucciones del agente)
+#### CMP-22 Editor de texto — `editorHost.ts`; lo usan `filesEdit.ts` (Files) y `agentInstructions.ts` (instrucciones del agente)
 
-- **Para qué:** editar un archivo de texto que vive dentro del contenedor de una sesión: un archivo de Files y el `~/.claude/CLAUDE.md` de un agente (#895, #938). **Es un solo editor**: CodeMirror de `codeEditor.ts` (se carga en el primer «Editar»), las clases `files-edit*` y los mismos textos.
+- **Para qué:** editar un archivo de texto que vive dentro del contenedor de una sesión: un archivo de Files y el `~/.claude/CLAUDE.md` de un agente (#895, #938). **Es un solo editor**: `editorHost.ts` arma el borrador, la cabecera, el panel de conflicto y sus confirmaciones, con CodeMirror de `codeEditor.ts` (se carga en el primer «Editar»), las clases `files-edit*` y los mismos textos; cada pantalla pone solo sus lecturas, su escritura y las palabras de sus errores.
 - **No se ocupa de:** el compositor del chat; un campo de un formulario (CMP-3).
 - **Estados:**
   - Encabezado: ● + nombre, la meta en vivo («Editando», «Sin guardar», «Guardando…», «Guardado 14:35», «Supera 1 MiB: no se puede guardar desde acá») y «Cancelar» · «Guardar» (`.primary`). En el teléfono «Cancelar» pasa al ⋯ («Copiar», «Cancelar la edición»): la fila queda en el nombre y «Guardar».

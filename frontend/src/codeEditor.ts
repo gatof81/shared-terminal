@@ -1,6 +1,6 @@
 /**
  * codeEditor.ts — Files' editor (#895): CodeMirror 6, loaded only when the
- * person presses «Editar» (`import("./codeEditor.js")` in filesEdit.ts), so
+ * person presses «Editar» (`import("./codeEditor.js")` in editorHost.ts), so
  * the initial chunk does not grow. Nothing else may import this module
  * statically.
  *
