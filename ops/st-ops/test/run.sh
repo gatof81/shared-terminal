@@ -2057,6 +2057,75 @@ expect_rc 2 "diag log: no such request" st ro diag log 20261227T130000Z-abcdef01
 expect_rc 2 "diag log: a path, not a request id" st ro diag log "$LOG40" 04-deploy.out
 [[ $(rosnap) == "$before" ]] && ok || ko "diag wrote something: $(diff <(echo "$before") <(rosnap) | head -5)"
 
+# diag lab-log: the open lab's files (up's, or its newest run's), only with one open, only the list, never a link.
+LB=$T/labbase
+echo "ST_LAB_BASE=$LB" >>"$T/st-extra.sh"
+expect_rc 2 "diag lab-log without a lab" st ro diag lab-log up-boot.log
+expect_out "^ERROR lab: no lab is open$" "diag lab-log: needs an open lab"
+expect_rc 2 "diag lab-log without a file" st ro diag lab-log
+expect_out "^ERROR usage: diag lab-log <file> +\(files: up-restore.log up-boot.log backup.log .* restored-boot.log\)$" "diag lab-log: its list"
+for f in manifest-rows.txt snap-migrated.txt schema-before.jsonl db.sqlite .stlab base-image run-20261227T110000Z; do
+	expect_rc 2 "diag lab-log: $f is not on the list" st ro diag lab-log "$f"
+	expect_out "^ERROR usage: diag lab-log: $f is not one of" "diag lab-log: $f refusal"
+done
+expect_rc 2 "diag lab-log: a path" st ro diag lab-log ../up-boot.log
+mkdir -p "$ROS/labs/ab"
+expect_rc 2 "diag lab-log: the lab has no directory" st ro diag lab-log up-boot.log
+expect_out "^ERROR diag: lab ab has no directory of the kit's in $LB$" "diag lab-log: no directory"
+mkdir -p "$LB" "$T/labelsewhere"
+ln -s "$T/labelsewhere" "$LB/stlab-ab"
+expect_rc 2 "diag lab-log: the lab's directory is a link" st ro diag lab-log up-boot.log
+rm "$LB/stlab-ab"
+mkdir -m 0755 "$LB/stlab-ab"
+echo ab >"$LB/stlab-ab/.stlab"
+printf 'boot %s\n' 1 2 3 4 5 6 >"$LB/stlab-ab/up-boot.log"
+echo 'JWT_SECRET=leakedvalue2' >>"$LB/stlab-ab/up-boot.log"
+expect_rc 2 "diag lab-log: a directory that is not 0700" st ro diag lab-log up-boot.log
+chmod 0700 "$LB/stlab-ab"
+echo cd >"$LB/stlab-ab/.stlab"
+expect_rc 2 "diag lab-log: a directory marked for another lab" st ro diag lab-log up-boot.log
+echo ab >"$LB/stlab-ab/.stlab"
+expect_rc 0 "diag lab-log up-boot.log" st ro diag lab-log up-boot.log
+expect_line "diag: $LB/stlab-ab/up-boot.log, last 5 lines" "diag lab-log: which file"
+expect_line "JWT_SECRET=[redacted]" "diag lab-log: through the filter"
+expect_no "boot 1|leakedvalue2" "diag lab-log: within the cap, no secret"
+ln -s /etc/hostname "$LB/stlab-ab/up-restore.log"
+expect_rc 2 "diag lab-log: a file on the list that is a link" st ro diag lab-log up-restore.log
+expect_out "^ERROR diag: no up-restore.log in $LB/stlab-ab$" "diag lab-log: link refused"
+expect_rc 2 "diag lab-log: a run's file before any run" st ro diag lab-log backup.log
+expect_out "^ERROR diag: lab ab has no run yet$" "diag lab-log: no run yet"
+mkdir "$LB/stlab-ab/run-20261227T100000Z" "$LB/stlab-ab/run-20261227T110000Z" "$T/labrun"
+echo 'old run' >"$LB/stlab-ab/run-20261227T100000Z/backup.log"
+echo 'new run' >"$LB/stlab-ab/run-20261227T110000Z/backup.log"
+echo 'linked run' >"$T/labrun/backup.log"
+ln -s "$T/labrun" "$LB/stlab-ab/run-20261227T120000Z"
+mkdir "$LB/stlab-ab/run-x"; echo 'odd run' >"$LB/stlab-ab/run-x/backup.log"
+ln -s /etc/hostname "$LB/stlab-ab/run-20261227T110000Z/restore.log"
+expect_rc 0 "diag lab-log backup.log" st ro diag lab-log backup.log
+expect_line "new run" "diag lab-log: the newest run's"
+expect_no "old run|linked run|odd run" "diag lab-log: no older, linked or misnamed run"
+expect_rc 2 "diag lab-log: a run's file that is a link" st ro diag lab-log restore.log
+expect_rc 2 "diag lab-log: a run's file not written yet" st ro diag lab-log invariants.txt
+expect_out "^ERROR diag: no invariants.txt in $LB/stlab-ab/run-20261227T110000Z$" "diag lab-log: names the run"
+rm -r "$ROS/labs" "$LB" "$T/labelsewhere" "$T/labrun"
+echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
+
+# status: the newest release deployed and whether it may still go back (release_state, as kit-update reads it).
+expect_rc 0 "status without a deployed release" st ro status
+expect_line "last-deployed: none" "status: no release deployed"
+mkdir "$ROS/requests/$ID40/steps" "$ROS/requests/$ID40/steps/deploy.started"
+echo OK >"$ROS/requests/$ID40/steps/deploy"
+expect_rc 0 "status with an open release" st ro status
+expect_line "last-deployed: $ID40 open" "status: the newest deployed (not the newest request), open"
+mkdir "$ROS/requests/$ID40/release-closed"
+expect_rc 0 "status with a closed release" st ro status
+expect_line "last-deployed: $ID40 closed" "status: closed by the owner"
+rmdir "$ROS/requests/$ID40/release-closed"
+mkdir "$ROS/requests/$ID40/rollback"
+expect_rc 0 "status with a rolled-back release" st ro status
+expect_line "last-deployed: $ID40 rolled-back" "status: rolled back"
+rm -r "$ROS/requests/$ID40/steps" "$ROS/requests/$ID40/rollback"
+
 # ── nightly-status ──
 expect_rc 2 "nightly-status without its keys" st ro nightly-status
 expect_out "^ERROR conf: nightly-status needs NIGHTLY_SCRIPT, NIGHTLY_STATUS and NIGHTLY_MAX_AGE" "nightly-status: the host's values"

@@ -33,7 +33,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 
 | Verbo | Efecto | Aprobación |
 | --- | --- | --- |
-| `help`, `status` | commit del kit, qué st-ops corre (`st-ops-version`, abajo), `app` desplegado, el laboratorio abierto (`lab:`), último pedido y su estado | no |
+| `help`, `status` | commit del kit, qué st-ops corre (`st-ops-version`, abajo), `app` desplegado, el laboratorio abierto (`lab:`), último pedido y su estado, y la última release desplegada (`last-deployed: <id> open\|closed\|rolled-back`, o `none`: si todavía tiene vuelta atrás, como la lee `kit-update`) | no |
 | `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
 | `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; el commit del kit (`kit-head`) también en la cadena first-parent de `main` y con CI verde (si no, `ERROR kit`); imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
@@ -77,6 +77,7 @@ de agente, y cualquier otra palabra después de la huella es un rechazo (`ERROR 
 | `disk` | `df -B1` de `/`, el estado de st-ops, la raíz de los LOG, `WORKSPACE_ROOT` (del montaje del `app`) y la raíz de Docker; una línea por sistema de archivos |
 | `backend-log [<n>]` | `docker logs --tail <n> --timestamps <APP_CONTAINER>` (`host.conf` del kit), `n` ≤ `DIAG_MAX_LINES` |
 | `log <id> <archivo>` | las últimas `DIAG_MAX_LINES` líneas de un archivo de una lista cerrada (`DIAG_LOG_FILES`: salidas y `.result` de 02b y 04, `build.log`, `up.log`, los logs del `app` alrededor del reinicio y del rollback, `ROLLBACK.md`…) en el LOG que st-ops registró para ese pedido. Nunca `host.conf`, `release.conf`, `run.conf`, los `env-*`/`compose-env-*` ni los árboles de fuente; un enlace es un rechazo |
+| `lab-log <archivo>` | igual, en el laboratorio abierto (solo con uno abierto): `up-restore.log` y `up-boot.log` de su `up`, o un log de su `run` más nuevo (`backup.log`, `build.log`, `target-boot.log`, `invariants.txt`, `rollback-boot.log`, `restore.log`, `restored-boot.log`; `DIAG_LAB_UP_FILES`/`DIAG_LAB_RUN_FILES`). Nunca la copia (`db/`, `ws/`) ni el manifiesto, las instantáneas o los esquemas de un `run`; el directorio tiene que ser el del kit (de root, 0700, marcado `.stlab`); un enlace es un rechazo |
 
 Todo texto que `diag` y `nightly-status` no componen (un log, un estado, el mensaje del backup) pasa por el filtro
 (`FILTER_PY`): tope de líneas, 400 caracteres por línea, solo caracteres imprimibles (ni control ni bidi) y secretos
@@ -710,7 +711,8 @@ Los verbos de lectura: identidades `read` (con y sin agente) rechazadas en cada 
 ni kit corrido y con auditoría; líneas de `identities` con palabras de más, `read` como agente o en mayúsculas. `diag`:
 sin `DIAG_MAX_LINES` o con un valor inválido, sin tema o con uno fuera de la lista, el tope de líneas, el argv exacto de
 cada tema (docker y systemctl simulados), `backend-log` con `n` fuera de rango, docker fallando y sin `host.conf`,
-`log` con archivos fuera de la lista, un enlace, un LOG fuera de la raíz, un pedido sin LOG o inexistente, el filtro
+`log` con archivos fuera de la lista, un enlace, un LOG fuera de la raíz, un pedido sin LOG o inexistente; `lab-log` sin
+laboratorio, fuera de la lista, un enlace, un directorio que no es del kit, sin `run` todavía y el `run` más nuevo; el filtro
 (clave=valor, cabecera, URL con credenciales, token de GitHub) y que no escribe nada. `nightly-status`: OK, viejo,
 último run fallido (su mensaje filtrado), script distinto del de `main`, `main` ilegible, `status.json` ausente,
 ilegible o enlace, rutas relativas rechazadas. `st-ops-version`: el último de `main`, uno más viejo, uno que no es de
