@@ -39,7 +39,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `request-text <id>` | los bytes exactos del pedido | no |
 | `preflight <id> [<mensaje>]` | `01 --release-file <ruta absoluta de esos datos>`, una vez; registra su `LOG` | no |
 | `approve <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <código>`, escrito después del `propose`, sin vencer, una sola vez | **es la aprobación** |
-| `step <id> <paso> [<mensaje>]` | el siguiente paso, en orden y una vez: `backup` (02), `offhost` (02b `--detach`), `rollback-proof` (03), `deploy` (04 `--detach`), `acceptance` (06) | tras `approve` |
+| `step <id> <paso> [<mensaje>]` | el siguiente paso, en orden y una vez: `backup` (02), `offhost` (02b `--detach`), `rollback-proof` (03), `deploy` (04 `--detach`; si la release migra —`MIGRATION` distinto de `none`—, solo con el `restore-test` de ese pedido en OK), `acceptance` (06) | tras `approve` |
 | `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible mientras el pedido siga abierto (vale el último), obligatorio antes de `acceptance`. Con el pedido cerrado (`closed …` o `cancelled`) no corre: `ERROR closed: pedido cerrado (…): … resultado registrado: …`, exit 2, sin tocar lo registrado (06 pudo quitar del host el backup que 05 compara) | no |
 | `accept-request <id> <bug>` (bug: 1 a 6 dígitos; stdin: motivo, ASCII, 30–4096 bytes) | ante un `verify` en `FAIL`: clasifica `steps/verify.out` contra la lista del kit (abajo); si todo lo que falló es aceptable, guarda la solicitud (`requests/<id>/accept-request/`: motivo, bug, sha256 de la salida, ids) e imprime las líneas en FAIL, el motivo y el código `r<NN>-<sha7>-verify-fail-<12 hex>-bug<N>`. No cambia nada del deploy; repetible hasta la firma (vale la última); un `verify` nuevo la descarta | tras `approve` |
 | `accept <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <ese código>`, posterior a la solicitud, nunca usado (ni por un `approve`); vuelve a clasificar y exige la misma salida, motivo y bug. Escribe una vez `requests/<id>/accepted/` y habilita `step <id> acceptance`. `verify` ya no corre en ese pedido | **es la aceptación** |
@@ -143,7 +143,10 @@ tiene la web: este camino sirve para una aprobación ya escrita; si no, el rollb
 **`restore-test <id>`** (`WRITE_VERBS=on`, bajo el lock, el pedido activo, `backup` OK, `acceptance` sin correr, el kit
 y los datos como en el pedido): `bin/restore-test.sh <LOG>`. Su piso de disco es `RESTORE_TEST_MIN_FREE_GIB` del
 `host.conf` del kit, medido antes de escribir nada (`ops/kit/README.md`). Registra `steps/restore-test` (`OK` o
-`FAIL rc=<n>`; sin línea `RESULT`, FAIL) y `steps/restore-test.out`; no es un paso del orden ni lo habilita: `result <id>`
+`FAIL rc=<n>`; sin línea `RESULT`, FAIL) y `steps/restore-test.out`; no es un paso del orden, pero una release que migra
+(`MIGRATION` en sus datos distinto de exactamente `none`, también si falta o no se lee) no pasa `step <id> deploy` sin
+que el último `restore-test` de ESE pedido haya dado OK (`ERROR order: the release migrates and restore-test has not
+finished OK for this request (<not run|FAIL rc=n>)`); el de otro pedido no cuenta. `result <id>`
 muestra `restore-test: …` y `result <id> restore-test`, la salida. Si esa corrida pasó y su salida trae la línea de
 evidencia del kit, también `rollback-evidence: yes · image=… ledger=… manager-gate=not-needed` (abajo); si no,
 `rollback-evidence: none`.
@@ -400,8 +403,8 @@ y el gate da BUSY. En el tablero hay una sola tarea de aprobación por release, 
    aprobación; el owner no descarga ni firma nada; cualquier otro texto en el mismo mensaje lo invalida. Plazo: `REQUEST_TTL` (24 h) desde el `propose`.
 3. **Desplegar** (el operador, trabajando en ESE mensaje, `<msg>` = su id): `approve <id> <msg>`; `step <id>
    backup`; `step <id> offhost` y `result <id> offhost` hasta `RESULT=OK`; `step <id> rollback-proof`; y solo si
-   los tres dieron OK, `step <id> deploy <msg>` — y termina el turno: el deploy reinicia el backend. Opcional, antes
-   del deploy: `restore-test <id>`; si deja la evidencia, la persona puede habilitar la vuelta automática con su propio
+   los tres dieron OK, `step <id> deploy <msg>` — y termina el turno: el deploy reinicia el backend. Antes del deploy,
+   `restore-test <id>`: obligatorio si la release migra (sin su OK, `deploy` se niega), opcional si no; si deja la evidencia, la persona puede habilitar la vuelta automática con su propio
    `OK rNN-<sha7>-auto-rollback` y el operador corre `auto-rollback <id> <msg>`. `step deploy`
    deja corriendo la cadena (`chain`): cuando 04 termina OK, `verify` y después `acceptance` corren solos, sin otro
    mensaje del owner y aunque el reinicio corte el turno del operador. Si la release trae una migración, en la
@@ -720,7 +723,9 @@ mensaje ya usado por un intento; BUSY y una puerta que niega sin mover nada (int
 rollback con su mensaje excluido y sin él, su argv (nunca `--check`) y `ST_KIT_ETC`, el registro único, `closed
 rolled-back`, `result`, la auditoría, sin línea `RESULT`; un pedido `closed done` que se vuelve atrás deja de ser el
 último hecho. `restore-test`: antes del backup, argv y `ST_KIT_ETC`, OK, FAIL y sin `RESULT` (vale el último),
-repetible, `WRITE_VERBS=off`, kit movido, después del rollback. `close`, `kit-update`, `session-image`, `settle` y
+repetible, `WRITE_VERBS=off`, kit movido, después del rollback. La puerta de la migración en `deploy`: sin línea
+`MIGRATION` y sin `restore-test`, el OK de otro pedido, un FAIL (se niega, 04 no corre) y el OK propio (pasa);
+`MIGRATION=none`, todos los deploys de arriba, sin `restore-test`. `close`, `kit-update`, `session-image`, `settle` y
 `cleanup`: `session-image` sin la corrida de Session Image, con su gate rojo o con un gate de otra suite; cada uno con los
 códigos de los otros actos rechazados, la identidad `read`, `WRITE_VERBS=off` y un pedido
 activo; `close` de un pedido activo, sin deploy o dos veces, y el rollback después; `kit-update` con la última release

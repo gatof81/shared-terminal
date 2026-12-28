@@ -2099,7 +2099,8 @@ st-ops verbs:
   rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
   rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
   restore-test <id>                   the request's backup restored and migrated (twice) in a throwaway dir, then the
-                                      previous image on it (the evidence for an automatic rollback); repeatable
+                                      previous image on it (the evidence for an automatic rollback); repeatable;
+                                      required OK (this request's last run) before deploy when the release migrates
   auto-rollback <id> <message id>     the owner's "OK <code>-auto-rollback", before deploy, only with that evidence:
                                       the chain rolls back by itself a backend that does not come back
   close <id> <message id>             the owner's "OK <code>-close": no rollback of that release from now on
@@ -2285,6 +2286,13 @@ verb_step() {
 	[[ $s == acceptance ]] && prev=verify
 	# …or its FAIL was accepted by the owner (accept): verify is frozen from then on, so it is still the one signed.
 	[[ $(step_outcome "$D" "$prev") == OK || ($s == acceptance && -e $D/accepted) ]] || die order "$prev has not finished OK"
+	# A release that migrates is deployed only after its restore-test passed on THIS request's backup (steps/ is the
+	# request's own, and its last run counts): the host imposes it, not the operator's diligence. Anything but exactly
+	# one `MIGRATION=none` counts as a migration, so unreadable data never skips the gate.
+	if [[ $s == deploy ]] && [[ $(data_value "$(data_file "$D")" MIGRATION '^none$') != none ]] &&
+		[[ $(cat "$D/steps/restore-test" 2>/dev/null) != OK ]]; then
+		die order "the release migrates and restore-test has not finished OK for this request ($(cat "$D/steps/restore-test" 2>/dev/null || echo 'not run')): run restore-test $1 first"
+	fi
 	case $(step_outcome "$D" "$s") in
 	NONE) ;;
 	BUSY) forget_busy "$D" "$s" ;;
