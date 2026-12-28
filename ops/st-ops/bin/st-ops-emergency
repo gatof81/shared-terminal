@@ -1,0 +1,20 @@
+#!/bin/bash
+# st-ops-emergency — the owner's emergency command on the host (ops/st-ops/README.md → «Emergencia»): estado,
+# reiniciar, volver, restaurar. The owner runs it over SSH into the host, with sudo, by one sudoers line of their own
+# that the README writes out (install.sh and this repo never write sudoers). No backend, no agent, no key: one word,
+# nothing else. Every path is fixed here, as in st-ops-root (ops/st-ops/test/run.sh compares the two), and the work
+# is the library's (st_ops_emergency_main).
+# shellcheck disable=SC2034 # the ST_OPS_* paths are read by the sourced library
+set -euo pipefail
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+[[ $EUID == 0 ]] || { echo "ERROR usage: sudo /usr/local/lib/st-ops/st-ops-emergency estado|reiniciar|volver|restaurar" >&2; exit 2; }
+ST_OPS_ETC=/etc/st-ops
+ST_OPS_STATE=/var/lib/st-ops
+ST_OPS_LIB=/usr/local/lib/st-ops
+ST_OPS_KIT_ETC=/etc/st-deploy-kit
+ST_OPS_LOG_BASE=/root
+# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+source "$ST_OPS_LIB/st-ops-lib.sh"
+st_ops_emergency_main "$@"

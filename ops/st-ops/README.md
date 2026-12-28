@@ -26,14 +26,14 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `/etc/st-ops/st-ops.conf` | repo, clon del kit (`KIT_CLONE`), workflow y checks de CI requeridos, vencimiento, `WRITE_VERBS=off\|on`; los valores de los verbos de lectura (`DIAG_MAX_LINES`, `NIGHTLY_*`) |
 | Programas | root 0755 en `/usr/local/lib/st-ops/`; `st-ops-root` fija las rutas (salvo el clon, de `st-ops.conf`) y revalida cada palabra |
 | Datos del kit | `/etc/st-deploy-kit/` (`host.conf`…): `st-ops-root` lo fija igual que el valor por defecto del kit y se lo pasa a cada paso como `ST_KIT_ETC`, así st-ops y el kit leen el mismo |
-| Estado | `/var/lib/st-ops/` root 0700: espejo git propio, pedidos (`requests/<id>/`) |
+| Estado | `/var/lib/st-ops/` root 0700: espejo git propio, pedidos (`requests/<id>/`), el laboratorio abierto (`labs/<nombre>/`) |
 | Auditoría | `journalctl -t st-ops`: identidad, verbo, argumentos, código de salida y de error, por cada verbo |
 
 ## Verbos
 
 | Verbo | Efecto | Aprobación |
 | --- | --- | --- |
-| `help`, `status` | commit del kit, qué st-ops corre (`st-ops-version`, abajo), `app` desplegado, último pedido y su estado | no |
+| `help`, `status` | commit del kit, qué st-ops corre (`st-ops-version`, abajo), `app` desplegado, el laboratorio abierto (`lab:`), último pedido y su estado | no |
 | `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
 | `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; el commit del kit (`kit-head`) también en la cadena first-parent de `main` y con CI verde (si no, `ERROR kit`); imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
@@ -58,6 +58,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `cleanup <plan> <mensaje>` | el `OK clean-<plan>` del owner, posterior al plan: `bin/cleanup.sh apply <plan>`, que vuelve a calcular la lista, se niega si cambió, borra exactamente esa y después corre el control «sesiones de la base ⊆ carpetas en disco» | **es la aprobación** |
 | `restore-test <id>` | `bin/restore-test.sh <LOG del pedido>` del kit: el backup previo al deploy restaurado de verdad en un directorio aparte, con la migración del TARGET dos veces, los invariantes ACP y la imagen anterior levantada sobre esa copia (su `/health`). Si deja la evidencia de la vuelta automática, la registra y ofrece su código. Con el pedido activo, después de `backup` OK y antes de `acceptance`; repetible (vale el último, también para la evidencia) | no (no escribe en producción) |
 | `auto-rollback <id> <mensaje>` | el `OK r<RELEASE>-<sha7>-auto-rollback` del owner, antes del `deploy` y solo si la release tiene la evidencia de `restore-test`: habilita que la cadena vuelva sola a la imagen anterior si el backend no vuelve del deploy. Sin evidencia, `ERROR evidence` (no se ofrece). Una vez por pedido | **es la habilitación** |
+| `lab up\|run\|down <nombre> [<sha>]` | el laboratorio en el mismo host (abajo): un backup restaurado aparte con un backend de la imagen que corre; el ensayo de migración, vuelta atrás y restauración de `<sha>`; su borrado. Uno a la vez, nunca con un pedido activo, y `propose`/`step` se niegan mientras haya uno abierto | no |
 
 ### Verbos de lectura e identidades de solo lectura
 
@@ -222,6 +223,34 @@ mensaje; su `OK` vale si no tiene más de `REQUEST_TTL` segundos (el de `cleanup
   línea lleva su último cambio). **Un workspace sin fila no está en ningún backup**: borrarlo es definitivo. El plan dice
   `WORKSPACES_WITH_ROW` y `WORKSPACES_WITHOUT_ROW`, y se niega si la tabla no tiene ninguna fila y hay carpetas de
   sesión (un backend sobre otra base, no huérfanos). Con una unidad `st-kit-*` activa se niega. El control posterior «sesiones ⊆ carpetas» es un FAIL si no se cumple.
+
+### El laboratorio: `lab up|run|down <nombre> [<sha>]` (paso 5 de la propuesta)
+
+Para probar sobre las filas reales de producción lo que una release tiene que probar antes de su deploy —la migración,
+la vuelta a la imagen anterior sobre el esquema nuevo y la restauración—, en el mismo host y sin tocar producción. No
+llega a GitHub ni ensaya `propose`/`approve`: esa primera prueba completa es en producción (decisión de la persona). Los
+tres verbos: `WRITE_VERBS=on`, una identidad que no sea `read`, bajo el lock de st-ops y **sin OK de la persona** (no
+escriben nada de producción). Llaman a `bin/lab.sh` del kit ([`ops/kit/README.md`](../kit/README.md)).
+
+| Verbo | Qué hace |
+| --- | --- |
+| `lab up <nombre>` | se niega con un pedido de producción activo o con otro laboratorio abierto. Registra `labs/<nombre>/` y el kit restaura el backup más nuevo del host en `/var/tmp/stlab-<nombre>/` (0700) y levanta un backend de la imagen que corre sobre esa copia |
+| `lab run <nombre> <sha40>` | el commit en el primer padre de `main` con CI verde (como `kit-update`), el laboratorio abierto y ningún pedido activo. El kit vuelve a medir el disco, hace el backup del laboratorio con su backend, construye la imagen del commit y la arranca sobre la copia (migra), comprueba ledger, integridad, claves foráneas y `acp:invariants`, arranca la imagen anterior sobre el esquema nuevo (la misma comprobación que el último paso de `restore-test`) y restaura el backup con `--force` (cada tabla con sus filas). Repetible |
+| `lab down <nombre>` | el kit borra exactamente lo que tiene el nombre y la etiqueta del laboratorio, también después de un `up` o un `run` que fallaron; con OK, el registro pasa a `labs-closed/` |
+
+- **Uno a la vez y nunca junto a producción.** Mientras haya un laboratorio registrado, `propose` y `step` se niegan con
+  `ERROR lab: lab <nombre> · open since <UTC> (<h> h) · <tamaño> … is open: close it first (lab down <nombre>)`: un
+  laboratorio en este host ya hizo fallar una verificación de producción. `status` muestra la línea `lab:` (el abierto,
+  su antigüedad y lo que ocupa, o `none`).
+- **Solo toca lo suyo.** Todo lo que crea se llama `stlab-<nombre>…` y lleva la etiqueta `st-ops.lab=<nombre>`: el
+  directorio, los contenedores `stlab-<nombre>-app` y `stlab-<nombre>-tool`, las imágenes `stlab-<nombre>:<12 hex>`.
+  Sin red ni volúmenes propios (`--network none`: su backend arranca con la base real y sus tokens, y no puede llamar a
+  GitHub ni mandar avisos). Nunca un nombre que empiece con `st-`: así reconocen las sesiones el kit y el backend.
+  `lab down` deja, y da FAIL, todo lo que tenga una marca sin la otra.
+- **Disco**: `LAB_MIN_FREE_GIB` del `host.conf` del kit, medido en `up` antes de escribir y en `run` antes de su
+  backup (que duplica los workspaces); si no alcanza, FAIL sin escribir.
+- Cada corrida queda en `labs/<nombre>/<UTC>-<verbo>/` (`by`, `out`, `outcome`, `at`); `down` con FAIL deja el
+  laboratorio abierto.
 
 ### `release-data`: los datos de la release, sin pedírselos a nadie
 
@@ -470,7 +499,7 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    las rutas fijas cambiadas (`ST_OPS_ETC`, `ST_OPS_STATE`, `ST_OPS_LIB`, `ST_OPS_KIT_ETC`).
    El `host.conf` del kit va en `/etc/st-deploy-kit/host.conf` (`ops/kit/README.md`). No concede nada:
    `authorized_keys` e `identities` quedan vacíos (y nunca se sobrescriben), y `st-ops.conf` nace con
-   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback`, `restore-test`, `auto-rollback`, `close`, `kit-update`,
+   `WRITE_VERBS=off`: solo `help`, `status`, `propose`, `request-text`, `preflight`, `verify`, `result`, `cancel` y los de lectura (`release-data`, `diag`, `nightly-status`, `rollback-check`); `approve`, `step`, `accept-request`, `accept`, `chain`, `rollback`, `restore-test`, `auto-rollback`, `lab`, `close`, `kit-update`,
    `session-image`, `settle`, `cleanup-plan` y `cleanup` se niegan.
    El owner añade la clave pública del operador (generada dentro de su sesión; la privada no sale):
    - `/etc/st-ops/authorized_keys`: `restrict,from="<sessions-subnet>" ssh-ed25519 AAAA… st-ops@<operador>`
@@ -491,6 +520,69 @@ cierra con `cancel` y se propone de nuevo.
 
 **Revocación**: borrar la línea de `authorized_keys` (efecto en el siguiente login); `WRITE_VERBS=off` (corta
 `approve`/`step` al instante); o `sudo bash ops/st-ops/uninstall.sh` (quita todo acceso, conserva `/var/lib/st-ops`).
+
+## Emergencia: lo que la persona corre en el host (paso 5 de la propuesta)
+
+Cuando Shared Terminal no responde no hay backend, agentes ni chat: la persona entra por SSH al host y corre
+`st-ops-emergency`, un programa aparte que `install.sh` deja en `/usr/local/lib/st-ops/` junto a st-ops. No es un verbo
+de la cuenta `st-ops` ni usa una clave: lo corre la persona con `sudo`, por **su propia línea de sudoers**, que ni
+`install.sh` ni este repo escriben. Una sola palabra, de cuatro, y nada más: ningún comando libre ni ruta del que lo
+llama (otra cosa es `ERROR usage`, sin efecto y con su línea de auditoría). Las rutas son las fijas de `st-ops-root`.
+
+```
+sudo /usr/local/lib/st-ops/st-ops-emergency estado
+```
+
+| Orden | Qué hace | Confirmación |
+| --- | --- | --- |
+| `estado` | el contenedor del `app` y su imagen, si `/health` responde (exit 1 si no), el último pedido, si `volver` es posible y a qué imagen, el último backup verificado que sigue en el host, el último publicado en el NAS (`NIGHTLY_STATUS`), y el disco. No cambia nada | no |
+| `reiniciar` | `docker restart -t 30` del contenedor del `app` (`APP_CONTAINER` del `host.conf` del kit), nada más, y espera su `/health` hasta 120 s | no |
+| `volver` | el `bin/rollback.sh <LOG>` del kit de la release más nueva que st-ops desplegó y que no volvió ni se cerró: el mismo rollback que el verbo `rollback`, con sus mismas comprobaciones antes (ningún otro pedido activo, ningún paso `RUNNING`, el kit en el `kit-head` del pedido) y sus mismas puertas (con el backend caído, leídas del archivo de la base). Queda como el `rollback/` del pedido, con `emergency` y `by=emergency:<usuario>`; `result <id>` dice `rollback: OK · por la persona en el host …`. No migra ni restaura datos, y no agrega ni quita puertas. Si la release se cerró, ya volvió o el kit se movió, se niega con el motivo y remite a `restaurar` | escribir el código `r<N>-<sha7>-rollback` que muestra |
+| `restaurar` | el backup verificado más nuevo que sigue en el host — el último que el backup nocturno publicó en el NAS (su `status.json`) o el previo a un deploy que verificó 02 (`backup-verified` en su LOG) — y los pasos exactos de [docs/DEPLOYMENT.md → Backup & restore](../../docs/DEPLOYMENT.md#backup--restore-240): `compose stop app`, `compose run --rm --no-deps app npm run restore -- <backup> --force`, `compose up -d app`. Los corre así, en ese orden, y se detiene en el primero que falla; el restore del backend comprueba todo (manifiesto, integridad, esquema, clave) antes de escribir. Antes de pedir el nombre dice qué se pierde (todo lo escrito después del backup, con su fecha) y que mientras dura el backend está detenido (las sesiones y los agentes no responden). Reemplaza la base entera; la anterior queda al lado (`db.sqlite.replaced-<fecha>`). Sin un backup verificado en el host no improvisa: imprime el paso de la hoja para traerlo del NAS (abajo) y no hace nada | escribir `restaurar <nombre del backup>` |
+
+- `reiniciar`, `volver` y `restaurar` toman el lock de st-ops y se niegan (`ERROR busy`, sin tocar nada) si otra
+  operación lo tiene (un paso, un verbo, la cadena), si hay una unidad de deploy activa (`st-kit-*`, `st-ops-chain-*`;
+  sin poder leerlo, también) o si un paso de un pedido sigue `RUNNING`.
+- La confirmación se escribe en la terminal: sin TTY (desde un pipe, un script) se niegan; un texto distinto no toca nada.
+- Cada uno queda en `journalctl -t st-ops` (`ident=emergency:<usuario> verb=emergency-<orden>`); `reiniciar` y
+  `restaurar` dejan además su registro en `/var/lib/st-ops/ops/<UTC>-emergency-<orden>/` (`by`, `out`, `outcome`, `at`).
+- Lee el `host.conf` del kit (`ST_DIR`, `APP_CONTAINER`, `COMPOSE_PROJECT`, `APP_SERVICE`) y `st-ops.conf`, como los
+  verbos; no lee `.env` ni el `Env` de un contenedor.
+
+**La línea de sudo** no la instala nada de este repo: es un cambio de permisos de producción y va en el pedido único a
+Claude A (paso 6), con la aprobación de la persona. Es esta, una sola vez (`<usuario>` es su usuario del host; sin `NOPASSWD`, sudo
+le pide su contraseña: quien solo tenga su clave SSH no la corre):
+
+```
+sudo visudo -f /etc/sudoers.d/st-ops-emergency
+```
+```
+<usuario> ALL=(root) /usr/local/lib/st-ops/st-ops-emergency estado, /usr/local/lib/st-ops/st-ops-emergency reiniciar, /usr/local/lib/st-ops/st-ops-emergency volver, /usr/local/lib/st-ops/st-ops-emergency restaurar
+```
+
+Cada orden con su palabra: sudo no deja pasar otra. `uninstall.sh` borra el programa (`/usr/local/lib/st-ops`); la
+línea de sudo queda hasta que la persona la quite.
+
+### La hoja de emergencia (texto genérico)
+
+La versión con los datos reales del host (su nombre, el usuario, desde qué equipo se entra, dónde está el NAS) la
+guarda la persona fuera de Shared Terminal y no va a este repo. Su forma:
+
+1. **Entrar al host**: `ssh <usuario>@<host>` desde el equipo de siempre. No hace falta la web de Shared Terminal ni
+   ningún agente.
+2. **Mirar**: `sudo /usr/local/lib/st-ops/st-ops-emergency estado`. Si el backend responde, no hay emergencia del
+   backend: lo demás se pide por Chat.
+3. **El backend no responde y no hubo deploy**: `… reiniciar`. Si a los dos minutos sigue sin responder, el paso 4 (si `estado` ofrece volver) o el 5.
+4. **No responde después de un deploy** (`estado` dice `volver: posible …`): `… volver`, y escribir el código que
+   muestra. Vuelve el código a la imagen anterior; los datos quedan como están.
+5. **Los datos están mal** (o `volver` no está disponible y reiniciar no alcanzó): `… restaurar`. Muestra el backup,
+   su fecha y qué se pierde; se confirma escribiendo `restaurar <nombre>`.
+6. **Traer un backup del NAS** (cuando `restaurar` dice que no hay uno en el host): copiar del NAS a
+   `<WORKSPACE_ROOT>/.backups/<nombre>/` del host el backup que `estado` muestra como «NAS: último publicado <nombre>»
+   (publicado: tiene su `<nombre>.COMPLETE`), con el mismo nombre, y volver al paso 5. `restaurar` lo reconoce por ese
+   nombre; un backup con otro nombre no cuenta como verificado.
+7. Después, contarlo por Chat: qué orden se corrió y qué dijo (queda en `journalctl -t st-ops`).
+
 
 ## Interfaz del kit
 
@@ -643,3 +735,18 @@ el registro firmado por el mensaje que la habilitó, una sola vez), sin habilita
 evidencia que cambió, y con un deploy que no reinició o un backend que respondió (nada se mueve); el aviso de cada caso
 (texto exacto), sin `notify-url`, con permisos abiertos, enlace, dos líneas o algo que no es una URL (curl ni se llama),
 curl que falla y un HTTP 500; y la URL en ninguna salida, ni en el argv de curl, la auditoría o el estado.
+La emergencia (`st-ops-emergency`, con docker, curl y systemctl simulados y un estado propio): solo root, las mismas
+rutas fijas que `st-ops-root`; cualquier palabra que no sea una de las cuatro, dos palabras o una ruta (sin docker, con
+auditoría); `estado` arriba y caído (exit 1), solo `inspect`, sin registro; `reiniciar` con el lock tomado, con una
+unidad de deploy activa y con systemctl ilegible (no reinicia), el argv exacto, el backend que vuelve y el que no, docker
+que falla; `volver` sin release desplegada, sin TTY, con otro código, con el kit movido, con el deploy `RUNNING`, bajo
+otro pedido activo (ni intento ni kit corrido), una puerta que no mueve nada, el rollback del LOG (nunca `--check`), su
+registro `emergency`, `result` y una segunda vez; `restaurar` sin backup verificado, uno que 02 no verificó, un enlace,
+sin TTY, otro texto (sin compose), el nocturno más nuevo, el restore que se niega (no sigue a `up`), los tres pasos
+exactos en orden en el checkout, su registro, y con la cadena activa. Y que install.sh instala el programa y el repo no
+le escribe una línea de sudo, y que este README la tiene.
+El laboratorio (`lab`, con un `lab.sh` falso): identidad `read`, `WRITE_VERBS=off`, palabras de menos o de más, un nombre
+fuera de `[a-z0-9]{1,12}` y un modo desconocido (ni kit ni registro); `up` con un pedido activo y un segundo laboratorio;
+`step` y `propose` con un laboratorio abierto (con su nombre y cómo cerrarlo); el argv de cada modo y `ST_KIT_ETC`, el
+registro y su `by`, `status` con y sin laboratorio; `run` de un laboratorio no abierto, fuera de `main` y con CI rojo (sin
+kit); `run` y `down` en FAIL (sigue abierto); `down` OK (registro cerrado, corridas guardadas) y `propose` otra vez.

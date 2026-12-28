@@ -226,6 +226,7 @@ HOST_SCHEMA=(
 	"SESSION_IMAGE_MIN_FREE_GIB:uint:?"
 	"CLAIM_DRAIN_SECONDS:uint:?"
 	"AUTO_ROLLBACK_DOWN_SECONDS:uint:?"
+	"LAB_MIN_FREE_GIB:uint:?"
 )
 
 # shellcheck disable=SC2034

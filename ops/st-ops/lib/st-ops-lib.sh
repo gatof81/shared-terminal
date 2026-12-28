@@ -1373,6 +1373,8 @@ rollback_attempt() { # $1 = request dir, $2 = LOG, $3 = message id, $4 = attempt
 	mkdir "$a" || die busy "attempt $a exists"
 	echo "$3" >"$a/message"
 	echo "$ST_OPS_IDENT" >"$a/by"
+	# The owner's emergency command (st-ops-emergency volver): no chat message signs it, the owner at the host does.
+	[[ $4 == emergency ]] && touch "$a/emergency"
 	shift 4
 	[[ ${1-} == --auto ]] && touch "$a/auto"
 	trap '' HUP
@@ -1724,6 +1726,346 @@ st_ops_version() {
 	echo "unknown (the installed files are no commit of main as of $fetched; lib blob $(mirror hash-object --no-filters -- "$ST_OPS_LIB/st-ops-lib.sh" | cut -c1-12))"
 }
 
+# ── The lab: lab up|run|down <name> [<sha>] ──
+# The kit's bin/lab.sh (ops/kit/README.md): a backup restored into a lab of its own on this host, the release's
+# rehearsal there (migration, the previous image on the new schema, the restore) and its removal — every object named
+# stlab-<name>… and labelled with it, nothing else touched. No approval: it writes nothing of production. st-ops keeps
+# the register, labs/<name>/ (by, at, and one record per run), from `up` until a `down` that ended OK, and with it
+# the rules the kit cannot see: one lab at a time, none while a production request is active, and no production
+# request (propose, step) while one is open — a lab on this host once made a production check fail.
+ST_LAB_BASE=/var/tmp   # where the kit puts a lab (lib/lab.sh LAB_BASE): status reads its size there
+LAB_NAME_RE='^[a-z0-9]{1,12}$'
+open_lab() {
+	local d
+	for d in "$ST_OPS_STATE"/labs/*/; do [[ -d $d ]] && { basename "$d"; return 0; }; done
+	return 1
+}
+lab_line() { # $1 = name
+	local at size
+	at=$(cat "$ST_OPS_STATE/labs/$1/at" 2>/dev/null) && [[ $at =~ ^[0-9]+$ ]] || at=0
+	size=$(du -sh "$ST_LAB_BASE/stlab-$1" 2>/dev/null | cut -f1) || size=''
+	echo "$1 · open since $(date -u -d "@$at" +%FT%TZ) ($((($(now_epoch) - at) / 3600)) h) · ${size:-?} in $ST_LAB_BASE/stlab-$1"
+}
+no_open_lab() {
+	local n
+	n=$(open_lab) || return 0
+	die lab "lab $(lab_line "$n") is open: close it first (lab down $n)"
+}
+verb_lab() {
+	local use="lab up <name> | lab run <name> <sha40> | lab down <name>   (name: 1-12 of a-z 0-9)"
+	(($# == 2 || $# == 3)) || die usage "$use"
+	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
+	local mode=$1 n=$2 id tmp r
+	[[ $n =~ $LAB_NAME_RE ]] || die usage "$use"
+	case $mode in
+	up | down) (($# == 2)) || die usage "$use" ;;
+	run) (($# == 3)) && is_sha "$3" || die usage "$use" ;;
+	*) die usage "$use" ;;
+	esac
+	with_lock
+	case $mode in
+	up)
+		id=$(active_request) && die pending "request $id is active: no lab while a production request is"
+		no_open_lab
+		mkdir -p "$ST_OPS_STATE/labs"
+		tmp=$(mktemp -d "$ST_OPS_STATE/labs/.new.XXXXXX")
+		echo "$ST_OPS_IDENT" >"$tmp/by"
+		now_epoch >"$tmp/at"
+		mv -T "$tmp" "$ST_OPS_STATE/labs/$n"
+		;;
+	run)
+		[[ -d $ST_OPS_STATE/labs/$n ]] || die lab "no lab $n is open (lab up $n)"
+		id=$(active_request) && die pending "request $id is active: no lab while a production request is"
+		main_commit_ok "$3"
+		;;
+	down) mkdir -p "$ST_OPS_STATE/labs/$n" ;; # a lab st-ops lost track of is closed the same way: the kit removes only its own
+	esac
+	r=$ST_OPS_STATE/labs/$n/$(date -u -d "@$(now_epoch)" +%Y%m%dT%H%M%SZ)-$mode
+	mkdir "$r" || die busy "record $r exists"
+	echo "$ST_OPS_IDENT" >"$r/by"
+	kit_into "$r" lab.sh lab "$mode" "$n" "${@:3}"
+	if [[ $mode == down ]]; then
+		if ((STEP_RC == 0)); then
+			mkdir -p "$ST_OPS_STATE/labs-closed"
+			mv -T "$ST_OPS_STATE/labs/$n" "$ST_OPS_STATE/labs-closed/$n-$(date -u -d "@$(now_epoch)" +%Y%m%dT%H%M%SZ)"
+			echo "st-ops: lab $n closed; production requests may run again"
+		else
+			echo "st-ops: lab $n is still open: what the kit kept is above (root reviews it)"
+		fi
+	fi
+	return "$STEP_RC"
+}
+
+# ── The owner's emergency command on the host: estado, reiniciar, volver, restaurar ──
+# What the owner runs over SSH into the host when Shared Terminal does not answer: no backend, no agent, no chat. Its
+# own program (bin/st-ops-emergency), reached by one sudo line of the owner's that the README writes out and nothing in
+# this repo installs: it is not a verb of the st-ops account and takes no key — whoever runs it is root by sudo. One
+# word of four, nothing else: no free command, no path of the caller. Each one is what already exists: the app
+# container's restart, the kit's bin/rollback.sh of the last deployed release (recorded like the verb `rollback`), and
+# the backend's `npm run restore` exactly as docs/DEPLOYMENT.md writes it. The two that change production's code or
+# data ask for a written confirmation on a terminal, never from a pipe; the three that change something take the
+# st-ops lock and refuse while a deploy unit runs: never under a step, a verb or the chain. Its words are Spanish: the
+# owner reads them, under pressure, on a phone's SSH client.
+EMERGENCY_VERBS=" estado reiniciar volver restaurar "
+EM_POLL=2               # seconds between two /health reads after a restart or a restore
+EM_TRIES=60             # how many: 120 s, as the kit's rollback.sh waits
+EM_ANSWER_TIMEOUT=300   # seconds the confirmation waits for the owner
+em_tty() { [[ -t 0 ]]; }   # the tests stand in for a terminal
+
+# One `KEY=value` line of the kit's host.conf, by regex, never sourced (as load_host_conf).
+host_key() { # $1 = key, $2 = value regex
+	local f=$ST_OPS_KIT_ETC/host.conf v
+	[[ -f $f && ! -L $f && $(grep -c "^$1=" "$f") == 1 ]] || return 1
+	v=$(grep "^$1=" "$f")
+	v=${v#*=}; v=${v#\"}; v=${v%\"}
+	[[ $v =~ $2 ]] || return 1
+	echo "$v"
+}
+
+# The app container as it is, running or not: EM_IMAGE, EM_STATE and WR (the source of its workspaces mount).
+em_app() {
+	local facts
+	EM_IMAGE='' EM_STATE='' WR=''
+	facts=$(docker inspect --format "{{.Image}}|{{.State.Status}}|{{range .Mounts}}{{if eq .Destination \"$APP_WORKSPACES\"}}{{.Source}}{{end}}{{end}}" \
+		"$APP_CONTAINER" 2>/dev/null) || return 1
+	IFS='|' read -r EM_IMAGE EM_STATE WR <<<"$facts"
+	[[ $EM_IMAGE =~ ^sha256:[0-9a-f]{64}$ && $EM_STATE =~ ^[a-z]{1,20}$ ]] || { EM_IMAGE='' EM_STATE='' WR=''; return 1; }
+	is_abs_path "$WR" || WR=''
+}
+# The backend's /health on the loopback port it publishes (the kit's own check: 01, 05, rollback.sh).
+em_health() {
+	local port
+	port=$(docker inspect --format '{{with index .NetworkSettings.Ports "3001/tcp"}}{{(index . 0).HostPort}}{{end}}' "$APP_CONTAINER" 2>/dev/null) || return 1
+	[[ $port =~ ^[0-9]{1,5}$ ]] || return 1
+	[[ $(curl -sf --max-time 5 "http://localhost:$port/health" 2>/dev/null) == '{"ok":true}' ]]
+}
+em_wait_health() {
+	local i
+	for ((i = 0; i < EM_TRIES; i++)); do
+		em_health && return 0
+		sleep "$EM_POLL"
+	done
+	return 1
+}
+
+# Nothing of st-ops runs: its lock is free (a step, a verb, the chain hold it) and no deploy unit is active (02b and 04
+# run as st-kit-* units outside the lock). Unreadable is not "nothing": systemctl failing refuses too.
+em_quiet() {
+	local u
+	exec 9>"$ST_OPS_STATE/st-ops.lock"
+	flock -n 9 || die busy "otra operación de st-ops está corriendo (un paso, un verbo o la cadena): no se tocó nada; probá de nuevo en unos minutos (estado)"
+	u=$(systemctl list-units --plain --no-legend --state=active 'st-kit-*' 'st-ops-chain-*' 2>/dev/null) ||
+		die busy "no se pudo leer si hay un paso de deploy corriendo (systemctl): no se tocó nada"
+	[[ -z $u ]] || die busy "hay un paso de deploy corriendo ($(awk '{print $1}' <<<"$u" | paste -sd' ')): no se tocó nada"
+	local d
+	for d in "$ST_OPS_STATE"/requests/*/; do
+		[[ -f $d/request.txt ]] && any_running "${d%/}" &&
+			die busy "un paso del pedido $(basename "$d") sigue sin resultado (RUNNING): no se tocó nada"
+	done
+	return 0
+}
+
+# The owner types the exact text, on the terminal; anything else changes nothing.
+em_confirm() { # $1 = the text
+	local a=''
+	em_tty || die confirm "esta orden se confirma escribiendo en la terminal, no desde un pipe: no se tocó nada"
+	printf 'Para seguir, escribí exactamente: %s\n> ' "$1"
+	read -r -t "$EM_ANSWER_TIMEOUT" a || true
+	echo
+	[[ $a == "$1" ]] || die confirm "no coincide: no se tocó nada"
+}
+
+# The newest verified backup still on the host, by its manifest's time: the nightly's last published one (its
+# status.json: compared with the NAS's checksums before its marker) and each release's pre-deploy backup that 02
+# verified (backup-verified in its LOG). Sets EM_BK (host path), EM_BK_FROM and EM_BK_T.
+em_backup() {
+	local d log n
+	EM_BK='' EM_BK_FROM='' EM_BK_T=0
+	[[ -n $WR && -d $WR/.backups && ! -L $WR/.backups ]] || return 1
+	if [[ -n $NIGHTLY_STATUS && -f $NIGHTLY_STATUS && ! -L $NIGHTLY_STATUS ]]; then
+		n=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("lastPublished") or "")' "$NIGHTLY_STATUS" 2>/dev/null) || n=''
+		[[ $n =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z$ ]] && em_candidate "$WR/.backups/$n" "el backup nocturno, publicado en el NAS"
+	fi
+	for d in "$ST_OPS_STATE"/requests/*/; do
+		log=$(request_log "${d%/}") || continue
+		[[ -e $log/backup-verified && -f $log/backup-dir.txt ]] || continue
+		em_candidate "$(<"$log/backup-dir.txt")" "el backup previo al deploy de $(request_field "${d%/}/request.txt" release), verificado por el paso 02"
+	done
+	[[ -n $EM_BK ]]
+}
+em_candidate() { # $1 = host path, $2 = where it comes from
+	local p=$1 t
+	[[ ${p%/*} == "$WR/.backups" && ${p##*/} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ && -d $p && ! -L $p && -f $p/manifest.json && ! -L $p/manifest.json ]] || return 0
+	t=$(stat -c %Y "$p/manifest.json")
+	((t > EM_BK_T)) || return 0
+	EM_BK=$p EM_BK_FROM=$2 EM_BK_T=$t
+}
+
+# Where `volver` goes, or why it cannot: the newest release st-ops deployed, not rolled back, not closed. Sets
+# EM_RB_D, EM_RB_CODE, EM_RB_LINE, or EM_RB_WHY.
+em_rollback_target() {
+	local d id
+	EM_RB_D='' EM_RB_CODE='' EM_RB_LINE='' EM_RB_WHY=''
+	d=$(last_deployed_request) || { EM_RB_WHY="st-ops no desplegó ninguna release en este host"; return 1; }
+	id=$(basename "$d")
+	[[ -e $d/rollback ]] && { EM_RB_WHY="la release del pedido $id ya volvió atrás ($(<"$d/rollback/outcome"))"; return 1; }
+	[[ -e $d/release-closed ]] && { EM_RB_WHY="la persona cerró la release del pedido $id: ya no tiene vuelta atrás"; return 1; }
+	EM_RB_CODE=$(approval_code "$d/request.txt") || { EM_RB_WHY="el pedido $id no nombra su release"; return 1; }
+	EM_RB_CODE+=-rollback
+	EM_RB_D=$d
+	EM_RB_LINE="$(request_field "$d/request.txt" release) (pedido $id) a la imagen protegida $(data_value "$(data_file "$d")" FROM_IMAGE '^sha256:[0-9a-f]{64}$' | cut -c8-19 || echo '?') (commit $(request_field "$d/request.txt" from | cut -c1-7))"
+}
+
+em_estado() {
+	local d last='' rc=0
+	if em_app; then echo "contenedor: $APP_CONTAINER $EM_STATE · imagen ${EM_IMAGE:7:12}"
+	else echo "contenedor: $APP_CONTAINER no se pudo leer (docker inspect)"; fi
+	if em_health; then echo "backend: responde (/health)"; else echo "backend: NO responde (/health)"; rc=1; fi
+	for d in "$ST_OPS_STATE"/requests/*/; do [[ -f $d/request.txt ]] && last=${d%/}; done
+	if [[ -n $last ]]; then echo "último pedido: $(basename "$last") $(request_state "$last")"; else echo "último pedido: ninguno"; fi
+	if em_rollback_target; then echo "volver: posible, $EM_RB_LINE"; else echo "volver: no disponible ($EM_RB_WHY)"; fi
+	if em_backup; then echo "último backup verificado en el host: ${EM_BK##*/} · $(date -u -d "@$EM_BK_T" +%FT%TZ) · $EM_BK_FROM"
+	else echo "último backup verificado en el host: ninguno"; fi
+	if [[ -n $NIGHTLY_STATUS && -n $NIGHTLY_MAX_AGE && -f $NIGHTLY_STATUS && ! -L $NIGHTLY_STATUS ]] &&
+		d=$(python3 -I -c "$FILTER_PY" nightly "$NIGHTLY_STATUS" "$(now_epoch)" "$NIGHTLY_MAX_AGE" 2>/dev/null); then
+		echo "NAS: último publicado $(kv_field "$d" NIGHTLY_LAST_PUBLISHED || echo '?') ($(kv_field "$d" NIGHTLY_LAST_PUBLISHED_AT || echo '?')) · última corrida $(kv_field "$d" NIGHTLY_LAST_RESULT || echo '?') · fresco: $(kv_field "$d" NIGHTLY_FRESH || echo '?')"
+	else echo "NAS: sin dato (NIGHTLY_STATUS de st-ops.conf ausente o ilegible)"; fi
+	local paths=(/ "$ST_OPS_STATE")
+	[[ -n $WR ]] && paths+=("$WR")
+	echo "disco:"
+	df -h --output=target,size,avail,pcent -- "${paths[@]}" 2>&1 | awk 'NR == 1 || !seen[$1]++' | sed 's/^/  /' || true
+	return "$rc"
+}
+
+em_reiniciar() {
+	local r rc
+	em_quiet
+	r=$(ops_record emergency-reiniciar)
+	echo "$ST_OPS_IDENT" >"$r/by"
+	echo "reiniciar: solo el contenedor $APP_CONTAINER (docker restart), nada más"
+	trap '' HUP
+	set +e
+	docker restart -t 30 "$APP_CONTAINER" >"$r/out" 2>&1
+	rc=$?
+	set -e
+	if ((rc != 0)); then
+		echo "FAIL docker rc=$rc" >"$r/outcome"
+		now_epoch >"$r/at"
+		die restart "docker restart falló (rc $rc): nada más se tocó"
+	fi
+	if em_wait_health; then echo OK >"$r/outcome"; echo "backend: responde de nuevo"; rc=0
+	else
+		echo "FAIL no health" >"$r/outcome"
+		echo "backend: sigue sin responder a los $((EM_TRIES * EM_POLL)) s; las otras órdenes: volver (la imagen anterior) o restaurar (los datos)"
+		rc=1
+	fi
+	now_epoch >"$r/at"
+	return "$rc"
+}
+
+# The kit's rollback.sh of the newest deployed release, as the verb `rollback` runs it (same checks before, same
+# record), signed by the owner at the host instead of a chat message: with the backend down nobody can write one.
+em_volver() {
+	local d id log head other
+	em_quiet
+	em_rollback_target || die order "no hay a qué volver: $EM_RB_WHY. Para volver a los datos de un backup: restaurar"
+	d=$EM_RB_D id=$(basename "$EM_RB_D")
+	request_state "$d" >/dev/null
+	other=$(active_request) && [[ $other != "$id" ]] && die pending "el pedido $other está activo: volver atrás otra release quedaría debajo de él"
+	log=$(request_log "$d") || die request "el pedido $id no tiene un LOG válido"
+	head=$(request_field "$d/request.txt" kit-head) || die request "el pedido $id no nombra su kit-head"
+	[[ $(kit_head) == "$head" ]] || die kit "el kit no está en el commit del pedido (${head:0:12}): su vuelta atrás está atada a ese commit. Para volver a los datos de un backup: restaurar"
+	echo "volver: $EM_RB_LINE, con el rollback.sh del kit y sus mismas puertas (con el backend caído las lee del archivo de la base)."
+	echo "No migra ni restaura datos: el esquema queda como lo dejó la release."
+	em_confirm "$EM_RB_CODE"
+	rollback_attempt "$d" "$log" host emergency "$log"
+	if ((RB_MOVED)); then echo "volver: $RB_OUTCOME; el app arrancó con la imagen anterior (estado para ver si responde)"
+	else echo "volver: $RB_OUTCOME antes de mover nada: el app no se tocó"; fi
+	return "$STEP_RC"
+}
+
+# The newest verified backup on the host into production, by the steps docs/DEPLOYMENT.md → Backup & restore writes
+# (stop the app, `npm run restore -- <dir> --force` in a container of its own, up): the backend's restore decides
+# everything it checks (manifest, integrity, schema, key) before its first write.
+em_dc() { (cd "$ST_DIR" && docker compose -p "$EM_PROJECT" "$@" </dev/null); }
+em_into() { # $1 = record dir, rest = command: its output to the owner and to the record's out
+	"${@:2}" 2>&1 | tee -p -a "$1/out"
+	return "${PIPESTATUS[0]}"
+}
+em_restaurar() {
+	local name inside r rc=0 step
+	em_quiet
+	em_app || die app "no se pudo leer el contenedor $APP_CONTAINER (docker inspect): no se tocó nada"
+	[[ -n $WR ]] || die app "no se pudo leer WORKSPACE_ROOT del montaje de $APP_CONTAINER: no se tocó nada"
+	if ! em_backup; then
+		echo "restaurar: no hay en este host un backup verificado (ni el nocturno publicado ni el previo a un deploy)."
+		echo "Hoja de emergencia, paso «Traer un backup del NAS»: copiar el último publicado (el que estado nombra, con su <nombre>.COMPLETE) a $WR/.backups/<nombre>/, y después restaurar otra vez."
+		return 1
+	fi
+	name=${EM_BK##*/}
+	inside=$APP_WORKSPACES/.backups/$name
+	echo "último backup verificado: $name · $(date -u -d "@$EM_BK_T" +%FT%TZ) · $EM_BK_FROM"
+	echo "Se pierde todo lo escrito después del $(date -u -d "@$EM_BK_T" '+%F a las %H:%M UTC'): mensajes, tareas, sesiones y cambios de"
+	echo "configuración. Reemplaza la base entera; la de ahora queda al lado (db.sqlite.replaced-<fecha>) y no se borra sola;"
+	echo "los workspaces se extraen encima de lo que hay. Mientras dura, el backend está detenido: las sesiones y los agentes"
+	echo "no responden."
+	echo "Los pasos, exactamente (docs/DEPLOYMENT.md → Backup & restore):"
+	echo "  cd $ST_DIR"
+	echo "  docker compose -p $EM_PROJECT stop $EM_SERVICE"
+	echo "  docker compose -p $EM_PROJECT run --rm --no-deps $EM_SERVICE npm run restore -- $inside --force"
+	echo "  docker compose -p $EM_PROJECT up -d $EM_SERVICE"
+	em_confirm "restaurar $name"
+	r=$(ops_record emergency-restaurar)
+	echo "$ST_OPS_IDENT" >"$r/by"
+	echo "$name" >"$r/backup"
+	trap '' HUP
+	set +e
+	for step in stop restore up ''; do
+		case $step in
+		stop) em_into "$r" em_dc stop "$EM_SERVICE" ;;
+		restore) em_into "$r" em_dc run --rm --no-deps "$EM_SERVICE" npm run restore -- "$inside" --force ;;
+		up) em_into "$r" em_dc up -d "$EM_SERVICE" ;;
+		'') break ;;
+		esac || break
+	done
+	set -e
+	if [[ -n $step ]]; then
+		echo "FAIL $step" >"$r/outcome"
+		now_epoch >"$r/at"
+		echo "restaurar: falló en «$step» (la salida, arriba; el restore no escribe nada si algo de lo que comprueba falla). El app puede haber quedado detenido: reiniciar lo levanta (estado para ver)."
+		return 1
+	fi
+	if em_wait_health; then echo OK >"$r/outcome"; echo "restaurar: hecho; el backend responde con los datos de $name"
+	else echo "FAIL no health" >"$r/outcome"; echo "restaurar: el restore terminó pero el backend no responde a los $((EM_TRIES * EM_POLL)) s (estado)"; rc=1; fi
+	now_epoch >"$r/at"
+	return "$rc"
+}
+
+st_ops_emergency_main() {
+	local who=${SUDO_USER:-root}
+	[[ $who =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || who=unknown
+	ST_OPS_IDENT=emergency:$who
+	ST_OPS_VERB=emergency-invalid
+	trap 'st_ops_audit "rc=$? ${ST_OPS_CODE:+code=$ST_OPS_CODE}"' EXIT
+	(($# == 1)) && [[ $EMERGENCY_VERBS == *" $1 "* ]] ||
+		die usage "st-ops-emergency estado | reiniciar | volver | restaurar   (una palabra, nada más)"
+	ST_OPS_VERB=emergency-$1
+	mkdir -p "$ST_OPS_STATE"
+	chmod 0700 "$ST_OPS_STATE"
+	load_conf
+	load_host_conf || die conf "$HOST_WHY"
+	EM_PROJECT=$(host_key COMPOSE_PROJECT '^[a-z0-9][a-z0-9_-]{0,62}$') || die conf "$ST_OPS_KIT_ETC/host.conf: need exactly one valid COMPOSE_PROJECT="
+	EM_SERVICE=$(host_key APP_SERVICE '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$') || die conf "$ST_OPS_KIT_ETC/host.conf: need exactly one valid APP_SERVICE="
+	command -v docker >/dev/null || die docker "no hay docker en este host"
+	STEP_RC=0
+	case $1 in
+	estado) em_estado ;;
+	reiniciar) em_reiniciar ;;
+	volver) em_volver ;;
+	restaurar) em_restaurar ;;
+	esac
+}
+
 # ── Verbs ────────────────────────────────────────────────────────────────
 
 verb_help() {
@@ -1757,6 +2099,10 @@ st-ops verbs:
   settle <id> <message id>            the owner's "OK <code>-settle": a RUNNING step that is provably dead, closed as FAIL
   cleanup-plan                        the host's leftovers with their size, and the plan's code
   cleanup <plan> <message id>         the owner's "OK clean-<plan>": exactly that list removed, then sessions ⊆ folders
+  lab up <name>                       a lab: the newest backup restored apart, a backend of the running image on it
+  lab run <name> <sha>                the rehearsal on the lab: its backup, <sha>'s boot (migration, invariants), the
+                                      previous image on the new schema, the restore; one lab, no production request
+  lab down <name>                     exactly what has the lab's name and label removed; production may run again
 TXT
 }
 
@@ -1770,6 +2116,8 @@ verb_status() {
 	fi
 	echo "deployed-app: ${img:-not running}"
 	echo "write-verbs: $WRITE_VERBS"
+	local n
+	if n=$(open_lab); then echo "lab: $(lab_line "$n")"; else echo "lab: none"; fi
 	local d last=''
 	# Request ids start with their UTC time: the glob's (sorted) last one is the newest.
 	for d in "$ST_OPS_STATE"/requests/*/; do [[ -d $d ]] && last=$(basename "$d"); done
@@ -1784,6 +2132,7 @@ verb_propose() {
 	local tmp from target rel sum head ci kitci now exp id d n line
 	with_lock
 	id=$(active_request) && die pending "request $id is active (cancel it or finish it first)"
+	no_open_lab
 	mkdir -p "$ST_OPS_STATE/requests"
 	local prev accepted=''
 	tmp=$(mktemp "$ST_OPS_STATE/propose.XXXXXX")
@@ -1918,6 +2267,7 @@ verb_step() {
 	local s=$2 msg=${3:-} i prev=preflight
 	with_lock
 	open_request "$1"
+	no_open_lab
 	for ((i = 0; i < ${#STEP_ORDER[@]}; i++)); do [[ ${STEP_ORDER[i]} == "$s" ]] && break; prev=${STEP_ORDER[i]}; done
 	((i < ${#STEP_ORDER[@]})) || die usage "unknown step (steps: ${STEP_ORDER[*]})"
 	[[ -e $D/approved ]] || die approval "request not approved by the owner"
@@ -2186,7 +2536,11 @@ verb_result() {
 	[[ -d $d/settled ]] && echo "settled: $(paste -sd' ' "$d/settled/steps") FAIL · firmado por la persona (mensaje $(<"$d/settled/message"))"
 	[[ -d $d/release-closed ]] && echo "release-closed: firmado por la persona (mensaje $(<"$d/release-closed/message")) · $(date -u -d "@$(<"$d/release-closed/at")" +%FT%TZ)"
 	if [[ -d $d/rollback ]]; then
-		echo "rollback: $(<"$d/rollback/outcome")$([[ -e $d/rollback/auto ]] && echo " · automática (backend caído)") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
+		if [[ -e $d/rollback/emergency ]]; then
+			echo "rollback: $(<"$d/rollback/outcome") · por la persona en el host (st-ops-emergency volver, $(<"$d/rollback/by")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
+		else
+			echo "rollback: $(<"$d/rollback/outcome")$([[ -e $d/rollback/auto ]] && echo " · automática (backend caído)") · firmado por la persona (mensaje $(<"$d/rollback/message")) · $(date -u -d "@$(<"$d/rollback/at")" +%FT%TZ)"
+		fi
 	elif [[ -d $d/rollback-attempts ]]; then
 		echo "rollback: not run; attempts that moved nothing: $(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 	fi
@@ -2293,6 +2647,7 @@ st_ops_main() {
 	settle) verb_settle "$@" ;;
 	cleanup-plan) verb_cleanup_plan "$@" ;;
 	cleanup) verb_cleanup "$@" ;;
+	lab) verb_lab "$@" ;;
 	*) die usage "unknown verb (try: help)" ;;
 	esac
 }

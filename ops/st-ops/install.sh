@@ -22,7 +22,7 @@ fi
 
 install -d -o root -g root -m 0755 /usr/local/lib/st-ops /etc/st-ops
 install -d -o root -g root -m 0700 /var/lib/st-ops
-install -o root -g root -m 0755 "$here/bin/st-ops-dispatch" "$here/bin/st-ops-root" /usr/local/lib/st-ops/
+install -o root -g root -m 0755 "$here/bin/st-ops-dispatch" "$here/bin/st-ops-root" "$here/bin/st-ops-emergency" /usr/local/lib/st-ops/
 install -o root -g root -m 0644 "$here/lib/st-ops-lib.sh" /usr/local/lib/st-ops/
 [[ -f /etc/st-ops/st-ops.conf ]] || install -o root -g root -m 0644 "$here/etc/st-ops/st-ops.conf.example" /etc/st-ops/st-ops.conf
 for f in authorized_keys identities; do
@@ -50,6 +50,9 @@ if ! grep -qE '^KIT_CLONE=/' /etc/st-ops/st-ops.conf; then
 	echo "NOTE: set KIT_CLONE=<absolute path of root's clone> in /etc/st-ops/st-ops.conf (the kit is its ops/kit):"
 	echo "      until then every st-ops verb refuses (ERROR conf: missing KIT_CLONE)."
 fi
+# The owner's emergency command is installed, never granted: its sudo line is the owner's own (README → Emergencia).
+grep -rqs 'st-ops-emergency' /etc/sudoers.d/ ||
+	echo "NOTE: the emergency command (/usr/local/lib/st-ops/st-ops-emergency) needs your own sudo line: README → Emergencia."
 # The signature approval's file (before 2026-11-23) is no longer read; it is left for the owner to remove.
 [[ ! -e /etc/st-ops/allowed_signers ]] || echo "NOTE: /etc/st-ops/allowed_signers is no longer used (chat approval): remove it when convenient."
 if grep -qE '^SIGNED_VERBS=' /etc/st-ops/st-ops.conf; then

@@ -128,6 +128,7 @@ elif [[ ! -e $T/rb-nomove && ! -e $T/busy-rollback.sh ]]; then date -u >"$1/roll
 # $T/rt-evidence: what restore-test prints as its evidence line (the previous image on the migrated copy).
 kit_script restore-test.sh 'echo "  restored and migrated twice"; [[ -f $T/rt-evidence ]] && cat "$T/rt-evidence"'
 kit_script session-image.sh 'echo "  built by its gated script"'
+kit_script lab.sh 'echo "  lab $1 $2"'
 # cleanup.sh plan prints a list and PLAN=<$T/plan-id, else 0123456789ab>; apply prints the control.
 kit_script cleanup.sh 'if [[ $1 == plan ]]; then echo "  image st-backup-tool:x 10"; echo "TOTAL_BYTES=10"; echo "PLAN=$(cat "$T/plan-id" 2>/dev/null || echo 0123456789ab)"
 else echo "  sessions ⊆ folders: ok"; fi'
@@ -2362,6 +2363,326 @@ grep -rqF "$SECRET_TOPIC" "$ST_OPS_STATE" && ko "the notify URL reached st-ops's
 rm -f "$nurl" "$T/rt-evidence"
 cancel_active
 
+# ── The owner's emergency command (st-ops-emergency: estado, reiniciar, volver, restaurar) ──
+cancel_active
+# Its own state: no request of the sections above.
+EMS=$T/state-em
+mkdir -m 0700 "$EMS"
+echo "ST_OPS_STATE=$EMS" >"$T/st-extra.sh"
+# The program itself: root only, and the same fixed paths as st-ops-root.
+expect_rc 2 "st-ops-emergency refuses a user that is not root" bash "$here/bin/st-ops-emergency" estado
+expect_out "^ERROR usage: sudo /usr/local/lib/st-ops/st-ops-emergency" "not root: it says how to run it"
+[[ $(grep -E '^ST_OPS_[A-Z_]+=' "$here/bin/st-ops-emergency") == "$(grep -E '^ST_OPS_[A-Z_]+=' "$here/bin/st-ops-root")" ]] && ok ||
+	ko "st-ops-emergency and st-ops-root fix different paths"
+# The host: the kit's host.conf, a checkout dir for compose, the app's workspaces with their backups.
+EMCO=$T/em-co EMWR=$T/em-wr
+mkdir -p "$EMCO" "$EMWR/.backups"
+printf 'ST_DIR=%s\nCOMPOSE_PROJECT=stproj\nAPP_SERVICE=app\nAPP_CONTAINER=stproj-app-1\n' "$EMCO" >"$ST_OPS_KIT_ETC/host.conf"
+EMIMG=sha256:$(printf 'c%.0s' {1..64})
+# docker: inspect answers the image, $T/em-state (running) and the workspaces mount, and the loopback port only while
+# the backend is "up" ($T/em-up); restart and compose are logged; $T/em-comes-back makes a restart or an up bring
+# the backend back; $T/em-restart-fail and $T/em-restore-fail make those fail.
+cat >"$T/fakebin/docker" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/em-docker.log"
+case \$1 in
+inspect)
+	[[ \$2 == --format && \$# == 4 && \$4 == stproj-app-1 ]] || exit 9
+	if [[ \$3 == *NetworkSettings* ]]; then [[ -e $T/em-up ]] && echo 43001; exit 0; fi
+	echo "$EMIMG|\$(cat "$T/em-state" 2>/dev/null || echo running)|$EMWR" ;;
+restart) [[ -e $T/em-restart-fail ]] && exit 1; [[ -e $T/em-comes-back ]] && touch "$T/em-up"; exit 0 ;;
+compose)
+	echo "compose in \$PWD" >>"$T/em-docker.log"
+	[[ \$* == *"npm run restore"* && -e $T/em-restore-fail ]] && { echo "[restore] refused: schema newer than this code"; exit 1; }
+	[[ \$* == *"up -d"* && -e $T/em-comes-back ]] && touch "$T/em-up"
+	exit 0 ;;
+*) exit 9 ;;
+esac
+EOF
+cat >"$T/fakebin/curl" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/em-curl.log"
+[[ \${*: -1} == http://localhost:43001/health && -e $T/em-up ]] && { printf '{"ok":true}'; exit 0; }
+exit 7
+EOF
+# systemctl list-units: the active deploy units in $T/em-units; $T/em-sysfail makes it fail.
+cat >"$T/fakebin/systemctl" <<EOF
+#!/bin/bash
+[[ -e $T/em-sysfail ]] && exit 1
+[[ \$1 == list-units ]] && { cat "$T/em-units" 2>/dev/null; exit 0; }
+exit 0
+EOF
+chmod +x "$T/fakebin/docker" "$T/fakebin/curl" "$T/fakebin/systemctl"
+# One run as root runs it after sudo: the program's library, a terminal when $T/em-tty exists, stdin = the answer.
+em() {
+	(
+		set -euo pipefail
+		# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+		source "$here/lib/st-ops-lib.sh"
+		logger() { echo "$*" >>"$T/audit.log"; }
+		em_tty() { [[ -e $T/em-tty ]]; }
+		# shellcheck disable=SC2031 # this subshell's own PATH
+		PATH="$T/fakebin:$PATH"
+		EM_POLL=0 EM_TRIES=2
+		tick=$(($(cat "$T/tick" 2>/dev/null || echo 0) + 1)); echo "$tick" >"$T/tick"
+		now_epoch() { echo $(($(date -u +%s) + tick)); }
+		# shellcheck source=/dev/null
+		[[ -f $T/st-extra.sh ]] && source "$T/st-extra.sh"
+		SUDO_USER=owneruser st_ops_emergency_main "$@"
+	)
+}
+em_reset() {
+	rm -f "$T/em-up" "$T/em-state" "$T/em-comes-back" "$T/em-restart-fail" "$T/em-restore-fail" "$T/em-units" "$T/em-sysfail" "$T/em-tty"
+	: >"$T/em-docker.log"
+}
+em_reset
+# One word of four, nothing else: no free command, no path.
+for bad in "" "estado extra" "reboot" "restaurar /tmp/x" "volver r7" "sh -c id"; do
+	read -r -a w <<<"$bad"
+	expect_rc 2 "emergency refuses [$bad]" em "${w[@]}"
+	expect_out "^ERROR usage: st-ops-emergency estado \| reiniciar \| volver \| restaurar" "refusal [$bad] lists the four words"
+done
+[[ ! -s $T/em-docker.log ]] && ok || ko "a refused emergency word ran docker: $(cat "$T/em-docker.log")"
+grep -q "ident=emergency:owneruser verb=emergency-invalid .*code=usage" "$T/audit.log" && ok || ko "the audit names the owner and the refusal"
+
+# ── estado ──
+touch "$T/em-up"
+expect_rc 0 "estado, backend up" em estado
+expect_line "contenedor: stproj-app-1 running · imagen cccccccccccc" "estado: container and image"
+expect_line "backend: responde (/health)" "estado: health"
+expect_line "último pedido: ninguno" "estado: no request yet"
+expect_line "último backup verificado en el host: ninguno" "estado: no backup yet"
+expect_out "^disco:$" "estado: disk"
+rm "$T/em-up"
+echo restarting >"$T/em-state"
+expect_rc 1 "estado, backend down: exit 1" em estado
+expect_line "backend: NO responde (/health)" "estado: the backend does not answer"
+expect_line "contenedor: stproj-app-1 restarting · imagen cccccccccccc" "estado: the container's state"
+grep -vE '^inspect ' "$T/em-docker.log" && ko "estado ran a docker command other than inspect" || ok
+compgen -G "$EMS/ops/*-emergency-*" >/dev/null && ko "estado left a record" || ok
+
+# ── reiniciar ──
+em_reset
+exec 8>"$EMS/st-ops.lock"
+flock -n 8
+expect_rc 2 "reiniciar while st-ops holds its lock" em reiniciar
+expect_out "^ERROR busy: otra operación de st-ops está corriendo" "reiniciar: the lock"
+exec 8>&-
+echo 'st-kit-7-04-deploy.service loaded active running deploy' >"$T/em-units"
+expect_rc 2 "reiniciar during a deploy unit" em reiniciar
+expect_out "^ERROR busy: hay un paso de deploy corriendo \(st-kit-7-04-deploy.service\)" "reiniciar: a deploy unit"
+rm "$T/em-units"
+touch "$T/em-sysfail"
+expect_rc 2 "reiniciar when systemctl cannot say" em reiniciar
+expect_out "^ERROR busy: no se pudo leer si hay un paso de deploy corriendo" "reiniciar: unreadable is not nothing"
+rm "$T/em-sysfail"
+grep -q '^restart' "$T/em-docker.log" && ko "a refused reiniciar restarted the app" || ok
+touch "$T/em-comes-back"
+expect_rc 0 "reiniciar" em reiniciar
+[[ $(grep -c '^restart' "$T/em-docker.log") == 1 ]] && grep -qx 'restart -t 30 stproj-app-1' "$T/em-docker.log" && ok ||
+	ko "reiniciar: one docker restart of the app only: $(cat "$T/em-docker.log")"
+expect_line "backend: responde de nuevo" "reiniciar: health back"
+r=$(find "$EMS/ops" -maxdepth 1 -name "*-emergency-reiniciar" | LC_ALL=C sort | tail -n 1)
+[[ $(cat "$r/outcome") == OK && $(cat "$r/by") == emergency:owneruser ]] && ok || ko "reiniciar: its record"
+em_reset
+expect_rc 1 "reiniciar, the backend does not come back" em reiniciar
+expect_out "^backend: sigue sin responder" "reiniciar: says it is still down"
+touch "$T/em-restart-fail"
+expect_rc 2 "reiniciar, docker restart fails" em reiniciar
+expect_out "^ERROR restart: docker restart falló" "reiniciar: the failure"
+em_reset
+
+# ── volver ──
+expect_rc 2 "volver with no deployed release" em volver
+expect_out "^ERROR order: no hay a qué volver: st-ops no desplegó ninguna release" "volver: nothing deployed"
+expect_rc 0 "propose X" propose "$base" "$two"
+idX=$(new_id)
+upto_backup "$idX"
+for s in offhost rollback-proof deploy; do st qa step "$idX" "$s" >/dev/null 2>&1; done
+logX=$(cat "$EMS/requests/$idX/log")
+rbX=r7-${two:0:7}-rollback
+: >"$T/kit.log"
+expect_rc 2 "volver without a terminal" em volver <<<"$rbX"
+expect_out "^ERROR confirm: esta orden se confirma escribiendo en la terminal" "volver: never from a pipe"
+touch "$T/em-tty"
+expect_rc 2 "volver, another text typed" em volver <<<"r8-${two:0:7}-rollback"
+expect_out "ERROR confirm: no coincide: no se tocó nada$" "volver: the text must match"
+expect_out "Para seguir, escribí exactamente: $rbX" "volver: it asks for the rollback's code"
+expect_out "^volver: r7 \(pedido $idX\) a la imagen protegida" "volver: says what it goes back to"
+kit_move
+expect_rc 2 "volver with the kit moved" em volver <<<"$rbX"
+expect_out "^ERROR kit: el kit no está en el commit del pedido .*Para volver a los datos de un backup: restaurar$" "volver: no rollback with another kit, and it points to restaurar"
+git -C "$up" reset -q --hard HEAD~1
+mv "$logX/04-deploy.result" "$T/keep-result"
+expect_rc 2 "volver while deploy is RUNNING" em volver <<<"$rbX"
+expect_out "^ERROR busy: un paso del pedido $idX sigue sin resultado" "volver: a RUNNING step"
+mv "$T/keep-result" "$logX/04-deploy.result"
+st qa cancel "$idX" >/dev/null 2>&1
+expect_rc 0 "propose G (active)" propose "$base" "$two"
+idG=$(new_id)
+expect_rc 2 "volver of X while G is active" em volver <<<"$rbX"
+expect_out "^ERROR pending: el pedido $idG está activo" "volver: not under an active request"
+st qa cancel "$idG" >/dev/null 2>&1
+mkdir "$EMS/requests/$idX/release-closed"
+expect_rc 2 "volver of a closed release" em volver <<<"$rbX"
+expect_out "^ERROR order: no hay a qué volver: la persona cerró la release del pedido $idX: ya no tiene vuelta atrás. Para volver a los datos de un backup: restaurar$" "volver: a closed release, and it points to restaurar"
+rmdir "$EMS/requests/$idX/release-closed"
+grep -q '^rollback.sh' "$T/kit.log" && ko "a refused volver ran the kit" || ok
+[[ ! -e $EMS/requests/$idX/rollback-attempts ]] && ok || ko "a refused volver left an attempt"
+touch "$T/rb-nomove"
+expect_rc 0 "volver: a gate refuses, nothing moves" em volver <<<"$rbX"
+expect_out "^volver: OK antes de mover nada: el app no se tocó$" "volver: nothing moved"
+rm "$T/rb-nomove"
+expect_rc 0 "volver" em volver <<<"$rbX"
+[[ $(grep '^rollback.sh' "$T/kit.log" | tail -n 1) == "rollback.sh $logX" ]] && ok ||
+	ko "volver: the kit's rollback.sh of the LOG, never --check: $(grep rollback.sh "$T/kit.log")"
+expect_out "^volver: OK; el app arrancó con la imagen anterior" "volver: moved"
+[[ -e $EMS/requests/$idX/rollback/emergency && $(cat "$EMS/requests/$idX/rollback/by") == emergency:owneruser ]] && ok ||
+	ko "volver: the request's rollback record, by the owner at the host"
+expect_rc 0 "result X after volver" st qa result "$idX"
+expect_out "^rollback: OK · por la persona en el host \(st-ops-emergency volver, emergency:owneruser\)" "result: the rollback came from the host"
+expect_rc 2 "volver twice" em volver <<<"$rbX"
+expect_out "^ERROR order: no hay a qué volver: la release del pedido $idX ya volvió atrás" "volver: once per release"
+grep -q 'verb=emergency-volver' "$T/audit.log" && ok || ko "volver: its audit line"
+
+# ── restaurar ──
+em_reset
+expect_rc 1 "restaurar with no verified backup on the host" em restaurar
+expect_out "^restaurar: no hay en este host un backup verificado" "restaurar: no backup"
+expect_out "^Hoja de emergencia, paso «Traer un backup del NAS»: copiar el último publicado .* a $EMWR/.backups/<nombre>/, y después restaurar otra vez.$" "restaurar: no backup, the sheet's step"
+grep -q '^compose' "$T/em-docker.log" && ko "restaurar without a backup ran compose" || ok
+# E's pre-deploy backup, verified by 02; one that 02 did not verify, and a link, do not count.
+BKE=$EMWR/.backups/pre-r7-${two:0:7}-x
+mkdir -p "$BKE" "$T/elsewhere-bk"
+echo '{"version":2}' >"$BKE/manifest.json"
+echo '{"version":2}' >"$T/elsewhere-bk/manifest.json"
+touch -d '2026-12-20 10:00' "$BKE/manifest.json"
+echo "$BKE" >"$logX/backup-dir.txt"
+expect_rc 1 "restaurar: a backup 02 did not verify does not count" em restaurar
+touch "$logX/backup-verified"
+ln -s "$T/elsewhere-bk" "$EMWR/.backups/2026-12-27T01-00-00-000Z"
+printf '{"lastPublished":"2026-12-27T01-00-00-000Z","lastPublishedAt":"2026-12-27T01:10:00Z","lastResult":"ok","lastRunAt":"2026-12-27T01:10:00Z"}\n' >"$T/em-status.json"
+CONF_EXTRA="NIGHTLY_STATUS=$T/em-status.json
+NIGHTLY_MAX_AGE=93600" conf on
+expect_rc 2 "restaurar without a terminal" em restaurar <<<"restaurar pre-r7-${two:0:7}-x"
+expect_out "^último backup verificado: pre-r7-${two:0:7}-x · 2026-12-20T10:00:00Z · el backup previo al deploy de r7" "restaurar: a link is never the backup"
+expect_out "^  docker compose -p stproj run --rm --no-deps app npm run restore -- /var/shared-terminal/workspaces/.backups/pre-r7-${two:0:7}-x --force$" "restaurar: shows the exact steps"
+touch "$T/em-tty"
+expect_rc 2 "restaurar, another text typed" em restaurar <<<"restaurar"
+expect_out "ERROR confirm: no coincide" "restaurar: the name must be typed"
+grep -q '^compose' "$T/em-docker.log" && ko "a refused restaurar ran compose" || ok
+# The nightly's published backup, newer, is the one.
+rm "$EMWR/.backups/2026-12-27T01-00-00-000Z"
+BKN=$EMWR/.backups/2026-12-27T01-00-00-000Z
+mkdir "$BKN"
+echo '{"version":2}' >"$BKN/manifest.json"
+touch -d '2026-12-27 01:05' "$BKN/manifest.json"
+touch "$T/em-restore-fail"
+expect_rc 1 "restaurar: the backend's restore refuses" em restaurar <<<"restaurar 2026-12-27T01-00-00-000Z"
+expect_out "· el backup nocturno, publicado en el NAS$" "restaurar: the newest verified one"
+expect_out "^Se pierde todo lo escrito después del 2026-12-27 a las 01:05 UTC" "restaurar: what is lost, with its date"
+expect_out "el backend está detenido: las sesiones y los agentes$" "restaurar: the sessions stop meanwhile"
+[[ $(grep -n "^Se pierde" "$T/out" | cut -d: -f1) -lt $(grep -n "^Para seguir" "$T/out" | cut -d: -f1) ]] && ok || ko "restaurar: what is lost comes before the confirmation"
+expect_out "^restaurar: falló en «restore»" "restaurar: says where it stopped"
+grep -q 'up -d' "$T/em-docker.log" && ko "restaurar went on after a failed restore" || ok
+rm "$T/em-restore-fail"
+: >"$T/em-docker.log"
+touch "$T/em-comes-back"
+expect_rc 0 "restaurar" em restaurar <<<"restaurar 2026-12-27T01-00-00-000Z"
+[[ $(grep '^compose -p' "$T/em-docker.log") == "compose -p stproj stop app
+compose -p stproj run --rm --no-deps app npm run restore -- /var/shared-terminal/workspaces/.backups/2026-12-27T01-00-00-000Z --force
+compose -p stproj up -d app" ]] && ok || ko "restaurar: exactly the documented steps, in order: $(grep '^compose' "$T/em-docker.log")"
+grep -qx "compose in $EMCO" "$T/em-docker.log" && ok || ko "restaurar: compose runs in the checkout"
+expect_line "restaurar: hecho; el backend responde con los datos de 2026-12-27T01-00-00-000Z" "restaurar: done"
+r=$(find "$EMS/ops" -maxdepth 1 -name "*-emergency-restaurar" | LC_ALL=C sort | tail -n 1)
+[[ $(cat "$r/outcome") == OK && $(cat "$r/backup") == 2026-12-27T01-00-00-000Z ]] && ok || ko "restaurar: its record"
+echo 'st-ops-chain-x.service loaded active running chain' >"$T/em-units"
+expect_rc 2 "restaurar during the chain" em restaurar <<<"restaurar 2026-12-27T01-00-00-000Z"
+em_reset
+conf on
+rm -f "$ST_OPS_KIT_ETC/host.conf" "$T/st-extra.sh"
+
+# ── The lab (lab up|run|down <name> [<sha>]): the kit's bin/lab.sh, one at a time, never beside production ──
+cancel_active
+LABS=$ST_OPS_STATE/labs
+: >"$T/kit.log"; : >"$T/kit-etc.log"
+expect_rc 2 "lab: a read-only identity" st ro lab up ab
+expect_out "^ERROR denied: identity ro is read-only" "lab is not a read verb"
+conf off
+expect_rc 2 "lab: stage 1" st qa lab up ab
+expect_out "^ERROR disabled" "lab is a write verb"
+conf on
+for bad in "up" "up Ab" "up a-b" "up abcdefghijklm" "up ab extra" "sideways ab" "run ab" "run ab 12345" "down"; do
+	read -r -a w <<<"$bad"
+	expect_rc 2 "lab refuses [$bad]" st qa lab "${w[@]}"
+	expect_out "^ERROR usage: lab up <name> \| lab run <name> <sha40> \| lab down <name>" "lab [$bad]: its usage"
+done
+[[ ! -s $T/kit.log && ! -e $LABS ]] && ok || ko "a refused lab ran the kit or registered a lab"
+# Never with a production request active.
+expect_rc 0 "propose L" propose "$base" "$two"
+idL=$(new_id)
+expect_rc 2 "lab up while a production request is active" st qa lab up ab
+expect_out "^ERROR pending: request $idL is active: no lab while a production request is" "no lab beside production"
+[[ ! -s $T/kit.log && ! -e $LABS/ab ]] && ok || ko "lab up beside production ran the kit or registered"
+# …and a lab open stops production: a step of an active request (a lab registered behind st-ops's back, here).
+sleep 1
+st qa preflight "$idL" >/dev/null 2>&1
+approve "$idL" >/dev/null 2>&1
+mkdir -p "$LABS/zz" && date -u +%s >"$LABS/zz/at"
+: >"$T/kit.log"
+expect_rc 2 "step while a lab is open" st qa step "$idL" backup
+expect_out "^ERROR lab: lab zz · open since .* is open: close it first \(lab down zz\)$" "step refused with the lab and how to close it"
+grep -q '^02-backup' "$T/kit.log" && ko "step ran the kit with a lab open" || ok
+rm -r "$LABS/zz"
+cancel_active
+# up
+: >"$T/kit.log"
+expect_rc 0 "lab up" st qa lab up ab
+[[ $(cat "$T/kit.log") == "lab.sh up ab" ]] && ok || ko "lab up: the kit's argv: $(cat "$T/kit.log")"
+grep -qx "lab.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "lab: the kit gets its data dir"
+expect_line "RESULT lab OK rc=0" "lab up: the kit's output passes through"
+[[ -f $LABS/ab/at && $(cat "$LABS/ab/by") == qa ]] && ok || ko "lab up: registered, by whom"
+r=$(find "$LABS/ab" -mindepth 1 -maxdepth 1 -name '*-up' -type d)
+[[ -n $r && $(cat "$r/outcome") == OK && $(cat "$r/by") == qa ]] && ok || ko "lab up: its record"
+expect_rc 0 "status with a lab open" st ro status
+expect_out "^lab: ab · open since [0-9T:Z-]+ \(0 h\) · \? in /var/tmp/stlab-ab$" "status: the open lab, its age and size"
+expect_rc 2 "a second lab while ab is open" st qa lab up cd
+expect_out "^ERROR lab: lab ab · open since .* is open: close it first \(lab down ab\)$" "one lab at a time"
+expect_rc 2 "propose while a lab is open" propose "$base" "$two"
+expect_out "^ERROR lab: lab ab · .* \(lab down ab\)$" "propose refused with the lab open"
+# run
+: >"$T/kit.log"
+expect_rc 2 "lab run of a lab that is not open" st qa lab run cd "$three"
+expect_out "^ERROR lab: no lab cd is open \(lab up cd\)$" "run needs the lab"
+expect_rc 2 "lab run: a commit off main's first parent" st qa lab run ab "$side"
+expect_out "^ERROR provenance" "run: only main"
+touch "$T/ci-red-$three"
+expect_rc 2 "lab run: CI not green" st qa lab run ab "$three"
+expect_out "^ERROR ci" "run: CI green"
+rm "$T/ci-red-$three"
+[[ ! -s $T/kit.log ]] && ok || ko "a refused lab run ran the kit"
+expect_rc 0 "lab run" st qa lab run ab "$three"
+[[ $(cat "$T/kit.log") == "lab.sh run ab $three" ]] && ok || ko "lab run: the kit's argv: $(cat "$T/kit.log")"
+touch "$T/fail-lab.sh"
+expect_rc 1 "lab run FAIL: the kit's rc" st qa lab run ab "$three"
+rm "$T/fail-lab.sh"
+[[ -d $LABS/ab ]] && ok || ko "a failed run keeps the lab open"
+# down
+touch "$T/fail-lab.sh"
+expect_rc 1 "lab down FAIL" st qa lab down ab
+rm "$T/fail-lab.sh"
+expect_out "^st-ops: lab ab is still open" "a failed down keeps the lab open"
+[[ -d $LABS/ab ]] && ok || ko "a failed down unregistered the lab"
+: >"$T/kit.log"
+expect_rc 0 "lab down" st qa lab down ab
+[[ $(cat "$T/kit.log") == "lab.sh down ab" ]] && ok || ko "lab down: the kit's argv: $(cat "$T/kit.log")"
+expect_line "st-ops: lab ab closed; production requests may run again" "lab down: closed"
+[[ ! -e $LABS/ab && $(find "$ST_OPS_STATE/labs-closed" -mindepth 2 -maxdepth 2 -name '*-run' | wc -l) == 2 ]] && ok || ko "lab down: the register closed, its records kept"
+expect_rc 0 "status after down" st ro status
+expect_line "lab: none" "status: no lab"
+expect_rc 0 "propose again after the lab is down" propose "$base" "$two"
+cancel_active
+
 # ── install.sh grants nothing (static) ──
 inst="$here/install.sh"
 grep -qE 'install -o root -g root -m 0644 /dev/null "/etc/st-ops/\$f"' "$inst" && ok || ko "key files created empty"
@@ -2373,6 +2694,9 @@ grep -qE '^KIT_CLONE=' "$here/etc/st-ops/st-ops.conf.example" && ko "the example
 grep -q 'set KIT_CLONE=' "$inst" && ok || ko "install.sh says when KIT_CLONE is missing"
 grep -qE 'usermod|gpasswd|useradd.* -G' "$inst" && ko "install.sh adds groups" || ok
 [[ $(grep -vE '^\s*(#|Defaults|$)' "$here/etc/sudoers.d/st-ops") == "st-ops ALL=(root) NOPASSWD: /usr/local/lib/st-ops/st-ops-root" ]] && ok || ko "sudoers: one line"
+grep -qF '"$here/bin/st-ops-emergency" /usr/local/lib/st-ops/' "$inst" && ok || ko "install.sh installs the emergency command"
+grep -rqF 'st-ops-emergency' "$here/etc" && ko "the repo grants the emergency command a sudo line" || ok
+grep -qE '^<usuario> ALL=\(root\) /usr/local/lib/st-ops/st-ops-emergency estado, ' "$here/README.md" && ok || ko "README: the owner's sudo line"
 
 echo "st-ops tests: $pass passed, $fail failed"
 ((fail == 0))

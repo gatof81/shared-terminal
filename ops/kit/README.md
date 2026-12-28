@@ -69,6 +69,8 @@ owner (`ops/st-ops/README.md`). La tercera, `--auto`, es la de la cadena de st-o
 automática de esa release y el backend no volvió del deploy: espera hasta `AUTO_ROLLBACK_DOWN_SECONDS` (`host.conf`;
 sin ella, se niega) desde el reinicio de 04 (`deploy-started.txt`) y se niega sin mover nada en cuanto `/health` responde
 (un backend arriba lo decide la persona); después, el mismo rollback, con las puertas leídas del archivo de la base.
+La cuarta es de la persona en el host, sin backend ni agentes: `st-ops-emergency volver` (`ops/st-ops/README.md` →
+«Emergencia»), sin `--check` ni `--auto`, sobre el LOG de la última release desplegada y con su confirmación escrita.
 
 `restore-test.sh <LOG>` tampoco es parte del orden: después de 02 y antes de 06 (que quita el backup del host),
 restaura de verdad el backup previo al deploy del LOG en `/var/tmp/st-restore-test-r<N>-<UTC>/`, con una imagen del
@@ -91,6 +93,23 @@ mide el disco contra `SESSION_IMAGE_MIN_FREE_GIB` (en la raíz de Docker), trae 
 descartable y corre **su** `scripts/build-session-image.sh` con compose apuntando al proyecto desplegado (la puerta
 `images:pins` corre en el `app`); comprueba que la etiqueta viva sea la imagen recién construida y nunca borra nada. Lo
 corre st-ops: `session-image <sha> <mensaje>`.
+
+`lab.sh up <nombre> | run <nombre> <sha40> | down <nombre>` es el laboratorio en el mismo host (st-ops `lab …`; sin OK de
+la persona: no escribe nada de producción; uno a la vez y nunca con un pedido activo, lo que impone st-ops). Todo lo que
+crea se llama `stlab-<nombre>…` y lleva la etiqueta `st-ops.lab=<nombre>` (`lib/lab.sh`): el directorio
+`/var/tmp/stlab-<nombre>/` (0700, de root, marcado `.stlab`: la copia trae los repos y las credenciales de las sesiones),
+los contenedores `stlab-<nombre>-app` y `stlab-<nombre>-tool` y las imágenes `stlab-<nombre>:<12 hex>`; sin red (`--network
+none`) ni volúmenes propios. Nunca un nombre que empiece con `st-`: `session_lines`, `docker ps --filter name=^/st-` y los
+patrones de nombres de sesión del backend no lo reconocen (`tests/lab.test.sh`). `up`: nada de ningún laboratorio en el
+host, `LAB_MIN_FREE_GIB` (`host.conf`) libre en `/var/tmp` antes de escribir, el backup más nuevo del host restaurado con
+la imagen que corre y un backend de esa imagen sobre la copia (su `/health`). `run`: el piso otra vez antes de su backup;
+el backup del laboratorio por su backend; la imagen de `<sha>` construida de su árbol y arrancada sobre la copia (migra):
+`/health`, ledger en su última migración, integridad, claves foráneas, `acp:invariants`; la imagen anterior sobre el
+esquema nuevo (`boot_on_copy`, el mismo último paso de `restore-test.sh`); y `npm run restore --force` de ese backup con la
+imagen anterior (cada tabla con sus filas) y su backend otra vez. El backup del laboratorio y el árbol se borran al
+terminar, pase lo que pase. `down`: exactamente lo que tiene el nombre y la etiqueta (`lab_objects`), también después de
+un `up` o un `run` fallidos; lo que tenga una marca sin la otra queda y da FAIL. Lo que comparte con `restore-test.sh`
+(la clave, el contenedor descartable, la foto de la copia, el arranque sobre la copia) está en `lib/common.sh`.
 
 `cleanup.sh plan | apply <12 hex>` lista los restos con su tamaño (las imágenes descartables del kit sin contenedor, sus
 directorios de `/var/tmp`, `src` y `src.git` de cada LOG menos el más nuevo, y los workspaces con nombre de sesión sin
@@ -123,6 +142,7 @@ manifiesto ya había pasado.
 | session-image | construye una imagen | La del commit aprobado, por su `scripts/build-session-image.sh` (puerta de pins). No borra nada. |
 | cleanup | **borra** | Solo la lista del plan aprobado; después, sesiones ⊆ carpetas. |
 | restore-test | escribe en `/var/tmp` (y lo borra) | El backup del LOG restaurado y migrado dos veces en un directorio aparte, con los invariantes ACP, y la imagen anterior levantada sobre esa copia. Nada de producción. |
+| lab | escribe en `/var/tmp` y en Docker, solo lo suyo | `up`: un backup restaurado aparte con un backend de la imagen que corre; `run`: migración, imagen anterior sobre el esquema nuevo y restauración sobre esa copia; `down`: su borrado. Nada de producción. |
 
 ## Códigos de salida y última línea
 
@@ -258,6 +278,7 @@ Tipos, todos con regex anclada:
 | `CLAIM_DRAIN_SECONDS` ? | Segundos que 04 espera, bajo la pausa de claims, a que terminen los mensajes que corren (≤ 1500). Sin ella, el gate se pregunta una vez. |
 | `AUTO_ROLLBACK_DOWN_SECONDS` ? | Segundos desde el reinicio de 04 que el backend tiene que seguir sin responder para que `rollback.sh --auto` vuelva atrás. Sin ella, `--auto` se niega. |
 | `RESTORE_TEST_MIN_FREE_GIB` ? | Piso de disco de `restore-test.sh`: GiB libres en `/var/tmp`, donde restaura, medidos antes de escribir nada. Sin él, `restore-test.sh` se niega (los demás pasos no lo usan). Como todo `host.conf`, cuenta el que congeló 01 en el LOG. |
+| `LAB_MIN_FREE_GIB` ? | Piso de disco de `lab.sh`: GiB libres en `/var/tmp`, donde vive el laboratorio, medidos en `up` antes de escribir y en `run` antes de su backup. Sin él, `lab.sh up` y `run` se niegan. |
 
 ## Registro de recursos
 

@@ -19,7 +19,7 @@ Every function exists because an inline version of it was wrong during the proje
 - a `docker run --rm` was still being removed when the image removal ran;
 - a compose key forwarded empty was treated as absent.
 
-Un laboratorio armado en el host para un ensayo se cierra con el pedido que lo creó, y su resultado lista lo que quedó con su tamaño (skill `coordinar` → Operación). En diciembre de 2026 quedaron ≈ 270 GiB de laboratorios sin cerrar.
+Un laboratorio armado en el host para un ensayo se cierra con el pedido que lo creó, y su resultado lista lo que quedó con su tamaño (skill `coordinar` → Operación). En diciembre de 2026 quedaron ≈ 270 GiB de laboratorios sin cerrar. El laboratorio por verbos (`ssh st-ops lab up|run|down`, [`st-ops/README.md`](st-ops/README.md)) es uno a la vez, no deja arrancar un pedido de producción mientras está abierto y `status` muestra su antigüedad y lo que ocupa.
 
 ## What is on the host and not here
 
