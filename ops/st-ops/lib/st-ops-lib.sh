@@ -1184,8 +1184,18 @@ DIAG_LAB_RUN_FILES=" backup.log build.log target-boot.log invariants.txt rollbac
 # The host's systemd units of a deploy: st-ops's chain and the kit's detached steps (lib/common.sh detach).
 DIAG_UNITS=('st-ops-chain-*' 'st-kit-*')
 
+# The newest run under $1: a real directory of ours whose name matches $2 and starts with its UTC time, so the glob's
+# (sorted) last one is the newest. A link or a foreign name is not a run.
+newest_run() { # $1 = dir, $2 = name regex
+	local f last=''
+	for f in "$1"/*; do
+		[[ ${f##*/} =~ $2 && -d $f && ! -L $f && $(stat -c %u "$f") == "$EUID" ]] && last=$f
+	done
+	[[ -n $last ]] && echo "$last"
+}
+
 verb_diag() {
-	local topics="containers | units | disk | backend-log [<n>] | log <id> <file> | lab-log <file>"
+	local topics="containers | units | disk | backend-log [<n>] | log <id> <file> | lab-log <file> | lab-result"
 	(($# >= 1)) || die usage "diag <topic>: $topics"
 	[[ -n $DIAG_MAX_LINES ]] || die conf "diag needs DIAG_MAX_LINES (its line cap) in st-ops.conf"
 	local max=$DIAG_MAX_LINES n d log f p paths=() root
@@ -1243,16 +1253,29 @@ verb_diag() {
 		[[ -d $d && ! -L $d && $(stat -c %u "$d") == "$EUID" && $(stat -c %a "$d") == 700 && -f $d/.stlab &&
 			! -L $d/.stlab && $(<"$d/.stlab") == "$n" ]] || die diag "lab $n has no directory of the kit's in $ST_LAB_BASE"
 		if [[ $DIAG_LAB_RUN_FILES == *" $2 "* ]]; then
-			# A run's directory is named by its UTC start: the glob's (sorted) last one is the newest.
-			log=''
-			for f in "$d"/run-*; do
-				[[ ${f##*/} =~ ^run-[0-9]{8}T[0-9]{6}Z$ && -d $f && ! -L $f && $(stat -c %u "$f") == "$EUID" ]] && log=$f
-			done
-			[[ -n $log ]] || die diag "lab $n has no run yet"
-			d=$log
+			d=$(newest_run "$d" '^run-[0-9]{8}T[0-9]{6}Z$') || die diag "lab $n has no run yet"
 		fi
 		f=$d/$2
 		[[ -f $f && ! -L $f ]] || die diag "no $2 in $d"
+		echo "diag: $f, last $max lines"
+		diag_run "$max" tail -n "$max" -- "$f"
+		;;
+	lab-result)
+		(($# == 1)) || die usage "diag lab-result"
+		n=$(open_lab) || die lab "no lab is open"
+		d=$ST_OPS_STATE/labs/$n
+		[[ ! -L $d ]] || die diag "lab $n's register is a link"
+		# st-ops's record of the newest `lab run` (kit_into): its outcome, then the end of what the kit printed.
+		d=$(newest_run "$d" '^[0-9]{8}T[0-9]{6}Z-run$') || die diag "lab $n has no run yet"
+		f=$d/outcome
+		if [[ ! -e $f ]]; then echo "diag: $d: no outcome (the run has not ended)"
+		else
+			[[ -f $f && ! -L $f ]] || die diag "the outcome in $d is not a file"
+			echo "diag: $f"
+			diag_run "$max" cat -- "$f"
+		fi
+		f=$d/out
+		[[ -f $f && ! -L $f ]] || die diag "no out in $d"
 		echo "diag: $f, last $max lines"
 		diag_run "$max" tail -n "$max" -- "$f"
 		;;
@@ -2128,7 +2151,8 @@ st-ops verbs:
   result <id> [<step>|accept|...]     state of a request; verify/acceptance/restore-test/rollback: their output; a detached step: its .result; accept: the record
   cancel <id>                         close a request (refused while a step's outcome is unknown)
   diag <topic> [...]                  read-only: containers | units | disk | backend-log [<n>] | log <id> <file> |
-                                      lab-log <file> (the open lab's: up's files or its newest run's)
+                                      lab-log <file> (the open lab's: up's files or its newest run's) | lab-result
+                                      (the open lab's newest `lab run`: its outcome and the end of its output)
   nightly-status                      read-only: the nightly backup's last run, and whether its script is main's
   rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
   rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
