@@ -9,7 +9,8 @@
 // removes it; the cut shrinks that file in the same PR. A new cycle is
 // cut, not added there — accepting one is @architect's call.
 //
-//   newSession ↔ sessionCore (openBootstrapLogModal): #1520.
+// None is frozen today: newSession ↔ sessionCore, the last one, went with
+// bootstrapLog.ts (#1520).
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
 	forbidden: [

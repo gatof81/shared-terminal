@@ -105,7 +105,7 @@ vi.mock("./components/actionMenu.js", () => ({ openActionMenu: vi.fn() }));
 vi.mock("./components/dialog.js", () => ({ confirmDialog: vi.fn() }));
 vi.mock("./keyBar.js", () => ({ transformKeyInput: (s: string) => s }));
 vi.mock("./myGroups.js", () => ({ renderSidebarObservables: vi.fn() }));
-vi.mock("./newSession.js", () => ({ openBootstrapLogModal: vi.fn() }));
+vi.mock("./bootstrapLog.js", () => ({ openBootstrapLogModal: vi.fn() }));
 vi.mock("./observeModal.js", () => ({ openObserveModalFor: vi.fn() }));
 vi.mock("./ports.js", () => ({ openPortsModalFor: vi.fn() }));
 vi.mock("./terminal.js", () => ({ openTerminalSession: vi.fn() }));

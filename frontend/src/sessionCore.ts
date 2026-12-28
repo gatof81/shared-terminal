@@ -31,6 +31,7 @@ import {
 	stopSession,
 	TabNotFoundError,
 } from "./api.js";
+import { openBootstrapLogModal } from "./bootstrapLog.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showCopySuccessToast, showToast } from "./components/toast.js";
@@ -38,7 +39,6 @@ import { serverMissing, setServerReachable } from "./connectionBar.js";
 import { formatBytes, formatCpuCores, formatCpuPercent, listTime } from "./format.js";
 import { transformKeyInput } from "./keyBar.js";
 import { renderSidebarObservables } from "./myGroups.js";
-import { openBootstrapLogModal } from "./newSession.js";
 import { openObserveModalFor } from "./observeModal.js";
 import {
 	isManagerAgent,
