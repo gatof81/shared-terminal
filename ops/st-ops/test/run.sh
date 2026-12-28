@@ -2510,6 +2510,8 @@ expect_out "ERROR confirm: no coincide: no se tocó nada$" "volver: the text mus
 expect_out "Para seguir, escribí exactamente: $rbX" "volver: it asks for the rollback's code"
 expect_out "^volver: r7 \(pedido $idX\) a la imagen protegida" "volver: says what it goes back to"
 kit_move
+expect_rc 1 "estado with the kit moved (backend down)" em estado
+expect_out "^volver: no disponible \(el kit ya no es el de esa release: el pedido $idX está atado al commit [0-9a-f]{12}\)$" "estado: with the kit moved it does not promise volver"
 expect_rc 2 "volver with the kit moved" em volver <<<"$rbX"
 expect_out "^ERROR kit: el kit no está en el commit del pedido .*Para volver a los datos de un backup: restaurar$" "volver: no rollback with another kit, and it points to restaurar"
 git -C "$up" reset -q --hard HEAD~1
