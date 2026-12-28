@@ -38,7 +38,7 @@ import { intFromEnv } from "../envInt.js";
 import type { AcpAgents } from "./agents.js";
 import { repoHtml, waitConfigFromEnv } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
-import { fold, foldedMatches, ftsQuery, type Snippet, termsOf } from "./search.js";
+import { fold, foldedMatches, ftsQuery, type Snippet, termsOf } from "./searchText.js";
 import type { TaskActor } from "./tasks.js";
 
 const CATEGORIES = [

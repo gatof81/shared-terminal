@@ -16,7 +16,7 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { messageSearchIndexOk } from "../dbSnapshot.js";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
-import { foldedMatches, ftsQuery, snippetOf } from "./search.js";
+import { foldedMatches, ftsQuery, snippetOf } from "./searchText.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
