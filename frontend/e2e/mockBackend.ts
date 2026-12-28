@@ -6609,7 +6609,7 @@ export class MockBackend {
 				responses4xxSinceBoot: 0,
 				responses5xxSinceBoot: 0,
 			},
-			db: { fileBytes: 81920 },
+			db: { callsSinceBoot: 42, fileBytes: 81920 },
 			disk: this.adminDisk,
 			claimPause: this.adminClaimPause,
 			resources: {

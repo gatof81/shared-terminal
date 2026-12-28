@@ -226,7 +226,10 @@ function renderAdminStats(stats: AdminStats): void {
 	]);
 
 	const dbBytes = stats.db.fileBytes;
-	panel("Base de datos", [["Tamaño", dbBytes === null ? "—" : formatBytes(dbBytes)]]);
+	panel("Base de datos", [
+		["Tamaño", dbBytes === null ? "—" : formatBytes(dbBytes)],
+		["Sentencias desde el arranque", String(stats.db.callsSinceBoot)],
+	]);
 
 	// #270 — host resource saturation card. Renders against running
 	// sessions only; if there are none, the row collapses to "no live

@@ -68,6 +68,7 @@ const dbStubs = vi.hoisted(() => ({
 	// Counter accessor added in #241b. Constant zero is fine — this
 	// test pins JSON shape, not specific counter values; per-call
 	// counter behaviour is exercised in `db.test.ts`.
+	getDbCallsSinceBoot: vi.fn(() => 0),
 	getWalBytes: vi.fn(async () => 4096),
 	getDbFileBytes: vi.fn(async () => 81920),
 }));
@@ -207,6 +208,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 				responses5xxSinceBoot: number;
 			};
 			db: {
+				callsSinceBoot: number;
 				fileBytes: number | null;
 				walBytes: number | null;
 			};
@@ -268,6 +270,7 @@ describe("GET /api/admin/stats (#241a)", () => {
 			responses5xxSinceBoot: 0,
 		});
 		expect(body.db).toEqual({
+			callsSinceBoot: 0,
 			fileBytes: 81920,
 			walBytes: 4096,
 		});

@@ -28,6 +28,21 @@ interface DbQueryResult<T = Record<string, unknown>> {
 	meta: { changes: number };
 }
 
+// Statements sent through `dbQuery` since this process started (failed ones
+// too: bumped before anything else), surfaced in `GET /api/admin/stats` → db.
+// The tasks acceptance (experiments/acp-agents/tasks-acceptance.mjs, S13/S14)
+// measures its deltas: the same statements with 50 and 500 tasks, none at rest.
+let dbCallsSinceBoot = 0;
+
+export function getDbCallsSinceBoot(): number {
+	return dbCallsSinceBoot;
+}
+
+/** Test seam: reset the counter so cases don't bleed into each other. */
+export function __resetDbCallsForTests(): void {
+	dbCallsSinceBoot = 0;
+}
+
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 /** What SQLite said, when it was SQLite. */
@@ -372,6 +387,7 @@ export async function dbQuery<T = Record<string, unknown>>(
 	sql: string,
 	params?: unknown[],
 ): Promise<DbQueryResult<T>> {
+	dbCallsSinceBoot++;
 	const bound = normaliseParams(params ?? []);
 	if (!conn && !refused) {
 		try {

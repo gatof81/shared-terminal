@@ -10,12 +10,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	__resetDbCallsForTests,
 	__setDieForTests,
 	__workerForTests,
 	assertEngine,
 	closeDb,
 	DbStatementError,
 	dbQuery,
+	getDbCallsSinceBoot,
 	getWalBytes,
 	initDb,
 	MIGRATIONS,
@@ -156,6 +158,13 @@ describe("parameters and results", () => {
 		expect(err).not.toBeInstanceOf(DbStatementError);
 		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).results).toEqual([{ n: 1 }]);
 		expect(die).not.toHaveBeenCalled();
+	});
+
+	it("counts every call, failed ones included", async () => {
+		__resetDbCallsForTests();
+		await dbQuery("SELECT 1");
+		await failure(dbQuery("SELECT nope"));
+		expect(getDbCallsSinceBoot()).toBe(2);
 	});
 
 	it("answers in the order of the calls, with foreign keys on", async () => {
@@ -363,9 +372,11 @@ describe("migrateDb ledger (#349)", () => {
 		expect(await recorded()).toEqual(ALL);
 	});
 
-	it("skips everything when all versions are applied", async () => {
+	it("skips everything when all versions are applied (1-call steady state)", async () => {
 		const spies = MIGRATIONS.map((m) => vi.spyOn(m, "apply"));
+		__resetDbCallsForTests();
 		await migrateDb();
+		expect(getDbCallsSinceBoot()).toBe(1);
 		for (const s of spies) expect(s).not.toHaveBeenCalled();
 		expect(await recorded()).toEqual(ALL);
 		for (const s of spies) s.mockRestore();

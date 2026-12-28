@@ -4,7 +4,7 @@ import { claimPause, pauseClaims, resumeClaims } from "../acp/claimPause.js";
 import { automationSummary, closingWaits, setAutomationStop } from "../acp/externalWaits.js";
 import { requireAdmin } from "../auth.js";
 import { invalidateStatsCache } from "../containerStats.js";
-import { getDbFileBytes, getWalBytes } from "../db.js";
+import { getDbCallsSinceBoot, getDbFileBytes, getWalBytes } from "../db.js";
 import { parseDbUtc } from "../dbTime.js";
 import type { DockerManager } from "../dockerManager.js";
 import { DEFAULT_MEMORY_BYTES, DEFAULT_NANO_CPUS } from "../dockerManager.js";
@@ -116,6 +116,7 @@ export function registerAdminRoutes(router: Router, ctx: RouteContext): void {
 				reconcile: reconcileStats,
 				dispatcher: getDispatcherStats(),
 				db: {
+					callsSinceBoot: getDbCallsSinceBoot(),
 					fileBytes: await getDbFileBytes(),
 					walBytes: await getWalBytes(),
 				},

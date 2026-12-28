@@ -1184,8 +1184,8 @@ export interface AdminStats {
 		responses4xxSinceBoot: number;
 		responses5xxSinceBoot: number;
 	};
-	/** `fileBytes`: the database file (null: unreadable). `walBytes`: its write-ahead log, a warning past 64 MiB (a checkpoint that failed). */
-	db: { fileBytes: number | null; walBytes?: number };
+	/** `callsSinceBoot`: statements sent since the backend started. `fileBytes`: the database file (null: unreadable). `walBytes`: its write-ahead log, a warning past 64 MiB (a checkpoint that failed). */
+	db: { callsSinceBoot: number; fileBytes: number | null; walBytes?: number };
 	/** The filesystem of the workspaces; null when the server could not read it. */
 	disk?: { freeBytes: number; totalBytes: number } | null;
 	/** A deploy's claim pause in force (#513), or null. */

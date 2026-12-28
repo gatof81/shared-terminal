@@ -61,6 +61,8 @@ const dbStubs = vi.hoisted(() => ({
 		results: [] as unknown[],
 		meta: { changes: 0 },
 	})),
+	getDbCallsSinceBoot: vi.fn(() => 0),
+	__resetDbCallsForTests: vi.fn(),
 }));
 vi.mock("./db.js", () => dbStubs);
 
