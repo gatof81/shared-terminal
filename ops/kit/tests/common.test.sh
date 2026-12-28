@@ -125,7 +125,7 @@ done
 ok "a non-root owner refused" '! step "conf_mode_safe alice 600" >/dev/null'
 
 # ── the operations gate fails closed (review) ──
-ok "ops_gate: no readable .st-control → could not decide (1)" 'step "WR=$T/nowr; declare -A H=([NIGHTLY_WINDOW_UTC]=0000-0001 [RECENT_SESSION_MINUTES]=15); ops_gate; echo rc=\$?" | grep -q "^rc=1$"'
+ok "ops_gate: no readable .st-control → could not decide (1)" 'step "WR=$T/nowr; declare -A H=([NIGHTLY_WINDOW_UTC]=0000-0001 [RECENT_SESSION_MINUTES]=15); ops_gate; echo rc=\$?" | grep "^rc=1$" >/dev/null'
 ok "ops_gate: unreadable .st-control → could not decide (1)" 'mkdir -p "$T/wr/.st-control" && chmod 000 "$T/wr/.st-control"; out=$(step "WR=$T/wr; declare -A H=([NIGHTLY_WINDOW_UTC]=0000-0001 [RECENT_SESSION_MINUTES]=15); ops_gate; echo rc=\$?"); chmod 700 "$T/wr/.st-control"; [ "$(id -u)" = 0 ] || grep -q "^rc=1$" <<<"$out"'
 # ── slots: the gate counts every open message, an agent may have several running ──
 # Fixtures live in files and the bodies only name them: no JSON inside three levels of quotes.
@@ -144,8 +144,8 @@ gate() { # $1 = rows fixture, rest = excluded message ids
 }
 ok "ops_gate: two running messages of ONE agent → both named, busy (3)" 'out=$(gate two); grep -q "busy: acp message #11 to @dev running" <<<"$out" && grep -q "busy: acp message #12 to @dev running" <<<"$out" && grep -q "^rc=3$" <<<"$out"'
 ok "ops_gate: the operator excludes exactly its id; the same agent’s other running message still blocks" 'out=$(gate two 11); grep -q "excluded (operator): acp message #11" <<<"$out" && grep -q "busy: acp message #12" <<<"$out" && grep -q "^rc=3$" <<<"$out"'
-ok "ops_gate: both excluded → clear (0)" 'gate two 11 12 | grep -q "^rc=0$"'
-ok "ops_gate: nothing open → clear (0)" 'gate none | grep -q "^rc=0$"'
+ok "ops_gate: both excluded → clear (0)" 'gate two 11 12 | grep "^rc=0$" >/dev/null'
+ok "ops_gate: nothing open → clear (0)" 'gate none | grep "^rc=0$" >/dev/null'
 echo '[{"id":21,"name":"dev","state":"uncertain","reviewed":1},{"id":22,"name":"qa","state":"uncertain","reviewed":1}]' >"$T/reviewed.json"
 echo '[{"id":21,"name":"dev","state":"uncertain","reviewed":1},{"id":23,"name":"dev","state":"uncertain","reviewed":0}]' >"$T/unreviewed.json"
 echo '[{"id":21,"name":"dev","state":"uncertain","reviewed":1},{"id":24,"name":"dev","state":"pending","reviewed":0},{"id":25,"name":"qa","state":"running","reviewed":0}]' >"$T/open.json"
@@ -160,8 +160,8 @@ echo '[{"session_id":"x","max_concurrency":0}]' >"$T/sl0.json"
 lines() { bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"; acp_slots_lines slot "$2"' _ "$HERE" "$1"; }
 ok "acp_slots_lines: slot 1 always, slot k only up to max_concurrency, sorted" '[ "$(lines "$(cat "$T/sl.json")" | tr "\n" ";")" = "st-11111111-222 slot 1;st-22222222-333 slot 1;st-22222222-333 slot 2;" ]'
 ok "acp_slots_lines: no agents → no lines" '[ "$(lines "[]")" = "" ]'
-ok "acp_slots_lines: a failed query never looks like an expectation" 'lines "ERR boom" | grep -q "^ERR "'
-ok "acp_slots_lines: a cap that is not a positive integer → ERR" 'lines "$(cat "$T/sl0.json")" | grep -q "^ERR "'
+ok "acp_slots_lines: a failed query never looks like an expectation" 'lines "ERR boom" | grep "^ERR " >/dev/null'
+ok "acp_slots_lines: a cap that is not a positive integer → ERR" 'lines "$(cat "$T/sl0.json")" | grep "^ERR " >/dev/null'
 # docker exec <c> pgrep -af -- <pattern>: the stand-in greps the pattern over fixed command lines, as pgrep -f would.
 cat >"$T/cmdlines" <<'CMDS'
 35 flock -n /tmp/st-acp-runner.lock sh -c while true; do node --no-warnings /opt/st-acp/st/runner.mjs >> /tmp/st-acp-runner.log 2>&1; sleep 3; done st-acp-runner-loop
@@ -199,7 +199,7 @@ ok "01 and 05 both call acp_slots_check, and neither keeps a comparison of its o
 # shellcheck disable=SC2034 # used inside the single-quoted checks below
 LIST='docker() { [ "$1" = ps ] || { echo "inspect $*"; return 0; }; printf "%s\n" st-0a1b2c3d-4e5 st-c1-dind st-otro st-0a1b2c3d-4e5f xst-0a1b2c3d-4e5 st-0A1B2C3D-4E5 st-99999999-000; }'
 ok "session_containers: only st-<8 hex>-<3 hex>; a longer, prefixed, upper-case or other st- name is not a session" '[ "$(step "$LIST; session_containers" | sed \$d | paste -sd,)" = "st-0a1b2c3d-4e5,st-99999999-000" ]'
-ok "session_containers: a failed listing fails, it is never an empty list" 'step "docker() { return 1; }; session_containers; echo rc=\$?" | grep -q "^rc=1$"'
+ok "session_containers: a failed listing fails, it is never an empty list" 'step "docker() { return 1; }; session_containers; echo rc=\$?" | grep "^rc=1$" >/dev/null'
 ok "session_lines: the name is the first field of a line" '[ "$(printf "%s\n" "st-0a1b2c3d-4e5 2026-12-15 10:00:00 -0300 -03" "st-c1-dind 2026-12-15 10:00:00 -0300 -03" | step "session_lines" | sed \$d)" = "st-0a1b2c3d-4e5 2026-12-15 10:00:00 -0300 -03" ]'
 # sessions_snapshot hands the names to xargs, which runs the docker on PATH, not a shell function: a fake one.
 mkdir -p "$T/fakebin" && printf '%s\n' '#!/bin/sh' 'if [ "$1" = ps ]; then printf "%s\n" st-0a1b2c3d-4e5 st-c1-dind st-otro st-99999999-000; else echo "inspected: $*"; fi' >"$T/fakebin/docker" && chmod 755 "$T/fakebin/docker"
@@ -209,13 +209,13 @@ ok "panes_snapshot: one line per session container, none for st-c1-dind or st-ot
 # running_execs with Docker and curl replaced by shell functions.
 # shellcheck disable=SC2034 # used inside the single-quoted checks below
 fake='docker() { case "$1 $2" in "ps --filter") echo st-aaaaaaaa-aaa ;; inspect\ st-aaaaaaaa-aaa) echo "e1 e2" ;; esac; }'
-ok "running_execs: a failing exec query → 1" 'step "$fake; curl() { return 7; }; running_execs; echo rc=\$?" | grep -q "^rc=1$"'
-ok "running_execs: a failing inspect → 1" 'step "docker() { case \"\$1\" in ps) echo st-aaaaaaaa-aaa ;; inspect) return 1 ;; esac; }; running_execs; echo rc=\$?" | grep -q "^rc=1$"'
-ok "running_execs: a failing listing → 1" 'step "docker() { return 1; }; running_execs; echo rc=\$?" | grep -q "^rc=1$"'
-ok "running_execs: an exec gone (404) is not an error" 'step "$fake; curl() { printf \"{}\\n404\"; }; running_execs; echo rc=\$?" | grep -q "^rc=0$"'
+ok "running_execs: a failing exec query → 1" 'step "$fake; curl() { return 7; }; running_execs; echo rc=\$?" | grep "^rc=1$" >/dev/null'
+ok "running_execs: a failing inspect → 1" 'step "docker() { case \"\$1\" in ps) echo st-aaaaaaaa-aaa ;; inspect) return 1 ;; esac; }; running_execs; echo rc=\$?" | grep "^rc=1$" >/dev/null'
+ok "running_execs: a failing listing → 1" 'step "docker() { return 1; }; running_execs; echo rc=\$?" | grep "^rc=1$" >/dev/null'
+ok "running_execs: an exec gone (404) is not an error" 'step "$fake; curl() { printf \"{}\\n404\"; }; running_execs; echo rc=\$?" | grep "^rc=0$" >/dev/null'
 ok "running_execs: a running non-terminal exec is listed, rc 0" 'out=$(step "$fake; curl() { printf \"%s\\n200\" \"{\\\"Running\\\": true, \\\"ProcessConfig\\\": {\\\"entrypoint\\\": \\\"npm\\\", \\\"arguments\\\": [\\\"run\\\", \\\"x\\\"]}}\"; }; running_execs; echo rc=\$?"); grep -q "^st-aaaaaaaa-aaa npm run x$" <<<"$out" && grep -q "^rc=0$" <<<"$out"'
 ok "running_execs: a terminal attach is not listed" 'out=$(step "$fake; curl() { printf \"%s\\n200\" \"{\\\"Running\\\": true, \\\"ProcessConfig\\\": {\\\"entrypoint\\\": \\\"tmux\\\", \\\"arguments\\\": [\\\"new-session\\\", \\\"-A\\\"]}}\"; }; running_execs; echo rc=\$?"); ! grep -q "^st-aaaaaaaa-aaa " <<<"$out" && grep -q "^rc=0$" <<<"$out"'
-ok "running_execs: an unparsable answer → 1" 'step "$fake; curl() { printf \"garbage\\n200\"; }; running_execs; echo rc=\$?" 2>/dev/null | grep -q "^rc=1$"'
+ok "running_execs: an unparsable answer → 1" 'step "$fake; curl() { printf \"garbage\\n200\"; }; running_execs; echo rc=\$?" 2>/dev/null | grep "^rc=1$" >/dev/null'
 
 # ── 02's tool cleanup (lib/backup.sh) ──
 tc() { bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"; source "$1/lib/backup.sh"
@@ -233,7 +233,7 @@ tar -C "$T/sh" -czf "$T/sh/good.tar.gz" ".shared/$S1" ".shared/$S2"
 cp "$T/sh/f1" "$T/sh/.shared/$S2"; tar -C "$T/sh" -czf "$T/sh/badhash.tar.gz" ".shared/$S1" ".shared/$S2"
 GB=$(stat -c %s "$T/sh/good.tar.gz"); BB=$(stat -c %s "$T/sh/badhash.tar.gz")
 mkbk "$T/b0" ""
-ok "backup_content_check: no shared declared, no shared.tar.gz → ok" 'bcc "$T/b0" | grep -q "^rc=0$"'
+ok "backup_content_check: no shared declared, no shared.tar.gz → ok" 'bcc "$T/b0" | grep "^rc=0$" >/dev/null'
 mkbk "$T/b1" ""; cp "$T/sh/good.tar.gz" "$T/b1/shared.tar.gz"
 ok "backup_content_check: shared.tar.gz the manifest does not declare → refused" 'out=$(bcc "$T/b1"); grep -q "FAIL: backup dir content" <<<"$out" && grep -q "^rc=1$" <<<"$out"'
 mkbk "$T/b2" "{\"tarBytes\":$GB,\"fileCount\":2}"
@@ -247,7 +247,7 @@ ok "backup_content_check: a size that is not the manifest’s → refused" 'out=
 mkbk "$T/b5" "{\"tarBytes\":$BB,\"fileCount\":2}"; cp "$T/sh/badhash.tar.gz" "$T/b5/shared.tar.gz"
 ok "backup_content_check: a member that does not hash to its name → refused" 'out=$(bcc "$T/b5"); grep -q "does not hash to its name" <<<"$out" && grep -q "^rc=1$" <<<"$out"'
 mkbk "$T/b6" ""; : >"$T/b6/extra"
-ok "backup_content_check: any other entry in the backup dir → refused" 'bcc "$T/b6" | grep -q "^rc=1$"'
+ok "backup_content_check: any other entry in the backup dir → refused" 'bcc "$T/b6" | grep "^rc=1$" >/dev/null'
 ok "tool_cleanup removes the image when the manifest did not pass" 'mkdir -p "$T/l1"; tc "$T/l1" >/dev/null; grep -q "docker image rm st-backup-tool:abc" "$T/l1/calls"'
 ok "tool_cleanup keeps the image once the manifest passed (02c needs it)" 'mkdir -p "$T/l2"; touch "$T/l2/backup-verified"; tc "$T/l2" >/dev/null; [ ! -e "$T/l2/calls" ]'
 
@@ -318,15 +318,15 @@ mkkit() { # $1 = dir: a clone with ops/kit and ops/lib committed, plus a file ou
 }
 ki() { step "KIT=$1/ops/kit; KIT_ETC=/nonexistent; kit_integrity; echo head=\$KIT_HEAD"; }
 mkkit "$T/k1"
-ok "kit_integrity: a clean clone passes and sets KIT_HEAD" 'ki "$T/k1" | grep -qE "^head=[0-9a-f]{40}$"'
-ok "kit_integrity: a change outside ops/kit and ops/lib is not the kit's business" 'echo more >>"$T/k1/other.txt"; : >"$T/k1/new-outside"; ki "$T/k1" | grep -qE "^head=[0-9a-f]{40}$"'
+ok "kit_integrity: a clean clone passes and sets KIT_HEAD" 'ki "$T/k1" | grep -E "^head=[0-9a-f]{40}$" >/dev/null'
+ok "kit_integrity: a change outside ops/kit and ops/lib is not the kit's business" 'echo more >>"$T/k1/other.txt"; : >"$T/k1/new-outside"; ki "$T/k1" | grep -E "^head=[0-9a-f]{40}$" >/dev/null'
 ok "kit_integrity: a modified kit file stops" 'mkkit "$T/k2"; echo more >>"$T/k2/ops/kit/lib/a.sh"; out=$(ki "$T/k2"); grep -q "^STOP: kit tree is not clean or holds host configuration" <<<"$out"'
 ok "kit_integrity: a modified ops/lib file stops" 'mkkit "$T/k3"; echo more >>"$T/k3/ops/lib/checks.sh"; out=$(ki "$T/k3"); grep -q "^STOP: kit tree is not clean or holds host configuration" <<<"$out"'
 ok "kit_integrity: an untracked file in the kit stops" 'mkkit "$T/k4"; : >"$T/k4/ops/kit/new.sh"; out=$(ki "$T/k4"); grep -q "^STOP: kit tree is not clean or holds host configuration" <<<"$out"'
 ok "kit_integrity: an IGNORED file in the kit stops" 'mkkit "$T/k5"; echo "ops/kit/secret" >"$T/k5/.gitignore"; git -C "$T/k5" add .gitignore; git -C "$T/k5" -c user.email=t@t -c user.name=t commit -q -m 1; : >"$T/k5/ops/kit/secret"; out=$(ki "$T/k5"); grep -q "^STOP: kit tree is not clean or holds host configuration" <<<"$out"'
 ok "kit_integrity: a COMMITTED conf inside the tree stops, by name" 'mkkit "$T/k6"; echo A=1 >"$T/k6/ops/kit/host.conf"; git -C "$T/k6" add -A; git -C "$T/k6" -c user.email=t@t -c user.name=t commit -q -m 1; out=$(ki "$T/k6"); grep -q "host configuration by name: .*host.conf" <<<"$out" && grep -q "^STOP: kit tree is not clean or holds host configuration (ops/kit)$" <<<"$out"'
 ok "kit_integrity: a committed KEEP_ROLLBACK_TAGS inside the tree stops" 'mkkit "$T/k7"; : >"$T/k7/ops/kit/KEEP_ROLLBACK_TAGS"; git -C "$T/k7" add -A; git -C "$T/k7" -c user.email=t@t -c user.name=t commit -q -m 1; out=$(ki "$T/k7"); grep -q "^STOP: kit tree is not clean or holds host configuration" <<<"$out"'
-ok "kit_integrity: the example files are not host data" 'mkkit "$T/k8"; echo A=1 >"$T/k8/ops/kit/host.conf.example"; git -C "$T/k8" add -A; git -C "$T/k8" -c user.email=t@t -c user.name=t commit -q -m 1; ki "$T/k8" | grep -qE "^head=[0-9a-f]{40}$"'
+ok "kit_integrity: the example files are not host data" 'mkkit "$T/k8"; echo A=1 >"$T/k8/ops/kit/host.conf.example"; git -C "$T/k8" add -A; git -C "$T/k8" -c user.email=t@t -c user.name=t commit -q -m 1; ki "$T/k8" | grep -E "^head=[0-9a-f]{40}$" >/dev/null'
 ok "kit_integrity: a kit that is not ops/kit of a clone stops" 'mkdir -p "$T/k9/kit" && git init -q "$T/k9" && out=$(step "KIT=$T/k9/kit; kit_integrity"); grep -q "^STOP: kit is not" <<<"$out"'
 ok "KIT_ETC: default and ST_KIT_ETC" '[ "$(step "trap - EXIT; echo \$KIT_ETC")" = /etc/st-deploy-kit ] && [ "$(ST_KIT_ETC=/x/y step "trap - EXIT; echo \$KIT_ETC")" = /x/y ]'
 
@@ -335,8 +335,8 @@ ok "KIT_ETC: default and ST_KIT_ETC" '[ "$(step "trap - EXIT; echo \$KIT_ETC")" 
 ets() { ST_KIT_ETC=$1 step 'stat() { command stat "$@" | sed "s/^[^ ]* /root /"; }; kit_etc_safe; echo reached' 2>/dev/null; }
 etsr() { local out rc; out=$(ets "$1"); rc=$?; [ $rc = 2 ] && [ "$(tail -1 <<<"$out")" = "RESULT t USAGE rc=2" ] && ! grep -q reached <<<"$out"; }
 mkdir -p "$T/etc/ok/releases" "$T/etc/g770" "$T/etc/o702" "$T/etc/rel770/releases" "$T/etc/rellink" "$T/etc/norel" && chmod 755 "$T/etc/ok" "$T/etc/ok/releases" "$T/etc/rel770" "$T/etc/rellink" "$T/etc/norel" && chmod 770 "$T/etc/g770" "$T/etc/rel770/releases" && chmod 702 "$T/etc/o702" && ln -s "$T/etc/ok" "$T/etc/link" && ln -s "$T/etc/ok/releases" "$T/etc/rellink/releases"
-ok "kit_etc_safe: a 755 KIT_ETC with a 755 releases/ passes" 'ets "$T/etc/ok" | grep -qx reached'
-ok "kit_etc_safe: no releases/ is left to 01, KIT_ETC alone passes" 'ets "$T/etc/norel" | grep -qx reached'
+ok "kit_etc_safe: a 755 KIT_ETC with a 755 releases/ passes" 'ets "$T/etc/ok" | grep -x reached >/dev/null'
+ok "kit_etc_safe: no releases/ is left to 01, KIT_ETC alone passes" 'ets "$T/etc/norel" | grep -x reached >/dev/null'
 ok "kit_etc_safe: KIT_ETC 770 → USAGE rc 2" 'etsr "$T/etc/g770"'
 ok "kit_etc_safe: KIT_ETC 702 → USAGE rc 2" 'etsr "$T/etc/o702"'
 ok "kit_etc_safe: KIT_ETC a link to a good directory → USAGE rc 2" 'etsr "$T/etc/link"'

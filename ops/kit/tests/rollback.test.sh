@@ -130,7 +130,7 @@ S=$HERE/bin/rollback.sh
 line() { grep -nE -- "$1" "$S" | head -1 | cut -d: -f1; }
 GATE=$(line '^[[:space:]]*manager_rollback_gate ')
 ok "rollback.sh runs the two reads and then the gate" '[ -n "$GATE" ] && [ "$(line "^[[:space:]]*manager_gate_reads ")" -lt "$GATE" ]'
-ok "a refusal of the gate stops the script" 'sed -n "$((GATE + 1))p" "$S" | grep -qE "^[[:space:]]*stop "'
+ok "a refusal of the gate stops the script" 'sed -n "$((GATE + 1))p" "$S" | grep -E "^[[:space:]]*stop " >/dev/null'
 for w in 'gw checkout' 'docker tag ' 'dc up '; do
 	ok "nothing moves before the gate: [$w] comes after it" '[ "$(line "^[^#]*$w")" -gt "$GATE" ]'
 done
@@ -140,7 +140,7 @@ ok "an unreadable schema is a refusal" 'grep -qF "stop \"could not read the live
 # The backend down: the gates read the file, from the health check on; the old backend answers for the checks after.
 DOWN=$(line '^[[:space:]]*KIT_DB=stopped$')
 ok "a backend that does not answer is no refusal: the gates read the file (KIT_DB=stopped)" '[ -n "$DOWN" ] && ! grep -qF "does not answer and these gates read through it" "$S"'
-ok "the backend down is decided by its health, right before the gates that read" 'sed -n "$((DOWN - 5))p" "$S" | grep -qE "^if .*curl -sf .*API/health" && [ "$DOWN" -lt "$(line "^gate_or_exit ")" ] && [ "$DOWN" -lt "$GATE" ]'
+ok "the backend down is decided by its health, right before the gates that read" 'sed -n "$((DOWN - 5))p" "$S" | grep -E "^if .*curl -sf .*API/health" >/dev/null && [ "$DOWN" -lt "$(line "^gate_or_exit ")" ] && [ "$DOWN" -lt "$GATE" ]'
 ok "nothing moves before it decides where the gates read" '[ "$DOWN" -lt "$(line "^[^#]*gw checkout")" ] && [ "$DOWN" -lt "$(line "^[^#]*docker tag ")" ]'
 UP=$(line '^KIT_DB=live$')
 ok "after the up, once health answers, every read goes through the old backend again" '[ -n "$UP" ] && [ "$UP" -gt "$(line "health did not come back")" ] && [ "$UP" -lt "$(line "ledger \(migrations are not undone\)")" ] && [ "$UP" -lt "$(line "^acp_slots_check ")" ]'
