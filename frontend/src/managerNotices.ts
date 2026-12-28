@@ -48,7 +48,6 @@ import {
 	landProfile,
 	noticesFailed,
 	noticesProfile,
-	noticesSupported,
 	noticesZone,
 	onNotices,
 	readNotices,
@@ -156,15 +155,8 @@ function lastDigest(
 // ── The page ────────────────────────────────────────────────────────────────
 
 export function noticesSections(): HTMLElement[] {
-	if (noticesSupported() === false) {
-		// A backend before 8D: the page does not exist there — its address leads
-		// to the conversations, nothing said (the 404 is no error of the person's).
-		const m = managerRef();
-		if (m) queueMicrotask(() => navigateProject({ projectId: m.spaceId }, { replace: true }));
-		return [];
-	}
 	const p = noticesProfile();
-	if (!p || p.proactive === undefined)
+	if (!p)
 		return [
 			noticesFailed()
 				? errorState("No se pudo leer Avisos", "Probá de nuevo en un momento.", () => {
@@ -407,8 +399,8 @@ function digestRow(p: AcpManagerProfile): HTMLElement {
 	remove.setAttribute("aria-label", "Quitar el resumen");
 	const cover = p.digestCover?.trim();
 	return rowEl(
-		p.digestTime ?? "",
-		daysText(p.digestDays ?? []),
+		p.digestTime,
+		daysText(p.digestDays),
 		cover ? `Resumen · «${cover}»` : "Resumen",
 		sub,
 		[edit, remove],
@@ -578,7 +570,7 @@ function buildForm(p: AcpManagerProfile): DigestForm {
 	const title = el("h4", "mn-form-title", "Resumen");
 	title.id = "mn-form-title";
 
-	let days = [...(p.digestDays ?? [1, 2, 3, 4, 5, 6, 7])];
+	let days = [...p.digestDays];
 	let choice = daysChoice(days);
 
 	// zoneName says «hora de Europa central», or the zone's id when Intl has no name.
@@ -592,7 +584,7 @@ function buildForm(p: AcpManagerProfile): DigestForm {
 	time.type = "time";
 	time.id = "mn-digest-time";
 	time.dataset.ctl = "digest-time";
-	time.value = p.digestTime ?? "08:00";
+	time.value = p.digestTime;
 	timeLabel.htmlFor = time.id;
 	const timeAlert = el("p", "mp-said is-error");
 	timeAlert.id = "mn-time-alert";
@@ -643,7 +635,7 @@ function buildForm(p: AcpManagerProfile): DigestForm {
 	const cover = el("textarea", "pset-input mp-input mp-textarea mn-cover");
 	cover.id = "mn-digest-cover";
 	cover.dataset.ctl = "digest-cover";
-	cover.value = p.digestCover ?? "";
+	cover.value = p.digestCover;
 	coverLabel.htmlFor = cover.id;
 	const coverHelp = el(
 		"p",
@@ -681,8 +673,8 @@ function buildForm(p: AcpManagerProfile): DigestForm {
 
 	const reasons = () => {
 		const prof = noticesProfile() ?? p;
-		const from = prof.quietFrom ?? "22:00";
-		const to = prof.quietTo ?? "08:00";
+		const from = prof.quietFrom;
+		const to = prof.quietTo;
 		const t = time.value;
 		const q =
 			t && inQuiet(t, from, to)
@@ -783,8 +775,8 @@ function quietSection(p: AcpManagerProfile): HTMLElement {
 }
 
 function buildQuiet(p0: AcpManagerProfile): QuietBox {
-	let saved = { from: p0.quietFrom ?? "22:00", to: p0.quietTo ?? "08:00" };
-	let digestTime = p0.digestTime ?? "08:00";
+	let saved = { from: p0.quietFrom, to: p0.quietTo };
+	let digestTime = p0.digestTime;
 	const row = el("div", "mp-row mn-quiet-row");
 	const fromL = el("label", "mn-quiet-label", "De");
 	const from = el("input", "pset-input mn-time");
@@ -868,12 +860,12 @@ function buildQuiet(p0: AcpManagerProfile): QuietBox {
 	return {
 		root,
 		land(p) {
-			const next = { from: p.quietFrom ?? "22:00", to: p.quietTo ?? "08:00" };
+			const next = { from: p.quietFrom, to: p.quietTo };
 			// What is being typed stays; a value saved elsewhere lands when the field was not touched.
 			if (from.value === "" || from.value === saved.from) from.value = next.from;
 			if (to.value === "" || to.value === saved.to) to.value = next.to;
 			saved = next;
-			digestTime = p.digestTime ?? digestTime;
+			digestTime = p.digestTime;
 			paint();
 		},
 	};

@@ -3,8 +3,7 @@
 // «Programado» with its in-place «Deshacer», the digest's form, the quiet
 // window; the «Programado» line under an answer, a reminder that arrived
 // with «Listo» and «Posponer», and «Resúmenes» with its quiet line and «No
-// corrió». And the rule of 8B.1-a: over a backend without 8D (R49), none of
-// it appears, and its 404 is asked once and never shown.
+// corrió».
 
 import { expect, test } from "./fixtures.js";
 import { MANAGER_IDS } from "./mockBackend.js";
@@ -12,36 +11,6 @@ import { MANAGER_IDS } from "./mockBackend.js";
 const PAGE = ".mp-page";
 
 test.describe("Manager · Avisos (8D)", () => {
-	test("over a backend without 8D: no Avisos, no lines, the 404 asked once and never said", async ({
-		app,
-		backend,
-		page,
-	}) => {
-		backend.enableManager({ displayName: "Ada", hue: 341 });
-		await app.login("alice", `#/manager/c/${MANAGER_IDS.prefs}`);
-		await expect(page.locator(".acp-result").first()).toBeVisible();
-		const digestReads = () =>
-			backend.requests.filter((r) => r.path === "/acp/manager/digest").length;
-		await expect.poll(digestReads).toBe(1);
-		await page.goto(`/#/manager/settings`);
-		await expect(page.locator(`${PAGE} .mp-profile`)).toBeVisible();
-		await page.goto(`/#/manager/c/${MANAGER_IDS.changes}`);
-		await expect(page.locator(".acp-result").first()).toBeVisible();
-		// The rail keeps its two pages; nothing of 8D in the thread.
-		if (!app.mobile) {
-			const pages = page.locator(".rail-pages");
-			await expect(pages.locator(".rail-page")).toHaveText(["Memoria", "Ajustes"]);
-		}
-		await expect(page.locator(".mgr-sysline, .acp-kind-word, .mgr-held")).toHaveCount(0);
-		expect(backend.requests.some((r) => r.path === "/acp/manager/reminders")).toBe(false);
-		// Its address leads to its conversations, no error said.
-		await page.goto("/#/manager/notices");
-		// (Wide, its conversations open the last one: either way not «Avisos».)
-		await expect(page).toHaveURL(/#\/manager(\/c\/[^/]+)?$/);
-		await expect(page.locator("[role=alert]:visible, .state-box:visible")).toHaveCount(0);
-		expect(app.errors).toEqual([]);
-	});
-
 	test("Avisos: the switch, Hoy, Programado by its next time, «Deshacer» in place", async ({
 		app,
 		backend,
