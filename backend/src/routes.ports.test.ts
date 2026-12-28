@@ -44,8 +44,7 @@ vi.mock("./auth.js", () => authStubs);
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -153,8 +152,7 @@ describe("PATCH /sessions/:id/ports", () => {
 		dbStubs.dbQuery.mockReset();
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 	});
 
@@ -221,8 +219,7 @@ describe("PATCH /sessions/:id/ports", () => {
 		// with the toggle on. Other queries fall back to the default stub.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ session_id: "sess-1", ports_json: null, allow_privileged_ports: 1 }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 
 		const res = await patchPorts({ ports: [{ container: 80, public: true }] });
@@ -311,8 +308,7 @@ describe("PATCH /sessions/:id/ports under the session lifecycle lock", () => {
 		dbStubs.dbQuery.mockReset();
 		dbStubs.dbQuery.mockResolvedValue({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 	});
 	it("behind a start holding the lock: waits, writes nothing meanwhile, then applies", async () => {
@@ -387,8 +383,7 @@ describe("GET /sessions/:id/ports — url per port (#149)", () => {
 					allow_privileged_ports: 0,
 				},
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 	});
 

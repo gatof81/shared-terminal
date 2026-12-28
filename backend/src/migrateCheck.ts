@@ -42,18 +42,12 @@ import {
 	openDatabase,
 	openSnapshot,
 	quoteIdent,
+	RefusedError,
 	tableNames,
 } from "./dbSnapshot.js";
 import type { DatabaseSync } from "./sqliteTypes.js";
 
 // ── Report ──────────────────────────────────────────────────────────────────
-
-export class RefusedError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "RefusedError";
-	}
-}
 
 interface TableCheck {
 	name: string;

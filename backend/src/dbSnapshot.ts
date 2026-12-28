@@ -31,6 +31,14 @@ export interface SnapshotFacts {
 	tables: Record<string, number>;
 }
 
+/** A CLI's refusal (exit 2): the input is not what it can work on; nothing was changed. */
+export class RefusedError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "RefusedError";
+	}
+}
+
 function openNative(file: string, query: Record<string, string>) {
 	const url = pathToFileURL(file);
 	for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);

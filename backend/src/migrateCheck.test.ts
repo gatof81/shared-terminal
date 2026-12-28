@@ -8,8 +8,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { inspectSnapshot } from "./dbSnapshot.js";
-import { formatReport, RefusedError, runMigrateCheck } from "./migrateCheck.js";
+import { inspectSnapshot, RefusedError } from "./dbSnapshot.js";
+import { formatReport, runMigrateCheck } from "./migrateCheck.js";
 
 const SECRET = "SENTINEL-secret-value-0f9e8d7c";
 const U1 = "u-1";
@@ -28,10 +28,8 @@ async function writeBackup(tables: Record<string, Array<Record<string, unknown>>
 	const { MIGRATIONS, closeDb, migrateDb, openDb } = await import("./db.js");
 	const file = path.join(dir, "db.sqlite");
 	await openDb({ path: file, create: true });
+	// openDb({ create: true }) has made the ledger.
 	const db = new DatabaseSync(file);
-	db.exec(
-		"CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
-	);
 	// Recorded beforehand, the versions above it are not applied.
 	const hold = db.prepare(
 		"INSERT INTO schema_migrations (version, description) VALUES (?, 'held')",

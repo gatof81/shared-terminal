@@ -10,8 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -23,8 +22,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 });
 
@@ -49,8 +47,7 @@ function groupRow(opts: {
 function mockNextRows(rows: unknown[], changes = 0) {
 	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
-		success: true,
-		meta: { changes, duration: 0, last_row_id: 0 },
+		meta: { changes },
 	}));
 }
 

@@ -12,9 +12,9 @@ import {
 	formatReport,
 	openReadOnly,
 	parseArgs,
-	RefusedError,
 	type Report,
 } from "./acpInvariants.js";
+import { RefusedError } from "./dbSnapshot.js";
 import { openTestDb, type TestDb } from "./sqliteDb.testutil.js";
 
 const OWNER = "u-inv";

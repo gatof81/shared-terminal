@@ -19,25 +19,26 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { logger } from "./logger.js";
 
+// `results` and the `dbQuery` export are read by the ops kit installed on the
+// host (ops/kit/lib/common.sh, 06-acp-acceptance.sh) against a new image: the
+// kit there is older than the image, so renaming either breaks its verify.
 interface DbQueryResult<T = Record<string, unknown>> {
 	results: T[];
-	success: boolean;
-	meta: { changes: number; duration: number; last_row_id: number };
+	/** Rows the statement wrote (not those its triggers wrote); 0 for a read or DDL. */
+	meta: { changes: number };
 }
 
-// Process-local counter of every `dbQuery` call, surfaced via
-// `GET /api/admin/stats` (#241). Resets on every backend restart. Bumped at
-// the top of `dbQuery` so failed calls are counted too. A fresh boot starts
-// above zero: `migrateDb()` runs its ledger check before the first request.
+// Statements sent through `dbQuery` since this process started (failed ones
+// too: bumped before anything else), surfaced in `GET /api/admin/stats` → db.
+// The tasks acceptance (experiments/acp-agents/tasks-acceptance.mjs, S13/S14)
+// measures its deltas: the same statements with 50 and 500 tasks, none at rest.
 let dbCallsSinceBoot = 0;
 
-/** Read-only counter accessor for the admin stats endpoint. */
 export function getDbCallsSinceBoot(): number {
 	return dbCallsSinceBoot;
 }
 
-/** Test seam: reset the counter so cases don't bleed into each
- *  other. Production code never calls this. */
+/** Test seam: reset the counter so cases don't bleed into each other. */
 export function __resetDbCallsForTests(): void {
 	dbCallsSinceBoot = 0;
 }
@@ -381,10 +382,7 @@ function normaliseParams(params: unknown[]): Array<string | number | null> {
 	});
 }
 
-/**
- * Execute a single SQL statement.
- * Returns the results array for SELECT, or meta for INSERT/UPDATE/DELETE.
- */
+/** Execute a single SQL statement: its rows (RETURNING included) and how many it wrote. */
 export async function dbQuery<T = Record<string, unknown>>(
 	sql: string,
 	params?: unknown[],
@@ -404,16 +402,12 @@ export async function dbQuery<T = Record<string, unknown>>(
 	if (conn.pending.size >= MAX_PENDING)
 		throw new DbStatementError(`database query failed: ${MAX_PENDING} calls already waiting`);
 	const a = await send(conn, sql, { sql, params: bound });
-	return { results: (a.results ?? []) as T[], success: true, meta: a.meta! };
+	return { results: (a.results ?? []) as T[], meta: a.meta! };
 }
 
-/** Execute multiple SQL statements (for migrations), one after the other, each on its own. */
-async function dbBatch(statements: string[]): Promise<void> {
-	for (const sql of statements) {
-		const trimmed = sql.trim();
-		if (!trimmed) continue;
-		await dbQuery(trimmed);
-	}
+/** Each statement on its own, in order: not atomic (a failure leaves the earlier ones applied). */
+async function runAll(statements: readonly string[]): Promise<void> {
+	for (const sql of statements) await dbQuery(sql);
 }
 
 // ── Migrations ──────────────────────────────────────────────────────────────
@@ -515,11 +509,11 @@ export const MIGRATIONS: readonly Migration[] = [
 		description:
 			"baseline schema: users, sessions, invite_codes, sessions_port_mappings, templates, groups, observe log, session_configs",
 		apply: async () => {
-			await dbBatch([
+			await runAll([
 				// `is_admin` (0/1) gates invite-mint and revoke (#50). The
 				// bootstrap-register path INSERTs is_admin=1; every other account
 				// defaults to 0. Auto-promotion of an existing earliest-created
-				// user happens AFTER the dbBatch (see migration block below) so a
+				// user happens AFTER these statements (see migration block below) so a
 				// pre-existing single-user deploy doesn't get locked out of
 				// minting after the column is added.
 				`CREATE TABLE IF NOT EXISTS users (
@@ -1140,7 +1134,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		// Additive: two new tables, no existing column touched.
 		version: 21,
 		description: "acp_agents + agent_messages — ACP agents and their durable inbox (experimental)",
-		apply: () => dbBatch([...ACP_AGENTS_DDL]),
+		apply: () => runAll(ACP_AGENTS_DDL),
 	},
 	{
 		// Additive like v21: columns NULL/0 on existing rows mean exactly what
@@ -1152,7 +1146,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "project_id TEXT");
 			await addColumnIfMissing("agent_messages", "depth INTEGER NOT NULL DEFAULT 0");
 			await addColumnIfMissing("agent_messages", "client_id TEXT");
-			await dbBatch([...ACP_PROJECTS_DDL]);
+			await runAll(ACP_PROJECTS_DDL);
 		},
 	},
 	{
@@ -1174,7 +1168,7 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "context TEXT");
 			await addColumnIfMissing("agent_messages", "from_context TEXT");
 			await addColumnIfMissing("agent_messages", "slot INTEGER");
-			await dbBatch([...ACP_SLOTS_DDL]);
+			await runAll(ACP_SLOTS_DDL);
 		},
 	},
 	{
@@ -1186,13 +1180,13 @@ export const MIGRATIONS: readonly Migration[] = [
 			"ACP chains — root message of an agent chain; a reply returns to the asker's depth",
 		apply: async () => {
 			await addColumnIfMissing("agent_messages", "root_id INTEGER");
-			await dbBatch([...ACP_CHAIN_DDL]);
+			await runAll(ACP_CHAIN_DDL);
 		},
 	},
 	{
 		version: 26,
 		description: "agent_works — a named execution context is a work: worktree, branch, ports",
-		apply: () => dbBatch([...ACP_WORKS_DDL]),
+		apply: () => runAll(ACP_WORKS_DDL),
 	},
 	{
 		// Additive: NULL conversation_id = what every message was before (the
@@ -1205,14 +1199,14 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_messages", "reviewed_at TEXT");
 			await addColumnIfMissing("agent_messages", "recovery_of INTEGER");
 			await addColumnIfMissing("agent_works", "conversation_id TEXT");
-			await dbBatch([...ACP_CONVERSATIONS_DDL]);
+			await runAll(ACP_CONVERSATIONS_DDL);
 		},
 	},
 	{
 		version: 28,
 		description:
 			"ACP read indexes — unread, needs-action and open questions without the owner's history",
-		apply: () => dbBatch([...ACP_READ_INDEXES_DDL]),
+		apply: () => runAll(ACP_READ_INDEXES_DDL),
 	},
 	{
 		// Additive: three new tables; NULL task_id = what every message was before.
@@ -1220,7 +1214,7 @@ export const MIGRATIONS: readonly Migration[] = [
 		description: "ACP tasks — goals, tasks, links and their history; a message's task",
 		apply: async () => {
 			await addColumnIfMissing("agent_messages", "task_id INTEGER");
-			await dbBatch([...ACP_TASKS_DDL]);
+			await runAll(ACP_TASKS_DDL);
 		},
 	},
 	{
@@ -3146,9 +3140,9 @@ async function taskHierarchyReport(): Promise<TaskHierarchyReport> {
 
 export async function applyTaskHierarchy(): Promise<TaskHierarchyReport> {
 	for (const c of ACP_TASK_HIERARCHY_COLUMNS) await addColumnIfMissing("tasks", c);
-	await dbBatch([...ACP_TASK_HIERARCHY_BACKFILL]);
+	await runAll(ACP_TASK_HIERARCHY_BACKFILL);
 	await rebuildTaskLinks();
-	await dbBatch([...ACP_TASK_HIERARCHY_DDL]);
+	await runAll(ACP_TASK_HIERARCHY_DDL);
 	// The rules hold for new writes; what the data already breaks is said, not fixed (G3).
 	const report = await taskHierarchyReport();
 	const said = (what: string, list: number[]) =>
@@ -3576,22 +3570,12 @@ const PROJECT_DIRECTORY_DDL: readonly string[] = [
 ];
 
 /**
- * Apply every migration not yet recorded in `schema_migrations`.
- * Call once on server startup. Steady-state cost is two statements
- * (the ledger CREATE IF NOT EXISTS + one SELECT) — down from ~30
- * replayed statements per boot pre-#349.
+ * Apply every migration not yet recorded in `schema_migrations` (the worker
+ * refuses a file without it; `openDb({ create: true })` makes it). Call once
+ * on server startup.
  */
 export async function migrateDb(): Promise<void> {
 	logger.info("[db] running migrations…");
-	// The ledger itself is the one statement that still replays every
-	// boot — IF NOT EXISTS makes it a cheap no-op after the first.
-	await dbQuery(
-		`CREATE TABLE IF NOT EXISTS schema_migrations (
-                        version     INTEGER PRIMARY KEY,
-                        description TEXT NOT NULL,
-                        applied_at  TEXT NOT NULL DEFAULT (datetime('now'))
-                )`,
-	);
 	const appliedRows = await dbQuery<{ version: number }>("SELECT version FROM schema_migrations");
 	const applied = new Set(appliedRows.results.map((r) => r.version));
 	let ran = 0;
@@ -3599,13 +3583,11 @@ export async function migrateDb(): Promise<void> {
 		if (applied.has(m.version)) continue;
 		logger.info(`[db] applying migration ${m.version}: ${m.description}`);
 		await m.apply();
-		// INSERT OR IGNORE, not plain INSERT: two overlapping boots (rolling
-		// restart, `npm run db:migrate` racing the server, tsx-watch double
-		// start) both read the same ledger snapshot and both apply the
-		// pending set — harmless for the migrations themselves (idempotent,
-		// see rules above), but the second ledger write would hit the
-		// PRIMARY KEY and crash that process's startup. OR IGNORE turns the
-		// loser's write into a no-op (review round-1 SHOULD-FIX).
+		// INSERT OR IGNORE, not plain INSERT: `npm run db:migrate` racing the
+		// server reads the same ledger and applies the same pending set —
+		// harmless for the migrations themselves (idempotent, see rules
+		// above), but the second ledger write would hit the PRIMARY KEY and
+		// fail that process. OR IGNORE turns the loser's write into a no-op.
 		await dbQuery("INSERT OR IGNORE INTO schema_migrations (version, description) VALUES (?, ?)", [
 			m.version,
 			m.description,

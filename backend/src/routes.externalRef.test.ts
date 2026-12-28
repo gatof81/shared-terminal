@@ -46,8 +46,7 @@ vi.mock("./auth.js", () => authStubs);
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 	getDbCallsSinceBoot: vi.fn(() => 0),
 	__resetDbCallsForTests: vi.fn(),
@@ -332,8 +331,7 @@ describe("SessionManager — externalRef query shapes (#418)", () => {
 	it("persists externalRef on create and via updateMeta", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		const mgr = new SessionManager();
 		// create() re-reads the row after insert; feed it a minimal row.
@@ -356,8 +354,7 @@ describe("SessionManager — externalRef query shapes (#418)", () => {
 						},
 					]
 				: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		}));
 		const meta = await mgr.create({ userId: "u1", name: "n", externalRef: "ref-1" });
 		expect(meta.externalRef).toBe("ref-1");

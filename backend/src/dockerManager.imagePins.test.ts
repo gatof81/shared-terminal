@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const dbStubs = vi.hoisted(() => ({
-	dbQuery: vi.fn(async () => ({ results: [] as unknown[], success: true as const, meta: {} })),
+	dbQuery: vi.fn(async () => ({ results: [] as unknown[], meta: { changes: 0 } })),
 }));
 vi.mock("./db.js", () => dbStubs);
 
@@ -133,7 +133,7 @@ function makeDm(
 
 beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
-	dbStubs.dbQuery.mockResolvedValue({ results: [], success: true, meta: {} });
+	dbStubs.dbQuery.mockResolvedValue({ results: [], meta: { changes: 0 } });
 	delete process.env.SESSION_IMAGE_PINS;
 });
 

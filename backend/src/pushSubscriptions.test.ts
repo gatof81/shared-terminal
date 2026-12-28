@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -26,14 +25,12 @@ beforeEach(() => dbStubs.dbQuery.mockReset());
 function queueCapChecks(endpointExists: boolean, count: number) {
 	dbStubs.dbQuery.mockResolvedValueOnce({
 		results: endpointExists ? [{ one: 1 }] : [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	});
 	if (!endpointExists) {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ n: count }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 	}
 }
@@ -43,8 +40,7 @@ describe("upsertSubscription", () => {
 		queueCapChecks(false, 0);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await upsertSubscription("u1", { endpoint: "https://a", p256dh: "k", auth: "a" });
 		// The INSERT is the 3rd call (after the two cap checks).
@@ -75,8 +71,7 @@ describe("upsertSubscription", () => {
 		queueCapChecks(true, 0);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await upsertSubscription("u1", { endpoint: "https://a", p256dh: "k2", auth: "a2" });
 		// exists-check (1) + INSERT (2), NO count read.
@@ -89,8 +84,7 @@ describe("listSubscriptionsForUser", () => {
 	it("selects the endpoint + keys scoped to the user", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ endpoint: "https://a", p256dh: "k", auth: "a" }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const subs = await listSubscriptionsForUser("u1");
 		expect(subs).toHaveLength(1);
@@ -106,8 +100,7 @@ describe("deleteSubscriptionByEndpoint", () => {
 	it("deletes by endpoint and reports whether a row went", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		expect(await deleteSubscriptionByEndpoint("https://a")).toBe(true);
 		const [sql, params] = dbStubs.dbQuery.mock.calls[0]!;
@@ -118,8 +111,7 @@ describe("deleteSubscriptionByEndpoint", () => {
 	it("returns false when nothing matched", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		expect(await deleteSubscriptionByEndpoint("https://gone")).toBe(false);
 	});
@@ -129,8 +121,7 @@ describe("userHasSubscription", () => {
 	it("is true when the count is positive", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ n: 2 }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		expect(await userHasSubscription("u1")).toBe(true);
 	});
@@ -138,14 +129,12 @@ describe("userHasSubscription", () => {
 	it("is false when zero (and on an empty result set)", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [{ n: 0 }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		expect(await userHasSubscription("u1")).toBe(false);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		expect(await userHasSubscription("u1")).toBe(false);
 	});
@@ -155,8 +144,7 @@ describe("deleteOwnSubscription (#566)", () => {
 	it("deletes only the caller's row: the user is part of the WHERE", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		expect(await deleteOwnSubscription("u1", "https://a")).toBe(true);
 		const [sql, params] = dbStubs.dbQuery.mock.calls.at(-1) as unknown as [string, unknown[]];
