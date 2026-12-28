@@ -101,10 +101,12 @@ interface Actionability {
  * continuation. `owner` and `agent` are SQL expressions (a parameter or a
  * column). continuationEngine.sqlite.test.ts compares the board and the engine.
  */
+// Two EXISTS, not one with an OR on state: each keeps the index's seek by state.
 export const agentBusySql = (owner: string, agent: string) =>
-	`EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
-		WHERE m.owner_user_id = ${owner} AND m.to_id = ${agent}
-			AND (m.state IN ('pending', 'running') OR (m.state = 'uncertain' AND m.reviewed_at IS NULL)))`;
+	`(EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
+		WHERE m.owner_user_id = ${owner} AND m.to_id = ${agent} AND m.state IN ('pending', 'running'))
+	OR EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
+		WHERE m.owner_user_id = ${owner} AND m.to_id = ${agent} AND m.state = 'uncertain' AND m.reviewed_at IS NULL))`;
 
 /**
  * The rule, over the tasks of `cand(id)` (a CTE the caller writes, by index).
