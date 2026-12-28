@@ -83,6 +83,15 @@ ok "runner_package_sums: the image's module missing on the host ⇒ ERR" 'rm "$T
 ok "runner_package_sums: an image that cannot be read ⇒ ERR, both sides" '[ "$(step "docker() { return 1; }; runner_package_sums host $T/im img; runner_package_sums image img" | sed \$d | paste -sd,)" = "ERR host,ERR image" ]'
 ok "runner_package_sums: host without the image argument ⇒ ERR" '[ "$(step "docker() { sh -c \"\$_RP_NAMES\" sh $T/im; }; runner_package_sums host $T/im" | head -1)" = "ERR host" ]'
 
+# ledger_versions_in_image: the image's dist is a directory here; the docker stub runs the read script on it.
+mkdir -p "$T/li-old/dist" "$T/li-new/dist"
+printf '%s\n' '{ version: 1, a: 1 }, { version: 12, a: 2 }, { version: 3 }' >"$T/li-old/dist/db.js"
+printf '%s\n' 'Object.defineProperty(exports, "MIGRATIONS", { get: function () { return m.MIGRATIONS; } });' >"$T/li-new/dist/db.js"
+printf '%s\n' '{ version: 1 }, { version: 63 }, { version: 2 }' >"$T/li-new/dist/migrations.js"
+lvi() { step "docker() { sh -c \"\$_LEDGER_SRC\" sh $1; }; ledger_versions_in_image img" | sed \$d | paste -sd,; }
+ok "ledger_versions_in_image: an image with dist/migrations.js (#1516) is read there" '[ "$(lvi "$T/li-new")" = "1,2,63" ]'
+ok "ledger_versions_in_image: an older image, without it, is read in dist/db.js" '[ "$(lvi "$T/li-old")" = "1,3,12" ]'
+
 # ── tmux panes (#428) ──
 printf '%s\n' "st-a tab-1:%0=10 tab-2:%1=20 " "st-b " "st-c main:%0=5 " >"$T/pb"
 printf '%s\n' "st-a tab-1:%0=10 tab-2:%1=20 tab-9:%2=99 " "st-b tab-3:%0=30 " "st-c main:%0=5 " "st-d x:%0=1 " >"$T/pa"
