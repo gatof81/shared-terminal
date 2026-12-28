@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // WORKSPACE_ROOT and UPLOAD_QUOTA_BYTES are read into module-level consts
-// when dockerManager.ts loads, so they have to be set BEFORE any import of
+// when uploads.ts loads, so they have to be set BEFORE any import of
 // that module. vi.hoisted runs before all imports — including the ones
 // later in this file — making it the right place to mutate process.env.
 //
@@ -16,30 +16,20 @@ const WORKSPACE_ROOT = vi.hoisted(() => {
 	return dir;
 });
 
-// dockerode tries to lazy-connect on first call, not at construction —
-// passing a bogus socket keeps the constructor happy and these tests
-// never exercise any docker.* path.
-const dbStubs = vi.hoisted(() => ({
-	dbQuery: vi.fn(async () => ({ results: [], meta: { changes: 0 } })),
-}));
-vi.mock("./db.js", () => dbStubs);
-
-import { DockerManager, UploadQuotaExceededError } from "./dockerManager.js";
-import type { SessionManager } from "./sessionManager.js";
-
-function makeDocker(): DockerManager {
-	const fakeSessions = {} as unknown as SessionManager;
-	return new DockerManager(fakeSessions, { socketPath: "/dev/null" });
-}
+import {
+	sweepUploadTmp,
+	UPLOAD_TMP_DIR,
+	UploadQuotaExceededError,
+	writeUploads,
+} from "./uploads.js";
 
 // Drop a file in the multer tmp dir as if multer's diskStorage had just
 // streamed an upload there. Returns the shape writeUploads consumes.
 async function makeTmpFile(
-	dm: DockerManager,
 	originalname: string,
 	content: string | Buffer,
 ): Promise<{ originalname: string; path: string }> {
-	const tmpDir = dm.getUploadTmpDir();
+	const tmpDir = UPLOAD_TMP_DIR;
 	await fs.mkdir(tmpDir, { recursive: true });
 	const tmpPath = path.join(tmpDir, `tmp-${Math.random().toString(36).slice(2)}`);
 	await fs.writeFile(tmpPath, content);
@@ -59,15 +49,12 @@ afterAll(async () => {
 });
 
 describe("writeUploads", () => {
-	let dm: DockerManager;
-
 	beforeEach(async () => {
 		// Wipe per-test state — the prior test's session dirs and any
 		// stragglers in the tmp dir would otherwise pollute the next
 		// test's expectations.
 		const entries = await fs.readdir(WORKSPACE_ROOT).catch(() => [] as string[]);
 		for (const e of entries) await rmRf(path.join(WORKSPACE_ROOT, e));
-		dm = makeDocker();
 	});
 
 	// Helper: per-session uploads dir on host, where writeUploads
@@ -83,10 +70,10 @@ describe("writeUploads", () => {
 
 	it("writes each file under .uploads/<session>/ and returns the in-container path", async () => {
 		// Two small files, well under the 10 KB quota.
-		const a = await makeTmpFile(dm, "alpha.png", "alpha-bytes");
-		const b = await makeTmpFile(dm, "beta.txt", "beta-bytes");
+		const a = await makeTmpFile("alpha.png", "alpha-bytes");
+		const b = await makeTmpFile("beta.txt", "beta-bytes");
 
-		const result = await dm.writeUploads("session-happy", [a, b]);
+		const result = await writeUploads("session-happy", [a, b]);
 
 		expect(result).toHaveLength(2);
 		for (const p of result) {
@@ -103,15 +90,15 @@ describe("writeUploads", () => {
 
 		// Tmp dir should be empty — every file got renamed (moved),
 		// not copied; orphans here would leak under the rate limiter.
-		const tmpEntries = await fs.readdir(dm.getUploadTmpDir());
+		const tmpEntries = await fs.readdir(UPLOAD_TMP_DIR);
 		expect(tmpEntries).toHaveLength(0);
 	});
 
 	it("preserves file content across the rename(2) move", async () => {
 		const payload = Buffer.from("the quick brown fox jumps over the lazy dog");
-		const f = await makeTmpFile(dm, "phrase.txt", payload);
+		const f = await makeTmpFile("phrase.txt", payload);
 
-		const [containerPath] = await dm.writeUploads("session-content", [f]);
+		const [containerPath] = await writeUploads("session-content", [f]);
 		expect(containerPath).toBeDefined();
 		const hostPath = path.join(
 			uploadsHostDir("session-content"),
@@ -123,14 +110,14 @@ describe("writeUploads", () => {
 
 	it("throws UploadQuotaExceededError and cleans tmp files when batch exceeds quota", async () => {
 		// 15 KB > 10 KB cap, in a single file.
-		const big = await makeTmpFile(dm, "log.txt", "x".repeat(15000));
+		const big = await makeTmpFile("log.txt", "x".repeat(15000));
 
-		await expect(dm.writeUploads("session-quota", [big])).rejects.toBeInstanceOf(
+		await expect(writeUploads("session-quota", [big])).rejects.toBeInstanceOf(
 			UploadQuotaExceededError,
 		);
 
 		// Tmp file unlinked on the bail-out path.
-		const tmpEntries = await fs.readdir(dm.getUploadTmpDir());
+		const tmpEntries = await fs.readdir(UPLOAD_TMP_DIR);
 		expect(tmpEntries).toHaveLength(0);
 
 		// Nothing landed in the session's uploads dir.
@@ -140,12 +127,12 @@ describe("writeUploads", () => {
 
 	it("counts pre-existing uploads against the quota across requests", async () => {
 		// First request: 6 KB succeeds.
-		const first = await makeTmpFile(dm, "a.txt", "x".repeat(6000));
-		await dm.writeUploads("session-cumulative", [first]);
+		const first = await makeTmpFile("a.txt", "x".repeat(6000));
+		await writeUploads("session-cumulative", [first]);
 
 		// Second request: 5 KB would push total to 11 KB > 10 KB cap.
-		const second = await makeTmpFile(dm, "b.txt", "x".repeat(5000));
-		await expect(dm.writeUploads("session-cumulative", [second])).rejects.toBeInstanceOf(
+		const second = await makeTmpFile("b.txt", "x".repeat(5000));
+		await expect(writeUploads("session-cumulative", [second])).rejects.toBeInstanceOf(
 			UploadQuotaExceededError,
 		);
 
@@ -160,12 +147,12 @@ describe("writeUploads", () => {
 		// cap — but only if the two reads of usedBytes both saw
 		// zero. The per-session lock guarantees the second batch
 		// reads the first's bytes, so exactly one wins.
-		const a = await makeTmpFile(dm, "a.txt", "x".repeat(6000));
-		const b = await makeTmpFile(dm, "b.txt", "x".repeat(6000));
+		const a = await makeTmpFile("a.txt", "x".repeat(6000));
+		const b = await makeTmpFile("b.txt", "x".repeat(6000));
 
 		const results = await Promise.allSettled([
-			dm.writeUploads("session-concurrent", [a]),
-			dm.writeUploads("session-concurrent", [b]),
+			writeUploads("session-concurrent", [a]),
+			writeUploads("session-concurrent", [b]),
 		]);
 
 		const fulfilled = results.filter((r) => r.status === "fulfilled");
@@ -178,7 +165,7 @@ describe("writeUploads", () => {
 		const onDisk = await fs.readdir(uploadsHostDir("session-concurrent"));
 		expect(onDisk).toHaveLength(1);
 		// Both tmp files cleaned up — winner via rename, loser via cleanupTmp.
-		const tmpEntries = await fs.readdir(dm.getUploadTmpDir());
+		const tmpEntries = await fs.readdir(UPLOAD_TMP_DIR);
 		expect(tmpEntries).toHaveLength(0);
 	});
 
@@ -189,15 +176,15 @@ describe("writeUploads", () => {
 		// outside .uploads/. The containment check below is scoped to
 		// .uploads/ specifically (NOT just WORKSPACE_ROOT) so the
 		// traversal is caught before any fs op runs.
-		const f = await makeTmpFile(dm, "evil.txt", "payload");
-		await expect(dm.writeUploads("../escape", [f])).rejects.toThrow(/unsafe session path/);
+		const f = await makeTmpFile("evil.txt", "payload");
+		await expect(writeUploads("../escape", [f])).rejects.toThrow(/unsafe session path/);
 		// Tmp file cleaned up on the bail-out.
-		const tmpEntries = await fs.readdir(dm.getUploadTmpDir());
+		const tmpEntries = await fs.readdir(UPLOAD_TMP_DIR);
 		expect(tmpEntries).toHaveLength(0);
 	});
 
 	it("returns an empty array (and writes nothing) for an empty file list", async () => {
-		const result = await dm.writeUploads("session-empty", []);
+		const result = await writeUploads("session-empty", []);
 		expect(result).toEqual([]);
 		// Should not even mkdir the uploads dir for an empty batch.
 		const sessionDir = uploadsHostDir("session-empty");
@@ -210,25 +197,20 @@ describe("writeUploads", () => {
 });
 
 describe("sweepUploadTmp", () => {
-	let dm: DockerManager;
-	beforeEach(() => {
-		dm = makeDocker();
-	});
-
 	it("removes every file in the tmp dir", async () => {
-		const tmpDir = dm.getUploadTmpDir();
+		const tmpDir = UPLOAD_TMP_DIR;
 		await fs.mkdir(tmpDir, { recursive: true });
 		await fs.writeFile(path.join(tmpDir, "stale1"), "x");
 		await fs.writeFile(path.join(tmpDir, "stale2"), "y");
 
-		await dm.sweepUploadTmp();
+		await sweepUploadTmp();
 
 		const remaining = await fs.readdir(tmpDir);
 		expect(remaining).toEqual([]);
 	});
 
 	it("no-ops when the tmp dir doesn't exist (fresh deployment)", async () => {
-		await rmRf(dm.getUploadTmpDir());
-		await expect(dm.sweepUploadTmp()).resolves.toBeUndefined();
+		await rmRf(UPLOAD_TMP_DIR);
+		await expect(sweepUploadTmp()).resolves.toBeUndefined();
 	});
 });

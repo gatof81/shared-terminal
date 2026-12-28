@@ -101,15 +101,17 @@ function makeFakeSessions(): { sessions: SessionManager; ownedSpy: ReturnType<ty
 	return { sessions: { assertOwnedBy: ownedSpy } as unknown as SessionManager, ownedSpy };
 }
 
-const writeUploadsSpy = vi.fn();
+// The upload route's writer, stubbed: these tests are about the route's
+// gate (the CSRF header), not about where the bytes land.
+const writeUploadsSpy = vi.hoisted(() => vi.fn());
+vi.mock("./uploads.js", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./uploads.js")>()),
+	writeUploads: writeUploadsSpy,
+}));
 
 function makeFakeDocker(): DockerManager {
-	// getUploadTmpDir is called at route-registration time by the upload
-	// middleware setup; nothing else on docker is touched by downloads.
-	return {
-		getUploadTmpDir: () => path.join(WORKSPACE_ROOT, ".tmp-uploads"),
-		writeUploads: writeUploadsSpy,
-	} as unknown as DockerManager;
+	// Nothing on docker is touched by downloads or uploads.
+	return {} as unknown as DockerManager;
 }
 
 let server: http.Server | null = null;

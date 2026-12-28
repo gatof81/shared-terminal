@@ -5,11 +5,16 @@
  * fsWrite.smoke.ts.
  */
 
+import { promises as fs } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// uploads.ts derives the upload temp dir from WORKSPACE_ROOT when it loads.
+vi.hoisted(() => {
+	process.env.WORKSPACE_ROOT = `/tmp/st-fswrite-test-${process.pid}`;
+});
 const authStubs = vi.hoisted(() => {
 	const requireAuth = (
 		req: { userId?: string; headers: Record<string, string | undefined> },
@@ -124,13 +129,16 @@ const sha = (s: string | Buffer) => createHash("sha256").update(s).digest("hex")
 const BASE = sha("old");
 const WS = "/home/developer/workspace";
 
+afterAll(async () => {
+	await fs.rm(process.env.WORKSPACE_ROOT as string, { recursive: true, force: true });
+});
+
 let execCalls: ExecCall[];
 // Per mode (`resolve` | `write`): what the script answers.
 let answers: Record<string, (argv: string[], stdin?: Buffer) => Capture | Promise<Capture>>;
 
 function makeFakeDocker(): DockerManager {
 	return {
-		getUploadTmpDir: () => "/tmp/st-fswrite-test-uploads",
 		execCapture: vi.fn(async (sessionId: string, argv: string[], opts: ExecCall["opts"]) => {
 			execCalls.push({ sessionId, argv, opts });
 			const a = answers[argv[4] as string];
