@@ -11,6 +11,8 @@
 #   4. the restored copy: integrity, the ledger at the backup's version, every table with the manifest's rows;
 #   5. db:migrate on it: the ledger at the target's version, integrity, no foreign key violation, every table with
 #      the rows it had (a table the release declares dropped excepted);
+#      and what it changed in the schema: every object added or removed, and the SQL before and after of every one
+#      changed (only printed; "no schema change" when there is none);
 #   6. db:migrate again: nothing changes (schema, rows, ledger);
 #   7. acp:invariants on the migrated copy: no violation;
 #   8. the previous image (FROM_IMAGE, what a rollback goes back to) started on the migrated copy, without network
@@ -98,6 +100,8 @@ echo "  ok: restored into $DEST"
 
 echo "── the restored copy ──"
 snap >"$OUT/snap-restored.txt" && test -s "$OUT/snap-restored.txt" || stop "could not read the restored copy"
+schema() { copy_schema "$PROBE" "$DEST/db" >"$1"; } # its SQL, for the schema's diff only: a failure is said there
+schema "$OUT/schema-restored.jsonl"
 chk "integrity_check" "$(snap_field integrity "$OUT/snap-restored.txt")" ok
 chk "ledger at the backup's version" "$(snap_field ledger "$OUT/snap-restored.txt")" "${R[LEDGER_VERSION]} ${R[LEDGER_VERSION]}"
 manifest_rows "$BK" >"$OUT/manifest-rows.txt" ||
@@ -117,6 +121,10 @@ chk "no foreign key violation after the migration" "$(snap_field fk "$OUT/snap-m
 # Rows are never lost by a migration: every table keeps its count, but one the release declares dropped.
 snap_field rows "$OUT/snap-restored.txt" | while read -r t n; do grep -qxF -- "$t" <<<"$(drops_tables)" || echo "$t $n"; done >"$OUT/rows-kept.txt"
 chk "every table keeps its rows (but the declared drops)" "$(rows_lost "$OUT/rows-kept.txt" <(snap_field rows "$OUT/snap-migrated.txt"))" ""
+
+echo "── the schema: what the migration changed (read only, not a check) ──"
+schema "$OUT/schema-migrated.jsonl"
+schema_diff "$OUT/schema-restored.jsonl" "$OUT/schema-migrated.jsonl"
 
 echo "── db:migrate again: nothing to do ──"
 migrate "$OUT/migrate-2.log" || stop "the second db:migrate failed (migrate-2.log)"
