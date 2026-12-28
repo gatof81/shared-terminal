@@ -990,6 +990,72 @@ ledger_versions_in_image() {
 }
 expected_ledger() { if [ "${R[MIGRATION]}" = none ]; then echo "${R[LEDGER_VERSION]}"; else echo "${R[MIGRATION]}"; fi; }
 
+# ── A copy of the database, outside production (bin/restore-test.sh, bin/lab.sh) ──
+# Both restore a backup into a directory of their own and start images on it: never on the network, never with the
+# Docker socket, never pulled, the copy's directories the only mounts. The one production value they read is the app
+# container's SECRETS_ENCRYPTION_KEY (the restore refuses without the key that encrypted the backup), straight into
+# a container's environment through a descriptor: never printed or written.
+copy_key() { docker inspect "$(app_id)" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^SECRETS_ENCRYPTION_KEY=.'; }
+# A backend refuses to start without a JWT_SECRET: a throwaway one, drawn per start and never kept.
+copy_jwt() { echo "JWT_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"; }
+
+# copy_run <image> <docker run options…> -- <command…> — one throwaway container of <image> on the copy.
+copy_run() {
+	local img=$1 opts=()
+	shift
+	while [ "$1" != -- ]; do opts+=("$1") && shift; done
+	shift
+	docker run --rm --pull never --network none --security-opt no-new-privileges -e NODE_ENV=production -e LOG_LEVEL=warn "${opts[@]}" "$img" "$@" </dev/null
+}
+
+# The copy as numbers, one line each, sorted: every table's rows, every schema object's sql hashed, the ledger,
+# integrity_check and the foreign key violations. Never a row or a value.
+# shellcheck disable=SC2016 # JavaScript, not shell: its ${…} are template literals
+COPY_SNAP_JS='const { DatabaseSync } = require("node:sqlite");
+const d = new DatabaseSync("/db/db.sqlite", { readOnly: true });
+const { createHash } = require("node:crypto");
+const out = [];
+for (const o of d.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE ? ORDER BY type, name").all("sqlite_%")) {
+	out.push(`schema ${o.type} ${o.name} ${createHash("sha256").update(o.sql ?? "").digest("hex").slice(0, 16)}`);
+	if (o.type === "table") out.push(`rows ${o.name} ${d.prepare(`SELECT COUNT(*) AS n FROM "${o.name.replaceAll("\"", "\"\"")}"`).all()[0].n}`);
+}
+const l = d.prepare("SELECT MAX(version) AS v, COUNT(*) AS n FROM schema_migrations").all()[0];
+out.push(`ledger ${l.v} ${l.n}`);
+out.push(`integrity ${d.prepare("PRAGMA integrity_check").all().map((r) => r.integrity_check).join(",")}`);
+out.push(`fk ${d.prepare("PRAGMA foreign_key_check").all().length}`);
+d.close();
+console.log(out.sort().join("\n"));'
+copy_snapshot() { copy_run "$1" -v "$2:/db" -- node --disable-warning=ExperimentalWarning -e "$COPY_SNAP_JS" 2>/dev/null; } # <image> <db dir>
+snap_field() { sed -n "s/^$1 //p" "$2"; } # <kind> <snapshot>: the rest of each line of that kind
+# rows_lost <before> <after>: "<table> <rows>" of the first list that the second does not have exactly (at most 5).
+rows_lost() { LC_ALL=C comm -23 <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2") | head -5 | tr '\n' ';'; }
+# manifest_rows <backup dir>: "<table> <rows>" of its manifest, sorted.
+manifest_rows() { python3 -I -c 'import json,sys; [print(k, v) for k, v in sorted(json.load(open(sys.argv[1]))["tables"].items())]' "$1/manifest.json"; }
+
+# boot_on_copy <container> <image> <db dir> <ws dir> <log> [docker run options…] — a backend of <image> started
+# detached on the copy, as a rollback starts it (its boot migrates what it knows and writes its runner files into the
+# copy's workspaces), and its /health asked from inside its own container (it has no network): BOOTED=yes once it
+# answers, no if it does not within 120 s or the container stops. Its run error and then its logs go to <log>. The
+# container is left as it is: the caller removes it, or keeps it (a lab's backend). Answers 1 only if it did not start.
+# shellcheck disable=SC2034 # BOOTED is the caller's answer
+boot_on_copy() {
+	local name=$1 img=$2 db=$3 ws=$4 log=$5 i
+	shift 5
+	BOOTED=no
+	docker run -d --name "$name" "$@" --pull never --network none --security-opt no-new-privileges --env-file <(copy_key; copy_jwt) \
+		-e NODE_ENV=production -e LOG_LEVEL=warn -e PORT=3001 -e DB_PATH=/db/db.sqlite -e WORKSPACE_ROOT=/ws \
+		-v "$db:/db" -v "$ws:/ws" "$img" >/dev/null 2>"$log" || return 1
+	for i in $(seq 1 60); do
+		# shellcheck disable=SC2016 # JavaScript, not shell
+		[ "$(docker exec "$name" node -e 'fetch("http://127.0.0.1:3001/health").then((r) => r.text()).then((t) => process.stdout.write(t), () => process.exit(1))' 2>/dev/null)" = '{"ok":true}' ] &&
+			BOOTED=yes && break
+		[ "$(docker inspect "$name" --format '{{.State.Running}}' 2>/dev/null)" = true ] || break
+		[ "$i" = 60 ] || sleep 2
+	done
+	docker logs "$name" >>"$log" 2>&1
+	return 0
+}
+
 # pins_summary <json> — "gate protection excepted stale-ids" from images:pins status output.
 pins_summary() {
 	python3 -I -c 'import json,sys; g=json.loads(sys.argv[1]); s=sorted(e.get("containerId","")[:12] for e in g["staleExceptions"]); print(g["gate"], g["protection"], sum(1 for r in g["rows"] if r["result"]=="excepted"), ",".join(s) or "none")' "$1" 2>/dev/null

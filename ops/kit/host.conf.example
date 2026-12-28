@@ -43,3 +43,6 @@ CLAIM_DRAIN_SECONDS=600
 # left its evidence): how long after 04's restart the backend must still not answer before it goes back.
 # Optional: without it, --auto refuses.
 AUTO_ROLLBACK_DOWN_SECONDS=600
+# Disk floor of bin/lab.sh (st-ops `lab up` and `lab run`): GiB free in /var/tmp, where the lab lives, measured before
+# `up` restores and again before `run` takes the lab's own backup. Optional; without it the lab refuses.
+LAB_MIN_FREE_GIB=30
