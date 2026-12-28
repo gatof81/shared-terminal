@@ -3751,21 +3751,18 @@ export interface AcpManagerProfile {
 	initiative: "pregunta" | "sugiere";
 	instructions: string;
 	timezone: string;
-	/**
-	 * 8D (v62): «Puede escribirte por su cuenta», the digest rule and the quiet
-	 * window. Absent from a backend before 8D (Pages publishes first).
-	 */
-	proactive?: boolean;
+	/** 8D (v62): «Puede escribirte por su cuenta», the digest rule and the quiet window. */
+	proactive: boolean;
 	/** When `proactive` last really changed; null = never turned on (Avisos' first state). */
-	proactiveAt?: string | null;
-	digestOn?: boolean;
+	proactiveAt: string | null;
+	digestOn: boolean;
 	/** «HH:MM» in `timezone`. */
-	digestTime?: string;
+	digestTime: string;
 	/** ISO weekdays, 1 = Monday … 7 = Sunday. */
-	digestDays?: number[];
-	digestCover?: string;
-	quietFrom?: string;
-	quietTo?: string;
+	digestDays: number[];
+	digestCover: string;
+	quietFrom: string;
+	quietTo: string;
 	/** Null while the person never saved one. */
 	updatedAt: string | null;
 }

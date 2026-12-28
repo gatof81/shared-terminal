@@ -33,13 +33,14 @@ test.describe("Manager · Ajustes", () => {
 		backend.managerProjects = [PROJECT_IDS.web, MANAGER_IDS.archived];
 	});
 
-	test("I-17 · its strip has Memoria and Ajustes only; a box per live project, no archived row", async ({
+	test("I-17 · its strip has Memoria, Avisos and Ajustes only; a box per live project, no archived row", async ({
 		app,
 		page,
 	}) => {
 		await app.login("alice", "#/manager");
 		await expect(page.locator(".rail-pages a.rail-page:visible")).toHaveText([
 			"Memoria",
+			"Avisos",
 			"Ajustes",
 		]);
 		await openPage(page, "Ajustes");

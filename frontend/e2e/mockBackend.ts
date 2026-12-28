@@ -610,15 +610,15 @@ interface MockManagerProfile {
 	instructions: string;
 	timezone: string;
 	updatedAt: string | null;
-	/** 8D (v62): only on a backend of 8D (`backend8d`). */
-	proactive?: boolean;
-	proactiveAt?: string | null;
-	digestOn?: boolean;
-	digestTime?: string;
-	digestDays?: number[];
-	digestCover?: string;
-	quietFrom?: string;
-	quietTo?: string;
+	/** 8D (v62). */
+	proactive: boolean;
+	proactiveAt: string | null;
+	digestOn: boolean;
+	digestTime: string;
+	digestDays: number[];
+	digestCover: string;
+	quietFrom: string;
+	quietTo: string;
 }
 
 /** A reminder as `GET /api/acp/manager/reminders` answers it (8D, reminderView). */
@@ -3559,12 +3559,6 @@ export class MockBackend {
 	 */
 	managerProfile: MockManagerProfile | null = null;
 	managerProfileWrites: Array<Record<string, unknown>> = [];
-	/**
-	 * A backend of 8D (spec-8d): `/manager/digest`, `/manager/reminders` and
-	 * the profile's 8D fields. Off — every spec but 8D's — it is R49's: those
-	 * routes are the default 404 and the profile has none of the fields.
-	 */
-	backend8d = false;
 	managerReminders: MockReminder[] = [];
 	digestToday = { activations: 2, activationsMax: 6, tokensCapReached: false };
 	/** Every POST to a reminder (`done`/`snooze`/`cancel`) and to `/manager/digest/run`. */
@@ -3756,7 +3750,6 @@ export class MockBackend {
 	enableNotices(
 		opts: { proactive?: boolean; proactiveAt?: string | null; digestOn?: boolean } = {},
 	): void {
-		this.backend8d = true;
 		const proactive = opts.proactive ?? true;
 		this.managerProfile = {
 			...this.profileOrDefaults(),
@@ -3954,14 +3947,14 @@ export class MockBackend {
 		};
 	}
 
-	/** 8D's routes (spec-8d §12.9, §12.11); false: not one of them, or a backend of R49. */
+	/** 8D's routes (spec-8d §12.9, §12.11); false: not one of them. */
 	private async handleNotices(
 		method: string,
 		path: string,
 		req: PwRequest,
 		json: (status: number, body: unknown) => Promise<void>,
 	): Promise<boolean> {
-		if (!this.backend8d || !path.startsWith("/acp/manager/")) return false;
+		if (!path.startsWith("/acp/manager/")) return false;
 		if (path === "/acp/manager/digest" && method === "GET") {
 			await json(200, {
 				next: "2026-11-02T07:00:00.000Z",
@@ -4958,23 +4951,21 @@ export class MockBackend {
 				}
 			}
 			const before = this.profileOrDefaults();
-			if (this.backend8d) {
-				const from = (b.quietFrom as string | undefined) ?? before.quietFrom ?? "22:00";
-				const to = (b.quietTo as string | undefined) ?? before.quietTo ?? "08:00";
-				const t = (b.digestTime as string | undefined) ?? before.digestTime ?? "08:00";
-				const inQuiet = from < to ? t >= from && t < to : t >= from || t < to;
-				if (
-					(b.quietFrom !== undefined || b.quietTo !== undefined || b.digestTime !== undefined) &&
-					inQuiet
-				) {
-					await json(400, { error: "digest-in-quiet-hours" });
-					return true;
-				}
+			const from = (b.quietFrom as string | undefined) ?? before.quietFrom;
+			const to = (b.quietTo as string | undefined) ?? before.quietTo;
+			const t = (b.digestTime as string | undefined) ?? before.digestTime;
+			const inQuiet = from < to ? t >= from && t < to : t >= from || t < to;
+			if (
+				(b.quietFrom !== undefined || b.quietTo !== undefined || b.digestTime !== undefined) &&
+				inQuiet
+			) {
+				await json(400, { error: "digest-in-quiet-hours" });
+				return true;
 			}
 			this.managerProfile = {
 				...before,
 				...(b as object),
-				...(this.backend8d && b.proactive !== undefined && b.proactive !== before.proactive
+				...(b.proactive !== undefined && b.proactive !== before.proactive
 					? { proactiveAt: iso(1800) }
 					: {}),
 				updatedAt: iso(0),
@@ -5857,13 +5848,9 @@ export class MockBackend {
 				200,
 				Object.fromEntries([
 					...["question", "uncertain", "goal", "session", "wait"].map((k) => [k, row[k] !== false]),
+					["reminder", row.reminder !== false],
 					// 8D·4: the digest starts off on a device that never chose.
-					...(this.backend8d
-						? [
-								["reminder", row.reminder !== false],
-								["digest", row.digest === true],
-							]
-						: []),
+					["digest", row.digest === true],
 				]),
 			);
 		}
@@ -6462,6 +6449,15 @@ export class MockBackend {
 				initiative: "sugiere",
 				instructions: "",
 				timezone: "UTC",
+				// The backend's defaults (DEFAULT_MANAGER_PROFILE, managerProfile.ts).
+				proactive: false,
+				proactiveAt: null,
+				digestOn: false,
+				digestTime: "08:00",
+				digestDays: [1, 2, 3, 4, 5, 6, 7],
+				digestCover: "",
+				quietFrom: "22:00",
+				quietTo: "08:00",
 				updatedAt: null,
 			}
 		);

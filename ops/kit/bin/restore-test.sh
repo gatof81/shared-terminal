@@ -73,7 +73,7 @@ probe() {
 	local opts=()
 	while [ "$1" != -- ]; do opts+=("$1") && shift; done
 	shift
-	docker run --rm --network none -e NODE_ENV=production -e LOG_LEVEL=warn "${opts[@]}" "$PROBE" "$@" </dev/null
+	docker run --rm --pull never --network none --security-opt no-new-privileges -e NODE_ENV=production -e LOG_LEVEL=warn "${opts[@]}" "$PROBE" "$@" </dev/null
 }
 # The copy as numbers, one line each, sorted: every table's rows, every schema object's sql hashed, the ledger,
 # integrity_check and the foreign key violations. Never a row or a value.

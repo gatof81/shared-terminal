@@ -27,7 +27,7 @@ ok "an unmeasurable disk is a refusal, never a pass" 'grep -qE "^\[\[ \\\$AVAIL 
 TRAP=$(line "^trap '_rc=")
 ok "the cleanup is armed right after the destination exists, before the image is built" '[ "$TRAP" -gt "$(line "^mkdir -m 0700 \"\\\$DEST\"")" ] && [ "$TRAP" -lt "$(line "^docker build ")" ]'
 ok "the cleanup removes the destination and the image, and keeps the step's status" 'sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S" | grep -qF "rm -rf -- \"\$DEST\"" && sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S" | grep -qF "docker image rm \"\$PROBE\"" && grep -qF "(exit \$_rc); _kit_exit" "$S"'
-ok "every container: no network, the target image, removed after" '[ "$(code | grep -c "docker run")" = 1 ] && code | grep -qF "docker run --rm --network none " && code | grep -qF "\"\$PROBE\" \"\$@\""'
+ok "every container: no network, the target image, removed after" '[ "$(code | grep -c "docker run")" = 1 ] && code | grep -qF "docker run --rm --pull never --network none --security-opt no-new-privileges " && code | grep -qF "\"\$PROBE\" \"\$@\""'
 ok "never the Docker socket, the live database or the host workspaces" '! code | grep -qE "docker\.sock|DB_DIR|/var/lib/shared-terminal|\\\$WR[/\"]"'
 ok "the key goes into the environment of the restore and the migrations only, never printed or written" '[ "$(code | grep -c -- "--env-file <(key)")" = 2 ] && ! code | grep -E "key\)? *>|echo .*key\)|key \|[^|]*(tee|>)"'
 ok "the backup is mounted read-only" 'code | grep -qF -- "-v \"\$BK:/bk:ro\"" && code | grep -qF -- "-v \"\$BK:/backup:ro\""'

@@ -33,8 +33,6 @@ vi.mock("./sessionState.js", () => ({
 	},
 	getActiveTerminal: () => ({ focus: mainState.focus }),
 	isMobile: () => mainState.mobile,
-}));
-vi.mock("./main.js", () => ({
 	updateTerminalControls: vi.fn(),
 }));
 

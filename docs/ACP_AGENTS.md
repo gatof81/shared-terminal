@@ -307,8 +307,7 @@ cancellation: the span between them is no duration.
 > kept task never blocks; the message's note says `persistent (still running): <id> «qué es»`. The
 > declarations are the session's: emptied when the slot leaves it and when a runner starts (a kept
 > process dies with its adapter). Without it the message stays `running` until the task ends (plus
-> one `[st-check]` question after `BG_CHECK_MS`, 10 min, which names `st keep`). The old text line
-> `ST-PERSISTENT: <id>` has no effect.
+> one `[st-check]` question after `BG_CHECK_MS`, 10 min, which names `st keep`).
 
 ### 3b. Slots and session keys (v24, v31)
 
@@ -2183,8 +2182,7 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
   waiting asks first and looks at its file after. So a claim names its `contract` (`CONTRACT` in
   `runner.mjs`, `RUNNER_CONTRACT` in `routes/acp.ts`; raise both when an answer changes meaning) and any
   other gets an empty 204: an idle runner finds the new file within 2 s, its loop relaunches it 3 s
-  later, and the messages wait for it as `pending`. On a rollback, a runner that claims a message with
-  no session credential gives it back unsent. What this does not cover: a message `running` across the
+  later, and the messages wait for it as `pending`. What this does not cover: a message `running` across the
   upgrade keeps the credential its session was opened with (its `st` may be refused until it ends), and
   a slot **held** by a process (`heldBy`) is not replaced while it lives — the messages of that key wait
   until it ends or the session is restarted. Before an upgrade that raises the contract: nothing

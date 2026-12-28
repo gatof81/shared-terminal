@@ -33,3 +33,5 @@ MIN_FREE_GIB=5
 # Disk floor of bin/restore-test.sh (st-ops `restore-test`): GiB free where it restores, measured before it starts.
 # Optional for every other step; without it restore-test refuses.
 RESTORE_TEST_MIN_FREE_GIB=25
+# Disk floor of bin/session-image.sh (st-ops `session-image`): GiB free in Docker's root, measured before the build.
+SESSION_IMAGE_MIN_FREE_GIB=20
