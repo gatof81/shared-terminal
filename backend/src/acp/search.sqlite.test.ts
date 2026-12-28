@@ -293,6 +293,20 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 });
 
 describe("GET /search: groups, scope, ranges", () => {
+	it("a refusal carries its detail to the answer (#1513)", async () => {
+		const { AcpSearch, SearchError } = await import("./search.js");
+		const spy = vi
+			.spyOn(AcpSearch.prototype, "searchAll")
+			.mockRejectedValueOnce(new SearchError(409, "probe", { limit: 7 }));
+		try {
+			expect(await call("GET", "/search?q=hola")).toEqual({
+				status: 409,
+				body: { error: "probe", limit: 7 },
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
 	let c1: string;
 	let c2: string;
 	beforeAll(async () => {
