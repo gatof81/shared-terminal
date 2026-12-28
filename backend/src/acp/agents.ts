@@ -27,6 +27,7 @@ import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
+import type { AgentProfile } from "../wire.js";
 import { WARN_CROSSED_SQL } from "./budgets.js";
 import { claimPause } from "./claimPause.js";
 import { maxContinuationsFromEnv } from "./continuation.js";
@@ -239,7 +240,7 @@ export interface AgentRow {
 	/** 1 = conversations may run at once in the main checkout (v31); 0 = one at a time there. */
 	parallel_conversations: number;
 	/** `developer`, or `manager`: the person's Manager, in their personal space (v60, 8B). */
-	profile: string;
+	profile: AgentProfile;
 	/** Raised by «Reiniciar contexto» (v60, ajustes §6): the runner opens new sessions past it. */
 	context_epoch: number;
 }

@@ -73,6 +73,7 @@ const NOT_ACTIONABLE_SAID: Record<string, string> = {
 /** Continuations of one task to one agent with no progress between them before the next is held (spec v2 §1.4). */
 const CONTINUATION_LOOP = 3;
 
+import type { AutomationPage, ExternalWait, ProjectAutomationView } from "../wire.js";
 import { continuationDestination } from "./continuationEngine.js";
 import { Digests } from "./digest.js";
 import { ProjectSecrets } from "./projectSecrets.js";
@@ -390,7 +391,7 @@ export function waitView(w: WaitRow) {
 		createdAt: w.created_at,
 		expiresAt: w.expires_at,
 		closedAt: w.closed_at,
-	};
+	} satisfies ExternalWait;
 }
 type WaitView = ReturnType<typeof waitView>;
 
@@ -408,7 +409,7 @@ function projectView(p: ProjectRow) {
 			since: p.read_at,
 			lastReadAt: p.last_read_at,
 		},
-	};
+	} satisfies ProjectAutomationView;
 }
 
 function cleanRepo(v: unknown): string | null {
@@ -1033,7 +1034,7 @@ export class ExternalWaits {
 			open: open.results.map(waitView),
 			log: page.map(waitView),
 			nextBefore: log.results.length > LOG_PAGE ? (page.at(-1)?.id ?? null) : null,
-		};
+		} satisfies AutomationPage;
 	}
 
 	/**
