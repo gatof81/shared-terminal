@@ -32,7 +32,7 @@ import {
 	percentText,
 } from "./budgetModel.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, createDialog } from "./components/dialog.js";
+import { confirmDialog, createDialog, dialogShell } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { agentState, railAgents, topicTitle } from "./projectRail.js";
 import { navigateProject, projectRouteHash, readProjectRoute } from "./router.js";
@@ -346,30 +346,14 @@ let seq = 0;
 /** A card with a title, its content, and Cancelar + the action (disabled until it can be made). */
 export function card(title: string, okLabel: string) {
 	const id = `tb-dialog-${++seq}`;
-	const root = el("div", "modal");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const box = el("div", "modal-card tb-dialog");
-	box.setAttribute("role", "dialog");
-	box.setAttribute("aria-modal", "true");
-	box.setAttribute("aria-labelledby", id);
-	const head = el("div", "modal-header");
-	const h2 = el("h2", undefined, title);
-	h2.id = id;
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar");
-	close.setAttribute("data-close-modal", "");
-	head.append(h2, close);
+	const { root, card: box, close } = dialogShell({ title, titleId: id, cardClass: "tb-dialog" });
 	const body = el("div", "tb-dialog-body");
 	const ok = button(okLabel, "btn primary", () => {});
 	ok.disabled = true;
 	const cancel = button("Cancelar", "btn", () => dialog.close());
 	const foot = el("div", "tb-dialog-foot");
 	foot.append(cancel, ok);
-	box.append(head, body, foot);
-	root.append(backdrop, box);
+	box.append(body, foot);
 	document.body.append(root);
 	let sending = false;
 	const dialog = createDialog(root, {

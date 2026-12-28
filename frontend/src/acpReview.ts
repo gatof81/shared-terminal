@@ -21,7 +21,7 @@ import { agentNow, interruptCause, interruptTitle, reportState } from "./acpMode
 import { acpAgentGone, acpEntryByName, acpSessionOf } from "./acpRegistry.js";
 import { type AcpMessage, acpRequeue, acpReview } from "./api.js";
 import { markdownBlock } from "./chatMarkdown.js";
-import { createDialog } from "./components/dialog.js";
+import { createDialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { routeHash } from "./router.js";
 import { el } from "./ui.js";
@@ -62,26 +62,15 @@ let seq = 0;
 /** Opens the review of interrupted message `m`. */
 export function openReview(m: AcpMessage, ctx: ReviewContext = {}): void {
 	const id = `acp-review-${++seq}`;
-	const root = el("div", "modal acp-review");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card acp-review-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", `${id}-title`);
-	root.append(backdrop, card);
+	const { root, card } = dialogShell({
+		title: interruptTitle(m),
+		titleId: `${id}-title`,
+		className: "acp-review",
+		cardClass: "acp-review-card",
+	});
 
 	const gone = acpAgentGone(m.to_id);
 	const agent = `@${m.to_id}`;
-	const header = el("div", "modal-header");
-	const h2 = el("h2", undefined, interruptTitle(m));
-	h2.id = `${id}-title`;
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar");
-	close.setAttribute("data-close-modal", "");
-	header.append(h2, close);
 
 	const body = el("div", "acp-review-body");
 	const mine = m.from_id === "owner";
@@ -291,7 +280,7 @@ export function openReview(m: AcpMessage, ctx: ReviewContext = {}): void {
 	scroll.append(body, reco, status);
 	if (toolsRow.childElementCount) scroll.append(toolsRow);
 	scroll.append(fold);
-	card.append(header, scroll, foot);
+	card.append(scroll, foot);
 	document.body.append(root);
 	const dialog = createDialog(root, {
 		initialFocus: () =>

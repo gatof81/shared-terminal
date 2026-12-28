@@ -32,6 +32,7 @@ import {
 	alertDialog,
 	confirmDialog,
 	createDialog,
+	dialogShell,
 	escapeHandledByDialog,
 	isAnyDialogOpen,
 } from "./components/dialog.js";
@@ -471,22 +472,11 @@ function renderFilters(): void {
 }
 
 function openFiltersSheet(): void {
-	const rootEl = el("div", "modal");
-	rootEl.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card dialog-card sl-sheet");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "sl-sheet-title");
-	const header = el("div", "modal-header");
-	const h2 = el("h2", undefined, "Filtros");
-	h2.id = "sl-sheet-title";
-	const x = el("button", "modal-close", "×");
-	x.type = "button";
-	x.setAttribute("aria-label", "Cerrar");
-	x.setAttribute("data-close-modal", "");
-	header.append(h2, x);
+	const { root: rootEl, card } = dialogShell({
+		title: "Filtros",
+		titleId: "sl-sheet-title",
+		cardClass: "dialog-card sl-sheet",
+	});
 	const sheetBody = el("div", "dialog-body sl-sheet-body");
 	// The same three selects: moved here while the sheet is open, then back.
 	sheetBody.append(selects);
@@ -495,8 +485,7 @@ function openFiltersSheet(): void {
 	done.type = "button";
 	done.setAttribute("data-close-modal", "");
 	actions.append(done);
-	card.append(header, sheetBody, actions);
-	rootEl.append(backdrop, card);
+	card.append(sheetBody, actions);
 	document.body.append(rootEl);
 	const d = createDialog(rootEl, {
 		initialFocus: () => typeSel.select,

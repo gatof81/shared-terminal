@@ -65,7 +65,7 @@ import {
 import { continuationCapOf, ensureAutomation, onAutomation } from "./automationStore.js";
 import { percentText } from "./budgetModel.js";
 import { openActionMenu } from "./components/actionMenu.js";
-import { createDialog, type Dialog } from "./components/dialog.js";
+import { createDialog, type Dialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { continuationWhat, waitContinuation } from "./continuationModel.js";
 import { relativeDate } from "./format.js";
@@ -250,35 +250,29 @@ export function closeInbox(): void {
 
 function build(): void {
 	if (root) return;
-	root = el("div", "modal acp-inbox");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card acp-inbox-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "acp-inbox-title");
-	const header = el("div", "modal-header acp-inbox-head");
-	const title = el("h2", undefined, "Pendientes");
-	title.id = "acp-inbox-title";
+	const shell = dialogShell({
+		title: "Pendientes",
+		titleId: "acp-inbox-title",
+		className: "acp-inbox",
+		cardClass: "acp-inbox-card",
+		headerClass: "acp-inbox-head",
+		closeLabel: "Cerrar Pendientes",
+	});
+	root = shell.root;
+	const card = shell.card;
+	closeEl = shell.close;
 	const scope = el("span", "acp-inbox-scope", "todos los proyectos");
-	const close = el("button", "modal-close", "×");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar Pendientes");
-	close.setAttribute("data-close-modal", "");
-	closeEl = close;
 	const titles = el("div", "acp-inbox-titles");
-	titles.append(title, scope);
-	header.append(titles, close);
+	titles.append(shell.titleEl, scope);
+	shell.header.prepend(titles);
 	listEl = el("div", "acp-inbox-body");
 	listEl.setAttribute("role", "tabpanel");
 	listEl.id = "acp-inbox-panel";
-	card.append(header, liveBanner(), tabStrip(), listEl);
-	root.append(backdrop, card);
+	card.append(liveBanner(), tabStrip(), listEl);
 	document.body.append(root);
 	dialog = createDialog(root, {
 		history: true,
-		initialFocus: () => close,
+		initialFocus: () => shell.close,
 		onClose: () => {
 			unsub?.();
 			unsub = null;

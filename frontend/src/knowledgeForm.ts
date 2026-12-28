@@ -21,7 +21,7 @@ import {
 } from "./api.js";
 import { autoGrow } from "./autoGrow.js";
 import { copyText } from "./clipboard.js";
-import { confirmDialog, createDialog } from "./components/dialog.js";
+import { confirmDialog, createDialog, dialogShell } from "./components/dialog.js";
 import { showToastEx } from "./components/toast.js";
 import { libraryDate } from "./format.js";
 import {
@@ -78,32 +78,23 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 	const entry = m.kind === "edit" || m.kind === "supersede" ? m.entry : null;
 	const projectId = m.kind === "new" || m.kind === "message" ? m.projectId : entry?.projectId;
 
-	const root = el("div", "modal kf");
-	root.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card dialog-card kf-card");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", `${id}-title`);
-	const header = el("div", "modal-header");
-	const h2 = el(
-		"h2",
-		undefined,
-		m.kind === "new"
-			? "Entrada nueva"
-			: m.kind === "edit"
-				? `Editar «${m.entry.title}»`
-				: m.kind === "supersede"
-					? `Reemplazar «${m.entry.title}»`
-					: "Guardar como conocimiento",
-	);
-	h2.id = `${id}-title`;
-	const x = el("button", "modal-close", "×");
-	x.type = "button";
-	x.setAttribute("aria-label", "Cerrar");
-	x.setAttribute("data-close-modal", "");
-	header.append(h2, x);
+	const {
+		root,
+		card,
+		close: x,
+	} = dialogShell({
+		title:
+			m.kind === "new"
+				? "Entrada nueva"
+				: m.kind === "edit"
+					? `Editar «${m.entry.title}»`
+					: m.kind === "supersede"
+						? `Reemplazar «${m.entry.title}»`
+						: "Guardar como conocimiento",
+		titleId: `${id}-title`,
+		className: "kf",
+		cardClass: "dialog-card kf-card",
+	});
 
 	const form = el("form", "dialog-form kf-form");
 	form.noValidate = true;
@@ -272,8 +263,7 @@ export function openKnowledgeForm(o: KnowledgeFormOptions): void {
 	saveWhy.id = `${id}-why`;
 	foot.append(saveWhy, cancel, save);
 	form.append(body, foot);
-	card.append(header, form);
-	root.append(backdrop, card);
+	card.append(form);
 	document.body.append(root);
 
 	// ── State ──────────────────────────────────────────────────────────────

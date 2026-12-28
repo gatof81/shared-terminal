@@ -22,7 +22,7 @@ import {
 	type KnowledgeFilters,
 	type KnowledgePage,
 } from "./api.js";
-import { createDialog } from "./components/dialog.js";
+import { createDialog, dialogShell } from "./components/dialog.js";
 import { showToastEx } from "./components/toast.js";
 import { KnowledgeDetailView } from "./knowledgeDetail.js";
 import { openKnowledgeForm } from "./knowledgeForm.js";
@@ -389,22 +389,11 @@ function renderFilters(): void {
 
 /** A phone: the four filters behind one button, in the Biblioteca's sheet. */
 function openFiltersSheet(): void {
-	const rootEl = el("div", "modal");
-	rootEl.setAttribute("aria-hidden", "true");
-	const backdrop = el("div", "modal-backdrop");
-	backdrop.setAttribute("data-close-modal", "");
-	const card = el("div", "modal-card dialog-card sl-sheet kn-sheet");
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-	card.setAttribute("aria-labelledby", "kn-sheet-title");
-	const header = el("div", "modal-header");
-	const h2 = el("h2", undefined, "Filtros");
-	h2.id = "kn-sheet-title";
-	const x = el("button", "modal-close", "×");
-	x.type = "button";
-	x.setAttribute("aria-label", "Cerrar");
-	x.setAttribute("data-close-modal", "");
-	header.append(h2, x);
+	const { root: rootEl, card } = dialogShell({
+		title: "Filtros",
+		titleId: "kn-sheet-title",
+		cardClass: "dialog-card sl-sheet kn-sheet",
+	});
 	const sheetBody = el("div", "dialog-body sl-sheet-body");
 	sheetBody.append(selects);
 	const actions = el("div", "modal-actions");
@@ -412,8 +401,7 @@ function openFiltersSheet(): void {
 	done.type = "button";
 	done.setAttribute("data-close-modal", "");
 	actions.append(done);
-	card.append(header, sheetBody, actions);
-	rootEl.append(backdrop, card);
+	card.append(sheetBody, actions);
 	document.body.append(rootEl);
 	const d = createDialog(rootEl, {
 		initialFocus: () => scopeSel.select,

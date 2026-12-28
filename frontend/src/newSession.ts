@@ -38,7 +38,7 @@ import {
 	type TemplateSummary,
 	updateTemplate,
 } from "./api.js";
-import { confirmDialog, createDialog } from "./components/dialog.js";
+import { confirmDialog, createDialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { parseDotEnv } from "./envParser.js";
 import { NEW_MANAGER_NAME_HELP, nameError, nameProblem } from "./managerWords.js";
@@ -782,34 +782,11 @@ async function openBootstrapLogModal(session: SessionInfo): Promise<void> {
 	activeBootstrapLogClose?.();
 	document.getElementById("bootstrap-log-modal")?.remove();
 
-	const modal = document.createElement("div");
+	const { root: modal, card } = dialogShell({
+		title: `Registro del bootstrap — ${session.name}`,
+		cardClass: "bootstrap-log-card",
+	});
 	modal.id = "bootstrap-log-modal";
-	modal.className = "modal";
-	modal.setAttribute("aria-hidden", "true");
-
-	const backdrop = document.createElement("div");
-	backdrop.className = "modal-backdrop";
-	backdrop.setAttribute("data-close-modal", "");
-	modal.appendChild(backdrop);
-
-	const card = document.createElement("div");
-	card.className = "modal-card bootstrap-log-card";
-	card.setAttribute("role", "dialog");
-	card.setAttribute("aria-modal", "true");
-
-	const header = document.createElement("div");
-	header.className = "modal-header";
-	const h2 = document.createElement("h2");
-	h2.textContent = `Registro del bootstrap — ${session.name}`;
-	header.appendChild(h2);
-	const closeBtn = document.createElement("button");
-	closeBtn.className = "modal-close";
-	closeBtn.type = "button";
-	closeBtn.setAttribute("aria-label", "Cerrar");
-	closeBtn.setAttribute("data-close-modal", "");
-	closeBtn.textContent = "×";
-	header.appendChild(closeBtn);
-	card.appendChild(header);
 
 	const hint = document.createElement("p");
 	hint.className = "modal-hint";
@@ -824,7 +801,6 @@ async function openBootstrapLogModal(session: SessionInfo): Promise<void> {
 	pre.textContent = "Cargando…";
 	card.appendChild(pre);
 
-	modal.appendChild(card);
 	document.body.appendChild(modal);
 
 	// Escape / backdrop / × and focus handling come from the shared

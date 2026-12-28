@@ -18,7 +18,7 @@ import {
 import { markdownBlock } from "./chatMarkdown.js";
 import { copyText } from "./clipboard.js";
 import { openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog, createDialog } from "./components/dialog.js";
+import { confirmDialog, createDialog, dialogShell } from "./components/dialog.js";
 import { showToast, showToastEx } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
 import { libraryDate, listTime } from "./format.js";
@@ -201,22 +201,11 @@ export class KnowledgeDetailView {
 	private invalidate(opener: Element | null): void {
 		const k = this.k;
 		if (!k) return;
-		const root = el("div", "modal");
-		root.setAttribute("aria-hidden", "true");
-		const backdrop = el("div", "modal-backdrop");
-		backdrop.setAttribute("data-close-modal", "");
-		const card = el("div", "modal-card dialog-card kn-invalidate");
-		card.setAttribute("role", "dialog");
-		card.setAttribute("aria-modal", "true");
-		card.setAttribute("aria-labelledby", "kn-inv-title");
-		const header = el("div", "modal-header");
-		const h2 = el("h2", undefined, `Invalidar «${k.title}»`);
-		h2.id = "kn-inv-title";
-		const x = el("button", "modal-close", "×");
-		x.type = "button";
-		x.setAttribute("aria-label", "Cerrar");
-		x.setAttribute("data-close-modal", "");
-		header.append(h2, x);
+		const { root, card } = dialogShell({
+			title: `Invalidar «${k.title}»`,
+			titleId: "kn-inv-title",
+			cardClass: "dialog-card kn-invalidate",
+		});
 		const body = el("div", "dialog-body");
 		body.append(
 			el(
@@ -245,8 +234,7 @@ export class KnowledgeDetailView {
 		const go = el("button", "modal-primary-action", "Invalidar");
 		go.type = "button";
 		actions.append(cancel, go);
-		card.append(header, body, actions);
-		root.append(backdrop, card);
+		card.append(body, actions);
 		document.body.append(root);
 		let busy = false;
 		const d = createDialog(root, {
