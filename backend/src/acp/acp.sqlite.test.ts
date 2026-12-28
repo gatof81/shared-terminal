@@ -352,14 +352,13 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		]);
 	});
 
-	// The frontend reads /agents through its hand-written `AcpAgentInfo`
-	// (frontend/src/api.ts), and the e2e suite answers it from a mock: a field
-	// renamed or dropped here keeps every backend and e2e test green while the
-	// UI silently loses it (an unset `authRequired` hides «Conectar cuenta»).
-	// So the two lists are compared: a contract change updates both sides.
-	it("GET /agents answers exactly the fields the frontend's AcpAgentInfo declares", async () => {
-		const api = readFileSync(path.resolve(__dirname, "../../../frontend/src/api.ts"), "utf8");
-		const decl = /^export interface AcpAgentInfo \{\n([\s\S]*?)^\}/m.exec(api)?.[1];
+	// The frontend and the e2e mock read /agents through `AcpAgentInfo`
+	// (backend/src/wire.ts, #1519), which `agentView` is typed against; this
+	// compares what the route answers at run time: a key added by a spread or
+	// a conditional is not something the type sees.
+	it("GET /agents answers exactly the fields wire.ts's AcpAgentInfo declares", async () => {
+		const wire = readFileSync(path.resolve(__dirname, "../wire.ts"), "utf8");
+		const decl = /^export interface AcpAgentInfo \{\n([\s\S]*?)^\}/m.exec(wire)?.[1];
 		expect(decl).toBeDefined();
 		const declared = [...(decl as string).matchAll(/^\t(\w+)\??:/gm)].map((m) => m[1]).sort();
 		const r = await call(owner, "GET", "/agents");
@@ -9350,14 +9349,17 @@ describe("contract: what the frontend's types declare is what the routes answer 
 		kdev: "f1000000-0000-4000-8000-000000000001",
 		kqa: "f1000000-0000-4000-8000-000000000002",
 	};
-	const api = readFileSync(path.resolve(__dirname, "../../../frontend/src/api.ts"), "utf8");
+	// The ACP area's shapes moved to backend/src/wire.ts (#1519); the rest are still in api.ts.
+	const api =
+		readFileSync(path.resolve(__dirname, "../../../frontend/src/api.ts"), "utf8") +
+		readFileSync(path.resolve(__dirname, "../wire.ts"), "utf8");
 	/** An interface's top-level fields (one tab deep): all of them, and the required ones. */
 	function fields(name: string): { all: Set<string>; required: Set<string> } {
 		const body = new RegExp(
 			`^export interface ${name}(?:<\\w+>)? \\{\\n([\\s\\S]*?)^\\}`,
 			"m",
 		).exec(api)?.[1];
-		if (!body) throw new Error(`frontend/src/api.ts has no interface ${name}`);
+		if (!body) throw new Error(`neither api.ts nor wire.ts has an interface ${name}`);
 		const all = new Set<string>();
 		const required = new Set<string>();
 		for (const m of body.matchAll(/^\t(\w+)(\??):/gm)) {

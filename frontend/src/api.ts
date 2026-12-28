@@ -2,6 +2,17 @@
  * api.ts — REST client for the shared-terminal backend.
  */
 
+import type {
+	AcpAgentInfo,
+	AcpConversation,
+	AutomationMode,
+	AutomationPage,
+	AutomationStop,
+	DeploySource,
+	ExternalWait,
+	ExternalWaitKind,
+	ProjectAccess,
+} from "../../backend/src/wire.js";
 import { withAuthLock } from "./authLock.js";
 import {
 	API_BASE,
@@ -23,6 +34,34 @@ import {
 	WS_BASE,
 } from "./http.js";
 
+// The ACP area's response shapes live in the backend, which holds its mappers
+// to them with `satisfies` (#1519); a type-only import, so nothing of the
+// backend reaches the bundle.
+export type {
+	AccessItem,
+	AccessKey,
+	AcpAgentInfo,
+	AcpConversation,
+	AcpMessageRef,
+	AcpRecipients,
+	AcpWait,
+	AcpWaitBy,
+	AcpWaitReason,
+	AgentProfile,
+	AutomationMode,
+	AutomationPage,
+	AutomationStop,
+	ContinuationInfo,
+	DeploySource,
+	ExternalWait,
+	ExternalWaitKind,
+	ProjectAccess,
+	ProjectAutomation,
+	ProjectAutomationView,
+	WaitHeldDetail,
+	WaitHeldReason,
+	WaitOutcome,
+} from "../../backend/src/wire.js";
 export { AuthBusyError } from "./authLock.js";
 // The auth API's own reads: login/logout live here, the mirror in http.ts.
 export { isAdmin, isLead, isLoggedIn, SESSION_EXPIRED_EVENT } from "./http.js";
@@ -2034,89 +2073,6 @@ export interface AcpMessage {
 	profile_attempt?: number | null;
 }
 
-/** Why a queued message waits (docs/ACP_AGENTS.md §4b), derived by the backend. */
-export interface AcpWait {
-	reason: string;
-	by?: {
-		messageId?: number;
-		questionId?: number;
-		conversationId?: string | null;
-		work?: string | null;
-	};
-}
-
-export interface AcpAgentInfo {
-	/** Its tasks actionable now, WITHOUT the project's continuity mode (#520); only on `GET /agents`. */
-	readyTasks?: number;
-	/** A deploy's claim pause, server-wide: when it ends by itself (#526 §6.1); only on `GET /agents`. */
-	claimPause?: { until: string } | null;
-	name: string;
-	sessionId: string;
-	runtime: string;
-	model: string | null;
-	/** What the agent's adapter reported after its runner last switched model (null: not reported yet). */
-	modelApplied?: {
-		requested: string;
-		current: string | null;
-		error: string | null;
-		at: string;
-	} | null;
-	/** Stored reasoning effort (null: "default", the CLI decides). */
-	effort?: string | null;
-	/**
-	 * What the adapter reported after the runner last applied the effort:
-	 * `levels` are the ones it offers for `model` (the only source of levels).
-	 */
-	effortApplied?: {
-		model: string | null;
-		requested: string;
-		current: string | null;
-		levels: string[];
-		error: string | null;
-		at?: string;
-	} | null;
-	projectId?: string | null;
-	/** Etapa 8B: `manager` for the person's Manager, whose projectId is the personal space. */
-	profile?: "developer" | "manager";
-	runnerSeenAt: string | null;
-	/** Messages being worked on, oldest first (an agent with slots runs several at once). */
-	running?: number[];
-	pending?: number;
-	authRequired?: boolean;
-	/** An open question of this agent waits for the person. */
-	waitingInput?: boolean;
-	/** What it runs, in which topic (one per slot). */
-	runningIn?: AcpMessageRef[];
-	/** Its queue, in the order it takes it. */
-	queue?: Array<AcpMessageRef & { wait?: AcpWait }>;
-	/** v27: its requests to other agents not answered yet. */
-	waitingFor?: Array<AcpMessageRef & { agent: string }>;
-	/**
-	 * A slot kept in a topic (or a work) by a process the agent left running
-	 * there (#761): it cannot take another topic until that process ends.
-	 */
-	heldBy?: Array<{ conversationId: string | null; work: string | null; since: string }>;
-	/** Messages it takes at once (1–4). */
-	maxConcurrency?: number;
-	/** v31: its conversations run at once, sharing the main checkout. */
-	parallelConversations?: boolean;
-	/** Its open questions to the person, oldest first. */
-	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
-	/** Stage 5B: what it waits for on GitHub (open waits; an agent sees only its project's). */
-	externalWaits?: ExternalWait[];
-	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
-	loginMethods?: Array<{ id: string; name: string; description: string }>;
-	/** The shared skills its runner installed at its last start (memory only). */
-	skills?: { hash: string | null; names: string[]; error: string | null } | null;
-}
-
-/** A message an agent runs or has queued, with its topic and work (v27). */
-export interface AcpMessageRef {
-	id: number;
-	conversationId: string | null;
-	work: string | null;
-}
-
 export type AcpQuestionState = "open" | "answered" | "delivered" | "withdrawn" | "orphaned";
 
 /** A question an agent asked (ACP form elicitation, e.g. Claude's AskUserQuestion). */
@@ -2162,24 +2118,6 @@ export interface AcpFeed {
 	saved?: number[];
 	/** A page around / after a message (#147): whether the topic goes on past it. */
 	page?: { older: boolean; newer: boolean };
-}
-
-/** A topic of a project (docs/ACP_AGENTS.md §4b). */
-export interface AcpConversation {
-	id: string;
-	projectId: string;
-	title: string;
-	createdAt: string;
-	lastActivityAt: string;
-	archivedAt: string | null;
-	readAt: string | null;
-	/** Silenced (v33): its results leave Pendientes' Actividad; questions and interruptions do not. */
-	mutedAt?: string | null;
-	/** Pinned (#147, v40): first in the rail, in this order; archiving clears it. */
-	pinnedAt?: string | null;
-	recipients: { agents: string[] } | { team: true } | null;
-	unread?: number;
-	needsAction?: boolean;
 }
 
 /** GET /api/acp/inbox: the global attention (§4b Inbox). */
@@ -2484,136 +2422,6 @@ export interface AcpTaskShow {
 
 // ── External waits (Stage 5B, docs/ACP_AGENTS.md §4h) ─────────────────────
 
-/** `task-deps` (5C) is internal: written when a task's last dependency closes, never declared. */
-export type ExternalWaitKind =
-	| "pr-checks"
-	| "pr-merged"
-	| "run"
-	| "deploy"
-	| "task-deps"
-	/** 6B (#521): internal, written by the board's and the runs' events, never declared. */
-	| "continuation"
-	/** #522: an operator's `OPS-RESULT <marca>` line in a comment of an issue. */
-	| "comment";
-/** Why a result was held (5C): final, it goes to Pendientes. */
-export type WaitHeldReason =
-	| "no-recipient"
-	| "task-budget"
-	| "goal-budget"
-	| "chain-budget"
-	| "loop"
-	/** A continuation past the agent's cap of the last 24 h (#521). */
-	| "agent-daily-cap";
-export type WaitHeldDetail =
-	| "work-inactive"
-	| "agent-left"
-	| "task-done"
-	| "session-ended"
-	| "no-assignee"
-	| "topic-archived";
-/** A wait as every read and the `{type: "wait"}` frame carry it (#1019's UI contract). */
-export interface ExternalWait {
-	id: number;
-	projectId: string;
-	/** null only on a held task-deps wait whose task has no agent assignee. */
-	agent: string | null;
-	context: string | null;
-	conversationId: string | null;
-	taskId: number | null;
-	messageId: number | null;
-	kind: ExternalWaitKind;
-	ref: string;
-	state: "open" | "met" | "expired" | "cancelled";
-	reason: string | null;
-	declaredSha: string | null;
-	headSha: string | null;
-	observed: unknown;
-	checkedAt: string | null;
-	readError: string | null;
-	/** `partial`: an operator's `OPS-RESULT … PARTIAL` (comment waits, #522). */
-	outcome:
-		| "success"
-		| "failure"
-		| "partial"
-		| "not-started"
-		| "closed"
-		| "timeout"
-		| "not-found"
-		| null;
-	outcomeSha: string | null;
-	outcomeAt: string | null;
-	failed: number | null;
-	total: number | null;
-	/** «checks» (#399): passed apart from skipped and neutral; absent / null on an older result. */
-	passed?: number | null;
-	skipped?: number | null;
-	neutral?: number | null;
-	result: unknown;
-	/** null on a closed one: still to deliver (5C); `stopped`: closed while the server was stopped. */
-	delivery: "suppressed" | "stopped" | "held" | "delivered" | null;
-	deliveryNote: string | null;
-	heldReason?: WaitHeldReason | null;
-	heldDetail?: WaitHeldDetail | null;
-	/** The message that delivered it (5C), for «Ver en el tema ›». */
-	deliveredMessageId?: number | null;
-	reviewedAt: string | null;
-	createdAt: string;
-	expiresAt: string;
-	closedAt: string | null;
-}
-
-export type AutomationMode = "off" | "observe" | "active";
-export type DeploySource = "server" | "github";
-/** A project's automation, as Ajustes reads it and the `{type: "automation"}` frame carries it. */
-export interface ProjectAutomation {
-	projectId: string;
-	automation: AutomationMode;
-	repo: string | null;
-	/** How `st wait deploy` is verified (#338): not configured, this backend, or a GitHub environment. */
-	deploy: { source: DeploySource | null; env: string | null };
-	read: {
-		state: "ok" | "unreadable" | "retrying" | null;
-		reason: "no-repo" | "no-token" | "rejected" | "quota" | "network" | null;
-		since: string | null;
-		lastReadAt: string | null;
-	};
-}
-/** The server-wide stop (5C, admin): nothing is delivered while it is on. */
-export interface AutomationStop {
-	stop: { stopped: boolean; since: string | null; by: string | null };
-	activeProjects: number;
-}
-/** What a project's token can read (#335): one row per capability, in Ajustes' order. */
-export type AccessKey =
-	| "repo"
-	| "pulls"
-	| "actions"
-	| "checks"
-	| "statuses"
-	| "protection"
-	| "deployments";
-export interface AccessItem {
-	key: AccessKey;
-	state:
-		| "available"
-		| "via-actions"
-		| "missing-permission"
-		| "token-incompatible"
-		| "not-configured"
-		| "temporary-error"
-		| "unavailable"
-		| "untested";
-	permission?: string;
-	env?: string;
-}
-export interface ProjectAccess {
-	projectId: string;
-	testedAt: string | null;
-	items: AccessItem[];
-	failedAt: string | null;
-	testing: boolean;
-}
-
 /** «Probar acceso»: the diagnosis, now (the frame brings it to other tabs too). */
 export async function acpProbeAccess(projectId: string): Promise<ProjectAccess> {
 	return acpJson(`/projects/${encodeURIComponent(projectId)}/automation/probe`, {
@@ -2621,33 +2429,6 @@ export async function acpProbeAccess(projectId: string): Promise<ProjectAccess> 
 		headers: { "Content-Type": "application/json" },
 		body: "{}",
 	});
-}
-
-/**
- * Continuity in a project (#520, ux-detalle §4.4): the chosen mode, the one
- * that holds (the lowest of it, the automation and the stop) and why, the cap
- * and what each agent used — in the last `windowHours` (24, moving: never the
- * calendar day).
- */
-export interface ContinuationInfo {
-	mode: AutomationMode;
-	effective: AutomationMode;
-	limitedBy: "automation-off" | "automation-observe" | "stopped" | null;
-	dailyCap: number;
-	windowHours: number;
-	today: Array<{ agent: string; used: number }>;
-}
-
-export interface AutomationPage extends ProjectAutomation, AutomationStop {
-	/** Continuity (#520). */
-	continuation: ContinuationInfo;
-	/** The access diagnosis (#335). */
-	access: ProjectAccess;
-	/** Open waits, newest first. */
-	open: ExternalWait[];
-	/** Closed without delivery in the last 30 days, newest first. */
-	log: ExternalWait[];
-	nextBefore: number | null;
 }
 
 export async function acpAutomation(projectId: string, before?: number): Promise<AutomationPage> {

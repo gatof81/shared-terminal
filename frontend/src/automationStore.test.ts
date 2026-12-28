@@ -27,7 +27,23 @@ const base = {
 
 describe("the continuity cap", () => {
 	it("an automation frame (continuation as the mode) keeps the page's cap", () => {
-		landAutomation({ ...base, continuation: { dailyCap: 5 } });
+		landAutomation({
+			...base,
+			stop: { stopped: false, since: null, by: null },
+			activeProjects: 1,
+			continuation: {
+				mode: "active",
+				effective: "active",
+				limitedBy: null,
+				dailyCap: 5,
+				windowHours: 24,
+				today: [],
+			},
+			access: { projectId: "p1", testedAt: null, items: [], failedAt: null, testing: false },
+			open: [],
+			log: [],
+			nextBefore: null,
+		});
 		expect(continuationCapOf("p1")).toBe(5);
 		live.listener!({ type: "automation", ...base, continuation: "active" });
 		expect(continuationCapOf("p1")).toBe(5);

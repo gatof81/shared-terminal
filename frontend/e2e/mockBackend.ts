@@ -11,13 +11,21 @@
  * ("no request to a foreign session", "no resize sent on a view switch")
  * rather than on pixels alone. Every test gets a fresh instance.
  *
- * Shapes mirror `src/api.ts`; keep them in step when the API changes.
+ * Shapes mirror `src/api.ts`; keep them in step when the API changes. The ACP
+ * area's (agents, waits, topics) are `backend/src/wire.ts`'s own types.
  */
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import type { Page, Request as PwRequest, Route, WebSocketRoute } from "@playwright/test";
+import type {
+	AcpAgentInfo,
+	AcpConversation,
+	AcpWait,
+	ExternalWait,
+	ProjectAutomation,
+} from "../../backend/src/wire.js";
 
 // ── Seed data ───────────────────────────────────────────────────────────────
 
@@ -114,95 +122,39 @@ export const PROJECT_SESSION_IDS = {
 // and `/ws/acp` (hello on connect; `pushAcp` delivers a live event).
 
 /** Stage 5B: an external wait, as the backend's `waitView` answers it. */
-export interface MockWait {
-	id: number;
-	projectId: string;
-	agent: string;
-	context: string | null;
-	conversationId: string | null;
-	taskId: number | null;
-	messageId: number | null;
-	kind: "pr-checks" | "pr-merged" | "run" | "deploy" | "task-deps" | "continuation" | "comment";
-	ref: string;
-	state: "open" | "met" | "expired" | "cancelled";
-	reason: string | null;
-	declaredSha: string | null;
-	headSha: string | null;
-	observed: unknown;
-	checkedAt: string | null;
-	readError: string | null;
-	outcome: string | null;
-	outcomeSha: string | null;
-	outcomeAt: string | null;
-	failed: number | null;
-	total: number | null;
-	result: unknown;
-	delivery: "suppressed" | "stopped" | "held" | "delivered" | null;
-	deliveryNote: string | null;
-	heldReason?: string | null;
-	heldDetail?: string | null;
-	deliveredMessageId?: number | null;
-	reviewedAt: string | null;
-	createdAt: string;
-	expiresAt: string;
-	closedAt: string | null;
-}
-export interface MockAutomation {
-	automation: "off" | "observe" | "active";
-	repo: string | null;
-	deploy: { source: "server" | "github" | null; env: string | null };
-	read: {
-		state: "ok" | "unreadable" | "retrying" | null;
-		reason: string | null;
-		since: string | null;
-		lastReadAt: string | null;
-	};
-}
+export type MockWait = ExternalWait;
+export type MockAutomation = Omit<ProjectAutomation, "projectId">;
 
-export interface MockAcpAgent {
-	externalWaits?: MockWait[];
-	name: string;
-	sessionId: string;
-	/** Etapa 8B: absent reads `developer` (as the backend answers every agent). */
-	profile?: "developer" | "manager";
-	runtime: string;
-	model: string | null;
-	projectId: string | null;
-	runnerSeenAt: string | null;
-	running: number[];
-	pending: number;
-	authRequired?: boolean;
-	loginMethods?: Array<{ id: string; name: string; description: string }>;
-	/** The shared skills its runner installed (#938: «runtime <hash>»). */
-	skills?: { hash: string | null; names: string[]; error: string | null };
-	waitingInput?: boolean;
-	/** v27: what it runs / has queued / waits for, with each message's topic (never slots). */
-	runningIn?: Array<{ id: number; conversationId: string | null; work: string | null }>;
-	queue?: Array<{
-		id: number;
-		conversationId: string | null;
-		work: string | null;
-		wait?: { reason: string; by?: Record<string, unknown> };
-	}>;
-	maxConcurrency?: number;
-	parallelConversations?: boolean;
-	waitingFor?: Array<{
-		id: number;
-		agent: string;
-		conversationId: string | null;
-		work: string | null;
-	}>;
-	questions?: { id: number; messageId: number | null; conversationId: string | null }[];
-	heldBy?: Array<{ conversationId: string | null; work: string | null; since: string }>;
-	modelApplied?: { requested: string; current: string | null; error: string | null } | null;
-	effort?: string | null;
-	effortApplied?: {
-		model: string | null;
-		requested: string;
-		current: string | null;
-		levels: string[];
-		error: string | null;
-	} | null;
+export type MockAcpAgent = AcpAgentInfo;
+
+/** An agent as the backend answers it: what every read carries, empty, under `a`. */
+export function mockAgent(
+	a: Pick<AcpAgentInfo, "name" | "sessionId" | "projectId"> & Partial<AcpAgentInfo>,
+): MockAcpAgent {
+	return {
+		runtime: "claude-acp-0.108.0",
+		model: null,
+		modelApplied: null,
+		effort: null,
+		effortApplied: null,
+		profile: "developer",
+		runnerSeenAt: null,
+		running: [],
+		pending: 0,
+		authRequired: false,
+		waitingInput: false,
+		runningIn: [],
+		queue: [],
+		waitingFor: [],
+		heldBy: [],
+		maxConcurrency: 1,
+		parallelConversations: false,
+		questions: [],
+		externalWaits: [],
+		loginMethods: [],
+		skills: null,
+		...a,
+	};
 }
 
 export interface MockAcpMessage {
@@ -965,29 +917,23 @@ export class MockBackend {
 	enableAcp(): void {
 		if (!this.projectChat) this.enableProjects();
 		this.acp = true;
-		const agent = (name: string, sessionId: string, projectId: string | null): MockAcpAgent => ({
-			name,
-			sessionId,
-			runtime: "claude-acp-0.108.0",
-			model: null,
-			projectId,
-			// Just before the page clock (FIXED_NOW): the status reads "disponible", not "sin señal".
-			runnerSeenAt: iso(1790),
-			running: [],
-			pending: 0,
-			maxConcurrency: 1,
-			parallelConversations: false,
-			// As its runner reports after the first claim: the CLI's default effort.
-			effort: null,
-			effortApplied: {
-				model: null,
-				requested: "default",
-				current: "default",
-				levels: ["default", "low", "medium", "high"],
-				error: null,
-			},
-			skills: { hash: "a1b2c3d4e5f6", names: ["coordinar"], error: null },
-		});
+		const agent = (name: string, sessionId: string, projectId: string | null): MockAcpAgent =>
+			mockAgent({
+				name,
+				sessionId,
+				projectId,
+				// Just before the page clock (FIXED_NOW): the status reads "disponible", not "sin señal".
+				runnerSeenAt: iso(1790),
+				// As its runner reports after the first claim: the CLI's default effort.
+				effortApplied: {
+					model: null,
+					requested: "default",
+					current: "default",
+					levels: ["default", "low", "medium", "high"],
+					error: null,
+				},
+				skills: { hash: "a1b2c3d4e5f6", names: ["coordinar"], error: null },
+			});
 		this.acpAgents = [
 			agent("arq", PROJECT_SESSION_IDS.architect, PROJECT_IDS.web),
 			agent("dev", PROJECT_SESSION_IDS.developer2, PROJECT_IDS.web),
@@ -1103,11 +1049,7 @@ export class MockBackend {
 	}
 
 	/** Message `id` in `name`'s queue with why it waits (as a read of the agents says it). */
-	queueWait(
-		name: string,
-		id: number,
-		wait?: { reason: string; by?: Record<string, unknown> },
-	): void {
+	queueWait(name: string, id: number, wait: AcpWait): void {
 		const a = this.acpAgents.find((x) => x.name === name)!;
 		const m = this.acpMessages.find((x) => x.id === id)!;
 		const row = { id, conversationId: m.conversation_id, work: m.context ?? null, wait };
@@ -1347,6 +1289,12 @@ export class MockBackend {
 				outcomeAt: null,
 				failed: null,
 				total: null,
+				passed: null,
+				skipped: null,
+				neutral: null,
+				heldReason: null,
+				heldDetail: null,
+				deliveredMessageId: null,
 				result: null,
 				delivery: null,
 				deliveryNote: null,
@@ -1471,6 +1419,12 @@ export class MockBackend {
 				outcomeAt: iso(1500),
 				failed: null,
 				total: null,
+				passed: null,
+				skipped: null,
+				neutral: null,
+				heldReason: null,
+				heldDetail: null,
+				deliveredMessageId: null,
 				result: null,
 				delivery: null,
 				deliveryNote: null,
@@ -1661,6 +1615,12 @@ export class MockBackend {
 			outcomeAt: iso(1500),
 			failed: null,
 			total: null,
+			passed: null,
+			skipped: null,
+			neutral: null,
+			heldReason: null,
+			heldDetail: null,
+			deliveredMessageId: null,
 			result: null,
 			delivery: "delivered",
 			deliveryNote: null,
@@ -2753,7 +2713,7 @@ export class MockBackend {
 			lastActivityAt: times.filter(Boolean).sort().at(-1)!,
 			unread,
 			needsAction: false,
-		};
+		} satisfies AcpConversation;
 	}
 
 	/** What keeps a topic in use (the backend's BUSY), with the open tasks naming it. */
@@ -3610,20 +3570,17 @@ export class MockBackend {
 				archivedAt: iso(-100),
 			},
 		);
-		this.acpAgents.push({
-			name: "manager",
-			sessionId: MANAGER_IDS.session,
-			profile: "manager",
-			runtime: "claude-acp-0.108.0",
-			model: "claude-sonnet-5-5",
-			projectId: MANAGER_IDS.space,
-			runnerSeenAt: iso(1790),
-			running: [],
-			pending: 0,
-			maxConcurrency: 1,
-			parallelConversations: false,
-			effort: "medium",
-		});
+		this.acpAgents.push(
+			mockAgent({
+				name: "manager",
+				sessionId: MANAGER_IDS.session,
+				profile: "manager",
+				model: "claude-sonnet-5-5",
+				projectId: MANAGER_IDS.space,
+				runnerSeenAt: iso(1790),
+				effort: "medium",
+			}),
+		);
 		const conv = (id: string, title: string, readAt: string | null): MockConversation => ({
 			id,
 			projectId: MANAGER_IDS.space,
