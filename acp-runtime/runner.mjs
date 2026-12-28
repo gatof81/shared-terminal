@@ -596,7 +596,7 @@ createInterface({ input: adapter.stdout }).on("line", (line) => {
 	}
 	if (m.method === "elicitation/create") return void ask(m.id, m.params);
 	// The adapter withdrew a request it sent (its turn ended or was cancelled).
-	if (m.method === "$/cancel_request") return void withdraw(m.params?.requestId ?? m.params?.id);
+	if (m.method === "$/cancel_request") return void withdraw(m.params?.requestId);
 	if (m.id !== undefined) write({ id: m.id, error: { code: -32601, message: `unsupported: ${m.method}` } });
 });
 adapter.on("exit", (code, signal) => {
@@ -836,8 +836,6 @@ async function closedElsewhere(file) {
 // cost a model call per turn; the list is what stands for it (GO §4.4).
 function profileOf(profile, epoch, managerProfile) {
 	if (!PROFILES.has(profile)) throw new Error(`perfil no aplicable: desconocido («${profile ?? ""}»)`);
-	// Contract 3 sends it with every message: one without it is a backend this runner does not know.
-	if (!Number.isSafeInteger(epoch) || epoch < 0) throw new Error("perfil no aplicable: el mensaje no trae contextEpoch");
 	if (profile === "developer") return { protocol: PROTOCOL, options: {} };
 	if (!existsSync(MANAGER_HOOK)) throw new Error(`perfil del Manager no aplicable: falta el hook ${MANAGER_HOOK}`);
 	if (!MANAGER_ADAPTERS.has(adapterId)) throw new Error(`perfil del Manager no aplicable: adaptador ${adapterId ?? "sin versión"} fuera de la lista probada`);
@@ -917,7 +915,8 @@ async function openSession(msg, profile) {
 	let sessionId;
 	let saved = existsSync(file) ? readSession(file) : null;
 	// A file of before 8B has neither field: a developer's, at epoch 0 — the
-	// deploy resets nobody. Another profile or epoch: not resumed, a new session.
+	// deploy resets nobody. The resume below writes both, so after one resume of
+	// each such session the `??` can go. Another profile or epoch: not resumed, a new session.
 	if (saved && ((saved.profile ?? "developer") !== profile || (saved.epoch ?? 0) !== epoch)) {
 		log(`session ${saved.sessionId} (${key}) is of profile ${saved.profile ?? "developer"}, epoch ${saved.epoch ?? 0}: not resumed, a new one`);
 		saved = null;
@@ -928,7 +927,7 @@ async function openSession(msg, profile) {
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
 		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, instructions, contextDue: "resume", contextSeq: 0 };
-		saveSession(file, { ...saved, slot: SLOT, instructions });
+		saveSession(file, { ...saved, slot: SLOT, instructions, profile, epoch });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})`);
 	} else {
@@ -1060,13 +1059,14 @@ const lostSession = new Set();
 // ── Message logs ──────────────────────────────────────────────────────────
 // An id alone does not identify a message: a restored database gives again ids
 // whose logs the workspace still has. The `prompt` line carries the message's
-// `created_at`; a log whose LAST one names another is another message's (one
-// with no date, written before this, is taken as its own).
+// `created_at`; a log whose LAST one names another is another message's.
 const logFile = (id) => `${LOG_DIR}/m-${id}.ndjson`;
 const foreignLog = (msg, lines) => {
 	const p = lines.findLast((l) => l.prompt !== undefined);
-	// A message with no date proves nothing: discarding its own log would run it twice.
-	return p?.createdAt !== undefined && msg.created_at !== undefined && p.createdAt !== msg.created_at;
+	// A `prompt` line with no date (written before cdc4ff55, 2026-11-30) is taken
+	// as its own: discarding it would run its message twice. Gone once
+	// pruneMessageLogs (30 days) has removed those logs.
+	return p?.createdAt !== undefined && p.createdAt !== msg.created_at;
 };
 // Another message's log leaves the name before a line of this one is written;
 // it is kept. A line that does not parse decides nothing here.
@@ -1319,7 +1319,7 @@ function bgCheck(sessionId) {
 				type: "text",
 				text:
 					`[st-check #${msg.id}] Siguen abiertas en segundo plano: ${open.join(", ")}. ` +
-					'Si alguna es un proceso que dejaste corriendo a propósito y ya verificaste, declaralo con st keep <id> "qué es" (una línea ST-PERSISTENT en el texto ya no tiene efecto). ' +
+					'Si alguna es un proceso que dejaste corriendo a propósito y ya verificaste, declaralo con st keep <id> "qué es". ' +
 					"Si es trabajo pendiente, terminá tu turno sin más: se seguirá esperando.",
 			},
 		],
@@ -1514,14 +1514,6 @@ async function main() {
 				if (holding()) await closeWithTasks(open.ctx);
 				else await closeSession("released (work no longer active)");
 			}
-		}
-		// A backend rolled back to one that knows no session credentials: the
-		// message goes back unsent, and its own runner (the file on disk) takes it.
-		if (r.status === 200 && !r.body.sessionToken) {
-			await releaseMessage(r.body, "el backend no mandó la credencial de la sesión: vuelve a la cola");
-			log(`message #${r.body.id}: back to pending (claimed with no session credential)`);
-			await new Promise((ok) => setTimeout(ok, 2_000));
-			continue;
 		}
 		const want = r.status === 200 ? sessionOf(r.body) : null;
 		// A task that spawned while the claim was in flight holds this session:
