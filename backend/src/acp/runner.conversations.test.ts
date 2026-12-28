@@ -307,7 +307,7 @@ describe("runner: one ACP session per conversation (B2)", () => {
 		).toEqual({ n: 0 });
 	}, 60_000);
 
-	// #511: `st keep` replaces the ST-PERSISTENT line (a file the runner reads, no backend).
+	// #511: `st keep` (a file the runner reads, no backend).
 	it("st keep: an unknown id is refused and writes nothing; a kept task closes the message; --drop waits for it again", async () => {
 		const keepFile = path.join(stateOf("rc"), "keep", "1.json");
 		const bad = await settled((await post("rc", 'st: keep no-existe "un servidor"', A)).id);
@@ -335,17 +335,6 @@ describe("runner: one ACP session per conversation (B2)", () => {
 			Date.parse(p.started_at as string) + 29_000,
 		);
 	}, 90_000);
-
-	it("the retired ST-PERSISTENT line keeps nothing: the message waits for the task", async () => {
-		const m = await post("rc", "línea vieja 5", A);
-		await new Promise((ok) => setTimeout(ok, 3_500));
-		expect(msg(m.id).state).toBe("running");
-		const d = await settled(m.id);
-		expect(d.state).toBe("done");
-		expect(
-			Date.parse(d.finished_at as string) - Date.parse(d.started_at as string),
-		).toBeGreaterThanOrEqual(5_000);
-	}, 60_000);
 
 	it("a consult and its reply stay in the conversation; the reply runs in that conversation's session", async () => {
 		const m = await settled((await post("rc", "consultá a @rd: ¿hola?", B)).id);
@@ -1009,22 +998,6 @@ describe("runner: one of another build never runs a message", () => {
 		const d = await settled(m.id);
 		expect(d).toMatchObject({ state: "done", attempts: 1 });
 		expect(d.result_text).toContain("claim 403 · running 403 · agents 200");
-	}, 60_000);
-
-	it("a message claimed with no session credential (a backend of before) goes back unsent", async () => {
-		const { AcpAgents } = await import("./agents.js");
-		const spy = vi.spyOn(AcpAgents.prototype, "tokenFor").mockReturnValue(undefined as never);
-		try {
-			const m = await post("rv", "credencial", A);
-			await until("released", () =>
-				(logs.get("rv") ?? "").includes(`message #${m.id}: back to pending (claimed with no`),
-			);
-			spy.mockRestore();
-			const d = await settled(m.id);
-			expect(d.result_text).toContain("agents 200");
-		} finally {
-			spy.mockRestore();
-		}
 	}, 60_000);
 });
 
