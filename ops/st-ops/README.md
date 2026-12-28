@@ -160,7 +160,9 @@ mensaje; su `OK` vale si no tiene más de `REQUEST_TTL` segundos (el de `cleanup
   comprueba que el kit quedó en ese commit y `ops/` limpio; si no, `ERROR kit` y lo revisa root. No reinstala st-ops ni
   corre los tests del kit.
 - **`session-image`**: sin pedido activo (01 y 05 comparan la imagen de sesión de un deploy); el commit de `main` con CI
-  verde. El kit corre el script del repo de ese commit, con su puerta de pins antes del build y antes de mover la
+  verde y, además, la prueba de la imagen: la corrida `push` en `main` de `.github/workflows/session-image.yml` para ese
+  commit con «Session image gate» en `success` en **su** suite (la misma regla que `ci.yml`; ese gate es verde si el smoke
+  pasó o si sus entradas no cambiaron desde el commit anterior). El kit corre el script del repo de ese commit, con su puerta de pins antes del build y antes de mover la
   etiqueta; nunca borra una imagen. Piso de disco: `SESSION_IMAGE_MIN_FREE_GIB` del `host.conf` del kit.
 - **`settle`** reemplaza el `echo … > closed` a mano de root para un paso que murió sin resultado (un reinicio del host,
   una unidad matada): solo si el host prueba que no corre. Escribe `FAIL settled by the owner (message <m>)` en ese paso
@@ -575,7 +577,8 @@ rollback con su mensaje excluido y sin él, su argv (nunca `--check`) y `ST_KIT_
 rolled-back`, `result`, la auditoría, sin línea `RESULT`; un pedido `closed done` que se vuelve atrás deja de ser el
 último hecho. `restore-test`: antes del backup, argv y `ST_KIT_ETC`, OK, FAIL y sin `RESULT` (vale el último),
 repetible, `WRITE_VERBS=off`, kit movido, después del rollback. `close`, `kit-update`, `session-image`, `settle` y
-`cleanup`: cada uno con los códigos de los otros actos rechazados, la identidad `read`, `WRITE_VERBS=off` y un pedido
+`cleanup`: `session-image` sin la corrida de Session Image, con su gate rojo o con un gate de otra suite; cada uno con los
+códigos de los otros actos rechazados, la identidad `read`, `WRITE_VERBS=off` y un pedido
 activo; `close` de un pedido activo, sin deploy o dos veces, y el rollback después; `kit-update` con la última release
 sin cerrar, al commit actual, hacia atrás, fuera de `main`, con CI rojo y con un `OK` viejo (el kit no se mueve), y su
 registro; `settle` con la unidad activa, con un proceso del kit vivo y sin nada `RUNNING`; `cleanup` de un plan que no

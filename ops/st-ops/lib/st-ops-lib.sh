@@ -206,7 +206,8 @@ fetch_check_runs() { gh_api "commits/$1/check-runs?per_page=100"; }
 # A check-run's name — even with the github-actions app — is not identity: any workflow job with `checks: write`
 # can post a "success" check-run with any name on any SHA, and the operator can push workflows. So a required
 # check counts only from the check suite of REQUIRED_WORKFLOW's own run for this exact SHA, triggered by a push to
-# main (the latest such run decides). Prints one line per check.
+# main (the latest such run decides). Prints one line per check. Another workflow and its checks as $2 and $3 ('|'
+# separated): the same rule, for that workflow's own run.
 ci_green() {
 	local runs checks
 	runs=$(fetch_workflow_runs "$1") || {
@@ -217,7 +218,7 @@ ci_green() {
 		echo "ci: could not read check-runs"
 		return 1
 	}
-	CI_SHA=$1 CI_WORKFLOW=$REQUIRED_WORKFLOW CI_REQUIRED=$REQUIRED_CHECKS python3 -I -c '
+	CI_SHA=$1 CI_WORKFLOW=${2:-$REQUIRED_WORKFLOW} CI_REQUIRED=${3:-$REQUIRED_CHECKS} python3 -I -c '
 import json, os, sys
 runs_doc, checks_doc = sys.argv[1], sys.argv[2]
 sha, wf = os.environ["CI_SHA"], os.environ["CI_WORKFLOW"]
@@ -1477,6 +1478,10 @@ verb_kit_update() {
 # The session image rebuilt from commit <sha> of main by the repo's gated path (the kit's bin/session-image.sh runs
 # that commit's scripts/build-session-image.sh), with the owner's OK img-<sha7>. Not while a request is active: 01
 # and 05 compare the session image of a deploy.
+# The repo's workflow that builds and smokes the session image, and its job branch protection requires: facts of the
+# repo (.github/workflows/session-image.yml), not of the host.
+SESSION_IMAGE_WORKFLOW=.github/workflows/session-image.yml
+SESSION_IMAGE_CHECK="Session image gate"
 verb_session_image() {
 	(($# == 2)) || die usage "session-image <sha40> <message id>   (the owner's chat message: OK img-<sha7>)"
 	approval_gate "$2"
@@ -1485,6 +1490,11 @@ verb_session_image() {
 	with_lock
 	id=$(active_request) && die pending "request $id is active"
 	main_commit_ok "$1"
+	# The image's own proof: ci.yml does not build it. Session Image's gate on main is green when that commit's smoke
+	# passed or none of its inputs changed since the commit before (whose gate covered them).
+	local ci
+	ci=$(ci_green "$1" "$SESSION_IMAGE_WORKFLOW" "$SESSION_IMAGE_CHECK") ||
+		die ci "the session image is not proven on $1: $(tr '\n' ' ' <<<"$ci")"
 	owner_signs_now "$2" "img-${1:0:7}"
 	r=$(ops_record session-image)
 	echo "$2" >"$r/message"

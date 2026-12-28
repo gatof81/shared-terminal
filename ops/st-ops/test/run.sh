@@ -179,10 +179,12 @@ EOF
 conf on
 
 # CI fixture: the push run of ci.yml on main for the SHA (suite 500) and its check-runs; a spoof from another suite.
-ci_fixture() { # $1 = run conclusion, $2 = backend check conclusion, $3 = spoof yes|no
+# $4/$5: Session Image's run and its gate (suite 600), default success.
+ci_fixture() { # $1 = run conclusion, $2 = backend check conclusion, $3 = spoof yes|no, $4 = image run, $5 = image gate
 	cat >"$T/runs.json" <<EOF
 {"workflow_runs":[
  {"id":10,"run_attempt":1,"path":".github/workflows/ci.yml","event":"push","head_branch":"main","head_sha":"@SHA@","status":"completed","conclusion":"$1","check_suite_id":500},
+ {"id":12,"run_attempt":1,"path":".github/workflows/session-image.yml","event":"push","head_branch":"main","head_sha":"@SHA@","status":"completed","conclusion":"${4:-success}","check_suite_id":600},
  {"id":11,"run_attempt":1,"path":".github/workflows/evil.yml","event":"push","head_branch":"main","head_sha":"@SHA@","status":"completed","conclusion":"success","check_suite_id":999}
 ]}
 EOF
@@ -192,7 +194,8 @@ EOF
 	cat >"$T/checks.json" <<EOF
 {"check_runs":[
  {"id":2,"name":"Backend (tsc + vitest)","head_sha":"@SHA@","status":"completed","conclusion":"$2","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":500}},
- {"id":3,"name":"Frontend (tsc + vite build)","head_sha":"@SHA@","status":"completed","conclusion":"success","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":500}}$spoof
+ {"id":3,"name":"Frontend (tsc + vite build)","head_sha":"@SHA@","status":"completed","conclusion":"success","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":500}},
+ {"id":4,"name":"Session image gate","head_sha":"@SHA@","status":"completed","conclusion":"${5:-success}","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":${IMG_SUITE:-600}}}$spoof
 ]}
 EOF
 }
@@ -1435,7 +1438,17 @@ expect_out "^ERROR approval: message $m is not the owner's \"OK img-${kitC:0:7}\
 said_now "img-${side:0:7}"
 expect_rc 2 "session-image of a commit off main's first parent" st qa session-image "$side" "$m"
 expect_out "^ERROR provenance" "session-image: main only"
+# The image's own proof: Session Image's gate on that commit, from its own run's suite.
 said_now "img-${kitC:0:7}"
+for f in "success failure" "failure success" "success success 999"; do
+	read -r ir ig is <<<"$f"
+	IMG_SUITE=${is:-600} ci_fixture success success no "$ir" "$ig"
+	: >"$T/kit.log"
+	expect_rc 2 "session-image refused: Session Image run $ir, gate $ig${is:+ from another suite}" st qa session-image "$kitC" "$m"
+	expect_out "^ERROR ci: the session image is not proven on $kitC" "session-image needs its own gate"
+	grep -q '^session-image.sh' "$T/kit.log" && ko "session-image built without its gate" || ok
+done
+ci_fixture success success
 expect_rc 0 "session-image" st qa session-image "$kitC" "$m"
 [[ $(grep -v '^owner-approval' "$T/kit.log") == "session-image.sh $kitC" ]] && ok || ko "session-image argv: $(cat "$T/kit.log")"
 grep -qx "session-image.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "session-image: the kit gets its data dir"
