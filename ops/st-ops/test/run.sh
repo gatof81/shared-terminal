@@ -235,7 +235,7 @@ st() {
 	)
 }
 DIST=/root/st-deploy-r12-0123abc-20261118T101010Z/new-image-dist-all.txt
-release() { printf '# r7\n\nRELEASE=7\nFROM=%s\nTARGET=%s\nP_DIST_FILE=%s\nIMAGE_NOTE=plain value\n' "$1" "$2" "${3:-$DIST}"; }
+release() { printf '# r7\n\nRELEASE=7\nFROM=%s\nTARGET=%s\nP_DIST_FILE=%s\nIMAGE_NOTE=plain value\nMIGRATION=none\n' "$1" "$2" "${3:-$DIST}"; }
 propose() { release "$@" | st qa propose; }
 new_id() { grep -oE '^id: .*' "$T/out" | sed 's/^id: //'; }
 created_of() { st qa request-text "$1" | sed -n 's/^created-epoch: //p'; }
@@ -274,12 +274,12 @@ ci_fixture success success
 expect_rc 2 "propose: no TARGET" st qa propose <<<"FROM=$base"
 expect_rc 2 "propose: two TARGET lines" st qa propose < <(release "$base" "$two"; echo "TARGET=$two")
 expect_rc 2 "propose: control bytes" st qa propose < <(release "$base" "$two"; printf 'X=\033[1m\n')
-expect_out "non-ASCII or control byte at line 8" "control byte line"
+expect_out "non-ASCII or control byte at line 9" "control byte line"
 # A NUL makes plain grep say "binary file matches" on stderr and print nothing: the check must still see it.
 expect_rc 2 "propose: a NUL byte" st qa propose < <(release "$base" "$two"; printf 'X=a\0b\n')
-expect_out "non-ASCII or control byte at line 8" "NUL line"
+expect_out "non-ASCII or control byte at line 9" "NUL line"
 expect_rc 2 "propose: UTF-8" st qa propose < <(release "$base" "$two"; echo 'PAGES_TEXT=Proyecto archivado · solo lectura')
-expect_out "non-ASCII or control byte at line 8 \(release data is ASCII\)" "non-ASCII line"
+expect_out "non-ASCII or control byte at line 9 \(release data is ASCII\)" "non-ASCII line"
 expect_rc 2 "propose: oversized" st qa propose < <(release "$base" "$two"; head -c 17000 /dev/zero | tr '\0' a)
 expect_rc 2 "propose: P_DIST_FILE elsewhere" propose "$base" "$three" /etc/shadow
 expect_out "ERROR data: P_DIST_FILE" "P_DIST_FILE refused"
@@ -1147,6 +1147,41 @@ grep -q 'ST_OPS_KIT=' "$here/bin/st-ops-root" && ko "st-ops-root still fixes a k
 root_etc=$(sed -n 's/^ST_OPS_KIT_ETC=//p' "$here/bin/st-ops-root")
 kit_etc=$(sed -n 's/^KIT_ETC=\${ST_KIT_ETC:-\(.*\)}$/\1/p' "$here/../kit/lib/common.sh")
 [[ -n $root_etc && $root_etc == "$kit_etc" ]] && ok || ko "st-ops-root's kit data dir [$root_etc] is the kit's default [$kit_etc]"
+
+# ── A release that migrates is deployed only after ITS request's restore-test passed ──
+# (MIGRATION=none: every deploy above ran without a restore-test, as before.)
+cancel_active
+upto_rproof() { # $1 = request id: preflight … rollback-proof, all OK
+	sleep 1
+	st qa preflight "$1" >/dev/null 2>&1; approve "$1" >/dev/null 2>&1
+	for s in backup offhost rollback-proof; do st qa step "$1" "$s" >/dev/null 2>&1; done
+}
+# M1's data have no MIGRATION line: unreadable counts as a migration.
+release "$base" "$two" | grep -v '^MIGRATION=' | st qa propose >"$T/out" 2>&1
+idM1=$(new_id)
+upto_rproof "$idM1"
+: >"$T/kit.log"
+expect_rc 2 "migration gate: no MIGRATION line, no restore-test" st qa step "$idM1" deploy
+expect_line "ERROR order: the release migrates and restore-test has not finished OK for this request (not run): run restore-test $idM1 first" "migration gate: says what is missing"
+grep -q "^04-deploy" "$T/kit.log" && ko "migration gate: deploy ran" || ok
+expect_rc 0 "migration gate: M1's restore-test" st qa restore-test "$idM1"
+st qa cancel "$idM1" >/dev/null 2>&1
+# M2 migrates: M1's restore-test OK is another request's, it does not count.
+release "$base" "$two" | sed 's/^MIGRATION=none$/MIGRATION=62/' | st qa propose >"$T/out" 2>&1
+idM2=$(new_id)
+upto_rproof "$idM2"
+: >"$T/kit.log"
+expect_rc 2 "migration gate: another request's restore-test OK does not count" st qa step "$idM2" deploy
+expect_out "^ERROR order: the release migrates and restore-test has not finished OK for this request \(not run\)" "migration gate: M2 not run"
+touch "$T/fail-restore"
+st qa restore-test "$idM2" >/dev/null 2>&1
+rm "$T/fail-restore"
+expect_rc 2 "migration gate: restore-test FAIL" st qa step "$idM2" deploy
+expect_out "^ERROR order: the release migrates and restore-test has not finished OK for this request \(FAIL rc=1\)" "migration gate: names the FAIL"
+grep -q "^04-deploy" "$T/kit.log" && ko "migration gate: deploy ran after refusals" || ok
+expect_rc 0 "migration gate: restore-test OK" st qa restore-test "$idM2"
+expect_rc 0 "migration gate: deploy after its restore-test OK" st qa step "$idM2" deploy
+grep -q "^04-deploy" "$T/kit.log" && ok || ko "migration gate: deploy did not run"
 
 # ── rollback (the owner's OK r<N>-<sha7>-rollback) and restore-test ──
 cancel_active
@@ -2181,7 +2216,7 @@ NURL=https://ntfy.example.org/$SECRET_TOPIC
 nurl=$ST_OPS_ETC/notify-url
 notify_reset() { rm -f "$T/curl.argv" "$T/curl.k" "$T/curl.data" "$T/notify-rc" "$T/notify-code"; }
 IMGF=sha256:$(printf 'f%.0s' {1..64})
-release_ev() { release "$base" "$two"; printf 'FROM_IMAGE=%s\nMIGRATION=none\nLEDGER_VERSION=61\n' "$IMGF"; }
+release_ev() { release "$base" "$two"; printf 'FROM_IMAGE=%s\nLEDGER_VERSION=61\n' "$IMGF"; }
 evidence() { echo "ROLLBACK_EVIDENCE=yes image=${1:-$IMGF} ledger=${2:-61} manager-gate=not-needed" >"$T/rt-evidence"; }
 upto_backup() { # $1 = request id: preflight, the owner's OK, backup
 	sleep 1
