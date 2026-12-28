@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import Dockerode from "dockerode";
+import type Dockerode from "dockerode";
 import {
 	gatherStatsForRunning,
 	type RunningSessionForStats,
@@ -52,6 +52,7 @@ export interface AgentLifecycleHooks {
 	onPurged?(sessionId: string): Promise<void>;
 }
 
+import { dockerClient } from "./dockerClient.js";
 import { isNotFound, isNotModified } from "./dockerErrors.js";
 import { frameDemuxer } from "./dockerFrames.js";
 import {
@@ -542,20 +543,11 @@ export class DockerManager {
 		await exec.start({ Detach: true });
 	}
 
-	constructor(sessions: SessionManager, dockerOpts?: Dockerode.DockerOptions) {
-		// docker-modem reads DOCKER_HOST from the environment ONLY when the
-		// caller passes no connection options at all. The previous default
-		// of `{ socketPath: "/var/run/docker.sock" }` therefore silently
-		// shadowed DOCKER_HOST, which matters for the docker-socket-proxy
-		// deployment shape (overlay sets DOCKER_HOST=tcp://proxy:2375 and
-		// drops the bind mount). Behaviour: explicit `dockerOpts` always
-		// wins (tests rely on this); otherwise honour DOCKER_HOST when
-		// present; finally fall back to the canonical Unix socket so the
-		// default docker-compose.yml stack still works untouched.
-		const defaultOpts: Dockerode.DockerOptions | undefined = process.env.DOCKER_HOST
-			? undefined
-			: { socketPath: "/var/run/docker.sock" };
-		this.docker = new Dockerode(dockerOpts ?? defaultOpts);
+	// The client is injected: index.ts shares one with the browsers. The
+	// default is that same connection rule, for the CLI-less callers and
+	// tests that build a DockerManager on their own.
+	constructor(sessions: SessionManager, docker: Dockerode = dockerClient()) {
+		this.docker = docker;
 		this.sessions = sessions;
 	}
 

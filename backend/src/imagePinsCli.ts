@@ -30,7 +30,7 @@
  * Runs inside the backend container (Docker socket), like backup.ts.
  */
 
-import Dockerode from "dockerode";
+import { dockerClient } from "./dockerClient.js";
 import {
 	defaultExceptionsPath,
 	evaluate,
@@ -103,11 +103,7 @@ export async function runImagePinsCli(
 }
 
 async function main(argv: string[]): Promise<number> {
-	// Same connection rule as DockerManager: DOCKER_HOST (the
-	// docker-socket-proxy shape) when set, else the canonical socket.
-	const d = pinDockerOf(
-		new Dockerode(process.env.DOCKER_HOST ? undefined : { socketPath: "/var/run/docker.sock" }),
-	);
+	const d = pinDockerOf(dockerClient());
 	return runImagePinsCli(argv, d, process.env, {
 		out: (v) => process.stdout.write(`${JSON.stringify(v, null, 2)}\n`),
 		err: (l) => process.stderr.write(`${l}\n`),

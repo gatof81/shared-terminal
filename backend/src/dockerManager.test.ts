@@ -1577,6 +1577,16 @@ describe("DockerManager constructor", () => {
 		// before deploy.
 		expect(modem.socketPath).toBeUndefined();
 	});
+
+	it("talks to Docker through the client it is given (index.ts shares one with the browsers)", async () => {
+		const start = vi.fn(async () => {});
+		const exec = vi.fn(async () => ({ start }));
+		const injected = { getContainer: vi.fn(() => ({ exec })) };
+		const dm = new DockerManager(makeFakeSessions(), injected as never);
+		await dm.execDetached("c-1", ["true"], {});
+		expect(injected.getContainer).toHaveBeenCalledWith("c-1");
+		expect(start).toHaveBeenCalledWith({ Detach: true });
+	});
 });
 
 // ── sanitiseUploadName ──────────────────────────────────────────────────────
