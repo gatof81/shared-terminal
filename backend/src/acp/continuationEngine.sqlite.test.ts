@@ -510,6 +510,33 @@ describe("continuity's deliveries (#521)", () => {
 		]);
 	});
 
+	// #1529: index.ts runs it as `void afterStart(…)`; a failure on one agent
+	// rejected the whole pass, cut E4 for every agent after it and surfaced
+	// as an unlabelled unhandledRejection.
+	it("E4: a failure on one agent is logged and the rest still get theirs; afterStart never rejects", async () => {
+		delivering = false;
+		db.prepare("UPDATE projects SET continuation = 'off' WHERE project_id = ?").run(PID);
+		const { root } = await approvedTask();
+		await newTask("Para qa", { parent: root, assignee: "qa" });
+		db.prepare("UPDATE projects SET continuation = 'active' WHERE project_id = ?").run(PID);
+		expect(conts()).toEqual([]);
+		delivering = true;
+		const spy = vi
+			.spyOn(
+				engine as unknown as { nextActionable: () => Promise<number | null> },
+				"nextActionable",
+			)
+			.mockRejectedValueOnce(new Error("database is locked"));
+		try {
+			await expect(engine.afterStart("2026-12-15T11:00:00.000Z")).resolves.toBeUndefined();
+		} finally {
+			spy.mockRestore();
+		}
+		expect(conts().map((c) => [c.agent, c.outcome_sha])).toEqual([
+			["qa", "E4:2026-12-15T11:00:00.000Z"],
+		]);
+	});
+
 	it("the destination: the work linked by hand; else the work of the task's last message; a closed one ⇒ held work-inactive", async () => {
 		delivering = false;
 		db.prepare("UPDATE projects SET continuation = 'off' WHERE project_id = ?").run(PID);

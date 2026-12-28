@@ -24,15 +24,15 @@
  * here; this module imports neither, so it can't form a cycle with them.
  */
 
+import { updateTerminalControls } from "./main.js";
+import { homeShown, navigate } from "./router.js";
 import {
 	activeSessionId,
 	currentTerminals,
 	getActiveTerminal,
 	isMobile,
 	sessions,
-	updateTerminalControls,
-} from "./main.js";
-import { homeShown, navigate } from "./router.js";
+} from "./sessionState.js";
 import { setGeometryFrozen } from "./terminalGeometry.js";
 import { chooseLanding, readViewPref, writeViewPref } from "./viewPolicy.js";
 

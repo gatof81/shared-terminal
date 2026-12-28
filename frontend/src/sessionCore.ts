@@ -38,20 +38,9 @@ import { serverMissing } from "./connectionBar.js";
 import { formatBytes, formatCpuCores, formatCpuPercent, listTime } from "./format.js";
 import { transformKeyInput } from "./keyBar.js";
 import {
-	activeSessionId,
-	closingTabs,
-	currentActiveTabId,
-	currentTabs,
-	currentTerminals,
 	disposeAllCurrentTerminals,
-	isMobile,
 	maybeInjectSelectionHint,
-	sessions,
-	setActiveSessionId,
-	setCurrentActiveTabId,
-	setCurrentTabs,
 	setServerReachable,
-	setSessions,
 	updateTerminalControls,
 } from "./main.js";
 import { renderSidebarObservables } from "./myGroups.js";
@@ -92,6 +81,19 @@ import {
 	sessionActions,
 	terminalState,
 } from "./sessionActions.js";
+import {
+	activeSessionId,
+	closingTabs,
+	currentActiveTabId,
+	currentTabs,
+	currentTerminals,
+	isMobile,
+	sessions,
+	setActiveSessionId,
+	setCurrentActiveTabId,
+	setCurrentTabs,
+	setSessions,
+} from "./sessionState.js";
 import { badgeFor, clearBadge, recordOutput } from "./tabActivity.js";
 import { openTerminalSession, type SessionStatus } from "./terminal.js";
 import {

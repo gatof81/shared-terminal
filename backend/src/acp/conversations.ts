@@ -25,7 +25,7 @@ import { logger } from "../logger.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
 import { budgetWarn, budgetWarnSql } from "./budgets.js";
 
-export const TITLE_MAX = 120;
+const TITLE_MAX = 120;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // The shape every time column has (strftime '%Y-%m-%dT%H:%M:%fZ').
 const ISO_MS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -96,19 +96,14 @@ export interface ConversationRow {
  * Why a topic cannot be deleted yet (409 `in-use`): something of it is still
  * being worked on, or waits for the person, or names it.
  */
-export type InUseReason =
-	| "message-active"
-	| "question-open"
-	| "work-open"
-	| "task-open"
-	| "wait-open";
+type InUseReason = "message-active" | "question-open" | "work-open" | "task-open" | "wait-open";
 
 /** Why a topic of a batch was left as it was (`{done, skipped}`). */
-export type SkipReason = InUseReason | "not-found" | "not-archived" | "retry";
+type SkipReason = InUseReason | "not-found" | "not-archived" | "retry";
 
 /** `taskIds`: with `task-open`, the topic's open tasks (the oldest `TASK_IDS_MAX`). */
-export type Skipped = { id: string; reasons: SkipReason[]; taskIds?: number[] };
-export type BatchResult = { done: string[]; skipped: Skipped[] };
+type Skipped = { id: string; reasons: SkipReason[]; taskIds?: number[] };
+type BatchResult = { done: string[]; skipped: Skipped[] };
 
 const TASK_IDS_MAX = 5;
 // The open tasks that hold topic `c` (`task-open`), as a JSON array, in the reasons' own SELECT.
@@ -196,7 +191,7 @@ const CHAIN_FREE = `COALESCE(m.root_id, m.id) NOT IN (SELECT COALESCE(a.root_id,
 		WHERE q.owner_user_id = ? AND q.state IN ('open', 'answered'))`;
 
 /** Which part of the Archive: a project's previous Project Chat, or an agent's direct messages. */
-export type ArchiveScope = { projectId: string } | { agent: string };
+type ArchiveScope = { projectId: string } | { agent: string };
 
 // `+col IS NULL` keeps the planner off the `(owner, conversation_id …)`
 // indexes, where NULL is the WHOLE Archive of the owner: each scope is read
@@ -283,7 +278,7 @@ function refusalOf(s: Skipped | undefined): ConversationError {
 }
 
 /** A spent budget in the inbox (`warn` arrives with #964). */
-export interface InboxBudget {
+interface InboxBudget {
 	taskId: number;
 	projectId: string;
 	title: string;

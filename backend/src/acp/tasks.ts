@@ -39,7 +39,7 @@
  * A page derives all its tasks in four statements, each by the task.
  */
 
-import { dbQuery, TASK_RANK_SQL } from "../db.js";
+import { dbQuery } from "../db.js";
 import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
 import { budgetWarn, budgetWarnSql, spendOf } from "./budgets.js";
 import type { ContextFacts } from "./contextBlock.js";
@@ -58,8 +58,8 @@ import { WORK_ID_RE, type WorkRow } from "./works.js";
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 /** A child `c` closed as done — approved, not discarded: what makes a container closable by its assignee. */
 const APPROVED_CHILD_SQL = "c.status = 'done' AND c.resolution = 'done'";
-export const TITLE_MAX = 200;
-export const DESCRIPTION_MAX = 8000;
+const TITLE_MAX = 200;
+const DESCRIPTION_MAX = 8000;
 const REASON_MAX = 500;
 const EXTERNAL_MAX = 200;
 /** Board pages: open tasks by id, done ones newest first. */
@@ -75,11 +75,11 @@ const UNSAFE_TEXT_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/
 const PR_RE = /^(?:\d{1,9}|https:\/\/[^\s]{1,300})$/;
 const ISO_MS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-export type TaskStatus = "todo" | "doing" | "review" | "done";
-export type TaskPriority = "low" | "normal" | "high";
-export type TaskType = "epic" | "story" | "task" | "bug";
-export type Resolution = "done" | "wontdo" | "duplicate";
-export type LinkKind = "work" | "pr" | "dep" | "external" | "relates" | "duplicates";
+type TaskStatus = "todo" | "doing" | "review" | "done";
+type TaskPriority = "low" | "normal" | "high";
+type TaskType = "epic" | "story" | "task" | "bug";
+type Resolution = "done" | "wontdo" | "duplicate";
+type LinkKind = "work" | "pr" | "dep" | "external" | "relates" | "duplicates";
 const STATUSES: readonly TaskStatus[] = ["todo", "doing", "review", "done"];
 const PRIORITIES: readonly TaskPriority[] = ["low", "normal", "high"];
 const TYPES: readonly TaskType[] = ["epic", "story", "task", "bug"];
@@ -98,7 +98,7 @@ const OPEN_CHILDREN_MAX = 50;
 /** The open goals Resumen reads at most (`goals`); `total` says how many there are. */
 const GOALS_MAX = 100;
 
-export interface TaskRow {
+interface TaskRow {
 	id: number;
 	owner_user_id: string;
 	project_id: string;
@@ -146,7 +146,7 @@ export interface TaskRow {
 
 const rootOf = (t: TaskRow) => t.root_id ?? t.id;
 
-export interface LinkRow {
+interface LinkRow {
 	owner_user_id: string;
 	task_id: number;
 	kind: LinkKind;
@@ -155,7 +155,7 @@ export interface LinkRow {
 	created_at: string;
 }
 
-export interface EventRow {
+interface EventRow {
 	id: number;
 	owner_user_id: string;
 	task_id: number;
@@ -179,7 +179,7 @@ export class TaskError extends Error {
 	}
 }
 
-export interface Activity {
+interface Activity {
 	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work" | "externalWait";
 	agent: string;
 	conversationId: string | null;
@@ -216,7 +216,7 @@ export interface Activity {
  * interruption nobody reviewed, a review with no reviewer), and the agent
  * requests of the subtree, its own included.
  */
-export interface Progress {
+interface Progress {
 	total: number;
 	done: number;
 	doing: number;
@@ -227,7 +227,7 @@ export interface Progress {
 }
 
 /** Derived on read (never stored): see AcpTasks.derive. */
-export interface Derived {
+interface Derived {
 	activity: Activity[];
 	contradiction: string | null;
 	dependencies: Array<{
@@ -255,14 +255,14 @@ export interface Derived {
  * `held` also says which held continuation and why (#526, «Ahora»: «… su
  * continuación retenida (‹motivo corto›) · Pendientes ›»).
  */
-export interface TaskContinuation {
+interface TaskContinuation {
 	reason: ContinuationReason;
 	detail: number | null;
 	heldReason?: string | null;
 	waitId?: number;
 }
 
-export type ContinuationReason = NotActionable | "assignee-busy" | "off" | "observe" | "ready";
+type ContinuationReason = NotActionable | "assignee-busy" | "off" | "observe" | "ready";
 
 /** Who started a run (#526): a continuation's codes from its `wait_json`, else whoever asked. */
 function startedByOf(m: { from_id: string; wait_json: string | null }): Activity["startedBy"] {
@@ -392,9 +392,9 @@ async function agentText(
 
 // ── The agent's note (v53, Etapa 6 spec v2 §3) ───────────────────────────
 /** A note is at most this long, in bytes (what the [st-contexto] block can carry). */
-export const NOTE_MAX_BYTES = 2048;
+const NOTE_MAX_BYTES = 2048;
 /** Its three fixed sections, each a line that starts with its name. */
-export const NOTE_SECTIONS = ["Decisiones", "Descartado", "Próximo paso"] as const;
+const NOTE_SECTIONS = ["Decisiones", "Descartado", "Próximo paso"] as const;
 const sectionRe = (name: string) => new RegExp(`(^|\\n)[\\s#*_-]*${name}\\b`, "iu");
 
 /**
@@ -415,7 +415,9 @@ async function noteText(ownerUserId: string, actor: TaskActor, v: unknown): Prom
 
 const actorName = (a: TaskActor) => (a.kind === "owner" ? "owner" : a.agent.name);
 
-const RANK_SQL = TASK_RANK_SQL;
+/** A type's rank: a parent's is strictly greater than its child's (v45's triggers hold the same rule). */
+const RANK_SQL = (x: string) =>
+	`(CASE ${x} WHEN 'epic' THEN 4 WHEN 'story' THEN 3 WHEN 'task' THEN 2 ELSE 1 END)`;
 
 /**
  * Who CONTROLS an element (v45, the coordinator's powers: create children,

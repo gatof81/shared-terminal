@@ -16,8 +16,8 @@
 
 import { searchTabHistory } from "./api.js";
 import { showToast } from "./components/toast.js";
-import { activeSessionId, currentActiveTabId, getActiveTerminal } from "./main.js";
 import { decideSearchAction, type SubmittedSearch } from "./search.js";
+import { activeSessionId, currentActiveTabId, getActiveTerminal } from "./sessionState.js";
 import { isOverlayActive } from "./viewSwitch.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────

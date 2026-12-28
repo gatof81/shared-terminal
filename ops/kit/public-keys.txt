@@ -18,10 +18,11 @@ SESSION_IMAGE
 ENV_KEY
 # Feature names /api/auth/status reports, from the product's code.
 FEATURE_ON
-# A plain word of the backup layout and two small thresholds (minutes, GiB): numbers and a word, not host data.
+# A plain word of the backup layout and small thresholds (minutes, GiB): numbers and a word, not host data.
 NAS_MANUAL_DIR
 RECENT_SESSION_MINUTES
 MIN_FREE_GIB
+RESTORE_TEST_MIN_FREE_GIB
 # Release conf keys (#972, the operator's table in #1246). Values of the format or of the product, not of the host.
 # Format version of the release conf: a small integer, the same on every host.
 KIT_CONF_VERSION

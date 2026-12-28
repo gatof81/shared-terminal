@@ -237,16 +237,64 @@ image_build_sha() {
 }
 
 # ── The database through the running backend (read-only SELECTs; parameters never spliced into SQL) ──
+# KIT_DB says where a read goes. live (the default): into the running app container. stopped: the backend does
+# not answer (bin/rollback.sh decides it by /health; owner-approval.sh and message-info.sh by the container's
+# state, kit_db_auto), so the same reads open the database FILE, read-only, in a throwaway container of the app's
+# own image: no network, no environment of the app (it holds secrets), node:sqlite with `.all()` only. Never the
+# backend's db layer there: openDb() migrates, and a read must not write the schema the rollback goes back over.
+KIT_DB=live
+# Where compose mounts DB_DIR in the app container, and the DB_PATH it sets (docker-compose.yml): the same path
+# inside the throwaway container, so the -wal and -shm beside the file are the ones the backend uses.
+APP_DB_DIR=/var/lib/shared-terminal/db
+# db_node <JavaScript> [docker -e KEY=value…] — runs the script with DB_PATH set, where KIT_DB says. stopped: the
+# database directory is the app container's own mount (docker inspect answers for a stopped container too), read
+# and written by SQLite's locks only: a crash-looping backend may open it in between, and SQLite's locking is what
+# makes that safe, as for any second reader; busy_timeout covers the short exclusive lock a booting backend takes to
+# recover the WAL. Prints what the script prints; its status is the script's (1 when the
+# container, its image or its mount cannot be read).
+db_node() {
+	local js=$1 app img src
+	shift
+	app=$(app_id)
+	if [ "$KIT_DB" = stopped ]; then
+		[ -n "$app" ] || return 1
+		img=$(docker inspect "$app" --format '{{.Image}}' 2>/dev/null) && [[ $img =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+		src=$(docker inspect "$app" --format "{{range .Mounts}}{{if eq .Destination \"$APP_DB_DIR\"}}{{.Source}}{{end}}{{end}}" 2>/dev/null) &&
+			[[ $src == /* ]] || return 1
+		docker run --rm --pull never --network none --security-opt no-new-privileges -v "$src:$APP_DB_DIR" -e DB_PATH="$APP_DB_DIR/db.sqlite" "$@" \
+			--entrypoint node "$img" --disable-warning=ExperimentalWarning -e "$js" 2>/dev/null </dev/null
+	else
+		docker exec "$@" "${app:-none}" node --disable-warning=ExperimentalWarning -e "$js" 2>/dev/null </dev/null
+	fi
+}
+# kit_db_auto — the dispatcher's reads (owner-approval.sh, message-info.sh): through the app while its container
+# runs (and is not between two restarts), from the database file when it does not. A container that dies between
+# this and the read leaves a failed read, which both scripts refuse.
+kit_db_auto() {
+	if [ "$(docker inspect "${H[APP_CONTAINER]}" --format '{{.State.Running}} {{.State.Restarting}}' 2>/dev/null)" = "true false" ]; then
+		KIT_DB=live
+	else
+		KIT_DB=stopped
+	fi
+}
 # LOG_LEVEL=warn: a process of the SQLite build logs "[db] … open" on stdout before its answer, and every caller
 # compares the answer exactly. dbQuery || d1Query: R26 runs its preflight against the build that still exports
 # d1Query and its verify against the one that exports dbQuery; the release after R26 keeps dbQuery alone.
 # q <SQL> [param...] — JSON rows on stdout; "ERR …" on failure (callers compare exact strings, so an error
-# never passes as an expected answer).
+# never passes as an expected answer). With KIT_DB=stopped the same rows from the file (db_node): a statement
+# that is not a read fails there, as node:sqlite refuses to write a database opened read-only.
 q() {
 	local sql=$1
 	shift
 	local params
 	params=$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@")
+	if [ "$KIT_DB" = stopped ]; then
+		db_node '
+const d=new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH,{readOnly:true});
+try{d.exec("PRAGMA busy_timeout=5000");process.stdout.write(JSON.stringify(d.prepare(process.env.SQL).all(...JSON.parse(process.env.PARAMS))))}
+catch(e){process.stdout.write("ERR "+e.message)}' -e SQL="$sql" -e PARAMS="$params" || echo "ERR the database could not be read"
+		return 0
+	fi
 	docker exec -e LOG_LEVEL=warn -e SQL="$sql" -e PARAMS="$params" "$(app_id)" node -e '
 const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query;
 (async()=>{const r=await query(process.env.SQL,JSON.parse(process.env.PARAMS));process.stdout.write(JSON.stringify(r.results))})()
@@ -264,12 +312,14 @@ process.stdout.write(jwt.sign({sub:u.results[0].id,username:u.results[0].usernam
 .catch(()=>process.exit(1));' 2>/dev/null </dev/null
 }
 
-# approval_code_ok <code> — the two codes st-ops asks the owner to write (owner-approval.sh): a deploy's
-# `r<RELEASE>-<sha7>` and an accepted failed verify's `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (7P·2,
-# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it). Nothing else: the
-# code goes into the SELECT's comparison as a parameter, but a loose shape would let one code pass for the other.
+# approval_code_ok <code> — the codes st-ops asks the owner to write (owner-approval.sh): a deploy's
+# `r<RELEASE>-<sha7>`, an accepted failed verify's `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (7P·2,
+# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it) and a rollback's
+# `r<RELEASE>-<sha7>-rollback`. Each one names what it approves: the body must be exactly `ok <code>`, so an OK
+# for a deploy never approves its rollback. Nothing else: the code goes into the SELECT's comparison as a
+# parameter, but a loose shape would let one code pass for another.
 approval_code_ok() {
-	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-verify-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5})?$ ]]
+	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-verify-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5}|-rollback)?$ ]]
 }
 
 # ── Session containers ───────────────────────────────────────────────────────
@@ -371,19 +421,21 @@ MANAGER_SCHEMA=60
 # manager_gate_reads <dir> — writes <dir>/managers.tsv (one `<name><TAB><session status>` per Manager, then
 # `end<TAB><count>`) and <dir>/running.txt (the count of the Managers' `running` messages): the two files
 # manager_rollback_gate (ops/lib/checks.sh) reads. Inside the app container, with Node's own read-only
-# connection — the queries of that section of DEPLOYMENT.md, literal. Its status says nothing on purpose: a read
-# that failed leaves a file without its `end` line, or without its one number, and the gate refuses those.
+# connection (db_node: the file itself when the backend is down) — the queries of that section of DEPLOYMENT.md,
+# literal. Its status says nothing on purpose: a read that failed leaves a file without its `end` line, or without
+# its one number, and the gate refuses those.
 manager_gate_reads() {
-	local app
-	app=$(app_id)
-	docker exec "${app:-none}" node --disable-warning=ExperimentalWarning -e '
+	# shellcheck disable=SC2016 # JavaScript, not shell: its ${…} are template literals
+	db_node '
 const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
+d.exec("PRAGMA busy_timeout=5000");
 const r = d.prepare("SELECT a.name, s.status FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE a.profile = ? ORDER BY a.name").all("manager");
 for (const x of r) console.log(`${x.name}\t${x.status}`);
-console.log(`end\t${r.length}`);' >"$1/managers.tsv" 2>/dev/null </dev/null
-	docker exec "${app:-none}" node --disable-warning=ExperimentalWarning -e '
+console.log(`end\t${r.length}`);' >"$1/managers.tsv"
+	db_node '
 const d = new (require("node:sqlite").DatabaseSync)(process.env.DB_PATH, { readOnly: true });
-console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id WHERE a.profile = ? AND m.state = ?").all("manager", "running")[0].n);' >"$1/running.txt" 2>/dev/null </dev/null
+d.exec("PRAGMA busy_timeout=5000");
+console.log(d.prepare("SELECT COUNT(*) AS n FROM agent_messages m JOIN acp_agents a ON a.owner_user_id = m.owner_user_id AND a.name = m.to_id WHERE a.profile = ? AND m.state = ?").all("manager", "running")[0].n);' >"$1/running.txt"
 	return 0
 }
 
@@ -808,15 +860,19 @@ for l in sys.stdin:
 	}
 	rows=$(q "SELECT m.id, a.name, m.state, (m.reviewed_at IS NOT NULL) AS reviewed FROM agent_messages m JOIN acp_agents a ON a.name = m.to_id AND a.owner_user_id = m.owner_user_id WHERE m.state IN ('pending','running','uncertain') ORDER BY m.id")
 	[[ $rows == \[* ]] || return 1
-	out=$(python3 -I -c '
-import json, sys
+	# With the backend down (KIT_DB=stopped: bin/rollback.sh) no open message can move: no runner takes one or
+	# finishes one against a backend that does not answer, so waiting for them is waiting forever. They are listed,
+	# never waited for, as for deleted agents; everything else of this gate still holds.
+	out=$(KIT_DB_DOWN=$([ "$KIT_DB" = stopped ] && echo 1) python3 -I -c '
+import json, os, sys
 excl = set(int(x) for x in sys.argv[2:])
+down = os.environ.get("KIT_DB_DOWN") == "1"
 passed = 0
 for r in json.loads(sys.argv[1]):
     if r["state"] == "uncertain" and r.get("reviewed") and r["id"] not in excl:
         passed += 1
         continue
-    tag = "excluded (operator)" if r["id"] in excl else "busy"
+    tag = "excluded (operator)" if r["id"] in excl else "info (not waited for: the backend is down)" if down else "busy"
     print("  %s: acp message #%s to @%s %s" % (tag, r["id"], r["name"], r["state"]))
 print("  info: uncertain messages already reviewed by the person (not waited for): %d" % passed)' "$rows" "${excl[@]}") || return 1
 	[ -z "$out" ] || echo "$out"

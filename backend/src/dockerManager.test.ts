@@ -97,7 +97,8 @@ type OneShotHook = (cmd: string[]) =>
 	| {
 			stdout?: string;
 			frames?: OneShotFrame[];
-			exitCode: number;
+			/** null: Docker has not recorded the exit (inspect's `ExitCode: null`). */
+			exitCode: number | null;
 			/** Park this one-shot until the promise resolves (a Docker exec that runs late). */
 			gate?: Promise<void>;
 	  }
@@ -162,7 +163,7 @@ function makeFakeContainer(oneShot?: OneShotHook): FakeContainer {
 					resizes.push({ h, w });
 				}),
 				inspect: vi.fn(async () => ({
-					ExitCode: oneShotResult?.exitCode ?? 0,
+					ExitCode: oneShotResult ? oneShotResult.exitCode : 0,
 				})),
 				_resizes: resizes,
 				_stream: stream,
@@ -984,10 +985,6 @@ describe("DockerManager.reconcile", () => {
 		try {
 			const sessions = makeFakeSessions();
 			const dm = new DockerManager(sessions);
-			vi.spyOn(
-				dm as unknown as { loadConfigForSpawn: () => Promise<null> },
-				"loadConfigForSpawn",
-			).mockResolvedValue(null);
 			const inspect = vi
 				.fn()
 				.mockRejectedValueOnce(new Error("ECONNREFUSED"))
@@ -1171,7 +1168,7 @@ describe("DockerManager.reconcile", () => {
 			results: [{ session_id: "s-running", container_id: "container-running" }],
 			meta: { changes: 0 },
 		});
-		// The running branch loads session config (loadConfigForSpawn) to
+		// The running branch loads session config (getSessionConfig) to
 		// get the declared ports + per-port public flag.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
@@ -1415,7 +1412,7 @@ describe("DockerManager.startContainer", () => {
 	it("refreshes sessions_port_mappings from config after restarting a stopped Case-2 container", async () => {
 		const sessions = makeFakeSessions();
 		const dm = new DockerManager(sessions);
-		// Config load (loadConfigForSpawn) is the first database call in
+		// Config load (getSessionConfig) is the first database call in
 		// startContainer — seed the declared ports.
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [
@@ -1450,6 +1447,27 @@ describe("DockerManager.startContainer", () => {
 			(c[0] as string).match(/^INSERT INTO sessions_port_mappings/),
 		);
 		expect(insertCall?.[1]).toEqual(["s1", 3000, 3000, 0]);
+	});
+
+	// #1525: a failed session_configs read used to be swallowed into "no
+	// config" and the container started without its env vars, secrets and
+	// caps — a running session missing DATABASE_URL, with only a warn log.
+	it("a failed config read fails the start: nothing is started and the status is not touched", async () => {
+		const sessions = makeFakeSessions();
+		const dm = new DockerManager(sessions);
+		dbStubs.dbQuery.mockRejectedValueOnce(new Error("database is locked"));
+		const inspect = vi.fn(async () => ({
+			State: { Running: false },
+			HostConfig: { CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], Init: true },
+		}));
+		const start = vi.fn(async () => {});
+		(dm as unknown as { docker: unknown }).docker = {
+			getContainer: vi.fn(() => ({ inspect, start })),
+		};
+
+		await expect(dm.startContainer("s1")).rejects.toThrow("database is locked");
+		expect(start).not.toHaveBeenCalled();
+		expect(sessions.updateStatus).not.toHaveBeenCalled();
 	});
 
 	// Sub-branch: container was already running (e.g. operator did
@@ -2215,6 +2233,36 @@ describe("isRuntimeReady (#393)", () => {
 		// Cached positive: zero further reads.
 		await dm.isRuntimeReady("s1", prefetched);
 		expect(sessions.getOrThrow).toHaveBeenCalledTimes(1);
+	});
+
+	// #1526: `ExitCode ?? 0` turned "Docker has not recorded the exit yet"
+	// into success, and isRuntimeReady caches success for the container's life.
+	it("an exit code Docker has not recorded is not success: false, and not cached", async () => {
+		let exitCode: number | null = null;
+		const { dm } = makeDocker({
+			oneShot: (cmd) => (cmd[0] === "test" ? { stdout: "", exitCode } : undefined),
+		});
+		expect(await dm.isRuntimeReady("s1")).toBe(false);
+		exitCode = 1;
+		expect(await dm.isRuntimeReady("s1")).toBe(false);
+	});
+
+	// #1526: with no bound, a one-shot that never ends (a wedged tmux, a
+	// daemon that stops answering mid-stream) hung its caller forever.
+	it("a probe that never ends gives up after the one-shot bound: false, not a hang", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const { dm, container } = makeDocker({
+				oneShot: (cmd) =>
+					cmd[0] === "test" ? { stdout: "", exitCode: 0, gate: new Promise(() => {}) } : undefined,
+			});
+			const ready = dm.isRuntimeReady("s1");
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(await ready).toBe(false);
+			expect(container._streams[0]?.destroyed).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("returns false without probing when the session has no container id", async () => {

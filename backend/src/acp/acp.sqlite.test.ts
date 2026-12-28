@@ -368,6 +368,20 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 			expect(Object.keys(a).sort()).toEqual(declared);
 	});
 
+	// #1524: the check's database read failing was answered 401 bad-agent-token,
+	// which `st`'s browser proxy takes as final (it stops for good), with no log.
+	it("a failed credential check is a 500, never a 401 that reads as a refused credential", async () => {
+		const spy = vi.spyOn(acp, "verifyToken").mockRejectedValueOnce(new Error("database is locked"));
+		try {
+			const r = await call(as("solo"), "GET", "/agents");
+			expect(r.status).toBe(500);
+			expect(r.body.error).not.toBe("bad-agent-token");
+		} finally {
+			spy.mockRestore();
+		}
+		expect((await call(as("solo"), "GET", "/agents")).status).toBe(200);
+	});
+
 	it("a person's message is direct unless posted in a project the agent is in", async () => {
 		const direct = await call(owner, "POST", "/messages", { to: "@solo", body: "hola" });
 		expect(direct.status).toBe(201);
@@ -6757,6 +6771,57 @@ describe("ACP notices (v46)", () => {
 	});
 });
 
+// #1528: the reply v22's trigger writes in settle's own UPDATE is published by a
+// second read. That read failing dropped the event in silence: the asker's
+// waiting claim — woken only by events — sat out its whole CLAIM_WAIT_MS.
+describe("ACP settle: the trigger's reply when its read fails (#1528)", () => {
+	const SIDS_R = {
+		pide: "f1528000-0000-4000-8000-000000000001",
+		responde: "f1528000-0000-4000-8000-000000000002",
+	};
+	beforeAll(async () => {
+		for (const [name, sid] of Object.entries(SIDS_R)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			tokens[name] = acp.tokenFor((await acp.create(sid, OWNER, name)).agent_id);
+		}
+	});
+
+	it("the asker's waiting claim still answers at once with the reply", async () => {
+		const req = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, depth) VALUES (?, 'pide', 'responde', 'request', '¿y?', 'pending', 1)",
+				)
+				.run(OWNER).lastInsertRowid,
+		);
+		const pending = realFetch(`${base}/runner/claim`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${tokens.pide}`, "content-type": "application/json" },
+			body: JSON.stringify({ contract: 4, wait: true }),
+		});
+		for (let i = 0; i < 100 && acp.waitingClaims !== 1; i++)
+			await new Promise((ok) => setTimeout(ok, 20));
+		expect(acp.waitingClaims).toBe(1);
+		const t0 = Date.now();
+		failOnce = /reply_to = \? AND kind = 'reply'/;
+		expect((await work("responde", "esto")).id).toBe(req);
+		expect(failOnce).toBeNull(); // the read did fail
+		const res = await pending;
+		expect(res.status).toBe(200);
+		const reply = db
+			.prepare("SELECT id FROM agent_messages WHERE reply_to = ? AND kind = 'reply'")
+			.get(req) as { id: number };
+		expect(((await res.json()) as { id: number }).id).toBe(reply.id);
+		expect(Date.now() - t0).toBeLessThan(5_000);
+		await call(as("pide"), "POST", `/runner/messages/${reply.id}/result`, {
+			state: "done",
+			text: "ok",
+		});
+	}, 30_000);
+});
+
 // Last in the file: its final case calls stopWaiting(), which is for good.
 describe("ACP idle runners: the claim waits for work (R21)", () => {
 	const SID_W = "e4000000-0000-4000-8000-000000000001";
@@ -8638,18 +8703,30 @@ describe("project secrets (#892)", () => {
 		// 2. A question to the person (AskUserQuestion), its request JSON.
 		const q = await call(as("sec"), "POST", "/runner/questions", {
 			messageId: run,
-			request: { message: said, requestedSchema: { properties: { a: { title: SECRET } } } },
+			// Inside an array too (the options of a choice).
+			request: {
+				message: said,
+				requestedSchema: { properties: { a: { title: SECRET } } },
+				options: [{ label: said, items: [[SECRET]] }],
+			},
 		});
 		expect(q.status).toBe(201);
 		expect(q.body.request).not.toContain(SECRET);
 		expect(JSON.parse(q.body.request).message).toBe(want);
+		expect(JSON.parse(q.body.request).options).toEqual([
+			{ label: want, items: [["[secreto:API_KEY]"]] },
+		]);
 		db.prepare("UPDATE agent_questions SET state = 'withdrawn' WHERE id = ?").run(q.body.id);
 		// 3. Live activity (/ws/acp and what the feeds retain).
 		const at = frames.length;
 		expect(
 			(
 				await call(as("sec"), "POST", "/runner/activity", {
-					events: [{ kind: "text", text: said }],
+					events: [
+						{ kind: "text", text: said },
+						// A tool's content is a list: redacted inside it too.
+						{ kind: "tool", content: [{ type: "text", text: said }, [SECRET]] },
+					],
 				})
 			).status,
 		).toBe(204);
@@ -8659,6 +8736,10 @@ describe("project secrets (#892)", () => {
 		).agent_id;
 		expect(JSON.stringify(acp.activitySince(secId))).toContain("[secreto:API_KEY]");
 		expect(JSON.stringify(acp.activitySince(secId))).not.toContain(SECRET);
+		expect(acp.activitySince(secId).find((e) => e.kind === "tool")?.content).toEqual([
+			{ type: "text", text: want },
+			["[secreto:API_KEY]"],
+		]);
 		// 4. A task's title, description and blocked reason, written by an agent.
 		const t = await call(as("sec"), "POST", "/tasks", { title: said, description: said });
 		expect(t.status).toBeLessThan(300);

@@ -42,7 +42,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import {
 	backupPerms,
@@ -64,6 +63,7 @@ import {
 } from "./dbSnapshot.js";
 import { logger } from "./logger.js";
 import { decryptSecret, type EncryptedSecret } from "./secrets.js";
+import type { DatabaseSync } from "./sqliteTypes.js";
 
 const execFileP = promisify(execFile);
 
@@ -81,7 +81,7 @@ const REVOKED_FILE = "REVOKED";
 const LIFTED_FILE = "LIFTED";
 const REVOKED_ALL_FILE = "REVOKED_ALL";
 
-export interface BackupManifest {
+interface BackupManifest {
 	version: 2;
 	createdAt: string;
 	schemaVersion: number;
@@ -108,7 +108,7 @@ export interface BackupManifest {
 	vapidPublicKey?: string;
 }
 
-export interface WorkspaceEntry {
+interface WorkspaceEntry {
 	fileCount: number;
 	tarBytes: number;
 	/** Present only when tar reported files changing under it (a live
@@ -123,7 +123,7 @@ export interface WorkspaceEntry {
 	};
 }
 
-export type ConcurrentChangeKind = "changed" | "removed" | "shrank";
+type ConcurrentChangeKind = "changed" | "removed" | "shrank";
 
 /** The database file of this deployment. */
 function dbPath(): string {
@@ -545,7 +545,7 @@ async function createTarball(
 
 /** Full read of the tarball (decompression + every header). Throws on
  *  any error; returns the entry list. */
-export async function verifyTarball(tarPath: string): Promise<string[]> {
+async function verifyTarball(tarPath: string): Promise<string[]> {
 	const { stdout } = await execFileP("tar", ["-tzf", tarPath], {
 		env: tarEnv(),
 		maxBuffer: TAR_MAX_BUFFER,

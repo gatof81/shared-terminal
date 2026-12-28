@@ -17,8 +17,8 @@ import { DbStatementError, dbQuery } from "../db.js";
 import { parseDbUtc } from "../dbTime.js";
 import { logger } from "../logger.js";
 
-export const MAX_PROJECTS_PER_OWNER = 50;
-export const PROJECT_NAME_MAX = 80;
+const MAX_PROJECTS_PER_OWNER = 50;
+const PROJECT_NAME_MAX = 80;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // C0/C1 controls and the bidi overrides: a name is shown verbatim.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching controls is the point
@@ -36,7 +36,7 @@ export class ProjectError extends Error {
 	}
 }
 
-export interface ProjectSummary {
+interface ProjectSummary {
 	projectId: string;
 	name: string;
 	createdAt: string;
@@ -46,7 +46,7 @@ export interface ProjectSummary {
 
 type Allowed = { allowed: true } | { allowed: false; reason: string };
 
-export interface Created<T> {
+interface Created<T> {
 	/** True when this answer is a replay of an earlier request with the same id. */
 	replayed: boolean;
 	body: T;
@@ -85,7 +85,7 @@ function cleanName(v: unknown): string {
 }
 
 /** A path id that cannot be one answers like a missing one (404), never 400. */
-export function isDirectoryId(id: string): boolean {
+function isDirectoryId(id: string): boolean {
 	return UUID_V4_RE.test(id);
 }
 
@@ -114,7 +114,7 @@ function outcomeUnknown(): ProjectError {
 const AGENT_COUNT =
 	"(SELECT COUNT(*) FROM acp_agents a WHERE a.project_id = p.project_id) AS agent_count";
 
-export interface ProjectDirectoryOptions {
+interface ProjectDirectoryOptions {
 	now?: () => number;
 }
 

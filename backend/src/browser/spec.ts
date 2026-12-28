@@ -27,10 +27,10 @@ export const BROWSER_IMAGE =
 	"mcr.microsoft.com/playwright:v1.52.0-noble@sha256:a021500a801bab0611049217ffad6b9697d827205c15babb86a53bc1a61c02d5";
 
 /** Chromium inside BROWSER_IMAGE (build 1169 = Chrome 136). */
-export const CHROME_PATH = "/ms-playwright/chromium-1169/chrome-linux/chrome";
+const CHROME_PATH = "/ms-playwright/chromium-1169/chrome-linux/chrome";
 
 /** The unprivileged user the image ships (it owns nothing we mount: we mount nothing). */
-export const BROWSER_USER = "pwuser";
+const BROWSER_USER = "pwuser";
 const BROWSER_HOME = `/home/${BROWSER_USER}`;
 
 /**
@@ -68,7 +68,7 @@ export const BROWSER_LABELS = {
 export const BROWSER_TTL_DEFAULT_MS = 30 * 60_000;
 export const BROWSER_TTL_MAX_MS = 2 * 60 * 60_000;
 /** A work's ports are `port_base … port_base + WORK_PORT_SPAN - 1` (works.ts). */
-export const WORK_PORT_SPAN = 100;
+const WORK_PORT_SPAN = 100;
 
 const MIB = 1024 * 1024;
 /**
@@ -157,7 +157,7 @@ export const BROWSER_SECCOMP_JSON = JSON.stringify(
 
 // ── What the agent asks ─────────────────────────────────────────────────
 
-export type BrowserRequestError = "bad-ports" | "port-outside-work" | "bad-ttl";
+type BrowserRequestError = "bad-ports" | "port-outside-work" | "bad-ttl";
 
 /**
  * The ports the agent authorises: inside its work's range, no duplicates.

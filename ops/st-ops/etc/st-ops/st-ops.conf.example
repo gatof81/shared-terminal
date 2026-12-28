@@ -15,7 +15,16 @@ REQUEST_TTL=86400
 # `approval-valid-for`). A request left halfway is closed with `cancel`, or stops blocking new ones when it lapses.
 APPROVAL_TTL=86400
 # Stage 1 = off: only the verbs that change nothing (help, status, propose, request-text, preflight, verify,
-# result, cancel). `approve` and `step` refuse until the owner sets `on` (stage 2).
+# result, cancel, and the read verbs: release-data, diag, nightly-status, rollback-check). `approve` and `step`
+# refuse until the owner sets `on` (stage 2).
 WRITE_VERBS=off
 # Only for `status` (which image the backend's `app` service runs). Optional.
 COMPOSE_PROJECT=shared-terminal
+# The read verbs' host values. Optional: without one, only the verb that needs it refuses (`ERROR conf`).
+# diag: the most lines any topic prints (a log shows its last lines), 1-9999.
+#DIAG_MAX_LINES=200
+# nightly-status: the installed copy of ops/backup/st-backup-nas.sh, the status.json it writes (in its STATE_DIR),
+# and how many seconds after its last publication a backup still counts as fresh.
+#NIGHTLY_SCRIPT=/usr/local/sbin/example-backup.sh
+#NIGHTLY_STATUS=/var/lib/example-backup/status.json
+#NIGHTLY_MAX_AGE=93600

@@ -3,12 +3,11 @@
  * (#311). Largest surface; moved verbatim from routes.ts, deps from `ctx`.
  */
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { NextFunction, Request, Response, Router } from "express";
 import multer from "multer";
-import { v4 as uuidv4 } from "uuid";
 import { agentNameError, effortOf } from "../acp/agents.js";
 import { closingWaits } from "../acp/externalWaits.js";
 import type { AuthedRequest } from "../auth.js";
@@ -375,8 +374,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 		// unenforced for this one request): gating every create on the
 		// quota read would turn a database blip into a create outage, and the
 		// count cap still holds — its check lives inside the INSERT
-		// itself. Same availability-over-correctness call as
-		// loadConfigForSpawn.
+		// itself.
 		let effectiveMaxSessions: number | undefined;
 		try {
 			// #420 — quotas run against the TARGET owner (the account the
@@ -432,7 +430,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 			res.status(409).json({ error: "agent-name-taken" });
 			return;
 		}
-		const newSessionId = uuidv4();
+		const newSessionId = randomUUID();
 		await sessionLifecycleLock.run(newSessionId, "create", async () => {
 			let meta: Awaited<ReturnType<SessionManager["create"]>> | null = null;
 			try {

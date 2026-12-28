@@ -30,3 +30,6 @@ NAS_KNOWN_HOSTS=/srv/backup/known_hosts
 NAS_MANUAL_DIR=manual
 RECENT_SESSION_MINUTES=15
 MIN_FREE_GIB=5
+# Disk floor of bin/restore-test.sh (st-ops `restore-test`): GiB free where it restores, measured before it starts.
+# Optional for every other step; without it restore-test refuses.
+RESTORE_TEST_MIN_FREE_GIB=25

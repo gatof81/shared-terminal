@@ -37,12 +37,12 @@
  */
 
 import { existsSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./dbSnapshot.js";
+import type { DatabaseSync } from "./sqliteTypes.js";
 
-export type InvariantClass = "violation" | "blocked" | "waiting" | "info";
+type InvariantClass = "violation" | "blocked" | "waiting" | "info";
 
-export interface Thresholds {
+interface Thresholds {
 	/** A work `creating` for longer than this is stuck (the POST that made it ended long ago). */
 	creatingMinutes: number;
 	/** A work `cleanup-pending` for longer than this is reported as blocked (else waiting). */
@@ -59,7 +59,7 @@ export interface Thresholds {
 	maxRunning: number;
 }
 
-export const DEFAULT_THRESHOLDS: Thresholds = {
+const DEFAULT_THRESHOLDS: Thresholds = {
 	creatingMinutes: 10,
 	cleanupHours: 24,
 	stallMinutes: 30,
@@ -69,7 +69,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
 	maxRunning: 6,
 };
 
-export interface Finding {
+interface Finding {
 	/** What it is about: `m:<id>`, `q:<id>`, `w:<id>`, `t:<id>`, `a:<agent>`, `s:<agent>/<slot>`. */
 	ref: string;
 	/** The project it belongs to (agent's or task's); null = none. */

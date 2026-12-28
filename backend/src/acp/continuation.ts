@@ -29,7 +29,7 @@ export function maxContinuationsFromEnv(env: NodeJS.ProcessEnv = process.env): n
  * Why continuity is effectively less than what the project chose: the lowest
  * of `continuation`, `automation` and the server-wide stop wins.
  */
-export type ContinuationLimit = "automation-off" | "automation-observe" | "stopped" | null;
+type ContinuationLimit = "automation-off" | "automation-observe" | "stopped" | null;
 
 export function effectiveContinuation(
 	continuation: ContinuationMode,
@@ -77,7 +77,7 @@ export type NotActionable =
 	| "in-progress"
 	| "held";
 
-export interface Actionability {
+interface Actionability {
 	taskId: number;
 	assignee: string | null;
 	/** null = actionable. */
@@ -191,7 +191,7 @@ export async function actionability(
  * idx_tasks_assignee_open, never the whole board. Ordered as «next» reads
  * them: priority (high first), then the oldest.
  */
-export async function ofAssignees(
+async function ofAssignees(
 	ownerUserId: string,
 	agents: string[],
 	b: Budgets,

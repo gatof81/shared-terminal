@@ -92,6 +92,10 @@ services:
       # `:-` defaults keep an .env-less dev boot byte-identical.
       - MAX_SESSION_CPU=${MAX_SESSION_CPU:-}
       - MAX_SESSION_MEM=${MAX_SESSION_MEM:-}
+      # Agents' isolated browsers (#576): empty ⇒ the code default (2); 0 is the
+      # emergency off switch DEPLOYMENT.md and SECURITY.md give, so it must reach
+      # the backend.
+      - BROWSER_MAX_TOTAL=${BROWSER_MAX_TOTAL:-}
       # Per-user quotas (#202) and invite TTL: documented in .env.example,
       # not forwarded until now (same trap). Counts with a code default get
       # that default (auth.ts / sessionManager.ts / dockerManager.ts also
@@ -120,6 +124,7 @@ services:
       - ACP_MAX_CHAIN=${ACP_MAX_CHAIN:-40}
       - ACP_GOAL_BUDGET=${ACP_GOAL_BUDGET:-150}
       - ACP_TASK_BUDGET=${ACP_TASK_BUDGET:-40}
+      - ACP_KNOWLEDGE_DAILY=${ACP_KNOWLEDGE_DAILY:-30}
       - ACP_MAX_RUNNING=${ACP_MAX_RUNNING:-6}
       - ACP_WORK_MIN_FREE_MB=${ACP_WORK_MIN_FREE_MB:-20480}
       - ACP_SHARED_QUOTA_MB=${ACP_SHARED_QUOTA_MB:-2048}

@@ -21,8 +21,8 @@ import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { type MoveItem, openMovePicker } from "./filesMove.js";
-import { isMobile } from "./main.js";
 import { isLayer, pushLayer } from "./router.js";
+import { isMobile } from "./sessionState.js";
 import { button, el } from "./ui.js";
 import { baseName, parentPath } from "./workspacePaths.js";
 

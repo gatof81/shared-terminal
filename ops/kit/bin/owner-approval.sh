@@ -7,16 +7,17 @@
 # the owner's login cookie (routes/acp.ts); an agent's `st send` is stored under its own name, and 'owner' is a
 # reserved agent name. So an agent cannot produce a row from 'owner'.
 #
-# One SELECT through the running backend. The body is matched INSIDE D1 (instr) and never leaves it: nothing of the
-# message text is read or printed here.
+# One SELECT through the running backend, or on its database file when the backend is down (KIT_DB, lib/common.sh).
+# The body is matched INSIDE the database and never leaves it: nothing of the message text is read or printed here.
 #
 # Usage: bash bin/owner-approval.sh <message id> <agent name> <approval code>
 #   <approval code> = r<RELEASE>-<sha7 of TARGET>, as st-ops prints it for a deploy, or
-#   r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N> for accepting a failed verify (7P·2); nothing else
-#   (approval_code_ok, lib/common.sh). The message must be ONLY the approval:
-#   "ok <code>" (any case, surrounding whitespace ignored), or "@<agent> ok <code>" — the leading mention Project
-#   Chat adds. Never a substring: "todavía no le des OK r16-…" or a quoted agent question that holds the code
-#   (Chat's "send the decision as a message" prefills the agent's own words) must not approve.
+#   r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N> for accepting a failed verify (7P·2), or
+#   r<RELEASE>-<sha7>-rollback for a rollback; nothing else (approval_code_ok, lib/common.sh).
+#   The message must be ONLY the approval: "ok <code>" (any case, surrounding whitespace ignored), or
+#   "@<agent> ok <code>" — the leading mention Project Chat adds. Never a substring: "todavía no le des OK r16-…"
+#   or a quoted agent question that holds the code (Chat's "send the decision as a message" prefills the agent's
+#   own words) must not approve.
 # Output (stdout), KEY=value lines in this order, then the RESULT line:
 #   MESSAGE_ID=<id>
 #   FROM=<sender>                  must be `owner`
@@ -39,11 +40,14 @@ kit_begin owner-approval
 [ $# = 3 ] || usage "owner-approval.sh <message id> <agent name> <approval code>"
 conf_check_value uint "$1" || usage "message id [$1] is not a number"
 conf_check_value name "$2" || usage "agent name [$2] is not a valid name"
-approval_code_ok "$3" || usage "approval code [$3] is not r<RELEASE>-<sha7> nor r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>"
+approval_code_ok "$3" || usage "approval code [$3] is not r<RELEASE>-<sha7>, r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N> nor r<RELEASE>-<sha7>-rollback"
 conf_file_safe "$KIT_ETC/host.conf" || usage "$KIT_ETC/host.conf must be root's and not writable by group/others"
 conf_load "$KIT_ETC/host.conf" HOST_SCHEMA || usage "invalid $KIT_ETC/host.conf"
 conf_into H
 docker inspect "${H[APP_CONTAINER]}" >/dev/null 2>&1 || stop "app container ${H[APP_CONTAINER]} not found"
+# With the backend down the same SELECT reads the database file (lib/common.sh, kit_db_auto): an approval the
+# owner wrote before it fell is still in it.
+kit_db_auto
 ROWS=$(q "SELECT m.id, m.from_id, m.to_id, m.kind, m.created_at,
   (SELECT COUNT(*) FROM acp_agents a WHERE a.name = ? AND a.owner_user_id = m.owner_user_id) AS agent,
   CASE WHEN m.owner_user_id = ? THEN 1 ELSE 0 END AS mine,

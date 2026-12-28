@@ -23,11 +23,11 @@ import type { PortEntry } from "../sessionConfig.js";
 
 /** Poll cadence. Overridable via `pollIntervalMs` so the unit tests
  *  don't spend wall-clock seconds waiting between fake fetches. */
-export const READINESS_POLL_INTERVAL_MS = 1000;
+const READINESS_POLL_INTERVAL_MS = 1000;
 /** Per-request cap. A container that accepts the TCP connection but
  *  never answers (listening socket, wedged app) would otherwise pin
  *  the probe for the whole `timeoutSec` budget on one request. */
-export const READINESS_REQUEST_TIMEOUT_MS = 2000;
+const READINESS_REQUEST_TIMEOUT_MS = 2000;
 
 interface RunPortReadinessProbesArgs {
 	containerName: string;

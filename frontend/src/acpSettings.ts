@@ -55,9 +55,9 @@ import {
 } from "./api.js";
 import { createDialog, type Dialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { activeSessionId } from "./main.js";
 import { projects } from "./projectDirectory.js";
 import { setSessionMenuExtras } from "./sessionCore.js";
+import { activeSessionId } from "./sessionState.js";
 import { el } from "./ui.js";
 import { onSessionSync } from "./viewSwitch.js";
 
