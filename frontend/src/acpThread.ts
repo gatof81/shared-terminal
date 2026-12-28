@@ -1232,12 +1232,11 @@ export class AcpThread {
 			const prev = this.agents;
 			this.agents = new Map(
 				list.map((a) => {
-					const { externalWaits: _w, readyTasks: _r, claimPause: _p, ...rest } = a;
 					const p = prev.get(a.name);
 					const kept = p
 						? { externalWaits: p.externalWaits, readyTasks: p.readyTasks, claimPause: p.claimPause }
 						: {};
-					return [a.name, { ...rest, ...kept }];
+					return [a.name, { ...a, ...kept }];
 				}),
 			);
 			for (const a of list) this.auth.set(a.name, a.authRequired === true);

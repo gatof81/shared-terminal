@@ -8,7 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AcpFeed, AcpMessage } from "./api.js";
+import type { AcpAgentInfo, AcpFeed, AcpMessage } from "./api.js";
 
 const live = vi.hoisted(() => ({
 	listener: null as null | ((ev: unknown) => void),
@@ -76,13 +76,31 @@ const msg = (id: number, over: Partial<AcpMessage> = {}): AcpMessage => ({
 	project_id: null,
 	...over,
 });
-const agent = (name: string, projectId: string | null = null) => ({
+const agent = (name: string, projectId: string | null = null): AcpAgentInfo => ({
 	name,
 	sessionId: `s-${name}`,
 	runtime: "claude-acp",
 	model: null,
+	modelApplied: null,
+	effort: null,
+	effortApplied: null,
 	projectId,
+	profile: "developer",
 	runnerSeenAt: null,
+	running: [],
+	pending: 0,
+	authRequired: false,
+	waitingInput: false,
+	runningIn: [],
+	queue: [],
+	waitingFor: [],
+	heldBy: [],
+	maxConcurrency: 1,
+	parallelConversations: false,
+	questions: [],
+	externalWaits: [],
+	loginMethods: [],
+	skills: null,
 });
 const feed = (over: Partial<AcpFeed> = {}): AcpFeed => ({
 	maxMessageBytes: 262144,

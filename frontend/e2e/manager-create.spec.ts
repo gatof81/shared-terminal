@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { MANAGER_IDS } from "./mockBackend.js";
+import { MANAGER_IDS, mockAgent } from "./mockBackend.js";
 
 /**
  * The Manager's create (Etapa 8B, spec-8b §5, ajustes §9.2; plan-pruebas F1)
@@ -162,19 +162,15 @@ test.describe("Manager create", () => {
 		backend,
 		page,
 	}) => {
-		backend.acpAgents.push({
-			name: "dev",
-			sessionId: "5e550000-0000-4000-8000-0000000000d1",
-			runtime: "claude-acp-0.108.0",
-			model: "claude-sonnet-5-5",
-			projectId: null,
-			runnerSeenAt: null,
-			running: [],
-			pending: 0,
-			maxConcurrency: 1,
-			parallelConversations: false,
-			effort: "medium",
-		});
+		backend.acpAgents.push(
+			mockAgent({
+				name: "dev",
+				sessionId: "5e550000-0000-4000-8000-0000000000d1",
+				model: "claude-sonnet-5-5",
+				projectId: null,
+				effort: "medium",
+			}),
+		);
 		await app.login("alice");
 		await openDialog(page, app);
 		await option(page).check();

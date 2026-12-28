@@ -22,6 +22,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DbStatementError, dbQuery } from "../db.js";
 import { logger } from "../logger.js";
+import type { AcpConversation } from "../wire.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
 import { budgetWarn, budgetWarnSql } from "./budgets.js";
 
@@ -237,7 +238,7 @@ export function conversationView(c: SummaryRow) {
 		recipients,
 		...(c.unread === undefined ? {} : { unread: Number(c.unread) }),
 		...(c.needs_action === undefined ? {} : { needsAction: Boolean(c.needs_action) }),
-	};
+	} satisfies AcpConversation;
 }
 
 function cleanTitle(v: unknown): string {

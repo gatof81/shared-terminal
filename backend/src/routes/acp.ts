@@ -103,6 +103,7 @@ import type { BrowserManager } from "../browser/manager.js";
 import { registerBrowserRoutes } from "../browser/routes.js";
 import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
+import type { AcpAgentInfo, ExternalWait } from "../wire.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
 const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -387,10 +388,10 @@ export function buildAcpRouter(
 	const agentView = (
 		a: AgentRow,
 		loads: Map<string, AgentLoad>,
-		open: Map<string, unknown[]> = new Map(),
+		open: Map<string, ExternalWait[]> = new Map(),
 		ready?: Map<string, number>,
 		pause?: { until: string } | null,
-	) => ({
+	): AcpAgentInfo => ({
 		// #520: its tasks that are actionable now, WITHOUT the project's continuity
 		// mode (adenda 1) — «disponible · N tareas listas». Only `GET /agents` says it.
 		...(ready ? { readyTasks: ready.get(a.name) ?? 0 } : {}),

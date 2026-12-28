@@ -5,7 +5,12 @@
 // whole page itself and lands its part here too.
 
 import { type AcpLiveEvent, watchAcpEvents } from "./acpLive.js";
-import { acpAutomation, type ProjectAutomation } from "./api.js";
+import {
+	type AutomationPage,
+	acpAutomation,
+	type ProjectAutomation,
+	type ProjectAutomationView,
+} from "./api.js";
 
 const known = new Map<string, ProjectAutomation>();
 /** The continuity cap of each project (#526), from the page: Pendientes says the number. */
@@ -32,9 +37,7 @@ export function ensureAutomation(projectId: string): void {
 		.finally(() => loading.delete(projectId));
 }
 
-export function landAutomation(
-	p: ProjectAutomation & { continuation?: { dailyCap: number } | string },
-): void {
+export function landAutomation(p: ProjectAutomationView | AutomationPage): void {
 	// Only the page's `continuation` is the block with the cap; an `automation`
 	// frame carries the bare mode (`projectView`), and the last page's cap stays.
 	if (typeof p.continuation === "object") caps.set(p.projectId, p.continuation.dailyCap);
