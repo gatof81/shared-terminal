@@ -149,7 +149,7 @@ new_env baddb
 for how in corrupt:integrity_check byte:sha256 short:bytes missing:db.sqlite wal:db.sqlite-wal; do
 	FAKE_DB=${how%%:*} run run
 	is "database ${how%%:*}: ends non-zero" "$?" 1
-	if grep "FAILED" "$E/out.txt" | grep -qiE "${how##*:}|malformed|No such file"; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
+	if grep "FAILED" "$E/out.txt" | grep -iE "${how##*:}|malformed|No such file" >/dev/null; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
 	sleep 0.01
 done
 FAKE_TABLE=ghost run run
@@ -172,7 +172,7 @@ for how in nofile undeclared count foreign badmissing corrupt badname unlisted o
 	sleep 0.01
 	FAKE_SHARED=$how run run
 	is "shared $how: ends non-zero" "$?" 1
-	if grep "FAILED" "$E/out.txt" | grep -q "shared"; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
+	if grep "FAILED" "$E/out.txt" | grep "shared" >/dev/null; then ok "…and says why"; else bad "unexpected reason: $(tail -2 "$E/out.txt")"; fi
 done
 is "nothing of any of them reached the NAS" "$(find "$N" -mindepth 1 | wc -l)" 0
 for how in ok missing; do

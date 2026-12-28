@@ -37,10 +37,10 @@ GOT=$(grep -E "$CALLS" "$V" | awk '{print $NF}' | tr -d '"' | paste -sd' ')
 ok "every check of 05 has its id, in this order (the fixed copy above)" '[ "$GOT" = "$(tr "\n" " " <<<"$IDS" | sed "s/ $//")" ]'
 ok "no id twice" '[ -z "$(tr " " "\n" <<<"$GOT" | sort | uniq -d)" ]'
 ok "every id is one chk accepts" '! tr " " "\n" <<<"$GOT" | sed "s/\.\$n$/.1/" | grep -vxE "[a-z0-9][a-z0-9._-]{0,63}"'
-ok "chk is only ever called at the start of a line (never inside \$(…) or a pipe, where its counts are lost)" '! grep -vE "^[[:space:]]*#" "$V" | grep -E "(^|[^_a-z])chk(_tally)? " | grep -vqE "$CALLS"'
+ok "chk is only ever called at the start of a line (never inside \$(…) or a pipe, where its counts are lost)" '! grep -vE "^[[:space:]]*#" "$V" | grep -E "(^|[^_a-z])chk(_tally)? " | grep -vE "$CALLS" >/dev/null'
 ok "05 marks FAIL only through chk: no FAIL= but the initial FAIL=0" '[ "$(grep -cE "(^|[^A-Z_])FAIL=" "$V")" = 1 ] && grep -qx "FAIL=0" "$V"'
 # What 05 sources marks FAIL too: only chk may, so a helper's `|| FAIL=1` cannot slip in through a library (#1422).
-ok "lib/common.sh never assigns FAIL (outside comments)" '! grep -vE "^[[:space:]]*#" "$HERE/lib/common.sh" | grep -qE "(^|[^A-Z_])FAIL="'
+ok "lib/common.sh never assigns FAIL (outside comments)" '! grep -vE "^[[:space:]]*#" "$HERE/lib/common.sh" | grep -E "(^|[^A-Z_])FAIL=" >/dev/null'
 ok "ops/lib/checks.sh assigns FAIL only in chk, once" '[ "$(grep -vE "^[[:space:]]*#" "$HERE/../lib/checks.sh" | grep -E "(^|[^A-Z_])FAIL=" | tr -d "\t")" = "FAIL=\$((\${FAIL:-0} + 1))" ]'
 ok "05 prints no FAIL of its own: the word appears only in comments, FAIL=0 and the final test" '! grep -nwE "FAIL" "$V" | grep -vE "^[0-9]+:[[:space:]]*#|^[0-9]+:FAIL=0$|^[0-9]+:\[ \"\\\$FAIL\" = 0 \]$"'
 ok "05 starts both counts at 0" 'grep -qx "FAIL=0" "$V" && grep -qx "CHK_FAILS=0" "$V"'

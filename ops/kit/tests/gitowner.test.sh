@@ -47,7 +47,7 @@ FAKE='stat() { echo 54321:54322; }; '
 ok "foreign entries: git_owner_back answers 0" 'lib "$ST" "$FAKE git_owner_back" "$T/bin"'
 ok "chown gets -h and the checkout owner's uid:gid" '[ "$(sed -n 1p "$T/chown.args")" = -h ] && [ "$(sed -n 2p "$T/chown.args")" = 54321:54322 ]'
 ok "every entry under .git is handed over, .git itself and the link included" '[ "$(grep -c "^$ST/\.git" "$T/chown.args")" = "$(find "$ST/.git" | wc -l)" ] && grep -qx "$ST/.git" "$T/chown.args" && grep -qx "$ST/.git/a-link" "$T/chown.args"'
-ok "nothing outside .git, and the link's target is not named" '! grep -v "^-h$\|^54321:54322$" "$T/chown.args" | grep -qv "^$ST/\.git\(/\|$\)"'
+ok "nothing outside .git, and the link's target is not named" '! grep -v "^-h$\|^54321:54322$" "$T/chown.args" | grep -v "^$ST/\.git\(/\|$\)" >/dev/null'
 printf '#!/bin/bash\nexit 1\n' >"$T/bin/chown"
 ok "a chown that fails: git_owner_back answers non-zero" '! lib "$ST" "$FAKE git_owner_back" "$T/bin" 2>/dev/null'
 # A checkout directory that is root's: nobody to give back to. chown must not run at all.

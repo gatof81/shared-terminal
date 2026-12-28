@@ -28,11 +28,11 @@ done
 ok "an unmeasurable disk is a refusal, never a pass" 'grep -qE "^\[\[ \\\$AVAIL =~ \^\[0-9\]\+\\$ \]\] \|\| stop " "$S"'
 TRAP=$(line "^trap '_rc=")
 ok "the cleanup is armed right after the destination exists, before the image is built" '[ "$TRAP" -gt "$(line "^mkdir -m 0700 \"\\\$DEST\"")" ] && [ "$TRAP" -lt "$(line "^docker build ")" ]'
-ok "the cleanup removes the destination and the image, and keeps the step's status" 'sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S" | grep -qF "rm -rf -- \"\$DEST\"" && sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S" | grep -qF "docker image rm \"\$PROBE\"" && grep -qF "(exit \$_rc); _kit_exit" "$S"'
-ok "two kinds of container: the target image's probes (removed after each) and the previous image's boot" '! code | grep -q "docker run" && code | grep -qxF "probe() { copy_run \"\$PROBE\" \"\$@\"; }" && fn copy_run | grep -qF "docker run --rm --pull never --network none --security-opt no-new-privileges " && [ "$(code | grep -c "^boot_on_copy ")" = 1 ]'
-ok "never the Docker socket, the live database or the host workspaces" '! code | grep -qE "docker\.sock|DB_DIR|/var/lib/shared-terminal|\\\$WR[/\"]"'
-ok "the key goes into the environment of the restore, the migrations and the previous image only, never printed or written" '[ "$(code | grep -c -- "--env-file <(copy_key")" = 2 ] && fn boot_on_copy | grep -qF -- "--env-file <(copy_key; copy_jwt)" && ! { code; fn boot_on_copy; } | grep -E "key\)? *>|echo .*key\)|key \|[^|]*(tee|>)"'
-ok "the backup is mounted read-only" 'code | grep -qF -- "-v \"\$BK:/bk:ro\"" && code | grep -qF -- "-v \"\$BK:/backup:ro\""'
+ok "the cleanup removes the destination and the image, and keeps the step's status" 'sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S" | grep -F "rm -rf -- \"\$DEST\"" >/dev/null && sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S" | grep -F "docker image rm \"\$PROBE\"" >/dev/null && grep -qF "(exit \$_rc); _kit_exit" "$S"'
+ok "two kinds of container: the target image's probes (removed after each) and the previous image's boot" '! code | grep "docker run" >/dev/null && code | grep -xF "probe() { copy_run \"\$PROBE\" \"\$@\"; }" >/dev/null && fn copy_run | grep -F "docker run --rm --pull never --network none --security-opt no-new-privileges " >/dev/null && [ "$(code | grep -c "^boot_on_copy ")" = 1 ]'
+ok "never the Docker socket, the live database or the host workspaces" '! code | grep -E "docker\.sock|DB_DIR|/var/lib/shared-terminal|\\\$WR[/\"]" >/dev/null'
+ok "the key goes into the environment of the restore, the migrations and the previous image only, never printed or written" '[ "$(code | grep -c -- "--env-file <(copy_key")" = 2 ] && fn boot_on_copy | grep -F -- "--env-file <(copy_key; copy_jwt)" >/dev/null && ! { code; fn boot_on_copy; } | grep -E "key\)? *>|echo .*key\)|key \|[^|]*(tee|>)"'
+ok "the backup is mounted read-only" 'code | grep -F -- "-v \"\$BK:/bk:ro\"" >/dev/null && code | grep -F -- "-v \"\$BK:/backup:ro\"" >/dev/null'
 ok "db:migrate-check only when the release migrates" 'grep -qF "if [ \"\${R[MIGRATION]}\" = none ]; then" "$S" && [ "$(line "npm run -s db:migrate-check")" -gt "$(line "MIGRATION\]\}\" = none")" ]'
 ok "the migration runs twice, and the second must change nothing" '[ "$(code | grep -c "^migrate \"")" = 2 ] && grep -qF "the second migration changes nothing" "$S"'
 for c in "integrity_check" "ledger at the backup's version" "every table of the manifest with its rows" "ledger at the target's version" \
@@ -40,18 +40,18 @@ for c in "integrity_check" "ledger at the backup's version" "every table of the 
 	ok "checks: $c" 'grep -qF "chk \"$c" "$S"'
 done
 ok "the invariants report counts only (--counts)" 'grep -qF "acp:invariants -- /db/db.sqlite --counts" "$S"'
-ok "the snapshot prints numbers and hashes, never a row" 'sed -n "/^COPY_SNAP_JS=/,/^copy_snapshot()/p" "$HERE/lib/common.sh" | grep -qF "readOnly: true" && ! sed -n "/^COPY_SNAP_JS=/,/^copy_snapshot()/p" "$HERE/lib/common.sh" | grep -qE "SELECT \* |\.get\("'
+ok "the snapshot prints numbers and hashes, never a row" 'sed -n "/^COPY_SNAP_JS=/,/^copy_snapshot()/p" "$HERE/lib/common.sh" | grep -F "readOnly: true" >/dev/null && ! sed -n "/^COPY_SNAP_JS=/,/^copy_snapshot()/p" "$HERE/lib/common.sh" | grep -E "SELECT \* |\.get\(" >/dev/null'
 # ── the previous image on the migrated copy: the evidence for an automatic rollback ──
 OLDRUN=$(line '^boot_on_copy "\$OLDBOOT" "\$OLD" "\$DEST/db" "\$DEST/ws" ')
 BOOT=$(fn boot_on_copy)
 ok "the previous image boots after every check of the copy (the invariants included)" '[ -n "$OLDRUN" ] && [ "$OLDRUN" -gt "$(line "acp:invariants: no violation")" ]'
-ok "it is FROM_IMAGE, the image a rollback goes back to" 'grep -qF "[ \"\$OLD\" = \"\${R[FROM_IMAGE]}\" ] || stop " "$S" && sed -n "${OLDRUN}p" "$S" | grep -qF "boot_on_copy \"\$OLDBOOT\" \"\$OLD\" "'
-ok "its container: no network, never pulled, no new privileges, only the copy mounted" 'grep -qF -- "--pull never --network none --security-opt no-new-privileges" <<<"$BOOT" && [ "$(grep -o -- "-v " <<<"$BOOT" | wc -l)" = 2 ] && grep -qF -- "-v \"\$db:/db\" -v \"\$ws:/ws\"" <<<"$BOOT" && sed -n "${OLDRUN}p" "$S" | grep -qF "\"\$DEST/db\" \"\$DEST/ws\""'
-ok "a throwaway JWT_SECRET drawn per start, into its environment only" 'grep -qF "copy_jwt() { echo \"JWT_SECRET=\$(od -An -N32 -tx1 /dev/urandom" "$HERE/lib/common.sh" && [ "$(grep -c "copy_jwt" <<<"$BOOT")" = 1 ] && ! code | grep -q jwt'
+ok "it is FROM_IMAGE, the image a rollback goes back to" 'grep -qF "[ \"\$OLD\" = \"\${R[FROM_IMAGE]}\" ] || stop " "$S" && sed -n "${OLDRUN}p" "$S" | grep -F "boot_on_copy \"\$OLDBOOT\" \"\$OLD\" " >/dev/null'
+ok "its container: no network, never pulled, no new privileges, only the copy mounted" 'grep -qF -- "--pull never --network none --security-opt no-new-privileges" <<<"$BOOT" && [ "$(grep -o -- "-v " <<<"$BOOT" | wc -l)" = 2 ] && grep -qF -- "-v \"\$db:/db\" -v \"\$ws:/ws\"" <<<"$BOOT" && sed -n "${OLDRUN}p" "$S" | grep -F "\"\$DEST/db\" \"\$DEST/ws\"" >/dev/null'
+ok "a throwaway JWT_SECRET drawn per start, into its environment only" 'grep -qF "copy_jwt() { echo \"JWT_SECRET=\$(od -An -N32 -tx1 /dev/urandom" "$HERE/lib/common.sh" && [ "$(grep -c "copy_jwt" <<<"$BOOT")" = 1 ] && ! code | grep jwt >/dev/null'
 ok "its /health is asked inside its own container, and a container that stopped ends the wait" 'grep -qF "docker exec \"\$name\" node -e '"'"'fetch(\"http://127.0.0.1:3001/health\")" <<<"$BOOT" && grep -qF "{{.State.Running}}" <<<"$BOOT"'
 ok "the cleanup removes its container before the copy it mounts" '[ "$(line "docker rm -f \"\\\$OLDBOOT\"")" -lt "$(line "rm -rf -- \"\\\$DEST\"")" ] && [ "$(line "^OLDBOOT=")" -lt "$TRAP" ]'
 EVID=$(line '^if \[ "\$FAIL" = 0 \] && \[ "\$BOOTED" = yes \] && \[ "\$MGR" = not-needed \]; then$')
-ok "the evidence line only when every check passed, the old image answered and the Manager gate does not concern it" '[ -n "$EVID" ] && sed -n "$((EVID + 1))p" "$S" | grep -qF "echo \"ROLLBACK_EVIDENCE=yes image=\$OLD ledger=\$(expected_ledger) manager-gate=not-needed\" | tee \"\$OUT/rollback-evidence.txt\""'
+ok "the evidence line only when every check passed, the old image answered and the Manager gate does not concern it" '[ -n "$EVID" ] && sed -n "$((EVID + 1))p" "$S" | grep -F "echo \"ROLLBACK_EVIDENCE=yes image=\$OLD ledger=\$(expected_ledger) manager-gate=not-needed\" | tee \"\$OUT/rollback-evidence.txt\"" >/dev/null'
 ok "the Manager gate does not concern it only when the previous image knows the Manager" 'grep -qF "[[ \$OLDMAX =~ ^[0-9]+\$ ]] && [ \"\$OLDMAX\" -ge \"\$MANAGER_SCHEMA\" ]; then" "$S" && [ "$(grep -c "^	MGR=" "$S")" = 2 ]'
 ok "a failure of a check fails the step" '[ "$(tail -1 "$S")" = "[ \"\$FAIL\" = 0 ]" ]'
 

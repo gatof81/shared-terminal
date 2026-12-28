@@ -86,7 +86,7 @@ printf '%s\n' "$A" "$B" pre-r1-0000000-20260101T000000Z >"$T/r/nas"
 out=$(run)
 ok "a symlink with a kit name is never followed or removed" '[ -L "$T/r/bk/pre-r1-0000000-20260101T000000Z" ] && [ -e "$T/r/bk/2026-11-24T13-49-45-966Z/f" ]'
 
-ok "nas_remove_manual refuses a name that is not the kit pre-deploy name" '! bash -c "source \"$HERE/lib/retention.sh\"; _ret_nas() { echo CALLED; }; nas_remove_manual demo-poststop-20261102T155007Z" | grep -q CALLED'
+ok "nas_remove_manual refuses a name that is not the kit pre-deploy name" '! bash -c "source \"$HERE/lib/retention.sh\"; _ret_nas() { echo CALLED; }; nas_remove_manual demo-poststop-20261102T155007Z" | grep CALLED >/dev/null'
 
 # The caller's line, exactly as 06 has it and under 06's shell options: whatever the cleanup does, 06 goes on.
 CALL=$(grep -F '(release_retention)' "$HERE/bin/06-acp-acceptance.sh")

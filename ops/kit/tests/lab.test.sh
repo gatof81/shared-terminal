@@ -66,7 +66,7 @@ ok "the script refuses a name off the pattern before anything (USAGE)" 'grep -qF
 LABNAMES="stlab-ab-app stlab-ab-tool stlab-a1b2c3d4e5f6-app stlab-0-tool stlab-ab" # shape-ok
 ok "session_lines (the kit's sessions) recognises no lab name" '[ -z "$(printf "%s\n" $LABNAMES | session_lines)" ]'
 ok "session_lines still recognises a session (the check has teeth)" '[ "$(echo st-0a1b2c3d-4e5 | session_lines)" = st-0a1b2c3d-4e5 ]'
-ok "no lab name starts with st- (docker ps --filter name=^/st- is a prefix)" '! printf "%s\n" $LABNAMES | grep -q "^st-"'
+ok "no lab name starts with st- (docker ps --filter name=^/st- is a prefix)" '! printf "%s\n" $LABNAMES | grep "^st-" >/dev/null'
 re_of() { sed -nE "s|^(export )?const $1 = /(.*)/;\$|\\2|p" "$2"; }
 CANON=$(re_of CANONICAL_NAME_RE "$REPO/backend/src/imagePins.ts")
 RESERVED=$(re_of RESERVED_NAME_RE "$REPO/backend/src/dockerErrors.ts")
@@ -74,7 +74,7 @@ ok "the backend's two session-name patterns were read from its source" '[ -n "$C
 backend_match() { python3 -I -c 'import re,sys; print("\n".join(n for n in sys.argv[3:] if re.search(sys.argv[1], n) or re.search(sys.argv[2], n)))' "$CANON" "$RESERVED" "$@"; }
 ok "isSessionContainer's names (CANONICAL_NAME_RE, RESERVED_NAME_RE) recognise no lab name" '[ -z "$(backend_match $LABNAMES)" ]'
 ok "and they do recognise a session's (the check has teeth)" '[ "$(backend_match st-0a1b2c3d-4e5 st-0a1b2c3d-4e5-old-1 | wc -l)" = 2 ]'
-ok "the lab never sets the backend's session label nor binds a session's workspace path" '! grep -hvE "^[[:space:]]*#" "$S" "$HERE/lib/lab.sh" | grep -qE "io\.shared-terminal|/home/developer/workspace"'
+ok "the lab never sets the backend's session label nor binds a session's workspace path" '! grep -hvE "^[[:space:]]*#" "$S" "$HERE/lib/lab.sh" | grep -E "io\.shared-terminal|/home/developer/workspace" >/dev/null'
 
 # ── lab_objects: only what has both marks ──
 ok "nothing of lab ab: no line" '[ -z "$(obj ab)" ]'
@@ -83,30 +83,30 @@ printf '%s\n' "stlab-ab:$H12 ab" "stlab-abc:$H12 abc" "shared-terminal-app:lates
 labdir ab
 labdir abc
 ok "both marks: its two containers, its image, its directory" '[ "$(obj ab)" = "own container stlab-ab-app|own container stlab-ab-tool|own dir $LAB_BASE/stlab-ab|own image stlab-ab:$H12" ]'
-ok "a lab whose name extends another's is not that lab (stlab-abc is not ab's)" '! lab_objects ab | grep -q abc'
-ok "production's containers and images are never listed" '! lab_objects ab | grep -qE "st-0a1b2c3d|shared-terminal"'
+ok "a lab whose name extends another's is not that lab (stlab-abc is not ab's)" '! lab_objects ab | grep abc >/dev/null'
+ok "production's containers and images are never listed" '! lab_objects ab | grep -E "st-0a1b2c3d|shared-terminal" >/dev/null'
 printf '%s\n' "stlab-ab-app -" >"$T/containers"
 ok "the lab's name without its label is kept" '[ "$(obj ab | tr "|" "\n" | grep container)" = "keep container stlab-ab-app: it has the lab'"'"'s name but not its label" ]'
 printf '%s\n' "stlab-ab-app abc" >"$T/containers"
-ok "the lab's name with another lab's label is kept" 'obj ab | grep -qF "keep container stlab-ab-app: it has the lab'"'"'s name but not its label"'
+ok "the lab's name with another lab's label is kept" 'obj ab | grep -F "keep container stlab-ab-app: it has the lab'"'"'s name but not its label" >/dev/null'
 printf '%s\n' "prod-worker ab" "stlab-ab-other ab" >"$T/containers"
-ok "the lab's label on a name that is not the lab's is kept (production's or not)" 'obj ab | grep -qF "keep container prod-worker: not a name of lab ab" && obj ab | grep -qF "keep container stlab-ab-other: not a name of lab ab"'
+ok "the lab's label on a name that is not the lab's is kept (production's or not)" 'obj ab | grep -F "keep container prod-worker: not a name of lab ab" >/dev/null && obj ab | grep -F "keep container stlab-ab-other: not a name of lab ab" >/dev/null'
 : >"$T/containers"
 printf '%s\n' "stlab-ab:latest ab" "stlab-ab:$H12 -" "app-image:rollback-1234567 ab" >"$T/images"
-ok "images: a tag that is not 12 hex, the name without the label, the label on another repository: all kept" '[ "$(obj ab | tr "|" "\n" | grep -c "^keep image")" = 3 ] && ! obj ab | grep -q "^own image"'
+ok "images: a tag that is not 12 hex, the name without the label, the label on another repository: all kept" '[ "$(obj ab | tr "|" "\n" | grep -c "^keep image")" = 3 ] && ! obj ab | grep "^own image" >/dev/null'
 : >"$T/images"
 rm "$LAB_BASE/stlab-ab/.stlab"
-ok "a directory without its mark is kept" 'obj ab | grep -qF "keep dir $LAB_BASE/stlab-ab: not a 0700 directory"'
+ok "a directory without its mark is kept" 'obj ab | grep -F "keep dir $LAB_BASE/stlab-ab: not a 0700 directory" >/dev/null'
 echo abc >"$LAB_BASE/stlab-ab/.stlab"
-ok "a directory marked with another name is kept" 'obj ab | grep -q "^keep dir"'
+ok "a directory marked with another name is kept" 'obj ab | grep "^keep dir" >/dev/null'
 echo ab >"$LAB_BASE/stlab-ab/.stlab"
 chmod 0755 "$LAB_BASE/stlab-ab"
-ok "a directory that is not 0700 is kept (the copy carries credentials)" 'obj ab | grep -q "^keep dir"'
+ok "a directory that is not 0700 is kept (the copy carries credentials)" 'obj ab | grep "^keep dir" >/dev/null'
 chmod 0700 "$LAB_BASE/stlab-ab"
 rm -r "$LAB_BASE/stlab-ab"
 mkdir -m 0700 "$T/elsewhere" && echo ab >"$T/elsewhere/.stlab"
 ln -s "$T/elsewhere" "$LAB_BASE/stlab-ab"
-ok "a link in the directory's place is kept, never followed" 'obj ab | grep -q "^keep dir" && [ -d "$T/elsewhere" ]'
+ok "a link in the directory's place is kept, never followed" 'obj ab | grep "^keep dir" >/dev/null && [ -d "$T/elsewhere" ]'
 rm "$LAB_BASE/stlab-ab"
 touch "$T/docker-fail"
 ok "Docker unreadable: lab_objects answers 2, never an empty list" 'lab_objects ab >/dev/null; [ $? = 2 ]'
@@ -151,25 +151,25 @@ ok "the floor key is in the host.conf schema, optional, and public (a threshold)
 ok "an unmeasurable disk is a refusal, never a pass" 'grep -qF "[[ \$avail =~ ^[0-9]+\$ ]] || stop " "$S"'
 L_UP=$(line '^up\)$') L_RUN=$(line '^run\)$') L_DOWN=$(line '^down\)$')
 ok "up: one lab at a time, then the floor, before the directory exists" '[ "$(line "ANY=\\\$\(lab_any\)")" -gt "$L_UP" ] && [ "$(line "^	lab_floor$")" -gt "$(line "ANY=")" ] && [ "$(line "mkdir -m 0700 \"\\\$LAB_DIR\"")" -gt "$(line "^	lab_floor$")" ]'
-ok "up: Docker unreadable refuses (any answer but 1 and 0)" 'sed -n "$L_UP,${L_RUN}p" "$S" | grep -qF "*) stop \"could not read Docker"'
+ok "up: Docker unreadable refuses (any answer but 1 and 0)" 'sed -n "$L_UP,${L_RUN}p" "$S" | grep -F "*) stop \"could not read Docker" >/dev/null'
 ok "up: the directory and its two subdirectories are 0700, marked with the name" 'grep -qF "mkdir -m 0700 \"\$LAB_DIR\" \"\$LAB_DIR/db\" \"\$LAB_DIR/ws\"" "$S" && grep -qF "echo \"\$NAME\" >\"\$LAB_DIR/.stlab\"" "$S"'
 RUNFLOOR=$(sed -n "$L_RUN,${L_DOWN}p" "$S" | grep -nx "	lab_floor" | cut -d: -f1)
 RUNBK=$(sed -n "$L_RUN,${L_DOWN}p" "$S" | grep -n "npm run -s backup" | cut -d: -f1)
 ok "run: the floor measured again, before the lab's backup" '[ -n "$RUNFLOOR" ] && [ -n "$RUNBK" ] && [ "$RUNFLOOR" -lt "$RUNBK" ]'
 ok "run: the lab's backup and the tree are removed whatever happened" 'grep -qF "trap '"'"'_rc=\$?; rm -rf -- \"\$LAB_DIR/ws/.backups/\$LBK\" \"\$OUT/src\" \"\$OUT/src.git\"; (exit \$_rc); _kit_exit'"'"' EXIT" "$S"'
 ok "run: the five steps, in order" 'a=$(line "── 1\\. "); b=$(line "── 2\\. "); c=$(line "── 3\\. "); d=$(line "── 4\\. "); e=$(line "── 5\\. "); [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && [ "$c" -lt "$d" ] && [ "$d" -lt "$e" ]'
-ok "run: the previous image on the new schema is restore-test's own boot_on_copy, not a copy" '[ "$(code | grep -c "boot_on_copy ")" = 4 ] && grep -q "^boot_on_copy \"\$OLDBOOT\"" "$HERE/bin/restore-test.sh" && ! code | grep -qF "fetch(\"http://127.0.0.1:3001/health\")"'
+ok "run: the previous image on the new schema is restore-test's own boot_on_copy, not a copy" '[ "$(code | grep -c "boot_on_copy ")" = 4 ] && grep -q "^boot_on_copy \"\$OLDBOOT\"" "$HERE/bin/restore-test.sh" && ! code | grep -F "fetch(\"http://127.0.0.1:3001/health\")" >/dev/null'
 for c in "answers /health on the lab's copy" "ledger at the target's last migration" "integrity_check after the migration" "no foreign key violation after the migration" \
 	"acp:invariants: no violation" "answers /health on the migrated copy" "every table of the lab's backup with its rows" "answers /health on the restored copy"; do
-	ok "run checks: $c" 'grep -qF "$c" "$S" && grep -F "$c" "$S" | grep -q "chk "'
+	ok "run checks: $c" 'grep -qF "$c" "$S" && grep -F "$c" "$S" | grep "chk " >/dev/null'
 done
 ok "every container of the lab carries its name and its label" '[ "$(code | grep -cE "boot_on_copy \"\\\$LAB_APP\" .*\"\\\$\{LBL\[@\]\}\"")" = 4 ] && grep -qF "copy_run \"\$img\" --name \"\$LAB_TOOL\" \"\${LBL[@]}\"" "$S"'
 ok "the target's image carries the lab's name and its label" 'grep -qF "docker build -q \"\${LBL[@]}\" -t \"\$TIMG\"" "$S" && grep -qx "	TIMG=\$LAB_REPO:\${SHA:0:12}" "$S"'
-ok "no network, no volume, no Docker socket of its own" '! code | grep -qE "docker (network|volume)|docker\.sock|--network [^n]"'
+ok "no network, no volume, no Docker socket of its own" '! code | grep -E "docker (network|volume)|docker\.sock|--network [^n]" >/dev/null'
 ok "the lab's backend is removed only after its label is checked" 'grep -qF "lab_app_ours && docker rm -f \"\$LAB_APP\"" "$S" && [ "$(code | grep -c "docker rm -f")" = 4 ]'
-ok "down removes only lab_objects' own lines; a kept one makes it FAIL" 'sed -n "$L_DOWN,\$p" "$S" | grep -qF "[ \"\$what\" = own ] && [ \"\$k\" = \"\$kind\" ] || continue" && sed -n "$L_DOWN,\$p" "$S" | grep -qF "grep '"'"'^keep '"'"'"'
+ok "down removes only lab_objects' own lines; a kept one makes it FAIL" 'sed -n "$L_DOWN,\$p" "$S" | grep -F "[ \"\$what\" = own ] && [ \"\$k\" = \"\$kind\" ] || continue" >/dev/null && sed -n "$L_DOWN,\$p" "$S" | grep -F "grep '"'"'^keep '"'"'" >/dev/null'
 ok "down: containers before images before the directory" 'grep -qx "	for kind in container image dir; do" "$S"'
-ok "never the live database, the host's workspaces or production's names" '! code | grep -qE "DB_DIR|/var/lib/shared-terminal|\\\$WR/[^.]|docker (rm|stop|restart) \"\\\$APP\""'
+ok "never the live database, the host's workspaces or production's names" '! code | grep -E "DB_DIR|/var/lib/shared-terminal|\\\$WR/[^.]|docker (rm|stop|restart) \"\\\$APP\"" >/dev/null'
 ok "a failure of a check fails the step" '[ "$(tail -1 "$S")" = "[ \"\$FAIL\" = 0 ]" ]'
 
 echo "lab.test: $pass passed, $fail failed"

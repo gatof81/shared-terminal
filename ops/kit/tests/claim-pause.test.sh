@@ -96,8 +96,8 @@ S=$HERE/bin/04-deploy.sh
 line() { grep -nE -- "$2" "$1" | head -1 | cut -d: -f1; }
 GATE1=$(line "$S" '^gate_or_exit ')
 ok "04 orders the pause right before its first gate" '[ "$(line "$S" "^claims_pause$")" = $((GATE1 - 1)) ]'
-ok "04's gates wait out the running messages (gate_or_exit and pgate both drain)" 'sed -n "/^gate_or_exit() {/,/^}/p" "$HERE/lib/common.sh" | grep -qF "ops_gate_drained \"\$@\"" && sed -n "/^pgate() {/,/^}/p" "$S" | grep -qF "ops_gate_drained \"\${EXCLUDE[@]}\""'
-ok "04 renews the pause before the gate right before the restart" 'sed -n "/^pgate() {/,/^}/p" "$S" | grep -qx "	claims_pause"'
+ok "04's gates wait out the running messages (gate_or_exit and pgate both drain)" 'sed -n "/^gate_or_exit() {/,/^}/p" "$HERE/lib/common.sh" | grep -F "ops_gate_drained \"\$@\"" >/dev/null && sed -n "/^pgate() {/,/^}/p" "$S" | grep -F "ops_gate_drained \"\${EXCLUDE[@]}\"" >/dev/null'
+ok "04 renews the pause before the gate right before the restart" 'sed -n "/^pgate() {/,/^}/p" "$S" | grep -x "	claims_pause" >/dev/null'
 ok "04 lifts the pause on any exit that did not restart the app" 'grep -qF "trap '"'"'_rc=\$?; put_back; [ -e \"\$LOG/deploy-started.txt\" ] || claims_resume; (exit \$_rc); _kit_exit'"'"' EXIT" "$S"'
 ok "04 marks a backend that did not come back, for the chain" '[ "$(line "$S" "backend-down.txt")" -lt "$(line "$S" "stop \"health did not come back")" ] && [ "$(line "$S" "backend-down.txt")" -gt "$(line "$S" "^date -u .*deploy-started.txt")" ]'
 P1=$HERE/bin/01-preflight.sh
