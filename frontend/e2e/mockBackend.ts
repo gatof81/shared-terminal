@@ -878,8 +878,8 @@ export class MockBackend {
 	libraryFailure = 0;
 	/** Every library page read (its full URL), in order. */
 	libraryReads: string[] = [];
-	/** The space the library answers (null: an older backend, no meter). `usedBytes` overrides the sum. */
-	librarySpace: { quotaBytes: number; usedBytes?: number } | null = null;
+	/** The space the library answers (the backend's default quota, 2048 MB). `usedBytes` overrides the sum. */
+	librarySpace: { quotaBytes: number; usedBytes?: number } = { quotaBytes: 2048 * 1024 * 1024 };
 	/** Every id a restore named, in order. */
 	sharedRestores: number[] = [];
 	/** A status «Liberar espacio»'s preview answers instead (0: normal). */
@@ -4354,16 +4354,12 @@ export class MockBackend {
 				items,
 				nextBefore: all.length > limit ? (items.at(-1)?.id ?? null) : null,
 				total: match.length,
-				...(this.librarySpace
-					? {
-							usedBytes:
-								this.librarySpace.usedBytes ??
-								mine.filter((f) => !f.deleted).reduce((n, f) => n + size(f), 0),
-							quotaBytes: this.librarySpace.quotaBytes,
-							deletedBytes: mine.filter((f) => f.deleted).reduce((n, f) => n + size(f), 0),
-							retentionDays: 30,
-						}
-					: {}),
+				usedBytes:
+					this.librarySpace.usedBytes ??
+					mine.filter((f) => !f.deleted).reduce((n, f) => n + size(f), 0),
+				quotaBytes: this.librarySpace.quotaBytes,
+				deletedBytes: mine.filter((f) => f.deleted).reduce((n, f) => n + size(f), 0),
+				retentionDays: 30,
 			});
 			return true;
 		}
@@ -4397,9 +4393,9 @@ export class MockBackend {
 			const done: number[] = [];
 			const skipped: Array<{ id: number; reason: string }> = [];
 			const size = (f: MockShared) => f.size ?? f.content.length;
-			const quota = this.librarySpace?.quotaBytes ?? Number.MAX_SAFE_INTEGER;
+			const quota = this.librarySpace.quotaBytes;
 			const live = () =>
-				this.librarySpace?.usedBytes ??
+				this.librarySpace.usedBytes ??
 				this.sharedFiles
 					.filter((f) => f.projectId === pid && !f.deleted)
 					.reduce((n, f) => n + size(f), 0);
