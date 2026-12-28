@@ -37,9 +37,9 @@ import { escapeHandledByDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import {
 	mountConnectionBar,
-	noteServerRead,
 	noteServerStalled,
 	serverMissing,
+	setServerReachable,
 } from "./connectionBar.js";
 import { openInvitesModal } from "./invites.js";
 import { initKeyBar, updateKeyBarVisibility } from "./keyBar.js";
@@ -70,6 +70,7 @@ import { initTerminalSearch } from "./searchBar.js";
 import { resetSearch, startSearch } from "./searchDialog.js";
 import {
 	applyRoute,
+	disposeAllCurrentTerminals,
 	forgetSidebarCollapsed,
 	invalidateSessionList,
 	openSession,
@@ -80,7 +81,6 @@ import {
 } from "./sessionCore.js";
 import {
 	activeSessionId,
-	closingTabs,
 	currentFontSize,
 	currentTerminals,
 	DEFAULT_FONT_SIZE,
@@ -89,14 +89,13 @@ import {
 	getActiveTerminal,
 	isMobile,
 	mobileQuery,
+	onTerminalControls,
 	resetSessions,
 	sessions,
-	setCurrentActiveTabId,
 	setCurrentFontSize,
-	setCurrentTabs,
+	updateTerminalControls,
 } from "./sessionState.js";
 import { writeStored } from "./storage.js";
-import { clearAllBadges } from "./tabActivity.js";
 import { resetTabTitle, setTitleParts } from "./tabTitle.js";
 import { textSizeControl } from "./textSize.js";
 import { getView, isOverlayActive, onViewChange } from "./viewSwitch.js";
@@ -127,8 +126,6 @@ const sidebarEl = document.getElementById("sidebar")!;
 const sidebarToggleBtn = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const sidebarBackdrop = document.getElementById("sidebar-backdrop")!;
 
-const terminalTabs = document.getElementById("terminal-tabs")!;
-const terminalContainer = document.getElementById("terminal-container")!;
 const fontSizeBtn = document.getElementById("font-size-btn") as HTMLButtonElement;
 // actions.ts owns the (+) menu; main.ts only toggles the button's visibility.
 const actionsBtn = document.getElementById("actions-btn") as HTMLButtonElement;
@@ -217,26 +214,6 @@ onViewChange((next) => setTitleParts({ view: next }));
 
 let isRegisterMode = false;
 
-export function disposeAllCurrentTerminals() {
-	for (const { term, pane } of currentTerminals.values()) {
-		term.dispose();
-		pane.remove();
-	}
-	currentTerminals.clear();
-	setCurrentTabs([]);
-	setCurrentActiveTabId(null);
-	closingTabs.clear();
-	// Badge state is keyed by tabId and only meaningful for the tab set
-	// we just tore down — wipe it wholesale so a future session whose
-	// listTabs returns a recycled tabId doesn't inherit a stale dot.
-	clearAllBadges();
-	// Only the chips: #tab-tools (the font/search controls) stays.
-	(document.getElementById("tab-strip") ?? terminalTabs).replaceChildren();
-	terminalTabs.style.display = "none";
-	terminalContainer.style.display = "none";
-	updateTerminalControls();
-}
-
 // ── Auth flow ───────────────────────────────────────────────────────────────
 
 // True only on the very first ever visit before any account exists. The
@@ -298,28 +275,6 @@ function showAuth() {
 	authView.style.display = "flex";
 	appView.style.display = "none";
 	authUsername.focus();
-}
-
-/**
- * The header's "●" was always green, so it read as a connection light that
- * never changed. It is one now: whether the last session-list request got a
- * good answer (sessionCore.refreshSessions sets it; a client-side render error
- * does not count). Amber = the server is unreachable, answered with an error,
- * or has not answered for three poll ticks — retrying either way.
- */
-export function setServerReachable(ok: boolean): void {
-	noteServerRead(ok);
-	for (const elx of [userDisplay, sidebarUserDisplay]) {
-		elx.classList.toggle("unreachable", !ok);
-		elx.title = ok
-			? "Conectado al servidor"
-			: "No se puede actualizar desde el servidor; reintentando";
-	}
-	userDisplay.setAttribute("role", "img");
-	userDisplay.setAttribute(
-		"aria-label",
-		ok ? "Conectado al servidor" : "No se puede actualizar desde el servidor; reintentando",
-	);
 }
 
 function showApp() {
@@ -675,68 +630,6 @@ window.addEventListener(SESSION_EXPIRED_EVENT, () => {
 	handleLogout("Tu acceso venció: volvé a entrar");
 });
 
-// ── First-session selection hint ────────────────────────────────────────────
-// tmux mouse-on (session-image/tmux.conf:54) means a plain mouse drag in the
-// terminal is forwarded to tmux as SGR-1006 mouse-tracking, not interpreted
-// by xterm as a selection — so `term.getSelection()` stays empty and the
-// auto-copy / Cmd-C paths in terminal.ts correctly skip, producing the
-// silent dead end users hit ("I selected text but pasting gave nothing").
-//
-// xterm.js's `SelectionService.shouldForceSelection` is the override gate:
-// on Mac it requires Option + drag AND `macOptionClickForcesSelection: true`
-// (which terminal.ts now sets); on every other platform it's Shift + drag
-// unconditionally. The hint label below is platform-detected to match.
-// Dismissal flag is in localStorage; clicking ✕ on any open pane's badge
-// clears the flag and removes the badge from every currently-rendered
-// pane so a power user dismisses once globally and not per-tab.
-const SELECTION_HINT_STORAGE_KEY = "shared-terminal:selectionHintDismissed";
-export function maybeInjectSelectionHint(pane: HTMLElement) {
-	try {
-		if (localStorage.getItem(SELECTION_HINT_STORAGE_KEY) === "1") return;
-	} catch {
-		// Private browsing / disabled storage — show nothing rather
-		// than show-and-never-dismiss.
-		return;
-	}
-	const hint = document.createElement("div");
-	hint.className = "select-hint";
-	const label = document.createElement("span");
-	// Platform-aware modifier label. xterm.js's
-	// SelectionService.shouldForceSelection hard-codes the modifier:
-	// Option on Mac (gated by `macOptionClickForcesSelection`, which
-	// we enable in terminal.ts), Shift everywhere else. We mirror
-	// the SAME `navigator.platform` check xterm.js uses internally
-	// (common/Platform.ts in xterm.js 5.5) so the two agree —
-	// otherwise a user-agent string change in some browser version
-	// would have us hinting one modifier while xterm honours the
-	// other. navigator.platform is deprecated but still works in
-	// every shipping browser and is what xterm.js itself reads.
-	const isMac = ["Macintosh", "MacIntel", "MacPPC", "Mac68K"].includes(navigator.platform);
-	// innerHTML is fine here: every string is a literal we control,
-	// no user input flows in. Using innerHTML rather than three
-	// createElements keeps the markup readable.
-	label.innerHTML = isMac
-		? "Mantené <kbd>⌥ Option</kbd> y arrastrá para seleccionar"
-		: "Mantené <kbd>Shift</kbd> y arrastrá para seleccionar";
-	const close = document.createElement("button");
-	close.type = "button";
-	close.setAttribute("aria-label", "Cerrar la pista de selección");
-	close.textContent = "×";
-	close.addEventListener("click", () => {
-		try {
-			localStorage.setItem(SELECTION_HINT_STORAGE_KEY, "1");
-		} catch {
-			/* see above — best effort */
-		}
-		// Sweep every visible badge, not just this one. Multiple
-		// panes (multi-tab sessions) each carry their own hint —
-		// the user is telling us "yes I know" once, globally.
-		for (const el of document.querySelectorAll(".select-hint")) el.remove();
-	});
-	hint.append(label, close);
-	pane.appendChild(hint);
-}
-
 // ── Show terminated toggle ──────────────────────────────────────────────────
 
 showTerminatedToggle.addEventListener("change", () => {
@@ -1000,11 +893,11 @@ syncHome();
 // its own download button) and while there is no terminal to write into
 // (stopped session, no tab yet, lost socket — the state panel offers the
 // action that applies instead). The key bar follows the same lifecycle.
-export function updateTerminalControls() {
+onTerminalControls(() => {
 	const s = sessions.find((x) => x.sessionId === activeSessionId);
 	actionsBtn.hidden = !s || isOverlayActive() || getActiveTerminal() === null;
 	updateKeyBarVisibility();
-}
+});
 updateTerminalControls();
 
 // ── Font size cycle button ──────────────────────────────────────────────────

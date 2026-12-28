@@ -55,3 +55,29 @@ export function mountConnectionBar(into: HTMLElement): void {
 	into.append(bar);
 	paint();
 }
+
+/**
+ * The header's "●" was always green, so it read as a connection light that
+ * never changed. It is one now: whether the last session-list request got a
+ * good answer (sessionCore.refreshSessions sets it; a client-side render error
+ * does not count). Amber = the server is unreachable, answered with an error,
+ * or has not answered for three poll ticks — retrying either way. The same
+ * read feeds the bar above (noteServerRead).
+ */
+export function setServerReachable(ok: boolean): void {
+	noteServerRead(ok);
+	const userDisplay = document.getElementById("user-display");
+	const sidebarUserDisplay = document.getElementById("sidebar-user-display");
+	if (!userDisplay || !sidebarUserDisplay) return;
+	for (const elx of [userDisplay, sidebarUserDisplay]) {
+		elx.classList.toggle("unreachable", !ok);
+		elx.title = ok
+			? "Conectado al servidor"
+			: "No se puede actualizar desde el servidor; reintentando";
+	}
+	userDisplay.setAttribute("role", "img");
+	userDisplay.setAttribute(
+		"aria-label",
+		ok ? "Conectado al servidor" : "No se puede actualizar desde el servidor; reintentando",
+	);
+}

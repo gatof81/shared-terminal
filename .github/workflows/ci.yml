@@ -56,6 +56,11 @@ jobs:
       - name: Lint (Biome)
         run: npm run lint
 
+      # Import cycles (#1518): a new one fails; the known ones are frozen
+      # in .dependency-cruiser-known-violations.json (see .dependency-cruiser.cjs).
+      - name: Import cycles (dependency-cruiser)
+        run: npm run lint:cycles
+
       - name: Typecheck + build
         run: npm run build
 
@@ -164,6 +169,11 @@ jobs:
 
       - name: Lint (Biome)
         run: npm run lint
+
+      # Import cycles (#1518): a new one fails; the known ones are frozen
+      # in .dependency-cruiser-known-violations.json (see .dependency-cruiser.cjs).
+      - name: Import cycles (dependency-cruiser)
+        run: npm run lint:cycles
 
       - name: Tests
         run: npm test

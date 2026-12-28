@@ -105,6 +105,18 @@ export function setCurrentActiveTabId(v: string | null): void {
 	currentActiveTabId = v;
 }
 
+// The terminal-only controls (the Insert menu, the key bar) are main.ts's
+// DOM; sessionCore and viewSwitch only say when to recompute them. A
+// callback, so neither imports the entry point. Before main registers it
+// (module evaluation) a call is a no-op: main recomputes once on load.
+let terminalControls: () => void = () => {};
+export function onTerminalControls(fn: () => void): void {
+	terminalControls = fn;
+}
+export function updateTerminalControls(): void {
+	terminalControls();
+}
+
 export function getActiveTerminal(): TerminalSession | null {
 	if (!currentActiveTabId) return null;
 	return currentTerminals.get(currentActiveTabId)?.term ?? null;
