@@ -132,6 +132,34 @@ touch "$T/docker-fail"
 ok "Docker unreadable: 2, never nothing" 'lab_any >/dev/null; [ $? = 2 ]'
 rm "$T/docker-fail"
 
+# ── lab_restore: decided by the restore's exit code ──
+# The double is the restore as the backend runs it: its info line "[restore] complete" only when the container's
+# LOG_LEVEL lets info through, its error on stderr and exit 1 when it fails ($T/restore-fail).
+eval "$(sed -n '/^lab_restore() {/,/^}/p' "$S")"
+# shellcheck disable=SC2317 # its docker and copy_key are called by lab_restore
+restore_double() {
+	docker() {
+		[ "$1" = run ] || return 9
+		[[ " $* " == *" npm run -s restore "* ]] || return 9
+		local lvl=info a
+		for a in "$@"; do [[ $a == LOG_LEVEL=* ]] && lvl=${a#LOG_LEVEL=}; done
+		[ -e "$T/restore-fail" ] && { echo "the backup's schema is newer than this code" >&2; return 1; }
+		[[ $lvl == info || $lvl == debug ]] && echo "[restore] complete from /bk (backup of 2026-01-01T00:00:00Z)"
+		return 0
+	}
+	copy_key() { echo SECRETS_ENCRYPTION_KEY=x; }
+	lab_names ab
+	LBL=(--label "$LAB_LABEL=ab")
+	lab_restore img "$T/bk" "$T/restore.log"
+}
+ok "lab_restore: the restore under copy_run's LOG_LEVEL=warn, exit 0 ⇒ restored" '(restore_double)'
+ok "lab_restore: and its log does not hold the info line (the double has teeth)" '! grep -q "restore\] complete" "$T/restore.log"'
+touch "$T/restore-fail"
+ok "lab_restore: the restore exits 1 ⇒ failed, its error in the log" '! (restore_double) && grep -qx "the backup'"'"'s schema is newer than this code" "$T/restore.log"'
+rm "$T/restore-fail"
+# 02b-offhost keeps it: its restore runs at the production default (info) and the exit code decides first.
+ok "no other script of the kit decides a restore by an info line of its log" '! grep -rnF "restore\\] complete" "$HERE/bin" "$HERE/lib" | grep -v "/02b-offhost.sh:" >/dev/null'
+
 # ── lab_backup: what up restores ──
 mkdir -p "$T/wr/.backups/2026-12-20T01-00-00-000Z" "$T/wr/.backups/pre-r9-0123abc-x" "$T/wr/.backups/st-control-20261227" "$T/wr/.backups/half" "$T/other"
 for b in 2026-12-20T01-00-00-000Z pre-r9-0123abc-x st-control-20261227; do echo '{}' >"$T/wr/.backups/$b/manifest.json"; done

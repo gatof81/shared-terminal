@@ -60,14 +60,14 @@ lab_floor() {
 	echo "  ok: $LAB_BASE has $((avail / 1073741824)) GiB free (floor $floor GiB)"
 }
 # restore <image> <backup dir inside the lab's containers or on the host as /bk> <log> [--force]: npm run restore into
-# the lab's copy, in the lab's tool container (removed when it ends).
+# the lab's copy, in the lab's tool container (removed when it ends). Its answer is the restore's exit code: copy_run
+# runs with LOG_LEVEL=warn, so the restore's info lines ("[restore] complete …") are never in <log>.
 lab_restore() {
 	local img=$1 log=$3 mounts=() force=()
 	[ "${4-}" = --force ] && force=(--force)
 	[[ $2 == /ws/* ]] || mounts=(-v "$2:/bk:ro")
 	copy_run "$img" --name "$LAB_TOOL" "${LBL[@]}" --env-file <(copy_key) -e DB_PATH=/db/db.sqlite -e WORKSPACE_ROOT=/ws \
 		-v "$LAB_DIR/db:/db" -v "$LAB_DIR/ws:/ws" "${mounts[@]}" -- npm run -s restore -- "$([[ $2 == /ws/* ]] && echo "$2" || echo /bk)" "${force[@]}" >"$log" 2>&1
-	grep -q '\[restore\] complete' "$log"
 }
 lab_app_ours() { [ "$(lab_label_of container "$LAB_APP")" = "$NAME" ]; }
 
@@ -97,7 +97,7 @@ up)
 	echo "${BK##*/}" >"$LAB_DIR/backup"
 	echo "── npm run restore of ${BK##*/} (the running image ${IMG:7:12}) ──"
 	lab_restore "$IMG" "$BK" "$LAB_DIR/up-restore.log" ||
-		stop "npm run restore failed: $(grep -vE '\[restore\] workspace ' "$LAB_DIR/up-restore.log" | tail -1 | cut -c1-200); lab down $NAME removes what was made"
+		stop "npm run restore failed (rc=$?): $(grep -vE '\[restore\] workspace ' "$LAB_DIR/up-restore.log" | tail -1 | cut -c1-200); lab down $NAME removes what was made"
 	echo "  ok: restored into $LAB_DIR"
 	echo "── the lab's backend ──"
 	boot_on_copy "$LAB_APP" "$IMG" "$LAB_DIR/db" "$LAB_DIR/ws" "$LAB_DIR/up-boot.log" "${LBL[@]}" ||
@@ -166,7 +166,7 @@ run)
 
 	echo "── 5. the restore of $LBK (--force), then the lab's backend ──"
 	lab_restore "$BASE" "/ws/.backups/$LBK" "$OUT/restore.log" --force ||
-		stop "npm run restore failed: $(grep -vE '\[restore\] workspace ' "$OUT/restore.log" | tail -1 | cut -c1-200)"
+		stop "npm run restore failed (rc=$?): $(grep -vE '\[restore\] workspace ' "$OUT/restore.log" | tail -1 | cut -c1-200)"
 	rm -f -- "$LAB_DIR"/db/db.sqlite.replaced-*
 	copy_snapshot "$BASE" "$LAB_DIR/db" >"$OUT/snap-restored.txt" && test -s "$OUT/snap-restored.txt" || stop "could not read the restored copy"
 	chk "integrity_check after the restore" "$(snap_field integrity "$OUT/snap-restored.txt")" ok
