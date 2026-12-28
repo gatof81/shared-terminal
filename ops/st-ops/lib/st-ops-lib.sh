@@ -1901,6 +1901,15 @@ em_candidate() { # $1 = host path, $2 = where it comes from
 	EM_BK=$p EM_BK_FROM=$2 EM_BK_T=$t
 }
 
+# Is the kit at the commit of em_rollback_target's request? Its rollback is bound to that commit: `volver` refuses
+# otherwise, and `estado` must not promise it. Sets EM_RB_HEAD, and EM_RB_WHY when not.
+em_rollback_kit() {
+	EM_RB_HEAD=$(request_field "$EM_RB_D/request.txt" kit-head) || EM_RB_HEAD=''
+	[[ -n $EM_RB_HEAD && $(kit_head) == "$EM_RB_HEAD" ]] && return 0
+	EM_RB_WHY="el kit ya no es el de esa release: el pedido $(basename "$EM_RB_D") está atado al commit ${EM_RB_HEAD:0:12}"
+	return 1
+}
+
 # Where `volver` goes, or why it cannot: the newest release st-ops deployed, not rolled back, not closed. Sets
 # EM_RB_D, EM_RB_CODE, EM_RB_LINE, or EM_RB_WHY.
 em_rollback_target() {
@@ -1923,7 +1932,7 @@ em_estado() {
 	if em_health; then echo "backend: responde (/health)"; else echo "backend: NO responde (/health)"; rc=1; fi
 	for d in "$ST_OPS_STATE"/requests/*/; do [[ -f $d/request.txt ]] && last=${d%/}; done
 	if [[ -n $last ]]; then echo "último pedido: $(basename "$last") $(request_state "$last")"; else echo "último pedido: ninguno"; fi
-	if em_rollback_target; then echo "volver: posible, $EM_RB_LINE"; else echo "volver: no disponible ($EM_RB_WHY)"; fi
+	if em_rollback_target && em_rollback_kit; then echo "volver: posible, $EM_RB_LINE"; else echo "volver: no disponible ($EM_RB_WHY)"; fi
 	if em_backup; then echo "último backup verificado en el host: ${EM_BK##*/} · $(date -u -d "@$EM_BK_T" +%FT%TZ) · $EM_BK_FROM"
 	else echo "último backup verificado en el host: ninguno"; fi
 	if [[ -n $NIGHTLY_STATUS && -n $NIGHTLY_MAX_AGE && -f $NIGHTLY_STATUS && ! -L $NIGHTLY_STATUS ]] &&
@@ -1966,15 +1975,15 @@ em_reiniciar() {
 # The kit's rollback.sh of the newest deployed release, as the verb `rollback` runs it (same checks before, same
 # record), signed by the owner at the host instead of a chat message: with the backend down nobody can write one.
 em_volver() {
-	local d id log head other
+	local d id log other
 	em_quiet
 	em_rollback_target || die order "no hay a qué volver: $EM_RB_WHY. Para volver a los datos de un backup: restaurar"
 	d=$EM_RB_D id=$(basename "$EM_RB_D")
 	request_state "$d" >/dev/null
 	other=$(active_request) && [[ $other != "$id" ]] && die pending "el pedido $other está activo: volver atrás otra release quedaría debajo de él"
 	log=$(request_log "$d") || die request "el pedido $id no tiene un LOG válido"
-	head=$(request_field "$d/request.txt" kit-head) || die request "el pedido $id no nombra su kit-head"
-	[[ $(kit_head) == "$head" ]] || die kit "el kit no está en el commit del pedido (${head:0:12}): su vuelta atrás está atada a ese commit. Para volver a los datos de un backup: restaurar"
+	request_field "$d/request.txt" kit-head >/dev/null || die request "el pedido $id no nombra su kit-head"
+	em_rollback_kit || die kit "el kit no está en el commit del pedido (${EM_RB_HEAD:0:12}): su vuelta atrás está atada a ese commit. Para volver a los datos de un backup: restaurar"
 	echo "volver: $EM_RB_LINE, con el rollback.sh del kit y sus mismas puertas (con el backend caído las lee del archivo de la base)."
 	echo "No migra ni restaura datos: el esquema queda como lo dejó la release."
 	em_confirm "$EM_RB_CODE"
