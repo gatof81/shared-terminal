@@ -1030,6 +1030,60 @@ out.push(`fk ${d.prepare("PRAGMA foreign_key_check").all().length}`);
 d.close();
 console.log(out.sort().join("\n"));'
 copy_snapshot() { copy_run "$1" -v "$2:/db" -- node --disable-warning=ExperimentalWarning -e "$COPY_SNAP_JS" 2>/dev/null; } # <image> <db dir>
+
+# The copy's schema as its SQL, one JSON line per object ({"type","name","sql"}): what schema_diff shows of what the
+# snapshot's hashes only say changed. The same objects as the snapshot's `schema` lines; definitions, never a row.
+# The checks keep comparing the snapshot: this is read for the eye only, and a dump that fails is said, not judged.
+# shellcheck disable=SC2016 # JavaScript, not shell
+COPY_SCHEMA_JS='const { DatabaseSync } = require("node:sqlite");
+const d = new DatabaseSync("/db/db.sqlite", { readOnly: true });
+for (const o of d.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE ? ORDER BY type, name").all("sqlite_%"))
+	console.log(JSON.stringify({ type: o.type, name: o.name, sql: o.sql ?? "" }));
+d.close();'
+copy_schema() { copy_run "$1" -v "$2:/db" -- node --disable-warning=ExperimentalWarning -e "$COPY_SCHEMA_JS" 2>/dev/null; } # <image> <db dir>
+
+# schema_diff <before.jsonl> <after.jsonl> — what changed between two copy_schema dumps: every object added and
+# removed (with its SQL when it has one) and, of every object whose SQL changed, the SQL before and after. No change
+# is said in words. Only prints, always answers 0: a step's verdict never depends on it. A dump that is missing,
+# empty or unreadable is said as such (an empty schema is not a dump: a copy always has tables).
+_SCHEMA_DIFF_PY='import json, sys
+def load(p):
+    try:
+        objs = {}
+        with open(p) as f:
+            for line in f:
+                o = json.loads(line)
+                objs[(o["type"], o["name"])] = o["sql"]
+        return objs or None
+    except Exception:
+        return None
+def sql(s, pad):
+    for line in (s or "(no SQL)").splitlines():
+        print(pad + line)
+a, b = load(sys.argv[1]), load(sys.argv[2])
+if a is None or b is None:
+    print("  schema diff: not available (the %s dump could not be read)" % ("before" if a is None else "after"))
+    sys.exit(0)
+added = sorted(b.keys() - a.keys())
+removed = sorted(a.keys() - b.keys())
+changed = sorted(k for k in a.keys() & b.keys() if a[k] != b[k])
+if not (added or removed or changed):
+    print("  no schema change (%d objects, the same SQL): what a release without a migration leaves" % len(a))
+    sys.exit(0)
+for k in added:
+    print("  added %s %s" % k)
+    sql(b[k], "      ")
+for k in removed:
+    print("  removed %s %s" % k)
+    sql(a[k], "      ")
+for k in changed:
+    print("  changed %s %s" % k)
+    print("    before:")
+    sql(a[k], "      ")
+    print("    after:")
+    sql(b[k], "      ")
+print("  schema: %d added, %d removed, %d changed" % (len(added), len(removed), len(changed)))'
+schema_diff() { python3 -I -c "$_SCHEMA_DIFF_PY" "$1" "$2" 2>/dev/null || echo "  schema diff: not available (python3 failed)"; return 0; }
 snap_field() { sed -n "s/^$1 //p" "$2"; } # <kind> <snapshot>: the rest of each line of that kind
 # rows_lost <before> <after>: "<table> <rows>" of the first list that the second does not have exactly (at most 5).
 rows_lost() { LC_ALL=C comm -23 <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2") | head -5 | tr '\n' ';'; }

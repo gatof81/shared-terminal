@@ -11,7 +11,9 @@
 #   run <name> <sha>  the rehearsal on the lab's copy (st-ops checked <sha>: main's first parent, CI green):
 #                     the floor again (the lab's backup doubles its workspaces); 1. the lab's backup, by its own backend;
 #                     2. the image of <sha>, built from its tree; 3. that image booted on the copy (its boot migrates):
-#                     /health, ledger at its last migration, integrity, foreign keys, acp:invariants; 4. the previous
+#                     /health, ledger at its last migration, integrity, foreign keys, what it changed in the schema
+#                     (added, removed, the SQL before and after of what changed; printed, not a check),
+#                     acp:invariants; 4. the previous
 #                     image (the lab's, the one running when it went up) on the new schema: /health — the same
 #                     boot_on_copy as restore-test's last step; 5. `npm run restore --force` of step 1's backup with the
 #                     previous image, every table with the backup's rows, and its backend again: /health. The lab ends
@@ -142,6 +144,7 @@ run)
 
 	echo "── 3. the target's backend on the lab's copy (its boot migrates) ──"
 	lab_app_ours && docker rm -f "$LAB_APP" >/dev/null || stop "could not stop the lab's backend"
+	copy_schema "$BASE" "$LAB_DIR/db" >"$OUT/schema-before.jsonl" # for the schema's diff only: a failure is said there
 	boot_on_copy "$LAB_APP" "$TIMG" "$LAB_DIR/db" "$LAB_DIR/ws" "$OUT/target-boot.log" "${LBL[@]}" || stop "the target did not start (target-boot.log)"
 	chk "the target ${SHA:0:12} answers /health on the lab's copy (target-boot.log)" "$BOOTED" yes
 	docker rm -f "$LAB_APP" >/dev/null || stop "could not stop the target's backend"
@@ -149,6 +152,9 @@ run)
 	chk "ledger at the target's last migration" "$(snap_field ledger "$OUT/snap-migrated.txt")" "$TMAX $TMAX"
 	chk "integrity_check after the migration" "$(snap_field integrity "$OUT/snap-migrated.txt")" ok
 	chk "no foreign key violation after the migration" "$(snap_field fk "$OUT/snap-migrated.txt")" 0
+	echo "── the schema: what the target's migration changed (read only, not a check) ──"
+	copy_schema "$TIMG" "$LAB_DIR/db" >"$OUT/schema-migrated.jsonl"
+	schema_diff "$OUT/schema-before.jsonl" "$OUT/schema-migrated.jsonl"
 	copy_run "$TIMG" -v "$LAB_DIR/db:/db" -- npm run -s acp:invariants -- /db/db.sqlite --counts >"$OUT/invariants.txt" 2>&1
 	RC=$?
 	chk "acp:invariants: no violation (invariants.txt)" "rc=$RC" rc=0
