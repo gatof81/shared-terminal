@@ -32,7 +32,7 @@
 import { dbQuery } from "../db.js";
 import { logger } from "../logger.js";
 import type { AcpAgents, AcpEvent, MessageRow } from "./agents.js";
-import { ACTIONABLE_SQL, type Budgets } from "./continuation.js";
+import { ACTIONABLE_SQL, agentBusySql, type Budgets } from "./continuation.js";
 
 type ContinuationEvent = "E1" | "E2" | "E3" | "E4";
 /**
@@ -62,12 +62,11 @@ const E1_EVENTS: Record<string, ContinuationReasonCode> = {
 };
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
-// The agent has nothing running or queued, no unreviewed interrupted run, and no
-// continuation still to deliver (two events before the first delivery are one).
-const IDLE = `NOT EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
-		WHERE m.owner_user_id = ?1 AND m.to_id = g.name AND m.state IN ('pending', 'running'))
-	AND NOT EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
-		WHERE m.owner_user_id = ?1 AND m.to_id = g.name AND m.state = 'uncertain' AND m.reviewed_at IS NULL)
+// The agent is not busy (agentBusySql) and has no continuation still to deliver
+// (two events before the first delivery are one). That last clause is the
+// engine's alone: the delivery gate runs on that very continuation, and on the
+// board it lasts only until the delivery pass that follows the write.
+const IDLE = `NOT ${agentBusySql("?1", "g.name")}
 	AND NOT EXISTS (SELECT 1 FROM external_waits y INDEXED BY idx_external_waits_undelivered
 		WHERE y.delivery IS NULL AND y.state IN ('met', 'expired') AND y.kind = 'continuation' AND y.agent_id = g.agent_id)`;
 // 0 off · 1 observe · 2 active: the lowest of the project's continuity and automation.

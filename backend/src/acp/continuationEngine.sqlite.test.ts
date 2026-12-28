@@ -478,6 +478,50 @@ describe("continuity's deliveries (#521)", () => {
 		expect(conts()).toHaveLength(1);
 	});
 
+	// #1515: the board's «assignee-busy», the engine and the delivery gate are one
+	// predicate (agentBusySql). For each state of a run of the agent outside the task,
+	// a new task is «ready» on the board exactly when the engine writes its
+	// continuation, and the gate then delivers it. The board is read before that
+	// delivery: afterwards the delivered continuation makes the task `in-progress`.
+	it("the board's «ready», the engine and the delivery agree on a busy agent, whatever its other run's state", async () => {
+		const cases: Array<[string, boolean, boolean]> = [
+			// [state, reviewed, busy]
+			["pending", false, true],
+			["running", false, true],
+			["uncertain", false, true],
+			["uncertain", true, false],
+			["done", false, false],
+			["failed", false, false],
+		];
+		for (const [state, reviewed, busy] of cases) {
+			const { root } = await approvedTask(`Primera ${state}`);
+			// The first task's continuation becomes the agent's run on no task, in this state.
+			db.prepare(
+				`UPDATE agent_messages SET task_id = NULL, state = ?, reviewed_at = ${
+					reviewed ? "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')" : "NULL"
+				} WHERE to_id = 'dev'`,
+			).run(state);
+			db.exec("DELETE FROM tasks WHERE type = 'task'");
+			db.exec("DELETE FROM external_waits");
+			delivering = false;
+			const x = await newTask(`Otra ${state}`, { parent: root });
+			const shown = (await call(OWNER, "GET", `/tasks/${x}`)).body;
+			const label = `${state}${reviewed ? " (revisada)" : ""}`;
+			expect((shown.task ?? shown).continuation?.reason, label).toBe(
+				busy ? "assignee-busy" : "ready",
+			);
+			await reader.deliverPending();
+			expect(
+				conts()
+					.filter((c) => c.task_id === x)
+					.map((c) => c.delivery),
+				label,
+			).toEqual(busy ? [] : ["delivered"]);
+			delivering = true;
+			db.exec("DELETE FROM agent_messages");
+		}
+	});
+
 	it("22.05 E3: to review with an agent reviewer ⇒ «revisá #N», once per version, in the task's topic; the person as reviewer, none", async () => {
 		const { t } = await approvedTask();
 		await patch(t, { reviewer: "qa" });
