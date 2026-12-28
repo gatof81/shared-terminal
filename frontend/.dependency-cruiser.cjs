@@ -9,9 +9,6 @@
 // removes it; the cut shrinks that file in the same PR. A new cycle is
 // cut, not added there — accepting one is @architect's call.
 //
-//   acpInbox → taskActions/topicActions → taskParts/taskHierActions → acpInbox
-//     (5 modules): openInbox to a leaf module, card/warnBox/write out of
-//     taskActions — note of #1518, task named by @architect.
 //   newSession ↔ sessionCore (openBootstrapLogModal): #1520.
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {

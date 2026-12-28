@@ -8,7 +8,6 @@
 // archiving a topic in use answers with an alertDialog whose lines each lead
 // where to act (the same shape «Eliminar definitivamente» uses).
 
-import { openInbox } from "./acpInbox.js";
 import { refreshInbox } from "./acpInboxStore.js";
 import {
 	type AcpConversation,
@@ -20,6 +19,7 @@ import {
 } from "./api.js";
 import { type AlertLine, alertDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
+import { openInbox } from "./inboxOpen.js";
 import { dropConversation, patchConversation } from "./projectRail.js";
 import { navigateProject } from "./router.js";
 import { linkSpec, primaryReason, reasonsText, reasonText } from "./topicReasons.js";

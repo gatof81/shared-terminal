@@ -17,11 +17,11 @@ import {
 } from "./api.js";
 import { showToast } from "./components/toast.js";
 import { railAgents } from "./projectRail.js";
-import { card, warnBox, write } from "./taskActions.js";
 import { type Board, RANK, STATUS, TYPE, typeNoun } from "./taskModel.js";
-import { linesOf, taskLink, typeMark } from "./taskParts.js";
+import { card, linesOf, taskLink, typeMark, warnBox } from "./taskParts.js";
 import { awaitTask, boardNow, reloadTasks } from "./taskStore.js";
 import { fold } from "./taskTree.js";
+import { write } from "./taskWrite.js";
 import { button, el } from "./ui.js";
 
 const TYPES: readonly TaskType[] = ["epic", "story", "task", "bug"];
