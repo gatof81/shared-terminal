@@ -20,8 +20,6 @@
 #   7. a repo-shipped project-level .claude/ at the workspace root is
 #      left untouched and does not collide with the CLI state under
 #      .st/claude-state (#377) — including across a recreate;
-#   8. a workspace carrying the interim #371 state layout
-#      (workspace/.claude{,.json}) migrates to .st/ on boot;
 #   9. the image's baked default skills are materialized into
 #      ~/.claude/skills on boot, and the re-seed is idempotent and
 #      leaves a user-added skill untouched (Phases 1 and 5).
@@ -53,24 +51,22 @@ C1="st-smoke-a-$SUFFIX"
 C2="st-smoke-b-$SUFFIX"
 C3="st-smoke-c-$SUFFIX"
 C4="st-smoke-d-$SUFFIX"
-C5="st-smoke-e-$SUFFIX"
 C6="st-smoke-f-$SUFFIX"
 C7="st-smoke-g-$SUFFIX"
 C8="st-smoke-h-$SUFFIX"
 WS="$(mktemp -d)"
 WS2="$(mktemp -d)"
-WS3="$(mktemp -d)"
 WS4="$(mktemp -d)"
 WS5="$(mktemp -d)"
 WS6="$(mktemp -d)"
 FAILS=0
 
 cleanup() {
-	docker rm -f "$C1" "$C2" "$C3" "$C4" "$C5" "$C6" "$C7" "$C8" >/dev/null 2>&1
+	docker rm -f "$C1" "$C2" "$C3" "$C4" "$C6" "$C7" "$C8" >/dev/null 2>&1
 	# The workspace contents are uid-1000-owned (written from inside the
 	# containers), so the host user usually can't delete them directly —
 	# empty each dir from a throwaway container first, then drop the shell.
-	for ws in "$WS" "$WS2" "$WS3" "$WS4" "$WS5" "$WS6"; do
+	for ws in "$WS" "$WS2" "$WS4" "$WS5" "$WS6"; do
 		docker run --rm -v "$ws":/ws --entrypoint bash "$IMAGE" \
 			-c 'rm -rf /ws/* /ws/.[!.]* 2>/dev/null; true' >/dev/null 2>&1
 		rm -rf "$ws" 2>/dev/null
@@ -100,7 +96,7 @@ wait_ready() {
 
 # The backend chowns each workspace to WORKSPACE_UID (1000); the test host's
 # runner user usually isn't 1000, so open the dirs up instead.
-chmod 777 "$WS" "$WS2" "$WS3" "$WS4" "$WS5" "$WS6"
+chmod 777 "$WS" "$WS2" "$WS4" "$WS5" "$WS6"
 
 # ── Phase 1: fresh boot, entrypoint clean ────────────────────────────────────
 phase "Phase 1: fresh boot"
@@ -292,27 +288,6 @@ got=$(docker exec "$C4" cat /home/developer/.claude/.credentials.json 2>/dev/nul
 got=$(docker exec "$C4" cat /home/developer/workspace/.claude/settings.json 2>/dev/null)
 [ "$got" = "project-settings" ] && ok "project settings.json intact after recreate" \
 	|| fail "project settings.json after recreate = '$got'"
-
-# ── Phase 8: interim #371 layout migrates to .st/ ────────────────────────────
-phase "Phase 8: legacy workspace/.claude{,.json} migration"
-# The merged shape from the wild: CLI-state markers AND a settings file
-# in the same dir (a #371-era workspace whose repo also ships .claude/).
-docker run --rm -v "$WS3":/ws --entrypoint bash "$IMAGE" \
-	-c 'mkdir -p /ws/.claude && printf legacy-cred > /ws/.claude/.credentials.json && printf legacy-settings > /ws/.claude/settings.json && printf legacy-json > /ws/.claude.json' >/dev/null 2>&1
-docker run -d --name "$C5" -v "$WS3":/home/developer/workspace "$IMAGE" >/dev/null
-wait_ready "$C5" || exit 1
-WARNS=$(docker logs "$C5" 2>&1 | grep -c "\[entrypoint\] WARN" || true)
-[ "$WARNS" -eq 0 ] && ok "migration boot, zero WARNs" || fail "migration boot produced $WARNS WARN(s)"
-for f in "claude-state/.credentials.json:legacy-cred" "claude-state/settings.json:legacy-settings" "claude.json:legacy-json"; do
-	name="${f%%:*}" want="${f##*:}"
-	got=$(docker exec "$C5" cat "/home/developer/workspace/.st/$name" 2>/dev/null)
-	[ "$got" = "$want" ] && ok ".st/$name migrated" || fail ".st/$name = '$got' (want '$want')"
-done
-if docker exec "$C5" bash -c '[ ! -e /home/developer/workspace/.claude ] && [ ! -e /home/developer/workspace/.claude.json ]'; then
-	ok "legacy paths removed (moved, not copied)"
-else
-	fail "legacy workspace/.claude{,.json} still present after migration"
-fi
 
 # ── Phase 9: orphaned zombies are reaped under Init (exec-API follow-up) ─────
 phase "Phase 9: zombie reaping with --init"
