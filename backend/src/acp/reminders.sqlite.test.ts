@@ -133,12 +133,13 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	({ Reminders } = await import("./reminders.js"));
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	devId = (
 		await acp.create("e8d00000-0000-4000-8000-000000000002", OWNER, "dev", { projectId: PA })
 	).agent_id;
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, {} as never));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, {} as never)));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	const topic = await call("POST", "/conversations", {

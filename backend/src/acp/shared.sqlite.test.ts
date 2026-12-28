@@ -84,6 +84,7 @@ beforeAll(async () => {
 	const { AcpWorks } = await import("./works.js");
 	const { SharedStore } = await import("./shared.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	for (const [name, sid, owner, projectId] of [
 		["developer", SID.dev, OWNER, "p-1"],
@@ -97,7 +98,10 @@ beforeAll(async () => {
 	}
 	store = new SharedStore(root, QUOTA);
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never), store));
+	app.use(
+		"/api/acp",
+		buildAcpRouter(acpRouterDeps(acp, new AcpWorks(acp.config, {} as never), { shared: store })),
+	);
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });

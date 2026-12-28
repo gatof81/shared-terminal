@@ -209,6 +209,7 @@ beforeAll(async () => {
 
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents({ ...acpConfigFromEnv("/nonexistent", 3001), maxDepth: 2 }, {} as never);
 	const { AcpWorks } = await import("./works.js");
 	const works = new AcpWorks(acp.config, container as never);
@@ -222,7 +223,7 @@ beforeAll(async () => {
 	const alien = await acp.create(SID.alien, OTHER, "ajeno");
 	for (const a of [arq, dev, solo, alien]) tokens[a.name] = acp.tokenFor(a.agent_id);
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, works));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, works)));
 	// The project routes too (archiving refreshes the agents' cache, #209).
 	const { ProjectDirectory } = await import("../projects/directory.js");
 	const { registerProjectRoutes } = await import("./../routes/projects.js");

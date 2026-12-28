@@ -75,6 +75,7 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	acp.onEvent((_o, ev) => {
 		if (ev.type === "message") pushed.push(ev.message);
@@ -91,7 +92,7 @@ beforeAll(async () => {
 		SIDS[name] = sid;
 	}
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, new AcpWorks(acp.config, {} as never))));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 	conv = (

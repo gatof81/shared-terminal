@@ -108,6 +108,7 @@ beforeAll(async () => {
 	const { AcpWorks } = await import("./works.js");
 	const { AgentDisk } = await import("./agentDisk.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	const m = await acp.create(SID, OWNER, "manager", { profile: "manager" });
 	const d = await acp.create(DEV_SID, OWNER, "dev");
@@ -117,17 +118,16 @@ beforeAll(async () => {
 	app.use(
 		"/api/acp",
 		buildAcpRouter(
-			acp,
-			new AcpWorks(acp.config, {} as never),
-			undefined,
-			new AgentDisk(docker),
-			// Never reached for the Manager: the route refuses before using it.
-			{
-				list: async () => [],
-				show: async () => ({}),
-				install: async () => ({}),
-				remove: async () => {},
-			} as never,
+			acpRouterDeps(acp, new AcpWorks(acp.config, {} as never), {
+				disk: new AgentDisk(docker),
+				// A common agent's skills list (BM8); the Manager's route refuses before using it.
+				skills: {
+					list: async () => [],
+					show: async () => ({}),
+					install: async () => ({}),
+					remove: async () => {},
+				} as never,
+			}),
 		),
 	);
 	server = app.listen(0);

@@ -105,6 +105,7 @@ beforeAll(async () => {
 
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents({ ...acpConfigFromEnv("/nonexistent", 3001), maxDepth: 2 }, {} as never);
 	const { AcpWorks } = await import("./works.js");
 	const works = new AcpWorks(acp.config, {
@@ -120,7 +121,9 @@ beforeAll(async () => {
 	// With a file store, so the shared-file routes are registered (and swept) too.
 	sharedRoot = mkdtempSync(path.join(os.tmpdir(), "e8b-shared-"));
 	const { SharedStore } = await import("./shared.js");
-	const acpRouter = buildAcpRouter(acp, works, new SharedStore(sharedRoot, 10 * 1024 * 1024));
+	const acpRouter = buildAcpRouter(
+		acpRouterDeps(acp, works, { shared: new SharedStore(sharedRoot, 10 * 1024 * 1024) }),
+	);
 	app.use("/api/acp", acpRouter);
 	const { ProjectDirectory } = await import("../projects/directory.js");
 	const { registerProjectRoutes } = await import("../routes/projects.js");
@@ -260,6 +263,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 			works: "nope",
 			questions: "999999",
 			"message-templates": "999999",
+			// The isolated browsers (#576): no browser is open in this harness.
+			browsers: "999999",
 			...t.ids,
 		};
 		return byResource[seg];
@@ -3590,10 +3595,10 @@ describe("8B · account and the two resets [#1083]", () => {
 			status: 403,
 			json: { error: "owner-only" },
 		});
-		// No docker in this harness: «memoria completa» refuses, it never claims done.
+		// No container runs in this harness: «memoria completa» refuses, it never claims done.
 		expect(await reset({ scope: "memory", confirm: "reiniciar" })).toEqual({
-			status: 503,
-			json: { error: "unavailable" },
+			status: 409,
+			json: { error: "session-stopped" },
 		});
 		const run = managerRunning();
 		try {
