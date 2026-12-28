@@ -369,7 +369,7 @@ async function load(more: boolean): Promise<void> {
 			? [...items, ...page.items.filter((x) => !items.some((y) => y.id === x.id))]
 			: page.items;
 		nextBefore = page.nextBefore;
-		total = typeof page.total === "number" ? page.total : null;
+		total = page.total;
 		space = {
 			usedBytes: page.usedBytes,
 			quotaBytes: page.quotaBytes,

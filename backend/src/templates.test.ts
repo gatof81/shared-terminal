@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -16,8 +15,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 });
 
@@ -44,8 +42,7 @@ function row(opts: {
 function mockOnceRows(rows: ReturnType<typeof row>[]) {
 	dbStubs.dbQuery.mockImplementationOnce(async () => ({
 		results: rows,
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 }
 
@@ -58,8 +55,7 @@ describe("templates.create", () => {
 		// quota error.
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [{ n: currentCount }],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 	}
 
@@ -70,13 +66,11 @@ describe("templates.create", () => {
 		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [],
-				success: true,
-				meta: { changes: 1, duration: 0, last_row_id: 0 },
+				meta: { changes: 1 },
 			}))
 			.mockImplementationOnce(async () => ({
 				results: [row({ name: "T", config: '{"cpuLimit":1000000000}', description: "hi" })],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}));
 
 		const t = await templates.create("u1", {
@@ -104,13 +98,11 @@ describe("templates.create", () => {
 		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [],
-				success: true,
-				meta: { changes: 1, duration: 0, last_row_id: 0 },
+				meta: { changes: 1 },
 			}))
 			.mockImplementationOnce(async () => ({
 				results: [row({ description: null })],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}));
 		await templates.create("u1", { name: "T", config: "{}" });
 		const insertCall = dbStubs.dbQuery.mock.calls[1]!;
@@ -142,13 +134,11 @@ describe("templates.create", () => {
 		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [],
-				success: true,
-				meta: { changes: 1, duration: 0, last_row_id: 0 },
+				meta: { changes: 1 },
 			}))
 			.mockImplementationOnce(async () => ({
 				results: [row({ name: "T" })],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}));
 		await expect(templates.create("u1", { name: "T", config: "{}" })).resolves.toBeDefined();
 	});
@@ -261,18 +251,15 @@ describe("templates.update", () => {
 		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [row({ id: "t-1", owner: "u1" })],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}))
 			.mockImplementationOnce(async () => ({
 				results: [],
-				success: true,
-				meta: { changes: 1, duration: 0, last_row_id: 0 },
+				meta: { changes: 1 },
 			}))
 			.mockImplementationOnce(async () => ({
 				results: [row({ id: "t-1", owner: "u1", name: "new", config: '{"memLimit":1}' })],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}));
 
 		const t = await templates.update("t-1", "u1", {
@@ -308,13 +295,11 @@ describe("templates.deleteTemplate", () => {
 		dbStubs.dbQuery
 			.mockImplementationOnce(async () => ({
 				results: [row({ id: "t-1", owner: "u1" })],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}))
 			.mockImplementationOnce(async () => ({
 				results: [],
-				success: true,
-				meta: { changes: 1, duration: 0, last_row_id: 0 },
+				meta: { changes: 1 },
 			}));
 		await templates.deleteTemplate("t-1", "u1");
 		const deleteCall = dbStubs.dbQuery.mock.calls[1]!;

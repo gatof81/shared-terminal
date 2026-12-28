@@ -116,7 +116,7 @@ describe("parameters and results", () => {
 			["EXPLAIN QUERY PLAN SELECT * FROM t WHERE id = ?", [1]],
 		];
 		for (const [sql, params] of complete)
-			await expect(dbQuery(sql, params), sql).resolves.toMatchObject({ success: true });
+			await expect(dbQuery(sql, params), sql).resolves.toHaveProperty("results");
 	});
 
 	it("refuses a second statement whole: neither is applied; a trigger's body is one", async () => {
@@ -141,9 +141,9 @@ describe("parameters and results", () => {
 		expect((await dbQuery("SELECT * FROM t")).results).toEqual([]);
 	});
 
-	it("reports changes and last_row_id of a write only, RETURNING included", async () => {
+	it("reports the changes of a write only, RETURNING included", async () => {
 		const ins = await dbQuery("INSERT INTO t (a) VALUES (?), (?)", ["x", "y"]);
-		expect(ins).toMatchObject({ success: true, results: [], meta: { changes: 2, last_row_id: 2 } });
+		expect(ins).toEqual({ results: [], meta: { changes: 2 } });
 		expect((await dbQuery("SELECT COUNT(*) AS n FROM t")).meta.changes).toBe(0);
 		const upd = await dbQuery("UPDATE t SET b = 1 WHERE id = 2 RETURNING id, b");
 		expect(upd).toMatchObject({ results: [{ id: 2, b: 1 }], meta: { changes: 1 } });
@@ -372,10 +372,14 @@ describe("migrateDb ledger (#349)", () => {
 		expect(await recorded()).toEqual(ALL);
 	});
 
-	it("skips everything when all versions are applied (2-call steady state)", async () => {
+	it("skips everything when all versions are applied (1-call steady state)", async () => {
+		const spies = MIGRATIONS.map((m) => vi.spyOn(m, "apply"));
 		__resetDbCallsForTests();
 		await migrateDb();
-		expect(getDbCallsSinceBoot()).toBe(2);
+		expect(getDbCallsSinceBoot()).toBe(1);
+		for (const s of spies) expect(s).not.toHaveBeenCalled();
+		expect(await recorded()).toEqual(ALL);
+		for (const s of spies) s.mockRestore();
 	});
 
 	it("applies only the pending suffix when partially recorded", async () => {

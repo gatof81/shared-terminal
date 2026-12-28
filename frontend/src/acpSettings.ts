@@ -616,7 +616,7 @@ function messagesRow(a: AcpAgentInfo): HTMLElement {
 			"Cuántos mensajes atiende al mismo tiempo. Con más de 1, los demás van a sus trabajos (cada uno con su propia copia del código) o, si activás la opción de abajo, a otros temas.",
 		),
 	];
-	if ((a.runningIn?.length ?? a.running?.length ?? 0) > max)
+	if ((a.runningIn?.length ?? 0) > max)
 		parts.push(
 			el("span", "acp-effort-note", "Los que ya están en curso terminan; después respeta el tope."),
 		);

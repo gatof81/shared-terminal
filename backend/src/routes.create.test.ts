@@ -68,8 +68,7 @@ vi.mock("./auth.js", () => authStubs);
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -533,8 +532,7 @@ describe("POST /sessions — create-on-behalf (#420)", () => {
 				/FROM users/i.test(sql) && params?.[0] === "u2"
 					? [{ max_sessions: null, max_total_cpu: null, max_total_mem: null }]
 					: [],
-			success: true as const,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 	}
 

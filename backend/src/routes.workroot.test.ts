@@ -153,8 +153,7 @@ const dbStubs = vi.hoisted(() => {
 			}
 			return {
 				results,
-				success: true as const,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			};
 		},
 	};

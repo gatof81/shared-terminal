@@ -62,8 +62,7 @@ vi.mock("./auth.js", () => authStubs);
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 	getDbCallsSinceBoot: vi.fn(() => 0),
 	__resetDbCallsForTests: vi.fn(),
@@ -111,8 +110,7 @@ async function spinUp(
 ) {
 	dbStubs.dbQuery.mockResolvedValue({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	});
 	const sessions = {
 		listForUser,
@@ -189,8 +187,7 @@ describe("GET /api/sessions (#271 — per-row caps + live usage)", () => {
 			results: /FROM session_configs/i.test(sql)
 				? [{ session_id: "s1", cpu_limit: 1_000_000_000, mem_limit: 1024 * 1024 * 1024 }]
 				: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 
 		const res = await fetch(`${baseUrl}/api/sessions`);

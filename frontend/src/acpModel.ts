@@ -448,10 +448,9 @@ export function teamState(
 ): TeamState {
 	if (a.questions?.length || a.waitingInput) return { label: "espera tu decisión", tone: "warn" };
 	if (ctx.interrupted) return { label: "ejecución interrumpida", tone: "err" };
-	const queued = a.queue?.length ?? a.pending ?? 0;
+	const queued = a.queue?.length ?? 0;
 	const inQueue = queued ? ` · ${queued} en cola` : "";
-	const running: Place[] =
-		a.runningIn ?? (a.running ?? []).map(() => ({ conversationId: null, work: null }));
+	const running: Place[] = a.runningIn ?? [];
 	// A slot held by a process it left running (#757 b): busy in that topic
 	// even with no message running — «ocupado en «X» · proceso en curso».
 	const held = a.heldBy ?? [];

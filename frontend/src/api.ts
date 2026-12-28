@@ -1093,8 +1093,8 @@ export interface AdminStats {
 		responses4xxSinceBoot: number;
 		responses5xxSinceBoot: number;
 	};
-	/** `walBytes`: the database's write-ahead log, a warning past 64 MiB (a checkpoint that failed). */
-	db: { callsSinceBoot: number; walBytes?: number };
+	/** `callsSinceBoot`: statements sent since the backend started. `fileBytes`: the database file (null: unreadable). `walBytes`: its write-ahead log, a warning past 64 MiB (a checkpoint that failed). */
+	db: { callsSinceBoot: number; fileBytes: number | null; walBytes?: number };
 	/** The filesystem of the workspaces; null when the server could not read it. */
 	disk?: { freeBytes: number; totalBytes: number } | null;
 	/** A deploy's claim pause in force (#513), or null. */
@@ -2085,9 +2085,9 @@ export interface AcpAgentInfo {
 	authRequired?: boolean;
 	/** An open question of this agent waits for the person. */
 	waitingInput?: boolean;
-	/** v27: what it runs, in which topic (never slots). */
+	/** What it runs, in which topic (one per slot). */
 	runningIn?: AcpMessageRef[];
-	/** v27: its queue, in the order it takes it. */
+	/** Its queue, in the order it takes it. */
 	queue?: Array<AcpMessageRef & { wait?: AcpWait }>;
 	/** v27: its requests to other agents not answered yet. */
 	waitingFor?: Array<AcpMessageRef & { agent: string }>;
@@ -2638,11 +2638,11 @@ export interface ContinuationInfo {
 	today: Array<{ agent: string; used: number }>;
 }
 
-export interface AutomationPage extends ProjectAutomation, Partial<AutomationStop> {
-	/** Continuity (#520); absent from an older backend. */
-	continuation?: ContinuationInfo;
-	/** The access diagnosis (#335); absent from an older backend. */
-	access?: ProjectAccess;
+export interface AutomationPage extends ProjectAutomation, AutomationStop {
+	/** Continuity (#520). */
+	continuation: ContinuationInfo;
+	/** The access diagnosis (#335). */
+	access: ProjectAccess;
 	/** Open waits, newest first. */
 	open: ExternalWait[];
 	/** Closed without delivery in the last 30 days, newest first. */
@@ -2711,30 +2711,12 @@ export interface AcpTaskSummary {
 const acpJson = <T>(path: string, init?: RequestInit): Promise<T> =>
 	requestJson<T>(`/acp${path}`, init);
 
-/**
- * `running` as a list of ids. The frontend (Pages) goes live at merge, the
- * backend at its deploy: until then the backend answers one id or null
- * (before slots), and a number reaching `.find`/`.includes` would throw.
- */
-export function runningIds(r: unknown): number[] {
-	if (Array.isArray(r)) return r.filter((x): x is number => typeof x === "number");
-	return typeof r === "number" ? [r] : [];
-}
-const agentIn = (a: AcpAgentInfo): AcpAgentInfo => ({ ...a, running: runningIds(a.running) });
-const feedIn = (f: AcpFeed): AcpFeed => ({
-	...f,
-	...(f.agent ? { agent: agentIn(f.agent) } : {}),
-	...(f.agents ? { agents: f.agents.map(agentIn) } : {}),
-});
-
 const beforeQ = (before?: number | null) => (before ? `?before=${before}` : "");
-export const acpListAgents = async () => (await acpJson<AcpAgentInfo[]>("/agents")).map(agentIn);
-export const acpFeed = async (name: string, before?: number | null) =>
-	feedIn(await acpJson<AcpFeed>(`/agents/${encodeURIComponent(name)}/feed${beforeQ(before)}`));
-export const acpProjectFeed = async (projectId: string, before?: number | null) =>
-	feedIn(
-		await acpJson<AcpFeed>(`/projects/${encodeURIComponent(projectId)}/feed${beforeQ(before)}`),
-	);
+export const acpListAgents = () => acpJson<AcpAgentInfo[]>("/agents");
+export const acpFeed = (name: string, before?: number | null) =>
+	acpJson<AcpFeed>(`/agents/${encodeURIComponent(name)}/feed${beforeQ(before)}`);
+export const acpProjectFeed = (projectId: string, before?: number | null) =>
+	acpJson<AcpFeed>(`/projects/${encodeURIComponent(projectId)}/feed${beforeQ(before)}`);
 /** One message to agent `to` in topic `conversationId` (every message is in a topic). */
 export const acpSend = (
 	to: string,
@@ -2751,19 +2733,14 @@ export const acpSend = (
 			...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
 		}),
 	});
-export const acpConversationFeed = async (id: string, before?: number | null) =>
-	feedIn(await acpJson<AcpFeed>(`/conversations/${encodeURIComponent(id)}/feed${beforeQ(before)}`));
+export const acpConversationFeed = (id: string, before?: number | null) =>
+	acpJson<AcpFeed>(`/conversations/${encodeURIComponent(id)}/feed${beforeQ(before)}`);
 /** A topic's page centred on a message (a link to it), or the one after an id (#147). */
-export const acpConversationFeedAt = async (
-	id: string,
-	at: { around: number } | { after: number },
-) =>
-	feedIn(
-		await acpJson<AcpFeed>(
-			`/conversations/${encodeURIComponent(id)}/feed?${
-				"around" in at ? `around=${at.around}` : `after=${at.after}`
-			}`,
-		),
+export const acpConversationFeedAt = (id: string, at: { around: number } | { after: number }) =>
+	acpJson<AcpFeed>(
+		`/conversations/${encodeURIComponent(id)}/feed?${
+			"around" in at ? `around=${at.around}` : `after=${at.after}`
+		}`,
 	);
 export const acpConversations = (projectId: string, archived = false) =>
 	acpJson<AcpConversation[]>(
@@ -3298,19 +3275,18 @@ export type AcpLibraryItem = AcpSharedFile & {
 };
 /**
  * A page of the project's Biblioteca: newest first, ≤ 50; `nextBefore` null
- * = the last. `total` counts every match; the space fields are absent from
- * an older backend (then the meter is not drawn).
+ * = the last. `total` counts every match.
  */
 export interface AcpSharedPage {
 	items: AcpLibraryItem[];
 	nextBefore: number | null;
-	total?: number;
+	total: number;
 	/** Live files: what the quota counts. */
-	usedBytes?: number;
-	quotaBytes?: number;
+	usedBytes: number;
+	quotaBytes: number;
 	/** Deleted files still on disk until «Liberar espacio». */
-	deletedBytes?: number;
-	retentionDays?: number;
+	deletedBytes: number;
+	retentionDays: number;
 }
 /** The library's filters, as the API and the address name them. */
 export interface LibraryFilters {
@@ -3596,7 +3572,7 @@ export const acpSetProject = (name: string, projectId: string | null) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
 		body: JSON.stringify({ projectId }),
-	}).then(agentIn);
+	});
 // ── The agent's instructions and skills (Release 5, #938) ──────────────────
 // Read from the agent's disk inside its container (backend acp/agentDisk.ts,
 // acp/agentSkills.ts). A failure carries `status` and `code` (acpJson).
@@ -3699,25 +3675,25 @@ export const acpSetModel = (name: string, model: string) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
 		body: JSON.stringify({ model }),
-	}).then(agentIn);
+	});
 /** Change an agent's reasoning effort (null: default): applied by its runner while idle. */
 export const acpSetEffort = (name: string, effort: string | null) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
 		body: JSON.stringify({ effort }),
-	}).then(agentIn);
+	});
 /** How many messages it takes at once (1–4). */
 export const acpSetConcurrency = (name: string, maxConcurrency: number) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
 		body: JSON.stringify({ maxConcurrency }),
-	}).then(agentIn);
+	});
 /** Whether its conversations run at once, sharing the main checkout. */
 export const acpSetParallel = (name: string, parallelConversations: boolean) =>
 	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
 		method: "PATCH",
 		body: JSON.stringify({ parallelConversations }),
-	}).then(agentIn);
+	});
 export const acpAnswer = (
 	id: number,
 	body: { action: "accept" | "decline"; content?: Record<string, unknown> },

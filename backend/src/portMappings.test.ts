@@ -3,8 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -23,8 +22,7 @@ beforeEach(() => {
 	dbStubs.dbQuery.mockReset();
 	dbStubs.dbQuery.mockImplementation(async () => ({
 		results: [],
-		success: true,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	}));
 	__resetDispatchCacheForTests();
 });
@@ -128,8 +126,7 @@ describe("lookupDispatchTarget", () => {
 		// prevents probe-time enumeration of recently-stopped sessions.
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await expect(lookupDispatchTarget("sess-x", 3000)).resolves.toBeNull();
 	});
@@ -139,8 +136,7 @@ describe("lookupDispatchTarget", () => {
 			results: [
 				{ container_port: 3000, container_name: "st-sess-y", is_public: 0, user_id: "u-owner" },
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await expect(lookupDispatchTarget("sess-y", 3000)).resolves.toEqual({
 			containerName: "st-sess-y",
@@ -154,8 +150,7 @@ describe("lookupDispatchTarget", () => {
 			results: [
 				{ container_port: 3000, container_name: "st-sess-pub", is_public: 1, user_id: "u-owner" },
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await lookupDispatchTarget("sess-pub", 3000);
 		expect(got?.isPublic).toBe(true);
@@ -170,8 +165,7 @@ describe("lookupDispatchTarget", () => {
 			results: [
 				{ container_port: 3000, container_name: "st-sess-zero", is_public: 0, user_id: "u-owner" },
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		expect((await lookupDispatchTarget("sess-zero", 3000))?.isPublic).toBe(false);
 
@@ -179,8 +173,7 @@ describe("lookupDispatchTarget", () => {
 			results: [
 				{ container_port: 3000, container_name: "st-sess-weird", is_public: 2, user_id: "u-owner" },
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		expect((await lookupDispatchTarget("sess-weird", 3000))?.isPublic).toBe(false);
 	});
@@ -226,8 +219,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 	it("repeated lookups against the same session hit the database exactly once", async () => {
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		for (let i = 0; i < 100; i++) {
 			await lookupDispatchTarget("sess-hot", 3000);
@@ -245,8 +237,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 				sessionRow(5173, "st-p5173"),
 				sessionRow(8080, "st-p8080"),
 			],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const a = await lookupDispatchTarget("sess-multi", 3000);
 		const b = await lookupDispatchTarget("sess-multi", 5173);
@@ -264,8 +255,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// doesn't exist for that session at this moment.
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await lookupDispatchTarget("sess-partial", 3000);
 		const missing = await lookupDispatchTarget("sess-partial", 9999);
@@ -278,8 +268,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// race window into a 30-second 404 wall — see header comment.
 		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await lookupDispatchTarget("sess-empty", 3000);
 		await lookupDispatchTarget("sess-empty", 3000);
@@ -290,22 +279,19 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// First lookup populates cache.
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await lookupDispatchTarget("sess-w", 3000);
 		// setPortMappings: 1 DELETE + 1 INSERT. Then the next lookup
 		// should miss cache and re-query.
 		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await setPortMappings("sess-w", [{ containerPort: 3000, hostPort: 32999, isPublic: false }]);
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000-new")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await lookupDispatchTarget("sess-w", 3000);
 		expect(got?.containerName).toBe("st-p3000-new");
@@ -321,8 +307,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		try {
 			dbStubs.dbQuery.mockImplementation(async () => ({
 				results: [sessionRow(3000, "st-p3000")],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			}));
 			await lookupDispatchTarget("sess-ttl", 3000);
 			expect(dbStubs.dbQuery).toHaveBeenCalledTimes(1);
@@ -340,8 +325,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 	it("clearPortMappings invalidates so the next lookup re-fetches and returns null", async () => {
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-p3000")],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await lookupDispatchTarget("sess-cl", 3000);
 		// Drop mappings: 1 DELETE.
@@ -350,8 +334,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// longer running — either collapses to null per the contract).
 		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const got = await lookupDispatchTarget("sess-cl", 3000);
 		expect(got).toBeNull();
@@ -373,8 +356,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 			await selectInFlight;
 			return {
 				results: [sessionRow(3000, "st-stale", 1)],
-				success: true,
-				meta: { changes: 0, duration: 0, last_row_id: 0 },
+				meta: { changes: 0 },
 			};
 		});
 		const lookupA = lookupDispatchTarget("sess-race", 3000);
@@ -383,8 +365,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// irrelevant here; the point is the invalidateCache → writeEpoch bump).
 		dbStubs.dbQuery.mockImplementation(async () => ({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		await setPortMappings("sess-race", [{ containerPort: 3000, hostPort: 3000, isPublic: false }]);
 
@@ -396,8 +377,7 @@ describe("lookupDispatchTarget cache (#238)", () => {
 		// and sees the fresh private value.
 		dbStubs.dbQuery.mockImplementationOnce(async () => ({
 			results: [sessionRow(3000, "st-fresh", 0)],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		}));
 		const after = await lookupDispatchTarget("sess-race", 3000);
 		expect(after?.containerName).toBe("st-fresh");
