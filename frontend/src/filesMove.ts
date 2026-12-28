@@ -7,15 +7,11 @@
  * are shown disabled with their reason in words.
  */
 
-import {
-	listWorkspaceDir,
-	renameWorkspaceEntry,
-	type WorkspaceEntry,
-	WorkspaceFsError,
-} from "./api.js";
+import { listWorkspaceDir, renameWorkspaceEntry, type WorkspaceEntry } from "./api.js";
 import { createDialog, dialogShell } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
+import { ApiError } from "./http.js";
 import { el } from "./ui.js";
 import { ancestorsOf, baseName, joinPath, parentPath } from "./workspacePaths.js";
 
@@ -302,7 +298,7 @@ export function openMovePicker(
 				dialog.close();
 			} catch (err) {
 				busy = false;
-				const e = err instanceof WorkspaceFsError ? err : new WorkspaceFsError(String(err), 0);
+				const e = err instanceof ApiError ? err : new ApiError(0, null, String(err));
 				if (e.code === "outcome-unknown") {
 					// It may have moved: close, and the caller reads both places again.
 					outcome = { dest: target, moved, unknown: true };

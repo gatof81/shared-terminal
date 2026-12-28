@@ -8,10 +8,10 @@
  * behind never gets a resize.
  */
 
-import { ApiCodeError } from "./api.js";
 import { createDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { highlightCode } from "./highlight.js";
+import { ApiError } from "./http.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
 import { downloadName, kindOf, openWith, type SharedKind, type SharedRef } from "./sharedRefs.js";
@@ -39,9 +39,7 @@ import {
 
 /** 404 = deleted, foreign or its content missing: the file is gone, not failing. */
 export function isGone(err: unknown): boolean {
-	return err instanceof ApiCodeError
-		? err.status === 404
-		: (err as { status?: number })?.status === 404;
+	return err instanceof ApiError && err.status === 404;
 }
 
 /** What a failed read says (fixed words, never the server's). */

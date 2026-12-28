@@ -159,8 +159,7 @@ workspace is a repo checkout (the normal cloned-session case), a
 protects the git surface only; everything below about host-side
 readers still applies. (#371 briefly targeted
 `<workspace>/.claude{,.json}` directly, which collided with a repo's
-project-level `.claude/` config dir — #377; the entrypoint migrates
-that layout to `.st/` on the next recreate.)
+project-level `.claude/` config dir — #377.)
 
 That state includes material operators should be aware of:
 

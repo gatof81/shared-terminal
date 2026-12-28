@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const dbStubs = vi.hoisted(() => ({
 	dbQuery: vi.fn(async () => ({
 		results: [] as unknown[],
-		success: true as const,
-		meta: { changes: 0, duration: 0, last_row_id: 0 },
+		meta: { changes: 0 },
 	})),
 }));
 vi.mock("./db.js", () => dbStubs);
@@ -115,8 +114,7 @@ describe("markBootstrapped", () => {
 	it("issues a guarded UPDATE that only fires when bootstrapped_at IS NULL", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		const won = await markBootstrapped("sess-1");
 		expect(won).toBe(true);
@@ -136,8 +134,7 @@ describe("markBootstrapped", () => {
 	it("returns false when another caller already won the race", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const won = await markBootstrapped("sess-1");
 		expect(won).toBe(false);
@@ -150,8 +147,7 @@ describe("markBootstrapped", () => {
 	it("returns false when no session_configs row exists", async () => {
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 0, duration: 0, last_row_id: 0 },
+			meta: { changes: 0 },
 		});
 		const won = await markBootstrapped("sess-missing");
 		expect(won).toBe(false);
@@ -297,8 +293,7 @@ describe("runAsyncBootstrap", () => {
 		);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 
 		await runAsyncBootstrap(
@@ -581,8 +576,7 @@ describe("runAsyncBootstrap", () => {
 		} as never);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 
 		await runAsyncBootstrap(
@@ -1100,8 +1094,7 @@ describe("runAsyncBootstrap", () => {
 		);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 
 		await runAsyncBootstrap(
@@ -1169,8 +1162,7 @@ describe("runAsyncBootstrap", () => {
 		);
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 
 		await runAsyncBootstrap(
@@ -1295,8 +1287,7 @@ describe("drainInFlightBootstraps (#348)", () => {
 		}));
 		dbStubs.dbQuery.mockResolvedValueOnce({
 			results: [],
-			success: true,
-			meta: { changes: 1, duration: 0, last_row_id: 0 },
+			meta: { changes: 1 },
 		});
 		await runAsyncBootstrap("sess-1", { postCreateCmd: "true" }, { sessions, docker, broadcaster });
 		await drainInFlightBootstraps();

@@ -41,6 +41,8 @@ import { showToast } from "./components/toast.js";
 import { formatBytes, formatCpuCores, formatCpuPercent, libraryDate } from "./format.js";
 import { openObserveModalFor } from "./observeModal.js";
 import { type CapsForm, capsPatch } from "./resourceCaps.js";
+import { sessionRefusal } from "./sessionWords.js";
+import { errorText } from "./ui.js";
 
 // ── DOM (re-queried locally; see header) ─────────────────────────────────
 const adminModal = document.getElementById("admin-modal")!;
@@ -225,7 +227,11 @@ function renderAdminStats(stats: AdminStats): void {
 		["5xx", String(d.responses5xxSinceBoot)],
 	]);
 
-	panel("Base de datos", [["Llamadas desde el arranque", String(stats.db.callsSinceBoot)]]);
+	const dbBytes = stats.db.fileBytes;
+	panel("Base de datos", [
+		["Tamaño", dbBytes === null ? "—" : formatBytes(dbBytes)],
+		["Sentencias desde el arranque", String(stats.db.callsSinceBoot)],
+	]);
 
 	// #270 — host resource saturation card. Renders against running
 	// sessions only; if there are none, the row collapses to "no live
@@ -361,6 +367,7 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 					await adminForceStop(s.sessionId);
 					showToast(`«${s.name}» detenida`);
 				},
+				(err) => sessionRefusal(err, `No se pudo detener «${s.name}»`),
 			),
 		);
 
@@ -385,6 +392,7 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 					await adminForceDelete(s.sessionId, false);
 					showToast(`«${s.name}» terminada`);
 				},
+				(err) => sessionRefusal(err, `No se pudo terminar «${s.name}»`),
 			);
 		const purge = (): Promise<void> =>
 			confirmAndAct(
@@ -402,6 +410,7 @@ function renderAdminSessions(sessions: AdminSession[]): void {
 					await adminForceDelete(s.sessionId, true);
 					showToast(`«${s.name}» eliminada`);
 				},
+				(err) => sessionRefusal(err, `No se pudo eliminar «${s.name}»`),
 			);
 
 		actions.appendChild(stopBtn);
@@ -795,6 +804,8 @@ async function confirmAndAct(
 	},
 	btn: HTMLButtonElement,
 	action: () => Promise<void>,
+	/** A refusal in words (`sessionRefusal`, `errorText`). */
+	refusal: (err: unknown) => string,
 ): Promise<void> {
 	if (!(await confirmDialog({ ...question, danger: true }))) return;
 	btn.disabled = true;
@@ -802,7 +813,7 @@ async function confirmAndAct(
 		await action();
 		await refreshAdmin();
 	} catch (err) {
-		showToast((err as Error).message, true);
+		showToast(refusal(err), true);
 	} finally {
 		// `refreshAdmin` swallows its own errors and toasts, so this
 		// `catch` only fires on `action()` itself throwing. If the
@@ -900,6 +911,11 @@ function renderAdminGroups(groups: AdminGroupSummary[]): void {
 					await deleteAdminGroup(g.id);
 					showToast(`Grupo «${g.name}» eliminado`);
 				},
+				(err) =>
+					errorText(err, {
+						failed: `No se pudo eliminar el grupo «${g.name}»`,
+						gone: `El grupo «${g.name}» ya no existe.`,
+					}),
 			),
 		);
 

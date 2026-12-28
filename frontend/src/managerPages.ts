@@ -76,7 +76,7 @@ import { projects } from "./projectDirectory.js";
 import { navigateProject, routeHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
 import { sessions } from "./sessionState.js";
-import { button, el, errorState, stateBox } from "./ui.js";
+import { button, el, errorState, errorText, stateBox } from "./ui.js";
 
 export type ManagerPage = "memory" | "notices" | "settings";
 
@@ -749,12 +749,17 @@ async function sendDelete(file: string, keepalive = false): Promise<void> {
 	clearTimeout(p.timer);
 	p.sent = true;
 	if (shown === "memory") render();
-	try {
-		await acpDeleteManagerMemory(file, keepalive);
+	const gone = () => {
 		pending.delete(file);
 		if (memory) memory = { ...memory, files: memory.files.filter((f) => f.file !== file) };
 		if (shown === "memory") deleted.set(file, p.text);
+	};
+	try {
+		await acpDeleteManagerMemory(file, keepalive);
+		gone();
 	} catch (err) {
+		// Already deleted (another tab, the agent itself): what was asked is true.
+		if ((err as { code?: unknown }).code === "memory-not-found") return gone();
 		pending.delete(file);
 		const text = memoryDeleteFailed(err, managerLabel());
 		if (shown === "memory") deleteFailed.set(file, { text, fresh: true });
@@ -899,9 +904,14 @@ async function archiveNote(k: KnowledgeEntry): Promise<void> {
 				await acpKnowledgeInvalidate(k.id, k.version, "archivada desde Memoria");
 				return null;
 			} catch (err) {
-				return (err as { code?: string }).code === "stale"
-					? "Cambió mientras la mirabas: cerrá y revisala de nuevo."
-					: "No se pudo archivar. Volvé a intentar.";
+				return errorText(err, {
+					failed: "No se pudo archivar",
+					codes: {
+						stale: "Cambió mientras la mirabas: cerrá y revisala de nuevo.",
+						"not-live":
+							"Ya no está vigente: se reemplazó o se invalidó. Cerrá y revisala de nuevo.",
+					},
+				});
 			}
 		},
 	});

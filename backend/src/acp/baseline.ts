@@ -26,7 +26,7 @@
  */
 
 import path from "node:path";
-import { openSnapshot } from "../dbSnapshot.js";
+import { openSnapshot, RefusedError } from "../dbSnapshot.js";
 import { parseDbUtc } from "../dbTime.js";
 import type { DatabaseSync } from "../sqliteTypes.js";
 import { COUNTERS, type Counts, modelUsageOf } from "./metrics.js";
@@ -854,13 +854,6 @@ export function formatBaseline(r: BaselineReport): string {
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
-
-class RefusedError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "RefusedError";
-	}
-}
 
 /** Opens a closed copy read-only; a live file (with a `-wal`) is refused. */
 export function openCopy(file: string, exists: (p: string) => boolean): DatabaseSync {

@@ -3,6 +3,8 @@
  * Everything goes through textContent — no innerHTML anywhere downstream.
  */
 
+import { ApiError } from "./http.js";
+
 export function el<K extends keyof HTMLElementTagNameMap>(
 	tag: K,
 	className?: string,
@@ -107,6 +109,41 @@ export function serverErrorText(httpStatus: number): string {
 	return httpStatus > 0
 		? `El servidor respondió con un error (${httpStatus}). Reintentá en unos segundos.`
 		: "No hubo respuesta del servidor. Reintentá en unos segundos.";
+}
+
+/** What a screen says for a refused request: only its own words; `errorText` adds the rest. */
+export interface ErrorWords {
+	/** What failed, as a sentence without its period: «No se pudo detener la sesión». */
+	failed: string;
+	/** The screen's own backend codes, each in words. */
+	codes?: Record<string, string>;
+	/**
+	 * A 404 for the thing itself (`not-found`, or an old route with no code).
+	 * Never any 404: `message-not-found` or `project-not-found` is something
+	 * else that is gone, and only the screen's `codes` can say which.
+	 */
+	gone?: string;
+}
+
+/**
+ * A failed request in the person's words, never the server's code or
+ * sentence (ApiError's `message`): the screen's own codes first, then what
+ * every request shares — no answer, `busy`, a 5xx — and last the code in
+ * parentheses, for a refusal nobody has put into words yet.
+ */
+export function errorText(err: unknown, words: ErrorWords): string {
+	const { failed } = words;
+	if (!(err instanceof ApiError) || err.status === 0)
+		return `${failed}: no hay conexión con el servidor. Volvé a intentar.`;
+	const own = err.code === null ? undefined : words.codes?.[err.code];
+	if (own !== undefined) return own;
+	if (err.status === 404 && words.gone !== undefined && (err.code ?? "not-found") === "not-found")
+		return words.gone;
+	if (err.code === "busy")
+		return `${failed}: hay otra operación en curso. Probá de nuevo en unos segundos.`;
+	if (err.status >= 500)
+		return `${failed}: el servidor respondió con un error (${err.status}). Volvé a intentar en unos segundos.`;
+	return `${failed} (${err.code ?? err.status}).`;
 }
 
 /**

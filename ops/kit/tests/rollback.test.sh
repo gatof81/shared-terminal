@@ -140,10 +140,18 @@ ok "an unreadable schema is a refusal" 'grep -qF "stop \"could not read the live
 # The backend down: the gates read the file, from the health check on; the old backend answers for the checks after.
 DOWN=$(line '^[[:space:]]*KIT_DB=stopped$')
 ok "a backend that does not answer is no refusal: the gates read the file (KIT_DB=stopped)" '[ -n "$DOWN" ] && ! grep -qF "does not answer and these gates read through it" "$S"'
-ok "the backend down is decided by its health, right before the gates that read" 'sed -n "$((DOWN - 4))p" "$S" | grep -qE "^if .*curl -sf .*API/health" && [ "$DOWN" -lt "$(line "^gate_or_exit ")" ] && [ "$DOWN" -lt "$GATE" ]'
+ok "the backend down is decided by its health, right before the gates that read" 'sed -n "$((DOWN - 5))p" "$S" | grep -qE "^if .*curl -sf .*API/health" && [ "$DOWN" -lt "$(line "^gate_or_exit ")" ] && [ "$DOWN" -lt "$GATE" ]'
 ok "nothing moves before it decides where the gates read" '[ "$DOWN" -lt "$(line "^[^#]*gw checkout")" ] && [ "$DOWN" -lt "$(line "^[^#]*docker tag ")" ]'
 UP=$(line '^KIT_DB=live$')
 ok "after the up, once health answers, every read goes through the old backend again" '[ -n "$UP" ] && [ "$UP" -gt "$(line "health did not come back")" ] && [ "$UP" -lt "$(line "ledger \(migrations are not undone\)")" ] && [ "$UP" -lt "$(line "^acp_slots_check ")" ]'
+
+# --auto: the chain's automatic rollback, only for a backend that does not come back.
+ok "--auto and --check are one option: never both" 'grep -qx -- "--check) CHECK=1 \&\& shift ;;" "$S" && grep -qx -- "--auto) AUTO=1 \&\& shift ;;" "$S"'
+ok "--auto without AUTO_ROLLBACK_DOWN_SECONDS is a refusal" 'grep -qF "[ -n \"\$DOWN\" ] || stop \"host.conf has no AUTO_ROLLBACK_DOWN_SECONDS" "$S" && grep -qx "	\"AUTO_ROLLBACK_DOWN_SECONDS:uint:?\"" "$HERE/lib/conf.sh"'
+ok "--auto waits from 04's restart, not from its own start" 'grep -qF "STARTED=\$(date -u -d \"\$(cat \"\$LOG/deploy-started.txt\")\" +%s)" "$S" && grep -qF -- "-ge \$((STARTED + DOWN)) ] && break" "$S"'
+ANS=$(line 'the backend answers: no automatic rollback')
+ok "--auto: a backend that answers, while it waits or at the gates, stops it before anything moves" '[ "$(grep -c "stop \"the backend answers: no automatic rollback (a person decides)\"" "$S")" = 2 ] && [ "$ANS" -lt "$(line "^[^#]*gw checkout")" ] && [ "$(grep -n "the backend answers: no automatic" "$S" | tail -1 | cut -d: -f1)" -lt "$DOWN" ]'
+ok "--auto decides before the gates, which then read the database file" '[ "$(line "^if \[ \"\\\$AUTO\" = 1 \]; then")" -lt "$DOWN" ]'
 
 echo "rollback.test: $pass passed, $fail failed"
 [ "$fail" = 0 ]

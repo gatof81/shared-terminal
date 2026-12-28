@@ -2,8 +2,8 @@
  * filesEdit.ts — editing a file in Files (#895 R-D, fase 1): the drafts,
  * saving, the `409 stale` conflict and the stopped-session strip. The
  * explorer (filesView.ts) owns the tree and the read-only preview and hands
- * this module a host; CodeMirror itself is codeEditor.ts, loaded on the
- * first «Editar» only.
+ * this module a host; the editor's frame, conflict panel and CodeMirror's
+ * chunk are editorHost.ts (CMP-22), shared with the agent's instructions.
  *
  * Writes run inside the session's container (backend workspaceWrite.ts), so
  * saving needs the session running; reading does not.
@@ -18,18 +18,32 @@
 import {
 	previewWorkspaceFile,
 	startSession,
-	WorkspaceFsError,
 	type WorkspacePreview,
 	writeWorkspaceFile,
 } from "./api.js";
-import { copyText } from "./clipboard.js";
 import type { CodeEditor } from "./codeEditor.js";
 import { openActionMenu } from "./components/actionMenu.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { fileIcon } from "./fileIcons.js";
+import {
+	buildFrame,
+	checkSize,
+	confirmCancel,
+	confirmDiscard,
+	confirmOverwrite,
+	type EditDraft,
+	type EditorActions,
+	type EditorFrame,
+	frameFits,
+	isSaveKey,
+	loadEditor,
+	refreshFrame,
+	settleUnknown,
+	updateHeader,
+	warnOnUnload,
+} from "./editorHost.js";
 import { workingIn } from "./filesAgents.js";
-import { clockTime } from "./format.js";
+import { ApiError } from "./http.js";
 import { refreshSessions } from "./sessionCore.js";
 import { isMobile, sessions } from "./sessionState.js";
 import { button, el } from "./ui.js";
@@ -39,9 +53,6 @@ import { baseName, parentPath } from "./workspacePaths.js";
 export function contextLabel(work: string | null): string {
 	return work === null ? "el workspace principal" : `Trabajo ${work}`;
 }
-
-/** The backend's cap for one write (workspaceWrite.ts WRITE_MAX_BYTES). */
-export const EDIT_MAX_BYTES = 1024 * 1024;
 
 /** What filesView.ts lends this module. */
 export interface FilesHost {
@@ -66,36 +77,20 @@ export interface FilesHost {
 	header(name: string, meta: string, actions: HTMLElement[]): HTMLElement;
 }
 
-type Problem =
-	| { kind: "stale"; hash: string | null }
-	| { kind: "error"; text: string; retry: boolean }
-	| { kind: "unknown" }
-	| { kind: "gone" };
-
-interface Draft {
+interface Draft extends EditDraft {
 	key: string;
 	sessionId: string;
 	work: string | null;
 	path: string;
-	editor: CodeEditor;
-	/** sha256 of the disk version the buffer started from (or was last saved as). */
+	/** A file always exists to edit: its hash is never null. */
 	baseHash: string;
 	bom: boolean;
-	saving: boolean;
-	savedAt: Date | null;
-	tooLarge: boolean;
-	problem: Problem | null;
-	/** «Ver lo que cambió»: the disk's version next to the buffer. */
-	diff: null | { state: "loading" } | { state: "ready"; disk: string; hash: string };
 	/** «No volver a preguntar…»: the agent's run (agent + its messages) this file was confirmed for. */
 	confirmedRun: string | null;
-	/** The agent-at-work confirmation is open: a second Ctrl+S does not stack another. */
-	confirming: boolean;
 }
 
 const drafts = new Map<string, Draft>();
 let host: FilesHost;
-let mod: typeof import("./codeEditor.js") | null = null;
 /** The file whose «Editar» is loading the editor and re-reading it. */
 let opening: string | null = null;
 
@@ -207,7 +202,7 @@ export async function beginEdit(path: string): Promise<void> {
 	opening = path;
 	host.renderPreview();
 	const [loaded, read] = await Promise.allSettled([
-		mod ? Promise.resolve(mod) : import("./codeEditor.js"),
+		loadEditor(),
 		previewWorkspaceFile(sid, path, undefined, work),
 	]);
 	opening = null;
@@ -217,7 +212,7 @@ export async function beginEdit(path: string): Promise<void> {
 		host.renderPreview();
 		return;
 	}
-	mod = loaded.value;
+	const mod = loaded.value;
 	if (read.status === "rejected") {
 		showToast("No se pudo volver a leer el archivo. Volvé a intentar.", true);
 		host.renderPreview();
@@ -260,33 +255,26 @@ export async function beginEdit(path: string): Promise<void> {
 
 // ── Changes and the size cap ────────────────────────────────────────────────
 
-let sizeTimer: ReturnType<typeof setTimeout> | null = null;
 let wasDirty = new WeakMap<Draft, boolean>();
 
+/** The frame's header, if this draft is the one on screen. */
+function header(d: Draft): void {
+	if (layout?.key === d.key) updateHeader(layout);
+}
+
 function changed(d: Draft): void {
-	// Under a third of the cap in UTF-16 units it can't exceed it in UTF-8
-	// bytes (≤ 3 per unit): no encode per keystroke on ordinary files.
-	if (d.editor.length * 3 <= EDIT_MAX_BYTES) {
-		d.tooLarge = false;
-	} else {
-		if (sizeTimer !== null) clearTimeout(sizeTimer);
-		sizeTimer = setTimeout(() => {
-			sizeTimer = null;
-			d.tooLarge = utf8Bytes(content(d)) > EDIT_MAX_BYTES;
-			updateHeader(d);
-		}, 250);
-	}
-	updateHeader(d);
+	checkSize(
+		d,
+		() => content(d),
+		() => header(d),
+	);
+	header(d);
 	const dirty = d.editor.dirty();
 	if (wasDirty.get(d) !== dirty) {
 		wasDirty.set(d, dirty);
 		host.renderTree();
 		renderChip();
 	}
-}
-
-function utf8Bytes(text: string): number {
-	return new TextEncoder().encode(text).length;
 }
 
 /** What goes to disk: the buffer, with the BOM the file had. */
@@ -332,14 +320,14 @@ async function save(d: Draft, overwrite?: string): Promise<void> {
 		if (box.checked) d.confirmedRun = `${w.agent}:${w.run}`;
 	}
 	d.saving = true;
-	updateHeader(d);
+	header(d);
 	const body = content(d);
 	const snapshot = d.editor.snapshot();
 	try {
 		const r = await writeWorkspaceFile(d.sessionId, d.path, body, overwrite ?? d.baseHash, d.work);
 		saved(d, r.sha256, snapshot);
 	} catch (err) {
-		const e = err instanceof WorkspaceFsError ? err : new WorkspaceFsError(String(err), 0);
+		const e = err instanceof ApiError ? err : new ApiError(0, null, String(err));
 		await failed(d, e, body, snapshot);
 	} finally {
 		d.saving = false;
@@ -365,12 +353,15 @@ function saved(d: Draft, hash: string, snapshot: ReturnType<CodeEditor["snapshot
 
 async function failed(
 	d: Draft,
-	e: WorkspaceFsError,
+	e: ApiError,
 	body: string,
 	snapshot: ReturnType<CodeEditor["snapshot"]>,
 ): Promise<void> {
 	if (e.code === "stale") {
-		d.problem = { kind: "stale", hash: e.sha256 };
+		d.problem = {
+			kind: "stale",
+			hash: typeof e.body.sha256 === "string" ? e.body.sha256 : null,
+		};
 		return;
 	}
 	if (e.code === "session-not-running") {
@@ -404,65 +395,30 @@ async function failed(
 	if (e.status === 0 || e.code === "outcome-unknown") {
 		// The write may or may not have happened: read the file back and
 		// decide by its hash instead of guessing.
-		await settleUnknown(d, body, snapshot);
+		await settle(d, body, snapshot);
 		return;
 	}
 	d.problem = { kind: "error", text: "No se pudo guardar. Tus cambios siguen acá.", retry: true };
 }
 
-async function sha256Hex(text: string): Promise<string | null> {
-	try {
-		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-		return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-	} catch {
-		return null; // no WebCrypto (an insecure origin): can't compare
-	}
-}
-
-/** After an answer that proves nothing: is the disk now what we sent, what we had, or else? */
-async function settleUnknown(
+/** An answer that proves nothing: the file read back decides (editorHost's settleUnknown). */
+async function settle(
 	d: Draft,
 	body: string,
 	snapshot: ReturnType<CodeEditor["snapshot"]>,
 ): Promise<void> {
-	try {
-		const [disk, mine] = await Promise.all([
-			previewWorkspaceFile(d.sessionId, d.path, undefined, d.work),
-			sha256Hex(body),
-		]);
-		const hash = disk.kind === "text" ? (disk.sha256 ?? null) : null;
-		if (mine !== null && hash === mine) {
-			saved(d, hash, snapshot);
-			return;
-		}
-		if (hash === d.baseHash) {
-			d.problem = {
-				kind: "error",
-				text: "No se pudo guardar. Tus cambios siguen acá.",
-				retry: true,
-			};
-			return;
-		}
-		if (mine !== null) {
-			d.problem = { kind: "stale", hash };
-			return;
-		}
-	} catch {
-		// still no answer: say so
-	}
-	d.problem = { kind: "unknown" };
+	const hash = await settleUnknown(d, body, async () => {
+		const disk = await previewWorkspaceFile(d.sessionId, d.path, undefined, d.work);
+		return disk.kind === "text" ? (disk.sha256 ?? null) : null;
+	});
+	if (hash !== null) saved(d, hash, snapshot);
 }
 
 // ── Leaving the editor ──────────────────────────────────────────────────────
 
 async function cancel(d: Draft): Promise<void> {
 	if (d.editor.dirty()) {
-		const ok = await confirmDialog({
-			title: `¿Descartar tus cambios en ${baseName(d.path)}?`,
-			confirmLabel: "Descartar cambios",
-			cancelLabel: "Seguir editando",
-			danger: true,
-		});
+		const ok = await confirmCancel(baseName(d.path));
 		if (!ok || drafts.get(d.key) !== d) return;
 	}
 	drop(d);
@@ -470,13 +426,7 @@ async function cancel(d: Draft): Promise<void> {
 }
 
 async function discardMine(d: Draft): Promise<void> {
-	const ok = await confirmDialog({
-		title: "Descartar tus cambios",
-		message: `Se carga la versión del disco de ${baseName(d.path)} y se pierde lo que escribiste.`,
-		confirmLabel: "Descartar lo mío",
-		cancelLabel: "Cancelar",
-		danger: true,
-	});
+	const ok = await confirmDiscard(baseName(d.path));
 	if (!ok || drafts.get(d.key) !== d) return;
 	drop(d);
 	host.reopen(d.path);
@@ -486,21 +436,9 @@ async function overwrite(d: Draft): Promise<void> {
 	const hash =
 		d.diff?.state === "ready" ? d.diff.hash : d.problem?.kind === "stale" ? d.problem.hash : null;
 	if (hash === null) return;
-	const ok = await confirmDialog({
-		title: `Sobrescribir ${baseName(d.path)}`,
-		message:
-			"La versión actual del archivo se reemplaza por la tuya. Lo que cambió desde que lo abriste se pierde.",
-		confirmLabel: "Sobrescribir",
-		cancelLabel: "Cancelar",
-		danger: true,
-	});
+	const ok = await confirmOverwrite(baseName(d.path));
 	if (!ok || drafts.get(d.key) !== d) return;
 	await save(d, hash);
-}
-
-async function copyMine(d: Draft, origin: HTMLElement): Promise<void> {
-	const ok = await copyText(content(d), origin);
-	showToast(ok ? "Tus cambios se copiaron" : "No se pudo copiar", !ok);
 }
 
 async function showDiff(d: Draft): Promise<void> {
@@ -521,7 +459,7 @@ async function showDiff(d: Draft): Promise<void> {
 		if (drafts.get(d.key) !== d) return;
 		d.diff = null;
 		showToast(
-			err instanceof WorkspaceFsError && err.status === 404
+			err instanceof ApiError && err.status === 404
 				? "El archivo ya no existe en el disco."
 				: "No se pudo leer la versión del disco. Volvé a intentar.",
 			true,
@@ -533,17 +471,7 @@ async function showDiff(d: Draft): Promise<void> {
 // ── Rendering ───────────────────────────────────────────────────────────────
 
 /** The edit pane on screen: kept across re-renders so CodeMirror keeps focus and scroll. */
-let layout: {
-	key: string;
-	root: HTMLElement;
-	dot: HTMLElement;
-	meta: HTMLElement;
-	save: HTMLButtonElement;
-	panel: HTMLElement;
-	body: HTMLElement;
-	merge: { destroy: () => void } | null;
-	mode: "edit" | "loading" | "diff";
-} | null = null;
+let layout: EditorFrame | null = null;
 
 /** Render the selected file's draft into the preview pane. */
 export function renderEditor(pane: HTMLElement): void {
@@ -556,187 +484,35 @@ function renderEdit(d: Draft, pane?: HTMLElement): void {
 	// Without a pane, only the draft already on screen re-renders: an answer
 	// that arrives after the person opened another file never draws over it.
 	if (!pane && layout?.key !== d.key) return;
-	const mode = d.diff === null ? "edit" : d.diff.state === "loading" ? "loading" : "diff";
-	if (layout && layout.key === d.key && layout.mode === mode && layout.root.isConnected) {
-		updateHeader(d);
-		renderPanel(d);
+	if (layout && frameFits(layout, d.key, d)) {
+		refreshFrame(layout);
 		return;
 	}
 	const target = pane ?? layout?.root.parentElement ?? null;
 	if (!target) return;
 	layout?.merge?.destroy();
-	d.editor.unmount();
-
-	const name = baseName(d.path);
-	const saveBtn = button("Guardar", "btn sm primary", () => void save(d));
-	const actions: HTMLElement[] = [
-		button("Cancelar", "btn sm files-edit-cancel", () => void cancel(d)),
-		saveBtn,
-		moreButton(d),
-	];
-	const header = host.header(name, "", actions);
-	header.classList.add("files-edit-header");
-	const nameEl = header.querySelector(".files-preview-name") as HTMLElement;
-	// On a phone the dot alone says it (#387: «Sin guardar» does not fit by
-	// the name), so it carries the words.
-	const dot = el("span", "files-edit-dot", "●");
-	dot.setAttribute("role", "img");
-	dot.setAttribute("aria-label", "Sin guardar");
-	nameEl.prepend(dot);
-	let meta = header.querySelector<HTMLElement>(".files-preview-meta");
-	if (!meta) {
-		meta = el("span", "files-preview-meta");
-		nameEl.after(meta);
-	}
-	meta.setAttribute("aria-live", "polite");
-	const panel = el("div", "files-edit-panel");
-	const body = el("div", "files-edit-body");
-	const root = el("div", "files-edit");
-	root.dataset.mode = mode;
-	root.append(header, panel, body);
-	target.replaceChildren(root);
-	layout = { key: d.key, root, dot, meta, save: saveBtn, panel, body, merge: null, mode };
-
-	if (d.diff === null) {
-		d.editor.mount(body);
-	} else if (d.diff.state === "loading") {
-		body.appendChild(el("p", "files-edit-loading", "Leyendo la versión del disco…"));
-	} else if (mod) {
-		const caption = el("div", "files-edit-diff-caption", "Disco ↔ Tus cambios");
-		body.appendChild(caption);
-		const host2 = el("div", "files-edit-merge");
-		body.appendChild(host2);
-		layout.merge = mod.mountMergeView(host2, {
-			disk: d.diff.disk,
-			mine: d.editor.text(),
-			filename: name,
-			crlf: mod.detectCrlf(d.diff.disk) || mod.detectCrlf(d.editor.text()),
-			wrap: isMobile(),
-		});
-	}
-	updateHeader(d);
-	renderPanel(d);
-}
-
-function moreButton(d: Draft): HTMLElement {
-	const more = button("", "btn sm btn-icon files-edit-more", () => {
-		openActionMenu({
-			title: baseName(d.path),
-			opener: more,
-			anchor: more,
-			anchorAlign: "end",
-			items: [
-				{ id: "copy", label: "Copiar" },
-				{ id: "cancel", label: "Cancelar la edición", sepBefore: true },
-			],
-			onPick: (id) => {
-				if (id === "copy") void copyMine(d, more);
-				else if (id === "cancel") void cancel(d);
-			},
-		});
+	layout = buildFrame(target, {
+		key: d.key,
+		name: baseName(d.path),
+		d,
+		actions: actionsOf(d),
+		wrap: isMobile(),
+		header: (name, actions) => host.header(name, "", actions),
+		overwriteWithoutHash: false,
 	});
-	more.setAttribute("aria-label", "Más acciones del archivo");
-	more.append(fileIcon("more"));
-	return more;
 }
 
-function updateHeader(d: Draft): void {
-	if (!layout || layout.key !== d.key) return;
-	const dirty = d.editor.dirty();
-	layout.dot.hidden = !dirty;
-	layout.meta.classList.toggle("is-dirty", dirty && !d.saving && !d.tooLarge);
-	layout.meta.textContent = d.saving
-		? "Guardando…"
-		: d.tooLarge
-			? "Supera 1 MiB: no se puede guardar desde acá"
-			: dirty
-				? "Sin guardar"
-				: d.savedAt
-					? `Guardado ${clockTime(d.savedAt)}`
-					: "Editando";
-	layout.save.disabled = d.saving || d.tooLarge || !dirty || d.diff !== null;
-	layout.save.setAttribute("aria-busy", String(d.saving));
-}
-
-function renderPanel(d: Draft): void {
-	if (!layout || layout.key !== d.key) return;
-	const panel = layout.panel;
-	panel.replaceChildren();
-	const p = d.problem;
-	panel.hidden = p === null;
-	if (p === null) {
-		panel.removeAttribute("role");
-		return;
-	}
-	panel.setAttribute("role", "alert");
-	const name = baseName(d.path);
-	const text = el("p", "files-edit-panel-text");
-	const actions = el("div", "files-edit-panel-actions");
-	const copyBtn = (): HTMLButtonElement => {
-		const b = button("Copiar lo mío", "btn sm", () => void copyMine(d, b));
-		return b;
+function actionsOf(d: Draft): EditorActions {
+	return {
+		save: () => void save(d),
+		cancel: () => void cancel(d),
+		text: () => content(d),
+		repaint: () => renderEdit(d),
+		showDiff: () => void showDiff(d),
+		overwrite: () => void overwrite(d),
+		discard: () => void discardMine(d),
+		check: () => settle(d, content(d), d.editor.snapshot()),
 	};
-	switch (p.kind) {
-		case "stale": {
-			text.textContent = `⚠ ${name} cambió desde que lo abriste (probablemente lo editó un agente). Tus cambios siguen acá, sin guardar.`;
-			if (d.diff === null) {
-				actions.append(
-					button("Ver lo que cambió", "btn sm", () => void showDiff(d)),
-					copyBtn(),
-				);
-			} else {
-				actions.append(
-					button("Volver a editar", "btn sm", () => {
-						d.diff = null;
-						renderEdit(d);
-						d.editor.focus();
-					}),
-				);
-			}
-			const over = button("Sobrescribir…", "btn sm danger", () => void overwrite(d));
-			// Without the disk's hash there is nothing safe to overwrite against.
-			over.disabled = p.hash === null && d.diff?.state !== "ready";
-			actions.append(
-				over,
-				button("Descartar lo mío…", "btn sm danger", () => void discardMine(d)),
-			);
-			break;
-		}
-		case "gone":
-			text.textContent = `${name} ya no existe en el disco (¿lo movió o borró un agente?). Tus cambios siguen acá.`;
-			actions.append(
-				copyBtn(),
-				button("Descartar lo mío…", "btn sm danger", () => void discardMine(d)),
-			);
-			break;
-		case "unknown":
-			text.textContent =
-				"No se sabe si se guardó: no hubo respuesta. Tus cambios siguen acá; volvé a abrir el archivo para comprobarlo.";
-			actions.append(
-				button("Comprobar", "btn sm", () => {
-					d.problem = null;
-					renderPanel(d);
-					void settleUnknown(d, content(d), d.editor.snapshot()).then(() => {
-						updateHeader(d);
-						renderPanel(d);
-					});
-				}),
-				copyBtn(),
-			);
-			break;
-		case "error":
-			text.textContent = p.text;
-			if (p.retry)
-				actions.append(
-					button("Reintentar", "btn sm", () => {
-						d.problem = null;
-						void save(d);
-					}),
-				);
-			actions.append(copyBtn());
-			break;
-	}
-	panel.append(text, actions);
 }
 
 // ── The header's «● N sin guardar» chip ─────────────────────────────────────
@@ -772,17 +548,12 @@ chipBtn?.addEventListener("click", () => {
 	});
 });
 
-window.addEventListener("beforeunload", (e) => {
-	if (![...drafts.values()].some((d) => d.editor.dirty())) return;
-	e.preventDefault();
-	e.returnValue = "";
-});
+warnOnUnload(() => [...drafts.values()].some((d) => d.editor.dirty()));
 
 // Ctrl/⌘+S anywhere in Files while a file is being edited (CodeMirror has
 // its own binding when it has the focus): save, never the browser's dialog.
 document.getElementById("files-view")?.addEventListener("keydown", (e) => {
-	if (e.defaultPrevented) return; // CodeMirror's own Mod-s already ran
-	if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
+	if (!isSaveKey(e)) return;
 	const d = current();
 	if (!d) return;
 	e.preventDefault();

@@ -14,12 +14,13 @@
  * row says it changed. Nothing is ever overwritten blind.
  */
 
-import { uploadToWorkspace, WorkspaceFsError } from "./api.js";
+import { uploadToWorkspace } from "./api.js";
 import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
 import { workingIn } from "./filesAgents.js";
 import * as edit from "./filesEdit.js";
 import { formatBytes } from "./format.js";
+import { ApiError } from "./http.js";
 import { button, el } from "./ui.js";
 
 /** The backend's caps for one upload request (routes/files.ts, multer). */
@@ -232,7 +233,7 @@ async function run(b: Batch): Promise<void> {
 				};
 			}
 		} catch (err) {
-			const e = err instanceof WorkspaceFsError ? err : new WorkspaceFsError(String(err), 0);
+			const e = err instanceof ApiError ? err : new ApiError(0, null, String(err));
 			if (e.code === "session-not-running") {
 				// The session stopped mid-batch: the rest waits for «Poner en marcha».
 				row.state = { kind: "waiting" };

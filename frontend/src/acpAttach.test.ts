@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { pastedName, uploadError } from "./acpAttach.js";
-import { ApiCodeError } from "./api.js";
+import { ApiError } from "./http.js";
 import { middleCut } from "./sharedRefs.js";
 
 describe("attachments' words", () => {
@@ -19,7 +19,7 @@ describe("attachments' words", () => {
 	});
 	it("each refusal in the design's words, with what can be done", () => {
 		const e = (status: number, code: string | null, body: Record<string, unknown> = {}) =>
-			Object.assign(new ApiCodeError("x", code, status), { body });
+			new ApiError(status, code, "x", body);
 		expect(uploadError(e(415, "unsupported-type"), 1).text).toMatch(
 			/^No se puede adjuntar este tipo/,
 		);

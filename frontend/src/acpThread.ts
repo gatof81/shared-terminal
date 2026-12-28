@@ -1232,12 +1232,11 @@ export class AcpThread {
 			const prev = this.agents;
 			this.agents = new Map(
 				list.map((a) => {
-					const { externalWaits: _w, readyTasks: _r, claimPause: _p, ...rest } = a;
 					const p = prev.get(a.name);
 					const kept = p
 						? { externalWaits: p.externalWaits, readyTasks: p.readyTasks, claimPause: p.claimPause }
 						: {};
-					return [a.name, { ...rest, ...kept }];
+					return [a.name, { ...a, ...kept }];
 				}),
 			);
 			for (const a of list) this.auth.set(a.name, a.authRequired === true);
@@ -1488,8 +1487,8 @@ export class AcpThread {
 			case "conversation": {
 				const c = ev.conversation;
 				if (this.source?.kind !== "conversation" || c.id !== this.source.conversationId) return;
-				// A frame may lack the counts the feed computed: keep what it does not say.
-				this.conversation = { ...this.conversation, ...c } as AcpConversation;
+				// The same view the feed sends (conversationView): it replaces the one read.
+				this.conversation = c;
 				this.changed();
 				return;
 			}

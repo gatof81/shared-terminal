@@ -21,7 +21,6 @@ import {
 	listWorkspaceDir,
 	previewWorkspaceFile,
 	type WorkspaceEntry,
-	WorkspaceFsError,
 	type WorkspaceListing,
 	type WorkspacePreview,
 } from "./api.js";
@@ -39,6 +38,7 @@ import * as uploads from "./filesUpload.js";
 import { formatBytes, libraryDate } from "./format.js";
 import { onRootGitStatus, showGitChange } from "./gitView.js";
 import { highlightCode, languageForFile } from "./highlight.js";
+import { ApiError } from "./http.js";
 import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
 import { activeSessionId, isMobile, sessions } from "./sessionState.js";
@@ -252,7 +252,7 @@ async function loadDir(path: string): Promise<void> {
 		}
 	} catch (err) {
 		if (gen !== generation) return;
-		const status = err instanceof WorkspaceFsError ? err.status : 0;
+		const status = err instanceof ApiError ? err.status : 0;
 		// The work is gone (cleaned) or not this session's: Herramientas shows
 		// it as one state over the whole view, never a retry by another path.
 		// Only its root says so: a subfolder's 404 (deleted since the parent
@@ -300,7 +300,7 @@ async function openPreview(path: string): Promise<void> {
 		data = await previewWorkspaceFile(sessionId, path, signal, stateWork);
 	} catch (err) {
 		if (stale()) return;
-		const httpStatus = err instanceof WorkspaceFsError ? err.status : 0;
+		const httpStatus = err instanceof ApiError ? err.status : 0;
 		setPreview({ status: "error", path, message: (err as Error).message, httpStatus });
 		edit.onPreviewFailed(path, httpStatus);
 		renderPreview();

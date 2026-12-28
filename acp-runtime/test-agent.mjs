@@ -64,8 +64,6 @@
 //   proceso <N>              → starts a process that lives N s, declared
 //                              kept (st keep); how it ended (exit code or signal)
 //                              goes to <state>/test-agent/procs.ndjson
-//   línea vieja <N>          → a task of N s and, in the text, the retired
-//                              `ST-PERSISTENT: <id>` line (it keeps nothing, #511)
 //   tarea tardía <S> <N>     → answers, and S s later (the message settled, the
 //                              slot idle in its claim) opens a task of N s
 //   credencial               → a hash of the session's credential and what the
@@ -411,12 +409,6 @@ async function prompt(sessionId, text) {
 		});
 		await keepTask(sessionId, taskId, "sleep");
 		await say(`Proceso pid ${p.pid}. ${ctx}`);
-	} else if ((m = /^l[ií]nea vieja (\d+)\s*$/im.exec(body))) {
-		// #511: the retired text convention — the line alone keeps nothing.
-		const taskId = `old-${randomUUID().slice(0, 8)}`;
-		update(sessionId, { sessionUpdate: "async_task_spawned", asyncTaskId: taskId, taskType: "shell", name: "línea vieja" });
-		later(sessionId, Number(m[1]) * 1000, () => update(sessionId, { sessionUpdate: "async_task_state_update", asyncTaskId: taskId, state: "completed" }));
-		await say(`Tarea ${taskId}. ${ctx}\nST-PERSISTENT: ${taskId} servidor`);
 	} else if (/^grupo\s*$/im.test(body)) {
 		const taskId = `grp-${randomUUID().slice(0, 8)}`;
 		// Detached = a group of its own; the ignored SIGTERM is inherited by the

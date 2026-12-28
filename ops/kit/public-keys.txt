@@ -23,6 +23,11 @@ NAS_MANUAL_DIR
 RECENT_SESSION_MINUTES
 MIN_FREE_GIB
 RESTORE_TEST_MIN_FREE_GIB
+SESSION_IMAGE_MIN_FREE_GIB
+# Seconds: how long 04 waits for running messages under the claim pause, and how long the backend must stay down
+# after 04 restarted it before the automatic rollback (rollback.sh --auto). Thresholds, not host data.
+CLAIM_DRAIN_SECONDS
+AUTO_ROLLBACK_DOWN_SECONDS
 # Release conf keys (#972, the operator's table in #1246). Values of the format or of the product, not of the host.
 # Format version of the release conf: a small integer, the same on every host.
 KIT_CONF_VERSION

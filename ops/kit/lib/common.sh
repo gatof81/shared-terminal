@@ -314,12 +314,14 @@ process.stdout.write(jwt.sign({sub:u.results[0].id,username:u.results[0].usernam
 
 # approval_code_ok <code> — the codes st-ops asks the owner to write (owner-approval.sh): a deploy's
 # `r<RELEASE>-<sha7>`, an accepted failed verify's `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (7P·2,
-# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it) and a rollback's
-# `r<RELEASE>-<sha7>-rollback`. Each one names what it approves: the body must be exactly `ok <code>`, so an OK
-# for a deploy never approves its rollback. Nothing else: the code goes into the SELECT's comparison as a
-# parameter, but a loose shape would let one code pass for another.
+# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it), a release's
+# `r<RELEASE>-<sha7>-rollback`, `-settle`, `-close` and `-auto-rollback` (the chain's automatic rollback enabled), the
+# kit's `kit-<sha7>`, the session image's `img-<sha7>` and a cleanup plan's `clean-<12 hex>`. Each one names what it approves: the body must be exactly `ok <code>`, so
+# an OK for a deploy never approves its rollback, nor a kit update a session image. Nothing else: the code goes
+# into the SELECT's comparison as a parameter, but a loose shape would let one code pass for another.
 approval_code_ok() {
-	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-verify-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5}|-rollback)?$ ]]
+	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-verify-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5}|-rollback|-settle|-close|-auto-rollback)?$ ||
+		$1 =~ ^(kit|img)-[0-9a-f]{7}$ || $1 =~ ^clean-[0-9a-f]{12}$ ]]
 }
 
 # ── Session containers ───────────────────────────────────────────────────────
@@ -795,6 +797,10 @@ if d.get("Running") and not any(k in c for k in ("tmux-attach", "tmux new-sessio
 #               REVIEWED (reviewed_at set) is reported and not waited for either: no runner takes an
 #               `uncertain` (only the owner's requeue moves it), so a restart can neither cut nor run it, and
 #               the review is the person closing the interruption. An unreviewed one still blocks.
+#               With KIT_PENDING_HELD=1 (04 ordered the claim pause and the backend confirmed it; 01, which only
+#               warns, because 04 will) a `pending` message is listed and not waited for either: under the pause
+#               no runner takes it, so the restart cannot cut it, and the new backend (which starts without the
+#               pause) takes it. What blocks is what RUNS: `running`, and an unreviewed `uncertain`.
 # Returns 0 clear, 3 busy (each reason printed), 1 could not decide (a probe failed: fail closed).
 ops_gate() {
 	local busy=0 f st rows out list
@@ -863,16 +869,18 @@ for l in sys.stdin:
 	# With the backend down (KIT_DB=stopped: bin/rollback.sh) no open message can move: no runner takes one or
 	# finishes one against a backend that does not answer, so waiting for them is waiting forever. They are listed,
 	# never waited for, as for deleted agents; everything else of this gate still holds.
-	out=$(KIT_DB_DOWN=$([ "$KIT_DB" = stopped ] && echo 1) python3 -I -c '
+	out=$(KIT_DB_DOWN=$([ "$KIT_DB" = stopped ] && echo 1) KIT_PENDING_HELD=${KIT_PENDING_HELD-} python3 -I -c '
 import json, os, sys
 excl = set(int(x) for x in sys.argv[2:])
 down = os.environ.get("KIT_DB_DOWN") == "1"
+held = os.environ.get("KIT_PENDING_HELD") == "1"
 passed = 0
 for r in json.loads(sys.argv[1]):
     if r["state"] == "uncertain" and r.get("reviewed") and r["id"] not in excl:
         passed += 1
         continue
-    tag = "excluded (operator)" if r["id"] in excl else "info (not waited for: the backend is down)" if down else "busy"
+    tag = ("excluded (operator)" if r["id"] in excl else "info (not waited for: the backend is down)" if down
+           else "info (not waited for: held by the claim pause)" if held and r["state"] == "pending" else "busy")
     print("  %s: acp message #%s to @%s %s" % (tag, r["id"], r["name"], r["state"]))
 print("  info: uncertain messages already reviewed by the person (not waited for): %d" % passed)' "$rows" "${excl[@]}") || return 1
 	[ -z "$out" ] || echo "$out"
@@ -884,10 +892,52 @@ print("  info: uncertain messages already reviewed by the person (not waited for
 	return 0
 }
 
-# gate_or_exit [ids…] — ops_gate, then exit 3 (busy) or 1 (undecidable) unless clear.
+# ── The claim pause (#513) ──────────────────────────────────────────────────
+# The backend's own pause for a deploy (backend/src/acp/claimPause.ts): while it holds, no claim of any agent takes
+# a message; what runs ends; what waits stays pending. It lapses 30 min after the last order, and a backend that
+# starts clears it. Ordered with a fixed `docker exec` into the app (no network, no cookie), one line back.
+# claims_pause — orders (or renews) it; KIT_PENDING_HELD=1 only when the backend answers that it holds, otherwise 0:
+# a backend that cannot pause has its pending messages waited for, as before.
+KIT_PENDING_HELD=0
+claims_pause() {
+	local out
+	out=$(docker exec "$(app_id)" node dist/claimPauseCli.js pause 2>/dev/null) || out=''
+	if [[ $out =~ ^CLAIM_PAUSE=on\ until=[0-9TZ:.-]+\ by=kit$ ]]; then
+		KIT_PENDING_HELD=1
+		echo "  claim pause: on (${out#*until=}): pending messages wait for the new backend"
+	else
+		KIT_PENDING_HELD=0
+		echo "  claim pause: the backend did not confirm it: pending messages are waited for"
+	fi
+}
+# claims_resume — lifts it (a 04 that stops before the restart). Best effort: unlifted, it lapses by itself.
+claims_resume() {
+	[ "$KIT_PENDING_HELD" = 1 ] || return 0
+	docker exec "$(app_id)" node dist/claimPauseCli.js resume >/dev/null 2>&1 && echo "  claim pause: lifted" ||
+		echo "  claim pause: could not lift it (it lapses by itself within 30 min)"
+	KIT_PENDING_HELD=0
+}
+# ops_gate_drained [ids…] — ops_gate; under the pause, a busy answer is asked again every 10 s, renewing the pause,
+# for up to CLAIM_DRAIN_SECONDS (host.conf, ≤ 1500: under the pause's 30 min): the running messages end on their
+# own and nothing new starts. Same codes as ops_gate; an undecided probe is never retried.
+ops_gate_drained() {
+	local rc=0 waited=0 max=${H[CLAIM_DRAIN_SECONDS]-0}
+	[ "$max" -le 1500 ] || max=1500
+	while :; do
+		rc=0
+		ops_gate "$@" || rc=$?
+		[ "$rc" = 3 ] && [ "$KIT_PENDING_HELD" = 1 ] && [ "$waited" -lt "$max" ] || return "$rc"
+		echo "  waiting for the running messages under the claim pause (${waited}s of ${max}s)"
+		sleep 10
+		waited=$((waited + 10))
+		claims_pause >/dev/null
+	done
+}
+
+# gate_or_exit [ids…] — ops_gate (drained under the claim pause), then exit 3 (busy) or 1 (undecidable) unless clear.
 gate_or_exit() {
 	local rc=0
-	ops_gate "$@" || rc=$?
+	ops_gate_drained "$@" || rc=$?
 	case $rc in
 	0) return 0 ;;
 	3) busy "an incompatible operation is in flight (see above): nothing was changed; retry later" ;;

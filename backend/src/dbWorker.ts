@@ -55,8 +55,17 @@ function open(): DatabaseSync {
 	pragma("synchronous = FULL");
 	pragma("foreign_keys = ON");
 	pragma("busy_timeout = 5000");
-	if (
-		!create &&
+	// A file this opens to create is initialised from the start: the ledger
+	// `migrateDb` reads is what tells an initialised database from any other.
+	if (create)
+		db.prepare(
+			`CREATE TABLE schema_migrations (
+                        version     INTEGER PRIMARY KEY,
+                        description TEXT NOT NULL,
+                        applied_at  TEXT NOT NULL DEFAULT (datetime('now'))
+                )`,
+		).run();
+	else if (
 		db
 			.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
 			.all().length === 0
@@ -88,10 +97,8 @@ function toNumbers(row: Row): Row {
 }
 
 function serve(): void {
-	const counters = db.prepare(
-		"SELECT total_changes() AS total, changes() AS changes, last_insert_rowid() AS last",
-	);
-	const read = () => counters.all()[0] as { total: number; changes: number; last: number };
+	const counters = db.prepare("SELECT total_changes() AS total, changes() AS changes");
+	const read = () => counters.all()[0] as { total: number; changes: number };
 
 	/**
 	 * How many parameters the statement reads. node:sqlite binds a missing one
@@ -137,7 +144,6 @@ function serve(): void {
 		let rows: Row[];
 		let before: ReturnType<typeof read>;
 		let after: ReturnType<typeof read>;
-		const started = performance.now();
 		try {
 			stmt.setReadBigInts(true);
 			before = read();
@@ -170,11 +176,7 @@ function serve(): void {
 		port!.postMessage({
 			id,
 			results,
-			meta: {
-				changes: wrote ? after.changes : 0,
-				duration: performance.now() - started,
-				last_row_id: wrote ? after.last : 0,
-			},
+			meta: { changes: wrote ? after.changes : 0 },
 		});
 	};
 

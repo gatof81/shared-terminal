@@ -2,9 +2,9 @@
  * agentInstructions.ts — «Instrucciones» of «Ajustes del agente» (#938 §1):
  * the agent's `~/.claude/CLAUDE.md` as it is on its disk (read inside its
  * container, backend acp/agentDisk.ts), shown rendered or as source, and
- * edited with Files' editor (CMP-22): CodeMirror from codeEditor.ts, a
- * draft in memory per agent, Ctrl/⌘+S, the `409 stale` panel with the same
- * actions and words as Files (filesEdit.ts). The draft outlives the dialog:
+ * edited with Files' editor (CMP-22, editorHost.ts): a draft in memory per
+ * agent, Ctrl/⌘+S, the `409 stale` panel with the same actions and words as
+ * Files. The draft outlives the dialog:
  * closing it or opening another agent never asks; only closing the tab warns.
  *
  * When it takes effect is the runner's (docs/ACP_AGENTS.md §2a): a topic's
@@ -34,15 +34,29 @@ import {
 	acpGetInstructions,
 	acpPutInstructions,
 } from "./api.js";
-import { copyText } from "./clipboard.js";
 import type { CodeEditor } from "./codeEditor.js";
-import { openActionMenu } from "./components/actionMenu.js";
-import { confirmDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
-import { fileIcon } from "./fileIcons.js";
-import { EDIT_MAX_BYTES } from "./filesEdit.js";
+import {
+	buildFrame,
+	checkSize,
+	confirmCancel,
+	confirmDiscard,
+	confirmOverwrite,
+	EDIT_MAX_BYTES,
+	type EditDraft,
+	type EditorActions,
+	type EditorFrame,
+	frameFits,
+	isSaveKey,
+	loadEditor,
+	refreshFrame,
+	settleUnknown,
+	updateHeader,
+	utf8Bytes,
+	warnOnUnload,
+} from "./editorHost.js";
 import { codeView, MARKDOWN_RENDER_MAX_CHARS } from "./filesView.js";
-import { clockTime, formatBytes } from "./format.js";
+import { formatBytes } from "./format.js";
 import { renderMarkdown } from "./markdown.js";
 import { routeHash } from "./router.js";
 import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
@@ -50,22 +64,7 @@ import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./u
 const FILE = "CLAUDE.md";
 const PATH_LABEL = "~/.claude/CLAUDE.md";
 
-type Problem =
-	| { kind: "stale"; hash: string | null }
-	| { kind: "error"; text: string; retry: boolean }
-	| { kind: "unknown" };
-
-interface Draft {
-	editor: CodeEditor;
-	/** What the buffer started from (or was last saved as); null = there was no file. */
-	baseHash: string | null;
-	saving: boolean;
-	savedAt: Date | null;
-	tooLarge: boolean;
-	problem: Problem | null;
-	diff: null | { state: "loading" } | { state: "ready"; disk: string; hash: string | null };
-	confirming: boolean;
-}
+type Draft = EditDraft;
 
 interface AgentState {
 	read:
@@ -83,7 +82,6 @@ interface AgentState {
 }
 
 const states = new Map<string, AgentState>();
-let mod: typeof import("./codeEditor.js") | null = null;
 let markdownMode: "rendered" | "source" = "rendered";
 
 function stateOf(name: string): AgentState {
@@ -108,17 +106,8 @@ let parts: {
 	content: HTMLElement;
 	memory: HTMLElement;
 } | null = null;
-/** The editor's layout, kept across repaints so CodeMirror keeps focus and scroll. */
-let layout: {
-	name: string;
-	root: HTMLElement;
-	dot: HTMLElement;
-	meta: HTMLElement;
-	save: HTMLButtonElement;
-	panel: HTMLElement;
-	merge: { destroy: () => void } | null;
-	mode: "edit" | "loading" | "diff";
-} | null = null;
+/** The editor's frame (keyed by the agent's name), kept across repaints. */
+let layout: EditorFrame | null = null;
 
 /** Show agent `a`'s instructions in `host` (the tab's panel). Reads them on the first show. */
 export function showInstructions(host: HTMLElement, a: AcpAgentInfo): void {
@@ -170,7 +159,7 @@ export function sessionSynced(): void {
 function unmountEditor(): void {
 	if (!layout) return;
 	layout.merge?.destroy();
-	const s = states.get(layout.name);
+	const s = states.get(layout.key);
 	s?.draft?.editor.unmount();
 	// A draft with nothing to come back to is dropped (as Files' `leave`).
 	const d = s?.draft;
@@ -359,17 +348,14 @@ async function beginEdit(name: string): Promise<void> {
 	if (s.opening || s.draft) return;
 	s.opening = true;
 	render();
-	const [loaded, read] = await Promise.allSettled([
-		mod ? Promise.resolve(mod) : import("./codeEditor.js"),
-		acpGetInstructions(name),
-	]);
+	const [loaded, read] = await Promise.allSettled([loadEditor(), acpGetInstructions(name)]);
 	s.opening = false;
 	if (loaded.status === "rejected") {
 		showToast("No se pudo cargar el editor. Volvé a intentar.", true);
 		render();
 		return;
 	}
-	mod = loaded.value;
+	const mod = loaded.value;
 	if (read.status === "rejected") {
 		s.read = { state: "error", err: diskError(read.reason) };
 		render();
@@ -406,7 +392,10 @@ async function beginEdit(name: string): Promise<void> {
 	draft.editor.focus();
 }
 
-let sizeTimer: ReturnType<typeof setTimeout> | null = null;
+/** The frame's header, if this agent's draft is the one on screen. */
+function header(name: string): void {
+	if (layout?.key === name) updateHeader(layout);
+}
 
 function changed(name: string, d: Draft): void {
 	const s = stateOf(name);
@@ -417,17 +406,12 @@ function changed(name: string, d: Draft): void {
 			parts.savedEl.hidden = true;
 		}
 	}
-	// As Files: under a third of the cap in UTF-16 units it can't exceed it in bytes.
-	if (d.editor.length * 3 <= EDIT_MAX_BYTES) d.tooLarge = false;
-	else {
-		if (sizeTimer !== null) clearTimeout(sizeTimer);
-		sizeTimer = setTimeout(() => {
-			sizeTimer = null;
-			d.tooLarge = new TextEncoder().encode(d.editor.text()).length > EDIT_MAX_BYTES;
-			updateHeader(name, d);
-		}, 250);
-	}
-	updateHeader(name, d);
+	checkSize(
+		d,
+		() => d.editor.text(),
+		() => header(name),
+	);
+	header(name);
 }
 
 function busyNow(a: AcpAgentInfo | null): boolean {
@@ -444,7 +428,7 @@ async function save(name: string, d: Draft, overwrite?: string | null): Promise<
 		return;
 	}
 	d.saving = true;
-	updateHeader(name, d);
+	header(name);
 	const body = d.editor.text();
 	const snapshot = d.editor.snapshot();
 	try {
@@ -533,56 +517,30 @@ async function failed(
 		return;
 	}
 	if (e.status === 0 || e.code === "outcome-unknown") {
-		await settleUnknown(name, d, body, snapshot);
+		await settle(name, d, body, snapshot);
 		return;
 	}
 	d.problem = { kind: "error", text: "No se pudo guardar. Tus cambios siguen acá.", retry: true };
 }
 
-async function sha256Hex(text: string): Promise<string | null> {
-	try {
-		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-		return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-	} catch {
-		return null;
-	}
-}
-
-/** An answer that proves nothing: read the file back and decide by its hash (as Files). */
-async function settleUnknown(
+/** An answer that proves nothing: the file read back decides (editorHost's settleUnknown). */
+async function settle(
 	name: string,
 	d: Draft,
 	body: string,
 	snapshot: ReturnType<CodeEditor["snapshot"]>,
 ): Promise<void> {
-	try {
-		const [disk, mine] = await Promise.all([acpGetInstructions(name), sha256Hex(body)]);
-		const hash = disk.exists ? disk.sha256 : null;
-		if (mine !== null && hash === mine) {
-			saved(name, d, hash, disk.size, body, snapshot);
-			return;
-		}
-		if (hash === d.baseHash) {
-			d.problem = {
-				kind: "error",
-				text: "No se pudo guardar. Tus cambios siguen acá.",
-				retry: true,
-			};
-			return;
-		}
-		if (mine !== null) {
-			d.problem = { kind: "stale", hash };
-			return;
-		}
-	} catch {
-		// still no answer: say so
-	}
-	d.problem = { kind: "unknown" };
+	const hash = await settleUnknown(d, body, async () => {
+		const disk = await acpGetInstructions(name);
+		return disk.exists ? disk.sha256 : null;
+	});
+	// Same hash, same bytes: the disk's size is the body's.
+	if (hash !== null) saved(name, d, hash, utf8Bytes(body), body, snapshot);
 }
 
 function drop(name: string): void {
 	const s = stateOf(name);
-	if (layout?.name === name) {
+	if (layout?.key === name) {
 		layout.merge?.destroy();
 		layout = null;
 	}
@@ -592,12 +550,7 @@ function drop(name: string): void {
 
 async function cancel(name: string, d: Draft): Promise<void> {
 	if (d.editor.dirty()) {
-		const ok = await confirmDialog({
-			title: `¿Descartar tus cambios en ${FILE}?`,
-			confirmLabel: "Descartar cambios",
-			cancelLabel: "Seguir editando",
-			danger: true,
-		});
+		const ok = await confirmCancel(FILE);
 		if (!ok || stateOf(name).draft !== d) return;
 	}
 	drop(name);
@@ -605,13 +558,7 @@ async function cancel(name: string, d: Draft): Promise<void> {
 }
 
 async function discardMine(name: string, d: Draft): Promise<void> {
-	const ok = await confirmDialog({
-		title: "Descartar tus cambios",
-		message: `Se carga la versión del disco de ${FILE} y se pierde lo que escribiste.`,
-		confirmLabel: "Descartar lo mío",
-		cancelLabel: "Cancelar",
-		danger: true,
-	});
+	const ok = await confirmDiscard(FILE);
 	if (!ok || stateOf(name).draft !== d) return;
 	drop(name);
 	if (agent?.name === name) void load(name);
@@ -622,21 +569,9 @@ async function overwriteDisk(name: string, d: Draft): Promise<void> {
 	if (!known) return;
 	const hash =
 		d.diff?.state === "ready" ? d.diff.hash : d.problem?.kind === "stale" ? d.problem.hash : null;
-	const ok = await confirmDialog({
-		title: `Sobrescribir ${FILE}`,
-		message:
-			"La versión actual del archivo se reemplaza por la tuya. Lo que cambió desde que lo abriste se pierde.",
-		confirmLabel: "Sobrescribir",
-		cancelLabel: "Cancelar",
-		danger: true,
-	});
+	const ok = await confirmOverwrite(FILE);
 	if (!ok || stateOf(name).draft !== d) return;
 	await save(name, d, hash);
-}
-
-async function copyMine(d: Draft, origin: HTMLElement): Promise<void> {
-	const ok = await copyText(d.editor.text(), origin);
-	showToast(ok ? "Tus cambios se copiaron" : "No se pudo copiar", !ok);
 }
 
 async function showDiff(name: string, d: Draft): Promise<void> {
@@ -661,171 +596,44 @@ async function showDiff(name: string, d: Draft): Promise<void> {
 	render();
 }
 
-// ── The editor's rendering (filesEdit.ts's shape and classes) ───────────────
+// ── The editor on screen (editorHost.ts, as Files) ─────────────────────────
 
 function renderEdit(name: string, d: Draft): void {
 	if (!parts) return;
-	const mode = d.diff === null ? "edit" : d.diff.state === "loading" ? "loading" : "diff";
-	if (layout && layout.name === name && layout.mode === mode && layout.root.isConnected) {
-		updateHeader(name, d);
-		renderPanel(name, d);
+	if (layout && frameFits(layout, name, d)) {
+		refreshFrame(layout);
 		return;
 	}
 	layout?.merge?.destroy();
-	d.editor.unmount();
-	const saveBtn = button("Guardar", "btn sm primary", () => void save(name, d));
-	const header = el("div", "files-preview-header files-edit-header");
-	const title = el("div", "files-preview-title");
-	const nameEl = el("span", "files-preview-name", FILE);
-	const dot = el("span", "files-edit-dot", "●");
-	dot.setAttribute("aria-hidden", "true");
-	nameEl.prepend(dot);
-	const meta = el("span", "files-preview-meta");
-	meta.setAttribute("aria-live", "polite");
-	title.append(nameEl, meta);
-	const actions = el("div", "files-preview-actions");
-	actions.append(
-		button("Cancelar", "btn sm files-edit-cancel", () => void cancel(name, d)),
-		saveBtn,
-		moreButton(name, d),
-	);
-	header.append(title, actions);
-	const problem = el("div", "files-edit-panel");
-	const body = el("div", "files-edit-body");
-	const root = el("div", "files-edit agent-disk-edit");
-	root.dataset.mode = mode;
-	root.append(header, problem, body);
+	layout = buildFrame(parts.content, {
+		key: name,
+		name: FILE,
+		d,
+		actions: actionsOf(name, d),
+		wrap: true,
+		className: "agent-disk-edit",
+		// A null hash here is «there is no file»: overwriting it is a create.
+		overwriteWithoutHash: true,
+	});
 	// Ctrl/⌘+S anywhere in the editor's frame (CodeMirror binds it when it has the focus).
-	root.addEventListener("keydown", (e) => {
-		if (e.defaultPrevented) return;
-		if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
+	layout.root.addEventListener("keydown", (e) => {
+		if (!isSaveKey(e)) return;
 		e.preventDefault();
 		void save(name, d);
 	});
-	parts.content.replaceChildren(root);
-	layout = { name, root, dot, meta, save: saveBtn, panel: problem, merge: null, mode };
-	if (d.diff === null) d.editor.mount(body);
-	else if (d.diff.state === "loading")
-		body.append(el("p", "files-edit-loading", "Leyendo la versión del disco…"));
-	else if (mod) {
-		body.append(el("div", "files-edit-diff-caption", "Disco ↔ Tus cambios"));
-		const host = el("div", "files-edit-merge");
-		body.append(host);
-		layout.merge = mod.mountMergeView(host, {
-			disk: d.diff.disk,
-			mine: d.editor.text(),
-			filename: FILE,
-			crlf: mod.detectCrlf(d.diff.disk) || mod.detectCrlf(d.editor.text()),
-			wrap: true,
-		});
-	}
-	updateHeader(name, d);
-	renderPanel(name, d);
 }
 
-function moreButton(name: string, d: Draft): HTMLElement {
-	const more = button("", "btn sm btn-icon files-edit-more", () => {
-		openActionMenu({
-			title: FILE,
-			opener: more,
-			anchor: more,
-			anchorAlign: "end",
-			items: [
-				{ id: "copy", label: "Copiar" },
-				{ id: "cancel", label: "Cancelar la edición", sepBefore: true },
-			],
-			onPick: (id) => {
-				if (id === "copy") void copyMine(d, more);
-				else if (id === "cancel") void cancel(name, d);
-			},
-		});
-	});
-	more.setAttribute("aria-label", "Más acciones del archivo");
-	more.append(fileIcon("more"));
-	return more;
-}
-
-function updateHeader(name: string, d: Draft): void {
-	if (!layout || layout.name !== name) return;
-	const dirty = d.editor.dirty();
-	layout.dot.hidden = !dirty;
-	layout.meta.textContent = d.saving
-		? "Guardando…"
-		: d.tooLarge
-			? "Supera 1 MiB: no se puede guardar desde acá"
-			: dirty
-				? "Sin guardar"
-				: d.savedAt
-					? `Guardado ${clockTime(d.savedAt)}`
-					: "Editando";
-	layout.save.disabled = d.saving || d.tooLarge || !dirty || d.diff !== null;
-	layout.save.setAttribute("aria-busy", String(d.saving));
-}
-
-function renderPanel(name: string, d: Draft): void {
-	if (!layout || layout.name !== name) return;
-	const box = layout.panel;
-	box.replaceChildren();
-	const p = d.problem;
-	box.hidden = p === null;
-	if (p === null) {
-		box.removeAttribute("role");
-		return;
-	}
-	box.setAttribute("role", "alert");
-	const text = el("p", "files-edit-panel-text");
-	const actions = el("div", "files-edit-panel-actions");
-	const copyBtn = (): HTMLButtonElement => {
-		const b = button("Copiar lo mío", "btn sm", () => void copyMine(d, b));
-		return b;
+function actionsOf(name: string, d: Draft): EditorActions {
+	return {
+		save: () => void save(name, d),
+		cancel: () => void cancel(name, d),
+		text: () => d.editor.text(),
+		repaint: render,
+		showDiff: () => void showDiff(name, d),
+		overwrite: () => void overwriteDisk(name, d),
+		discard: () => void discardMine(name, d),
+		check: () => settle(name, d, d.editor.text(), d.editor.snapshot()),
 	};
-	switch (p.kind) {
-		case "stale": {
-			text.textContent = `⚠ ${FILE} cambió desde que lo abriste (probablemente lo editó un agente). Tus cambios siguen acá, sin guardar.`;
-			if (d.diff === null)
-				actions.append(
-					button("Ver lo que cambió", "btn sm", () => void showDiff(name, d)),
-					copyBtn(),
-				);
-			else
-				actions.append(
-					button("Volver a editar", "btn sm", () => {
-						d.diff = null;
-						render();
-						d.editor.focus();
-					}),
-				);
-			actions.append(
-				button("Sobrescribir…", "btn sm danger", () => void overwriteDisk(name, d)),
-				button("Descartar lo mío…", "btn sm danger", () => void discardMine(name, d)),
-			);
-			break;
-		}
-		case "unknown":
-			text.textContent =
-				"No se sabe si se guardó: no hubo respuesta. Tus cambios siguen acá; volvé a abrir el archivo para comprobarlo.";
-			actions.append(
-				button("Comprobar", "btn sm", () => {
-					d.problem = null;
-					renderPanel(name, d);
-					void settleUnknown(name, d, d.editor.text(), d.editor.snapshot()).then(() => render());
-				}),
-				copyBtn(),
-			);
-			break;
-		case "error":
-			text.textContent = p.text;
-			if (p.retry)
-				actions.append(
-					button("Reintentar", "btn sm", () => {
-						d.problem = null;
-						void save(name, d);
-					}),
-				);
-			actions.append(copyBtn());
-			break;
-	}
-	box.append(text, actions);
 }
 
 /** Some agent's instructions have a draft with changes (closing the tab warns). */
@@ -834,8 +642,4 @@ function anyDirty(): boolean {
 	return false;
 }
 
-window.addEventListener("beforeunload", (e) => {
-	if (!anyDirty()) return;
-	e.preventDefault();
-	e.returnValue = "";
-});
+warnOnUnload(anyDirty);

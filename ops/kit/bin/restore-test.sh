@@ -12,10 +12,17 @@
 #   5. db:migrate on it: the ledger at the target's version, integrity, no foreign key violation, every table with
 #      the rows it had (a table the release declares dropped excepted);
 #   6. db:migrate again: nothing changes (schema, rows, ledger);
-#   7. acp:invariants on the migrated copy: no violation.
+#   7. acp:invariants on the migrated copy: no violation;
+#   8. the previous image (FROM_IMAGE, what a rollback goes back to) started on the migrated copy, without network
+#      or the Docker socket: its /health has to answer. With that, every check above passed and a rollback that the
+#      Manager gate does not concern (the previous image knows the Manager), it prints the release's evidence for an
+#      automatic rollback, `ROLLBACK_EVIDENCE=yes image=<FROM_IMAGE> ledger=<v> manager-gate=not-needed`, and keeps it
+#      in rollback-evidence.txt: st-ops offers the owner that option only with this line (ops/st-ops/README.md).
 # The only production value it reads is the app container's SECRETS_ENCRYPTION_KEY (the restore refuses without
 # the key that encrypted the backup), as 02b does, straight into the restore's environment: never printed or
-# written. The destination and the image are removed at the end, whatever happened.
+# written; the previous image also gets a throwaway JWT_SECRET (it refuses to start without one), drawn here and
+# never kept. The destination, the image and the previous image's container are removed at the end, whatever
+# happened.
 #
 # Usage: bash bin/restore-test.sh <LOG>
 # Output: <LOG>/restore-test-<UTC>/ (build, restore and migration logs, the snapshots, the invariants' counts)
@@ -51,13 +58,15 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$LOG/restore-test-$STAMP
 DEST=$BASE/st-restore-test-r$REL-$STAMP
 PROBE=st-restore-test:${TARGET:0:12}
+OLDBOOT=st-restore-test-old-r$REL-$STAMP
 mkdir "$OUT" || stop "mkdir $OUT"
 mkdir -m 0700 "$DEST" "$DEST/db" "$DEST/ws" || stop "mkdir $DEST"
 cleanup() {
+	docker rm -f "$OLDBOOT" >/dev/null 2>&1
 	rm -rf -- "$DEST"
 	wait_image_unused "$PROBE" 60 >/dev/null 2>&1
 	docker image rm "$PROBE" >/dev/null 2>&1
-	echo "  removed $DEST and $PROBE"
+	echo "  removed $DEST, $PROBE and $OLDBOOT"
 }
 # Keep the step's own status for the result line: cleanup must not replace it.
 # shellcheck disable=SC2154 # _rc is assigned inside the trap string itself
@@ -73,7 +82,7 @@ probe() {
 	local opts=()
 	while [ "$1" != -- ]; do opts+=("$1") && shift; done
 	shift
-	docker run --rm --network none -e NODE_ENV=production -e LOG_LEVEL=warn "${opts[@]}" "$PROBE" "$@" </dev/null
+	docker run --rm --pull never --network none --security-opt no-new-privileges -e NODE_ENV=production -e LOG_LEVEL=warn "${opts[@]}" "$PROBE" "$@" </dev/null
 }
 # The copy as numbers, one line each, sorted: every table's rows, every schema object's sql hashed, the ledger,
 # integrity_check and the foreign key violations. Never a row or a value.
@@ -144,5 +153,37 @@ echo "── acp:invariants on the migrated copy ──"
 probe -v "$DEST/db:/db" -- npm run -s acp:invariants -- /db/db.sqlite --counts >"$OUT/invariants.txt" 2>&1
 RC=$?
 chk "acp:invariants: no violation (invariants.txt)" "rc=$RC" rc=0
+
+echo "── the previous image on the migrated copy ──"
+OLD=$(cat "$LOG/old-image.txt")
+[ "$OLD" = "${R[FROM_IMAGE]}" ] || stop "old-image.txt is not FROM_IMAGE"
+jwt() { echo "JWT_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"; }
+# What a rollback starts: the previous backend over the schema this release leaves. Its boot writes into the copy
+# (its own migrations find nothing to do, the runner files go to /ws), which is thrown away; no Docker socket, so its
+# reconcile and its runners only log that Docker does not answer.
+docker run -d --name "$OLDBOOT" --pull never --network none --security-opt no-new-privileges --env-file <(key; jwt) \
+	-e NODE_ENV=production -e LOG_LEVEL=warn -e PORT=3001 -e DB_PATH=/db/db.sqlite -e WORKSPACE_ROOT=/ws \
+	-v "$DEST/db:/db" -v "$DEST/ws:/ws" "$OLD" >/dev/null 2>"$OUT/old-image-run.log" || stop "the previous image did not start (old-image-run.log)"
+BOOTED=no
+for _ in $(seq 1 60); do
+	# shellcheck disable=SC2016 # JavaScript, not shell
+	[ "$(docker exec "$OLDBOOT" node -e 'fetch("http://127.0.0.1:3001/health").then((r) => r.text()).then((t) => process.stdout.write(t), () => process.exit(1))' 2>/dev/null)" = '{"ok":true}' ] &&
+		BOOTED=yes && break
+	[ "$(docker inspect "$OLDBOOT" --format '{{.State.Running}}' 2>/dev/null)" = true ] || break
+	sleep 2
+done
+docker logs "$OLDBOOT" >"$OUT/old-image-boot.log" 2>&1
+chk "the previous image ${OLD:7:12} answers /health on the migrated copy (old-image-boot.log)" "$BOOTED" yes
+OLDMAX=$(ledger_versions_in_image "$OLD" | tail -1)
+if [[ $OLDMAX =~ ^[0-9]+$ ]] && [ "$OLDMAX" -ge "$MANAGER_SCHEMA" ]; then
+	MGR=not-needed
+	echo "  ok: the Manager gate does not concern this rollback: the previous image knows the Manager (migrations up to $OLDMAX)"
+else
+	MGR=applies
+	echo "  note: the Manager gate concerns this rollback (the previous image's migrations end at ${OLDMAX:-?}): no evidence for an automatic one"
+fi
 echo "  results: $OUT"
+if [ "$FAIL" = 0 ] && [ "$BOOTED" = yes ] && [ "$MGR" = not-needed ]; then
+	echo "ROLLBACK_EVIDENCE=yes image=$OLD ledger=$(expected_ledger) manager-gate=not-needed" | tee "$OUT/rollback-evidence.txt"
+fi
 [ "$FAIL" = 0 ]

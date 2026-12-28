@@ -36,13 +36,27 @@ import {
 	saveErrorText,
 	sidebarAgentStatus,
 	splitByAgent,
-	teamState,
+	teamState as teamStateOf,
 	topicTimeline,
 	typedParts,
 	upsert,
 } from "./acpModel.js";
-import type { AcpActivity, AcpMessage, AcpWait } from "./api.js";
+import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait, AcpWaitReason } from "./api.js";
 import { wait } from "./waitModel.testutil.js";
+
+/** An agent's load as every read answers it (all of it, empty), with `over` on top. */
+const load = (over: Partial<AcpAgentInfo> = {}) => ({
+	running: [],
+	pending: 0,
+	waitingInput: false,
+	runningIn: [],
+	queue: [],
+	waitingFor: [],
+	heldBy: [],
+	questions: [],
+	externalWaits: [],
+	...over,
+});
 
 const msg = (id: number, over: Partial<AcpMessage> = {}): AcpMessage => ({
 	id,
@@ -347,6 +361,8 @@ describe("effort", () => {
 });
 
 describe("teamState (the seven words)", () => {
+	const teamState = (a: Partial<AcpAgentInfo>, c: Parameters<typeof teamStateOf>[1]) =>
+		teamStateOf(load(a), c);
 	const ctx = {
 		here: "c1",
 		titleOf: (id: string) => (id === "c2" ? "Optimización de CI" : null),
@@ -375,8 +391,8 @@ describe("teamState (the seven words)", () => {
 				{
 					runningIn: [{ id: 1, conversationId: "c2", work: null }],
 					queue: [
-						{ id: 2, conversationId: "c1", work: null },
-						{ id: 3, conversationId: "c1", work: null },
+						{ id: 2, conversationId: "c1", work: null, wait: { reason: "starting" } },
+						{ id: 3, conversationId: "c1", work: null, wait: { reason: "starting" } },
 					],
 				},
 				ctx,
@@ -397,10 +413,13 @@ describe("teamState (the seven words)", () => {
 		expect(label({ runningIn: [at(1, "c1"), at(2, "c2"), at(3, "c9", "w")] })).toBe(
 			"trabajando aquí y en 2 más",
 		);
-		expect(label({ runningIn: [at(1, "c2"), at(2, "c9")], queue: [at(3, "c1")] })).toBe(
-			"ocupado en «Optimización de CI» y 1 más · 1 en cola",
-		);
-		const q = (reason: string) => ({ queue: [{ ...at(1, "c1"), wait: { reason } }] });
+		expect(
+			label({
+				runningIn: [at(1, "c2"), at(2, "c9")],
+				queue: [{ ...at(3, "c1"), wait: { reason: "starting" } }],
+			}),
+		).toBe("ocupado en «Optimización de CI» y 1 más · 1 en cola");
+		const q = (reason: AcpWaitReason) => ({ queue: [{ ...at(1, "c1"), wait: { reason } }] });
 		expect(label(q("runner-down"))).toBe("1 en cola · sin señal");
 		expect(label(q("runner-down"), true)).toBe("1 en cola · sesión detenida");
 		expect(label(q("global-full"))).toBe("1 en cola · espera lugar");
@@ -443,7 +462,13 @@ describe("teamState (the seven words)", () => {
 		const held = { heldBy: [{ conversationId: "c2", work: null, since: "" }] };
 		expect(teamState(held, ctx).label).toBe("ocupado en «Optimización de CI» · proceso en curso");
 		expect(
-			teamState({ ...held, queue: [{ id: 5, conversationId: "c1", work: null }] }, ctx).label,
+			teamState(
+				{
+					...held,
+					queue: [{ id: 5, conversationId: "c1", work: null, wait: { reason: "starting" } }],
+				},
+				ctx,
+			).label,
 		).toBe("ocupado en «Optimización de CI» · proceso en curso · 1 en cola");
 		expect(
 			teamState({ heldBy: [{ conversationId: null, work: "ci-cache", since: "" }] }, ctx).label,
@@ -454,9 +479,12 @@ describe("teamState (the seven words)", () => {
 			teamState({ waitingFor: [{ id: 4, agent: "qa", conversationId: "c1", work: null }] }, ctx)
 				.label,
 		).toBe("esperando a @qa");
-		expect(teamState({ queue: [{ id: 2, conversationId: "c1", work: null }] }, ctx).label).toBe(
-			"1 en cola",
-		);
+		expect(
+			teamState(
+				{ queue: [{ id: 2, conversationId: "c1", work: null, wait: { reason: "starting" } }] },
+				ctx,
+			).label,
+		).toBe("1 en cola");
 	});
 });
 
@@ -573,10 +601,12 @@ describe("recipient rows (3B F2)", () => {
 	const row = (wait: AcpWait | undefined, over: Record<string, unknown> = {}, of = m) =>
 		recipientState(of, {
 			...base,
-			agent: {
-				queue: [{ id: 1, conversationId: "c1", work: null, ...(wait ? { wait } : {}) }],
+			agent: load({
+				// A queued message always carries its wait; the cast is the fallback
+				// for one the backend left without it.
+				queue: [{ id: 1, conversationId: "c1", work: null, wait } as AcpAgentInfo["queue"][number]],
 				...over,
-			},
+			}),
 		});
 	const long = "Migración de la base de datos a SQLite";
 	const title = (id: string) => (id === "c2" ? "Optimización de CI" : id === "c3" ? long : null);
@@ -587,12 +617,12 @@ describe("recipient rows (3B F2)", () => {
 		expect(
 			recipientState(m, {
 				...base,
-				agent: {
+				agent: load({
 					queue: [{ id: 2, conversationId: "c1", work: null, wait: { reason: "starting" } }],
-				},
+				}),
 			}).label,
 		).toBe("en cola");
-		expect(row({ reason: "some-new-reason" }).label).toBe("en cola");
+		expect(row({ reason: "some-new-reason" as AcpWaitReason }).label).toBe("en cola");
 	});
 	it.each<[string, AcpWait, Record<string, unknown>, string]>([
 		[
@@ -694,9 +724,9 @@ describe("recipient rows (3B F2)", () => {
 		expect(row(wait, over).label).toBe(label);
 	});
 	it("runner-down with the session stopped; a login never deduced for a queue", () => {
-		const agent = {
+		const agent = load({
 			queue: [{ id: 1, conversationId: "c1", work: null, wait: { reason: "runner-down" } }],
-		};
+		});
 		expect(recipientState(m, { ...base, agent, stopped: true }).label).toBe(
 			"en cola — la sesión de @dev está detenida",
 		);
@@ -707,7 +737,7 @@ describe("recipient rows (3B F2)", () => {
 			recipientState(m, {
 				...base,
 				titleOf: title,
-				agent: { queue: [{ id: 1, conversationId: "c1", work: null, wait }] },
+				agent: load({ queue: [{ id: 1, conversationId: "c1", work: null, wait }] }),
 			}).parts!.find((p) => p.go)!;
 		expect(of({ reason: "session-busy", by: { messageId: 12, conversationId: "c1" } })).toEqual({
 			text: "mensaje anterior",

@@ -122,9 +122,15 @@ kit_script 07-mint-ui-token.sh 'touch "$T/07-ran"'
 # rollback.sh: $T/rb-noresult makes it end without a RESULT line. Without --check it restarts the app (its
 # rollback-started.txt in the LOG) unless $T/rb-nomove says a gate refused first (or it answers BUSY).
 kit_script rollback.sh '[[ -e $T/rb-noresult ]] && { echo "gates: something"; exit 0; }
+[[ $1 == --auto ]] && shift
 if [[ $1 == --check ]]; then echo "  --check: every gate passed; nothing moved"
 elif [[ ! -e $T/rb-nomove && ! -e $T/busy-rollback.sh ]]; then date -u >"$1/rollback-started.txt"; echo "  rolled back"; fi'
-kit_script restore-test.sh 'echo "  restored and migrated twice"'
+# $T/rt-evidence: what restore-test prints as its evidence line (the previous image on the migrated copy).
+kit_script restore-test.sh 'echo "  restored and migrated twice"; [[ -f $T/rt-evidence ]] && cat "$T/rt-evidence"'
+kit_script session-image.sh 'echo "  built by its gated script"'
+# cleanup.sh plan prints a list and PLAN=<$T/plan-id, else 0123456789ab>; apply prints the control.
+kit_script cleanup.sh 'if [[ $1 == plan ]]; then echo "  image st-backup-tool:x 10"; echo "TOTAL_BYTES=10"; echo "PLAN=$(cat "$T/plan-id" 2>/dev/null || echo 0123456789ab)"
+else echo "  sessions ⊆ folders: ok"; fi'
 # message-info.sh answers from $T/msg/<id> (its stdout) and $T/msg/<id>.rc; no file = not found.
 cat >"$KITDIR/bin/message-info.sh" <<EOF
 #!/bin/bash
@@ -175,10 +181,12 @@ EOF
 conf on
 
 # CI fixture: the push run of ci.yml on main for the SHA (suite 500) and its check-runs; a spoof from another suite.
-ci_fixture() { # $1 = run conclusion, $2 = backend check conclusion, $3 = spoof yes|no
+# $4/$5: Session Image's run and its gate (suite 600), default success.
+ci_fixture() { # $1 = run conclusion, $2 = backend check conclusion, $3 = spoof yes|no, $4 = image run, $5 = image gate
 	cat >"$T/runs.json" <<EOF
 {"workflow_runs":[
  {"id":10,"run_attempt":1,"path":".github/workflows/ci.yml","event":"push","head_branch":"main","head_sha":"@SHA@","status":"completed","conclusion":"$1","check_suite_id":500},
+ {"id":12,"run_attempt":1,"path":".github/workflows/session-image.yml","event":"push","head_branch":"main","head_sha":"@SHA@","status":"completed","conclusion":"${4:-success}","check_suite_id":600},
  {"id":11,"run_attempt":1,"path":".github/workflows/evil.yml","event":"push","head_branch":"main","head_sha":"@SHA@","status":"completed","conclusion":"success","check_suite_id":999}
 ]}
 EOF
@@ -188,7 +196,8 @@ EOF
 	cat >"$T/checks.json" <<EOF
 {"check_runs":[
  {"id":2,"name":"Backend (tsc + vitest)","head_sha":"@SHA@","status":"completed","conclusion":"$2","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":500}},
- {"id":3,"name":"Frontend (tsc + vite build)","head_sha":"@SHA@","status":"completed","conclusion":"success","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":500}}$spoof
+ {"id":3,"name":"Frontend (tsc + vite build)","head_sha":"@SHA@","status":"completed","conclusion":"success","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":500}},
+ {"id":4,"name":"Session image gate","head_sha":"@SHA@","status":"completed","conclusion":"${5:-success}","started_at":"2026-11-19T11:00:00Z","app":{"slug":"github-actions"},"check_suite":{"id":${IMG_SUITE:-600}}}$spoof
 ]}
 EOF
 }
@@ -690,12 +699,14 @@ touch "$T/fail-04" "$T/sdrun-fail"
 expect_rc 0 "deploy I launches (its .result says FAIL)" upto_deploy "$idI"
 rm "$T/fail-04" "$T/sdrun-fail"
 expect_out "WARNING the chain unit could not be created" "unit failure reported"
-expect_rc 2 "chain I stops on deploy FAIL" st qa chain "$idI"
+expect_rc 1 "chain I stops on deploy FAIL" st qa chain "$idI"
 logI=$(cat "$ST_OPS_STATE/requests/$idI/log")
 grep -q "05-verify.sh $logI" "$T/kit.log" && ko "verify ran after a failed deploy" || ok
+grep -q "^rollback.sh" "$T/kit.log" && ko "a deploy that restarted nothing was rolled back" || ok
 expect_rc 0 "result I" st qa result "$idI"
 expect_out "^state: closed failed deploy$" "I closed by the deploy"
-expect_out "^chain: stopped: request is closed failed deploy$" "chain stopped on deploy"
+expect_out "^chain: stopped: deploy FAIL$" "chain stopped on deploy"
+expect_line "notify: not sent: no notify-url on this host" "no notify-url: nothing sent, and result says so"
 
 # ── Accepting a failed verify (7P·2): the classification of steps/verify.out ──
 # classify_verify on its own, against lists committed to the kit (it reads the list at the request's kit commit,
@@ -1295,6 +1306,200 @@ expect_out "^st-ops: RESULT rollback FAIL rc=0 \(the kit printed no RESULT line\
 rm "$T/rb-noresult"
 cancel_active
 
+# ── close, kit-update, session-image, settle, cleanup (the owner's OK, each with its own code) ──
+cancel_active
+# A fresh owner's message to qa saying "OK $1", written now: its id in m.
+said_now() {
+	next_msg=$((next_msg + 1))
+	appr "$next_msg" owner qa request yes "$(date -u +%s)"
+	echo "$1" >"$T/appr/$next_msg.code"
+	m=$next_msg
+}
+# systemctl is-active answers 0 for the units named in $T/units-active; pgrep finds a kit process if $T/kit-alive.
+cat >"$T/fakebin/systemctl" <<EOF
+#!/bin/bash
+[[ \$1 == is-active ]] && { grep -qxF -- "\${@: -1}" "$T/units-active" 2>/dev/null; exit; }
+exit 0
+EOF
+cat >"$T/fakebin/pgrep" <<EOF
+#!/bin/bash
+[[ -e $T/kit-alive ]]
+EOF
+chmod +x "$T/fakebin/systemctl" "$T/fakebin/pgrep"
+lastP=$idP
+rcP=r7-${two:0:7}
+# kit-update while the last release (P: its deploy ran) is not closed.
+gc -m 'kit next'; kitC=$(git -C "$up" rev-parse HEAD)
+git -C "$up" checkout -q --detach HEAD~1
+kitB=$(git -C "$up" rev-parse HEAD)
+said_now "kit-${kitC:0:7}"
+: >"$T/kit.log"
+expect_rc 2 "kit-update with the last release not closed" st qa kit-update "$kitC" "$m"
+expect_out "^ERROR open: the last release \($lastP\) is not closed: .*OK $rcP-close" "kit-update names the release to close and its code"
+# close
+expect_rc 0 "propose Q" propose "$base" "$two"
+idQ=$(new_id)
+upto_deploy "$idQ" >/dev/null 2>&1
+said "$idQ" "$rcP-close"
+expect_rc 2 "close an active request" st qa close "$idQ" "$m"
+expect_out "^ERROR order: request $idQ is active" "close waits for the request to end"
+expect_rc 2 "kit-update with a request active" st qa kit-update "$kitC" "$m"
+expect_out "^ERROR pending" "kit-update: no request active"
+expect_rc 2 "session-image with a request active" st qa session-image "$kitC" "$m"
+expect_out "^ERROR pending" "session-image: no request active"
+expect_rc 2 "cleanup-plan with a request active" st qa cleanup-plan
+# settle: Q's deploy without its .result (the unit died): RUNNING.
+logQ=$(cat "$ST_OPS_STATE/requests/$idQ/log")
+mv "$logQ/04-deploy.result" "$T/keep-resultQ"
+said "$idQ" "$rcP-settle"
+echo "st-kit-r7-04-deploy" >"$T/units-active"
+expect_rc 2 "settle while the step's unit is active" st qa settle "$idQ" "$m"
+expect_out "^ERROR order: unit st-kit-r7-04-deploy is still active" "settle: the unit runs"
+: >"$T/units-active"; touch "$T/kit-alive"
+expect_rc 2 "settle while a kit process is alive" st qa settle "$idQ" "$m"
+expect_out "^ERROR order: a process of a kit step is still alive" "settle: a process runs"
+rm "$T/kit-alive"
+for other in "$rcP" "$rcP-rollback" "$rcP-close"; do
+	said "$idQ" "$other"
+	expect_rc 2 "settle refused: the owner wrote OK $other" st qa settle "$idQ" "$m"
+	expect_out "^ERROR approval: message $m is not the owner's \"OK $rcP-settle\"" "settle: OK $other is not its code"
+done
+said "$idQ" "$rcP-settle"
+expect_rc 0 "settle Q" st qa settle "$idQ" "$m"
+expect_out "^settled $idQ: deploy FAIL by the owner's message $m; the request is closed failed deploy$" "settle closes the request"
+expect_out "^st-ops: check with status which image runs; if it is the new one, rollback $idQ is still there$" "settle of a deploy points at what may still run"
+expect_rc 0 "result Q" st qa result "$idQ"
+expect_line "step deploy: FAIL" "the settled step is FAIL"
+expect_out "^settled: deploy FAIL · firmado por la persona \(mensaje $m\)" "result shows the settle"
+said "$idQ" "$rcP-settle"
+expect_rc 2 "settle with nothing RUNNING" st qa settle "$idQ" "$m"
+expect_out "^ERROR order: no step of request $idQ is RUNNING" "nothing to settle"
+mv "$T/keep-resultQ" "$logQ/04-deploy.result"
+# close: Q is closed now (its deploy ran).
+for other in "$rcP" "$rcP-rollback" "$rcP-settle"; do
+	said "$idQ" "$other"
+	expect_rc 2 "close refused: the owner wrote OK $other" st qa close "$idQ" "$m"
+	expect_out "^ERROR approval: message $m is not the owner's \"OK $rcP-close\"" "close: OK $other is not its code"
+done
+said "$idQ" "$rcP-close"
+expect_rc 0 "close Q" st qa close "$idQ" "$m"
+expect_out "^closed release r7 \($idQ\)" "close says it"
+expect_rc 0 "result Q closed" st qa result "$idQ"
+expect_out "^release-closed: firmado por la persona \(mensaje $m\)" "result shows the closing"
+said "$idQ" "$rcP-close"
+expect_rc 2 "close twice" st qa close "$idQ" "$m"
+said "$idQ" "$rcP-rollback"
+expect_rc 2 "rollback of a closed release" st qa rollback "$idQ" "$m"
+expect_out "^ERROR order: the owner closed this release" "no rollback after close"
+said "$idQ" "$rcP-close"
+expect_rc 0 "propose R" propose "$base" "$two"
+idR=$(new_id)
+expect_rc 0 "cancel R before anything" st qa cancel "$idR"
+expect_rc 2 "close a release that never deployed" st qa close "$idR" "$m"
+expect_out "^ERROR order: deploy did not run" "close needs a deploy"
+# kit-update now: Q is the last deployed release, closed.
+said_now "kit-${kitC:0:7}"
+expect_rc 2 "kit-update to the kit's own commit" st qa kit-update "$kitB" "$m"
+expect_out "^ERROR order: the kit is already at" "kit-update: nowhere to go"
+expect_rc 2 "kit-update off main's first parent" st qa kit-update "$side" "$m"
+expect_out "^ERROR provenance" "kit-update: main only"
+expect_rc 2 "kit-update backwards" st qa kit-update "$base" "$m"
+expect_out "^ERROR order: .* does not descend from the kit's commit" "kit-update: forward only"
+for other in "img-${kitC:0:7}" "kit-${kitB:0:7}" "clean-${kitC:0:12}"; do
+	said_now "$other"
+	expect_rc 2 "kit-update refused: the owner wrote OK $other" st qa kit-update "$kitC" "$m"
+	expect_out "^ERROR approval: message $m is not the owner's \"OK kit-${kitC:0:7}\"" "kit-update: OK $other is not its code"
+done
+next_msg=$((next_msg + 1)); appr "$next_msg" owner qa request yes "$(($(date -u +%s) - 8000))"; echo "kit-${kitC:0:7}" >"$T/appr/$next_msg.code"
+expect_rc 2 "kit-update with an OK older than REQUEST_TTL" st qa kit-update "$kitC" "$next_msg"
+touch "$T/ci-red-$kitC"
+said_now "kit-${kitC:0:7}"
+expect_rc 2 "kit-update to a commit whose CI is not green" st qa kit-update "$kitC" "$m"
+expect_out "^ERROR ci" "kit-update: CI"
+rm "$T/ci-red-$kitC"
+[[ $(git -C "$up" rev-parse HEAD) == "$kitB" ]] && ok || ko "a refused kit-update moved the kit"
+conf off
+expect_rc 2 "stage 1: kit-update refused" st qa kit-update "$kitC" "$m"
+conf on
+expect_rc 2 "kit-update: an identity without agent" st ops2 kit-update "$kitC" "$m"
+expect_rc 0 "kit-update" st qa kit-update "$kitC" "$m"
+expect_out "^kit: ${kitB:0:12} -> ${kitC:0:12}" "kit-update says from and to"
+[[ $(git -C "$up" rev-parse HEAD) == "$kitC" ]] && ok || ko "kit-update moved the kit to the commit"
+rk=$(printf '%s\n' "$ST_OPS_STATE"/ops/*-kit-update | tail -1)
+[[ $(<"$rk/outcome") == OK && $(<"$rk/from") == "$kitB" && $(<"$rk/to") == "$kitC" && $(<"$rk/message") == "$m" ]] && ok || ko "kit-update record"
+expect_rc 2 "the same message again" st qa kit-update "$kitC" "$m"
+expect_out "^ERROR (approval|order)" "a kit-update message is used"
+# The kit-update's message signed that and nothing else (its record is under ops/).
+m=$(<"$rk/message"); appr "$m" owner qa request yes "$(date -u +%s)"; echo "img-${kitC:0:7}" >"$T/appr/$m.code"
+expect_rc 2 "the kit-update's message cannot approve a session image" st qa session-image "$kitC" "$m"
+expect_out "^ERROR approval" "a message of a record under ops/ is used"
+git -C "$up" checkout -q main
+# session-image
+: >"$T/kit.log"; : >"$T/kit-etc.log"
+said_now "kit-${kitC:0:7}"
+expect_rc 2 "session-image refused: the owner wrote OK kit-…" st qa session-image "$kitC" "$m"
+expect_out "^ERROR approval: message $m is not the owner's \"OK img-${kitC:0:7}\"" "session-image: its own code"
+said_now "img-${side:0:7}"
+expect_rc 2 "session-image of a commit off main's first parent" st qa session-image "$side" "$m"
+expect_out "^ERROR provenance" "session-image: main only"
+# The image's own proof: Session Image's gate on that commit, from its own run's suite.
+said_now "img-${kitC:0:7}"
+for f in "success failure" "failure success" "success success 999"; do
+	read -r ir ig is <<<"$f"
+	IMG_SUITE=${is:-600} ci_fixture success success no "$ir" "$ig"
+	: >"$T/kit.log"
+	expect_rc 2 "session-image refused: Session Image run $ir, gate $ig${is:+ from another suite}" st qa session-image "$kitC" "$m"
+	expect_out "^ERROR ci: the session image is not proven on $kitC" "session-image needs its own gate"
+	grep -q '^session-image.sh' "$T/kit.log" && ko "session-image built without its gate" || ok
+done
+ci_fixture success success
+expect_rc 0 "session-image" st qa session-image "$kitC" "$m"
+[[ $(grep -v '^owner-approval' "$T/kit.log") == "session-image.sh $kitC" ]] && ok || ko "session-image argv: $(cat "$T/kit.log")"
+grep -qx "session-image.sh ST_KIT_ETC=$ST_OPS_KIT_ETC" "$T/kit-etc.log" && ok || ko "session-image: the kit gets its data dir"
+expect_line "RESULT session-image OK rc=0" "session-image: the kit's output"
+touch "$T/fail-session"
+said_now "img-${kitC:0:7}"
+expect_rc 1 "session-image FAIL: the kit's rc" st qa session-image "$kitC" "$m"
+rm "$T/fail-session"
+rs=$(printf '%s\n' "$ST_OPS_STATE"/ops/*-session-image | tail -1)
+[[ $(<"$rs/outcome") == "FAIL rc=1" ]] && ok || ko "session-image records its FAIL"
+# cleanup
+# The owner's "OK $1" written just after the plan $2 was made: its id in m.
+said_plan() {
+	next_msg=$((next_msg + 1))
+	appr "$next_msg" owner qa request yes "$(($(head -1 "$ST_OPS_STATE/ops/cleanup-plans/$2") + 5))"
+	echo "$1" >"$T/appr/$next_msg.code"
+	m=$next_msg
+}
+: >"$T/kit.log"
+expect_rc 0 "cleanup-plan" st qa cleanup-plan
+expect_line "PLAN=0123456789ab" "cleanup-plan: the kit's plan"
+expect_out "^Owner: .*OK clean-0123456789ab$" "cleanup-plan says the owner's code"
+[[ $(cat "$T/kit.log") == "cleanup.sh plan" ]] && ok || ko "cleanup-plan argv: $(cat "$T/kit.log")"
+[[ -f $ST_OPS_STATE/ops/cleanup-plans/0123456789ab ]] && ok || ko "the plan is kept"
+said_plan clean-0123456789ab 0123456789ab
+expect_rc 2 "cleanup of a plan nobody made" st qa cleanup ba9876543210 "$m"
+expect_out "^ERROR cleanup: no plan ba9876543210" "cleanup: an unknown plan"
+said_plan "img-${kitC:0:7}" 0123456789ab
+expect_rc 2 "cleanup refused: the owner wrote OK img-…" st qa cleanup 0123456789ab "$m"
+next_msg=$((next_msg + 1)); appr "$next_msg" owner qa request yes "$(($(head -1 "$ST_OPS_STATE/ops/cleanup-plans/0123456789ab") - 600))"; echo clean-0123456789ab >"$T/appr/$next_msg.code"
+expect_rc 2 "cleanup with an OK written before the plan" st qa cleanup 0123456789ab "$next_msg"
+expect_rc 2 "cleanup: a bad plan id" st qa cleanup 0123 "$m"
+said_plan clean-0123456789ab 0123456789ab
+: >"$T/kit.log"
+expect_rc 0 "cleanup" st qa cleanup 0123456789ab "$m"
+[[ $(grep -v '^owner-approval' "$T/kit.log") == "cleanup.sh apply 0123456789ab" ]] && ok || ko "cleanup argv: $(cat "$T/kit.log")"
+expect_line "  sessions ⊆ folders: ok" "cleanup: the kit's control passes through"
+touch "$T/fail-cleanup.sh"
+said_plan clean-0123456789ab 0123456789ab
+expect_rc 1 "cleanup FAIL (e.g. sessions ⊆ folders): the kit's rc" st qa cleanup 0123456789ab "$m"
+rm "$T/fail-cleanup.sh"
+echo none >"$T/plan-id"
+expect_rc 0 "cleanup-plan with nothing to clean" st qa cleanup-plan
+expect_line "st-ops: nothing to clean" "an empty plan"
+rm "$T/plan-id"
+cancel_active
+
 # ── GitHub token (/etc/st-ops/github-token) ──
 # A fake curl: it writes the header block for -D -, expands -w like curl does (%{http_code}, \n), records its argv and the header file it
 # was given, and answers by $T/gh-mode: ok | quota | reject (reject = 401 to any token).
@@ -1685,7 +1890,8 @@ nreq=$(find "$ST_OPS_STATE/requests" -mindepth 1 -maxdepth 1 | wc -l)
 expect_rc 0 "read identity: status" st ro status
 expect_rc 0 "read identity: help" st ro help
 for v in propose "preflight $RID" "approve $RID 1" "step $RID backup" "verify $RID" "cancel $RID" "accept-request $RID 5" \
-	"accept $RID 1" "chain $RID" "rollback $RID 1" "restore-test $RID" deploy-now; do
+	"accept $RID 1" "chain $RID" "rollback $RID 1" "restore-test $RID" "auto-rollback $RID 1" "close $RID 1" "kit-update $base 1" \
+	"session-image $base 1" "settle $RID 1" cleanup-plan "cleanup 0123456789ab 1" deploy-now; do
 	# shellcheck disable=SC2086 # the verb and its words
 	expect_rc 2 "read identity refused: $v" st ro $v </dev/null
 	expect_out "^ERROR denied: identity ro is read-only: ${v%% *} is not one of its verbs" "read identity: $v names the refusal"
@@ -1951,6 +2157,210 @@ expect_out "^ERROR busy" "rollback-check: under the lock"
 exec 8>&-
 rm -f "$T/st-extra.sh" "$ST_OPS_KIT_ETC/host.conf"
 CONF_EXTRA='' conf on
+
+# ── The chain's notice (/etc/st-ops/notify-url) and the automatic rollback (OK r<N>-<sha7>-auto-rollback) ──
+cancel_active
+: >"$T/n-out"
+# Every output of this section is kept: the notify URL must be in none of them.
+run() { expect_rc "$@"; cat "$T/out" >>"$T/n-out"; }
+# A fake curl for the notice: argv to curl.argv, the -K config to curl.k, the body to curl.data; it answers the HTTP
+# code in $T/notify-code (200) or exits with $T/notify-rc.
+cat >"$T/fakebin/curl" <<EOF
+#!/bin/bash
+printf '%s\n' "\$*" >>"$T/curl.argv"
+args=("\$@")
+for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == -K ]] && cat "\${args[i+1]}" >>"$T/curl.k"; done
+cat >>"$T/curl.data"
+[[ -f $T/notify-rc ]] && exit "\$(cat "$T/notify-rc")"
+printf '%s' "\$(cat "$T/notify-code" 2>/dev/null || echo 200)"
+EOF
+chmod +x "$T/fakebin/curl"
+SECRET_TOPIC='st-topic-Zq8vN3kP0wXy7'
+NURL=https://ntfy.example.org/$SECRET_TOPIC
+nurl=$ST_OPS_ETC/notify-url
+notify_reset() { rm -f "$T/curl.argv" "$T/curl.k" "$T/curl.data" "$T/notify-rc" "$T/notify-code"; }
+IMGF=sha256:$(printf 'f%.0s' {1..64})
+release_ev() { release "$base" "$two"; printf 'FROM_IMAGE=%s\nMIGRATION=none\nLEDGER_VERSION=61\n' "$IMGF"; }
+evidence() { echo "ROLLBACK_EVIDENCE=yes image=${1:-$IMGF} ledger=${2:-61} manager-gate=not-needed" >"$T/rt-evidence"; }
+upto_backup() { # $1 = request id: preflight, the owner's OK, backup
+	sleep 1
+	st qa preflight "$1" >/dev/null 2>&1; approve "$1" >/dev/null 2>&1; st qa step "$1" backup >/dev/null 2>&1
+}
+deploy_fails() { # $1 = request id, $2 = files 04 leaves in the LOG: 04 restarted the app and FAILED
+	local f
+	for s in offhost rollback-proof; do st qa step "$1" "$s" >/dev/null 2>&1; done
+	touch "$T/fail-04"
+	st qa step "$1" deploy >/dev/null 2>&1
+	rm "$T/fail-04"
+	for f in $2; do date -u +%Y-%m-%dT%H:%M:%SZ >"$(cat "$ST_OPS_STATE/requests/$1/log")/$f"; done
+}
+# The owner's "OK $2" to qa, written $3 (default: right after the release's evidence).
+said_ev() {
+	next_msg=$((next_msg + 1))
+	appr "$next_msg" owner qa request yes "${3:-$(($(cat "$ST_OPS_STATE/requests/$1/steps/rollback-evidence.at" 2>/dev/null || date -u +%s) + 1))}"
+	echo "$2" >"$T/appr/$next_msg.code"
+	m=$next_msg
+}
+arc=r7-${two:0:7}-auto-rollback
+
+release_ev | st qa propose >"$T/out" 2>&1
+idA=$(new_id)
+upto_backup "$idA"
+DA=$ST_OPS_STATE/requests/$idA
+rm -f "$T/rt-evidence"
+run 0 "restore-test without the evidence line" st qa restore-test "$idA"
+expect_line "st-ops: no rollback evidence from this run: the automatic rollback is not offered for this release" "no evidence: not offered"
+expect_no "auto-rollback" "no evidence: no code offered"
+run 0 "result without evidence" st qa result "$idA"
+expect_line "rollback-evidence: none (the automatic rollback is not offered)" "result: no evidence"
+said_ev "$idA" "$arc" "$(date -u +%s)"
+run 2 "auto-rollback without evidence: refused" st qa auto-rollback "$idA" "$m"
+expect_out "^ERROR evidence: this release has no rollback evidence .*: the automatic rollback is not offered$" "no evidence, no automatic rollback"
+# Evidence of another image, of another ledger, twice, or from a run that failed: none of them is this release's.
+for e in "sha256:$(printf 'e%.0s' {1..64}) 61" "$IMGF 62" "$IMGF 61 twice" "$IMGF 61 failed"; do
+	read -r eimg eled _ <<<"$e"
+	evidence "$eimg" "$eled"
+	[[ $e == *twice ]] && cat "$T/rt-evidence" "$T/rt-evidence" >"$T/rt2" && mv "$T/rt2" "$T/rt-evidence"
+	[[ $e == *failed ]] && touch "$T/fail-restore"
+	run "$([[ $e == *failed ]] && echo 1 || echo 0)" "restore-test with evidence [$e]" st qa restore-test "$idA"
+	rm -f "$T/fail-restore"
+	[[ ! -e $DA/steps/rollback-evidence ]] && ok || ko "evidence [$e] was recorded"
+done
+evidence
+run 0 "restore-test with this release's evidence" st qa restore-test "$idA"
+expect_line "st-ops: rollback evidence recorded: the previous image boots on the migrated copy" "evidence recorded"
+expect_out "OK $arc$" "the owner is offered the automatic rollback, with its own code"
+run 0 "result with evidence" st qa result "$idA"
+expect_line "rollback-evidence: yes · image=$IMGF ledger=61 manager-gate=not-needed" "result shows the evidence"
+# An OK without enabling it does not enable it: the deploy's, the rollback's, another release's, an old one.
+for other in "r7-${two:0:7}" "r7-${two:0:7}-rollback" "r8-${two:0:7}-auto-rollback" "r7-${three:0:7}-auto-rollback"; do
+	said_ev "$idA" "$other"
+	run 2 "auto-rollback refused: the owner wrote OK $other" st qa auto-rollback "$idA" "$m"
+	expect_out "^ERROR approval: message $m is not the owner's \"OK $arc\" to qa, written after the evidence" "OK $other refused"
+done
+said_ev "$idA" "$arc" "$(($(cat "$DA/steps/rollback-evidence.at") - 200))"
+run 2 "auto-rollback refused: an OK written before the evidence" st qa auto-rollback "$idA" "$m"
+run 2 "auto-rollback refused: the message that approved the deploy" st qa auto-rollback "$idA" "$(cat "$DA/approved/message")"
+said_ev "$idA" "$arc"
+conf off
+run 2 "stage 1: auto-rollback refused" st qa auto-rollback "$idA" "$m"
+expect_out "^ERROR disabled" "auto-rollback is a write verb"
+conf on
+run 2 "auto-rollback: an identity without agent" st ops2 auto-rollback "$idA" "$m"
+run 2 "auto-rollback: a read identity" st roag auto-rollback "$idA" "$m"
+expect_out "^ERROR denied: identity ro-ag is read-only" "auto-rollback: read identity refused"
+[[ ! -e $DA/auto-rollback ]] && ok || ko "a refused auto-rollback left a record"
+run 0 "auto-rollback with the owner's OK" st qa auto-rollback "$idA" "$m"
+mA=$m
+run 0 "result: enabled" st qa result "$idA"
+expect_out "^auto-rollback: enabled · firmado por la persona \(mensaje $mA\)" "result shows it enabled"
+said_ev "$idA" "$arc"
+run 2 "auto-rollback twice" st qa auto-rollback "$idA" "$m"
+expect_out "^ERROR order: the automatic rollback is already enabled" "once"
+# The backend did not come back: the chain rolls back by itself, with --auto, and notifies.
+printf '%s\n' "$NURL" >"$nurl"; chmod 0600 "$nurl"
+notify_reset
+deploy_fails "$idA" "deploy-started.txt backend-down.txt"
+logA=$(cat "$DA/log")
+: >"$T/kit.log"
+run 1 "chain A: the backend did not come back" st qa chain "$idA"
+[[ $(grep '^rollback.sh' "$T/kit.log") == "rollback.sh --auto $logA" ]] && ok || ko "the chain runs rollback.sh --auto on the LOG: $(cat "$T/kit.log")"
+run 0 "result A" st qa result "$idA"
+expect_out "^rollback: OK · automática \(backend caído\) · firmado por la persona \(mensaje $mA\)" "the automatic rollback is recorded, signed by the enabling OK"
+expect_line "chain: stopped: the backend did not come back; automatically rolled back: OK" "chain note"
+expect_out "^notify: sent \(HTTP 200\)" "the notice was sent"
+[[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; vuelta automática hecha" ]] && ok || ko "notice text: $(cat "$T/curl.data")"
+[[ $(cat "$T/curl.k") == "url = \"$NURL\"" ]] && ok || ko "the URL reaches curl as its config: $(cat "$T/curl.k")"
+grep -qF "$SECRET_TOPIC" "$T/curl.argv" && ko "the URL is in curl's argv" || ok
+grep -qE -- '(^| )-s( |$)' "$T/curl.argv" && ! grep -qE -- '(^| )-S|--show-error|-v( |$)|--verbose' "$T/curl.argv" && ok || ko "curl runs silent: $(cat "$T/curl.argv")"
+run 1 "chain A again: one rollback per request" st qa chain "$idA"
+[[ $(grep -c '^rollback.sh' "$T/kit.log") == 1 ]] && ok || ko "the chain rolled back twice"
+# Not enabled: nothing moves, the owner is told.
+release_ev | st qa propose >"$T/out" 2>&1
+idB=$(new_id)
+upto_backup "$idB"
+evidence
+st qa restore-test "$idB" >/dev/null 2>&1
+notify_reset
+deploy_fails "$idB" "deploy-started.txt backend-down.txt"
+: >"$T/kit.log"
+run 1 "chain B: the backend did not come back, automatic rollback not enabled" st qa chain "$idB"
+grep -q '^rollback.sh' "$T/kit.log" && ko "an OK that did not enable it rolled back" || ok
+run 0 "result B" st qa result "$idB"
+expect_line "chain: stopped: the backend did not come back; no automatic rollback (not enabled)" "not enabled"
+[[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; sin vuelta automática (no habilitada): decide la persona" ]] && ok || ko "notice B: $(cat "$T/curl.data")"
+# Enabled, then a later restore-test without the evidence: disabled.
+release_ev | st qa propose >"$T/out" 2>&1
+idC=$(new_id)
+upto_backup "$idC"
+evidence
+st qa restore-test "$idC" >/dev/null 2>&1
+said_ev "$idC" "$arc"
+run 0 "auto-rollback C" st qa auto-rollback "$idC" "$m"
+rm -f "$T/rt-evidence"
+st qa restore-test "$idC" >/dev/null 2>&1
+deploy_fails "$idC" "deploy-started.txt backend-down.txt"
+: >"$T/kit.log"
+run 1 "chain C: enabled on an evidence that is gone" st qa chain "$idC"
+grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back without the evidence" || ok
+run 0 "result C" st qa result "$idC"
+expect_line "chain: stopped: the backend did not come back; no automatic rollback (the evidence it was enabled on is gone)" "evidence gone"
+# Enabled, but 04 restarted nothing, or the backend came back: not the case the automatic rollback is for.
+for files in "" "deploy-started.txt"; do
+	release_ev | st qa propose >"$T/out" 2>&1
+	idD=$(new_id)
+	upto_backup "$idD"
+	evidence
+	st qa restore-test "$idD" >/dev/null 2>&1
+	said_ev "$idD" "$arc"
+	st qa auto-rollback "$idD" "$m" >/dev/null 2>&1
+	deploy_fails "$idD" "$files"
+	: >"$T/kit.log"
+	run 1 "chain D [$files]: deploy FAIL, the backend not reported down" st qa chain "$idD"
+	grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back a backend not reported down [$files]" || ok
+done
+run 0 "result D" st qa result "$idD"
+expect_line "chain: stopped: deploy FAIL after the restart" "the backend came back: the owner decides"
+# A chain that ends: its notice. The notify-url as the host keeps it, or refused without curl (on A: a stopped chain
+# is repeatable).
+release_ev | st qa propose >"$T/out" 2>&1
+idE=$(new_id)
+notify_reset
+run 0 "deploy E" upto_deploy "$idE"
+run 0 "chain E done" st qa chain "$idE"
+[[ $(cat "$T/curl.data") == "Shared Terminal r7: deploy terminado" ]] && ok || ko "notice E: $(cat "$T/curl.data")"
+for bad in mode link lines url; do
+	notify_reset
+	rm -f "$nurl"
+	case $bad in
+	mode) printf '%s\n' "$NURL" >"$nurl"; chmod 0644 "$nurl" ;;
+	link) printf '%s\n' "$NURL" >"$T/nurl-target"; chmod 0600 "$T/nurl-target"; ln -s "$T/nurl-target" "$nurl" ;;
+	lines) printf '%s\n%s\n' "$NURL" "$NURL" >"$nurl"; chmod 0600 "$nurl" ;;
+	url) printf '%s\n' "$NURL\" -o /tmp/x" >"$nurl"; chmod 0600 "$nurl" ;;
+	esac
+	run 1 "chain A again with a notify-url [$bad]" st qa chain "$idA"
+	run 0 "result A [$bad]" st qa result "$idA"
+	expect_out "^notify: not sent: notify-url rejected \(" "notify-url [$bad] rejected"
+	[[ ! -e $T/curl.argv ]] && ok || ko "notify-url [$bad]: curl was called"
+done
+rm -f "$nurl"
+printf '%s\n' "$NURL" >"$nurl"; chmod 0400 "$nurl"
+notify_reset
+echo 6 >"$T/notify-rc"
+st qa chain "$idA" >/dev/null 2>&1
+run 0 "result A: curl failed" st qa result "$idA"
+expect_out "^notify: not sent: curl rc=6" "a failed send is said, without the URL"
+notify_reset
+echo 500 >"$T/notify-code"
+st qa chain "$idA" >/dev/null 2>&1
+run 0 "result A: the service answered 500" st qa result "$idA"
+expect_out "^notify: not sent: curl rc=0, HTTP 500" "an HTTP error is said"
+# The URL is a secret: in no output of this section, no audit line, nothing st-ops keeps.
+grep -qF "$SECRET_TOPIC" "$T/n-out" && ko "the notify URL reached an output" || ok
+grep -qF "$SECRET_TOPIC" "$T/audit.log" && ko "the notify URL reached the audit" || ok
+grep -rqF "$SECRET_TOPIC" "$ST_OPS_STATE" && ko "the notify URL reached st-ops's state" || ok
+rm -f "$nurl" "$T/rt-evidence"
+cancel_active
 
 # ── install.sh grants nothing (static) ──
 inst="$here/install.sh"
