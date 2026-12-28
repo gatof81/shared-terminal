@@ -91,6 +91,24 @@ interface Actionability {
 }
 
 /**
+ * The agent is busy for a continuation (#1515): a message of it pending or
+ * running, or an interrupted run of it nobody reviewed — on ANY task, not
+ * only this one (that per-task case is ACTIONABLE_SQL's `in-progress` /
+ * `interrupted`). The engine (continuationEngine.ts IDLE), the delivery gate
+ * (externalWaits.ts `busy`) and the board's `assignee-busy` (tasks.ts) all use
+ * this one fragment: with a copy each, the board said «ready» for a task whose
+ * agent had an unreviewed interrupted run, and the engine never wrote its
+ * continuation. `owner` and `agent` are SQL expressions (a parameter or a
+ * column). continuationEngine.sqlite.test.ts compares the board and the engine.
+ */
+// Two EXISTS, not one with an OR on state: each keeps the index's seek by state.
+export const agentBusySql = (owner: string, agent: string) =>
+	`(EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
+		WHERE m.owner_user_id = ${owner} AND m.to_id = ${agent} AND m.state IN ('pending', 'running'))
+	OR EXISTS (SELECT 1 FROM agent_messages m INDEXED BY idx_agent_messages_inbox
+		WHERE m.owner_user_id = ${owner} AND m.to_id = ${agent} AND m.state = 'uncertain' AND m.reviewed_at IS NULL))`;
+
+/**
  * The rule, over the tasks of `cand(id)` (a CTE the caller writes, by index).
  * ?1 = owner, ?2 = ACP_TASK_BUDGET, ?3 = ACP_GOAL_BUDGET. Every test is by key or
  * by an index of the task: its (at most three) ancestors by primary key, their events by

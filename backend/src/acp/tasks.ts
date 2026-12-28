@@ -45,6 +45,7 @@ import { budgetWarn, budgetWarnSql, spendOf } from "./budgets.js";
 import type { ContextFacts } from "./contextBlock.js";
 import {
 	actionability,
+	agentBusySql,
 	type ContinuationMode,
 	effectiveContinuation,
 	type NotActionable,
@@ -2124,8 +2125,7 @@ export class AcpTasks {
 		const [busy, projects, stop] = await Promise.all([
 			ready.length
 				? dbQuery<{ to_id: string }>(
-						`SELECT DISTINCT to_id FROM agent_messages INDEXED BY idx_agent_messages_inbox
-						 WHERE owner_user_id = ? AND to_id IN (SELECT value FROM json_each(?)) AND state IN ('pending', 'running')`,
+						`SELECT j.value AS to_id FROM json_each(?2) j WHERE ${agentBusySql("?1", "j.value")}`,
 						[ownerUserId, JSON.stringify([...new Set(ready.map((a) => a.assignee))])],
 					)
 				: Promise.resolve({ results: [] as { to_id: string }[] }),

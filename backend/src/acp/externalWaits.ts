@@ -47,6 +47,7 @@ import {
 } from "./agents.js";
 import {
 	actionability,
+	agentBusySql,
 	CONTINUATION_MODES,
 	type ContinuationMode,
 	continuationOf,
@@ -2624,15 +2625,13 @@ export class WaitReader {
 		return Boolean(r.results[0]?.ok);
 	}
 
-	/** Something running or queued for it, or an interrupted run of it not reviewed. */
+	/** Busy for a continuation (continuation.ts agentBusySql). */
 	private async busy(ownerUserId: string, agent: string): Promise<boolean> {
-		const r = await dbQuery(
-			`SELECT 1 FROM agent_messages INDEXED BY idx_agent_messages_inbox
-			 WHERE owner_user_id = ? AND to_id = ?
-				AND (state IN ('pending', 'running') OR (state = 'uncertain' AND reviewed_at IS NULL)) LIMIT 1`,
-			[ownerUserId, agent],
-		);
-		return r.results.length > 0;
+		const r = await dbQuery<{ busy: number }>(`SELECT ${agentBusySql("?1", "?2")} AS busy`, [
+			ownerUserId,
+			agent,
+		]);
+		return Boolean(r.results[0]?.busy);
 	}
 
 	/**

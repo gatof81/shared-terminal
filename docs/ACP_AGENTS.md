@@ -1198,7 +1198,8 @@ Nothing is delivered yet (that is #521): this is the rule and its reading.
   ordered it is `/admin/stats`' business.
 - **The reason on a task** (`continuation: {reason, detail}` in a task's view, only for a task or bug in
   `todo`/`doing`): the rule's reason, else `assignee-busy` (its agent has something running or
-  queued), else the project's effective mode: `off`, `observe`, or `ready` (it is next).
+  queued, or an interrupted run not reviewed, on any task — the engine's and the delivery's own
+  test, `agentBusySql`), else the project's effective mode: `off`, `observe`, or `ready` (it is next).
 - **`GET /tasks/next[?agent=]`** — `st task next` (read only): the agent's next actionable task
   (priority high → low, then the oldest) `{id, title, priority, version}` or null, how many are
   `ready`, and its project's `continuation` (mode, effective, limitedBy). An agent asks for itself; the
