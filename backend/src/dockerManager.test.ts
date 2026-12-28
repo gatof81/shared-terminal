@@ -9,9 +9,9 @@ const dbStubs = vi.hoisted(() => ({
 }));
 vi.mock("./db.js", () => dbStubs);
 
+import { demuxDockerOutputAll } from "./dockerFrames.js";
 import {
 	DockerManager,
-	demuxDockerOutputAll,
 	KILL_PROCESS_GROUP_SCRIPT,
 	type OutputListener,
 	PGID_SENTINEL,

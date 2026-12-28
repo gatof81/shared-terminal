@@ -51,6 +51,7 @@ export interface AgentLifecycleHooks {
 }
 
 import { isNotFound, isNotModified } from "./dockerErrors.js";
+import { frameDemuxer } from "./dockerFrames.js";
 import {
 	DEFAULT_PIDS_LIMIT,
 	decryptStoredEntries,
@@ -574,7 +575,7 @@ export class DockerManager {
 	): Promise<void> {
 		const exec = await this.docker.getContainer(containerId).exec({
 			Cmd: cmd,
-			Env: Object.entries(env).map(([k, v]) => `${k}=${v}`),
+			Env: envList(env),
 			AttachStdin: false,
 			AttachStdout: false,
 			AttachStderr: false,
@@ -1767,7 +1768,6 @@ export class DockerManager {
 
 		const meta = await this.sessions.getOrThrow(sessionId);
 		if (!meta.containerId) throw new ContainerNotFoundError();
-		const container = this.docker.getContainer(meta.containerId);
 
 		// `setsid` makes the wrapper the leader of a fresh session AND
 		// process group, so pgid == the wrapper's $$ — and `exec "$@"`
@@ -1791,33 +1791,6 @@ export class DockerManager {
 		const cmd = opts.newProcessGroup
 			? ["setsid", "-w", "bash", "-c", PGID_WRAPPER_SCRIPT, "st-exec", ...opts.cmd]
 			: opts.cmd;
-
-		// Build the exec directly rather than going through `execOneShot`
-		// — we want to stream chunks via `onOutput` as they arrive, not
-		// buffer the whole stream and return at the end. Same shape on
-		// the wire (Tty:false, multiplexed frames, WorkingDir pinned to
-		// the workspace) as #207 round 7 settled.
-		const exec = await container.exec({
-			Cmd: cmd,
-			Env: opts.env ? Object.entries(opts.env).map(([k, v]) => `${k}=${v}`) : undefined,
-			AttachStdin: false,
-			AttachStdout: true,
-			AttachStderr: true,
-			Tty: false,
-			WorkingDir: opts.workingDir ?? "/home/developer/workspace",
-		});
-		const stream = await exec.start({ hijack: false, stdin: false });
-		opts.onStreamHandle?.({ pause: () => stream.pause(), resume: () => stream.resume() });
-
-		// Wire the abort signal: destroy the upstream stream when the
-		// signal fires so the resolve-on-end Promise below settles
-		// quickly. The stream emits `error` when destroyed, which
-		// rejects the promise; we then re-throw an AbortError so the
-		// caller's catch sees the standard contract.
-		const abortHandler = () => {
-			stream.destroy(new DOMException("aborted", "AbortError"));
-		};
-		opts.signal?.addEventListener("abort", abortHandler, { once: true });
 
 		const emit = (text: string, source: "stdout" | "stderr") => {
 			if (!onOutput) return;
@@ -1875,45 +1848,21 @@ export class DockerManager {
 			if (rest !== "") emit(rest, "stdout");
 		};
 
-		// Demux frames as they arrive so `onOutput` fires per-chunk.
-		// `pending` accumulates across `data` events when a frame
-		// header lands split across reads.
-		let pending: Buffer = Buffer.alloc(0);
-		stream.on("data", (chunk: Buffer) => {
-			pending = (pending.length === 0 ? chunk : Buffer.concat([pending, chunk])) as Buffer;
-			let off = 0;
-			while (off + 8 <= pending.length) {
-				const frameType = pending[off]!;
-				const size = pending.readUInt32BE(off + 4);
-				if (off + 8 + size > pending.length) break; // partial frame; wait for next chunk
-				const payload = pending.subarray(off + 8, off + 8 + size);
-				// Combine stdout (1) + stderr (2) into one stream — npm
-				// errors etc. live on stderr and the modal needs them.
-				if (frameType === 1) {
-					filterStdout(payload.toString("utf-8"));
-				} else if (frameType === 2) {
-					emit(payload.toString("utf-8"), "stderr");
-				}
-				off += 8 + size;
-			}
-			pending = off === pending.length ? Buffer.alloc(0) : pending.subarray(off);
-		});
-
-		// Resolve on whichever fires first: a typical Readable emits
-		// `end` then `close`, but Dockerode streams can emit `close`
-		// without `end` on a dropped daemon connection. Promise spec
-		// silently drops the second resolve.
+		// Frames are decoded one by one so `onOutput` fires as bytes arrive;
+		// stdout and stderr both reach it (npm errors live on stderr and the
+		// bootstrap modal needs them).
+		let result: { exitCode: number | null };
 		try {
-			await new Promise<void>((resolve, reject) => {
-				stream.on("end", () => resolve());
-				stream.on("close", () => resolve());
-				stream.on("error", reject);
-			});
+			result = await this.runAttachedExec(
+				meta.containerId,
+				{ cmd, env: opts.env, workingDir: opts.workingDir ?? "/home/developer/workspace" },
+				(type, payload) => {
+					if (type === 1) filterStdout(payload.toString("utf-8"));
+					else if (type === 2) emit(payload.toString("utf-8"), "stderr");
+				},
+				{ signal: opts.signal, onStreamHandle: opts.onStreamHandle },
+			);
 		} finally {
-			// Whether we resolved cleanly or threw, drop the abort
-			// listener so a late-firing signal doesn't try to destroy
-			// an already-closed stream.
-			opts.signal?.removeEventListener("abort", abortHandler);
 			// Stream is over: anything still parked in the sentinel
 			// buffer (first stdout line never got its newline) is
 			// command output, not a sentinel — hand it over instead
@@ -1922,28 +1871,20 @@ export class DockerManager {
 		}
 		// If the signal aborted mid-stream, surface AbortError up to
 		// the caller — don't pretend the exit code is meaningful.
-		// `info.ExitCode` would still be null here (process killed
-		// before docker recorded an exit) but the AbortError is the
-		// intent-carrying signal the runner needs.
 		if (opts.signal?.aborted) {
 			throw new DOMException("aborted", "AbortError");
 		}
-		const info = await exec.inspect();
-		// `info.ExitCode === null` is Docker's "the daemon hasn't
-		// recorded the process exit yet" state — a narrow window
-		// between stream-end and the daemon committing the exit
-		// status. Treat it as an unknown failure rather than success
-		// (PR #208 round 1): a `?? 0` fallback here would let
-		// runAsyncBootstrap call markBootstrapped + runPostStart on a
-		// hook whose actual outcome we don't know, presenting a
-		// possibly-broken environment as ready. Throwing routes into
-		// the runner's catch which broadcasts `{type:"fail",
-		// exitCode:-1}` — correct disposition for an indeterminate
-		// outcome. `ExitCode: undefined` covers the type's nullability.
-		if (info.ExitCode === null || info.ExitCode === undefined) {
+		// An unknown exit (Docker has not recorded it yet) is not success
+		// (PR #208 round 1): a `?? 0` here would let runAsyncBootstrap call
+		// markBootstrapped + runPostStart on a hook whose actual outcome we
+		// don't know, presenting a possibly-broken environment as ready.
+		// Throwing routes into the runner's catch, which broadcasts
+		// `{type:"fail", exitCode:-1}` — the disposition for an
+		// indeterminate outcome. This primitive has no other way to say it.
+		if (result.exitCode === null) {
 			throw new Error("docker exec inspect returned null ExitCode after stream end");
 		}
-		return { exitCode: info.ExitCode };
+		return { exitCode: result.exitCode };
 	}
 
 	/**
@@ -3181,112 +3122,60 @@ export class DockerManager {
 	}> {
 		const containerId = opts.containerId ?? (await this.sessions.getOrThrow(sessionId)).containerId;
 		if (!containerId) throw new ContainerNotFoundError();
-		const container = this.docker.getContainer(containerId);
 		const timeoutSec = Math.max(1, Math.ceil(opts.timeoutMs / 1000));
-		const withStdin = opts.stdin !== undefined;
-
-		const exec = await container.exec({
-			// `-k 2`: SIGKILL two seconds after the SIGTERM if the process
-			// ignores it. Exit 124 (or 137) is how we learn it fired.
-			Cmd: ["timeout", "-k", "2", String(timeoutSec), ...cmd],
-			Env: opts.env ? Object.entries(opts.env).map(([k, v]) => `${k}=${v}`) : undefined,
-			// An exec's stdin stays open while attached; Docker closes it when
-			// our side half-closes (as `echo x | docker exec -i` does).
-			AttachStdin: withStdin,
-			AttachStdout: true,
-			AttachStderr: true,
-			// Tty:false — multiplexed frames keep stdout/stderr apart and
-			// never translate bytes (a PTY would turn \n into \r\n).
-			Tty: false,
-			WorkingDir: opts.cwd ?? "/home/developer/workspace",
-		});
-		const stream = await exec.start({ hijack: withStdin, stdin: withStdin });
-		if (opts.stdin) {
-			// The socket is duplex: write the bytes, then end() sends the
-			// half-close (FIN) that Docker turns into the process's EOF. The
-			// read side stays open for the output, as before.
-			const s = stream as NodeJS.ReadWriteStream;
-			s.write(opts.stdin);
-			s.end();
-		}
 
 		const out: Buffer[] = [];
 		const err: Buffer[] = [];
 		let outLen = 0;
 		let errLen = 0;
 		let truncated = false;
-		let cut = false;
-		let pending: Buffer = Buffer.alloc(0);
 		// stderr is only ever a diagnostic line or two; bounding it
 		// separately keeps a chatty command from eating the stdout budget.
 		const STDERR_MAX = 64 * 1024;
 
-		const onData = (chunk: Buffer) => {
-			// Past the cap the output is DRAINED, not abandoned: a docker
-			// exec cannot be killed through the API, and destroying our end
-			// of the stream doesn't stop the process — it only hides it,
-			// and a caller holding a concurrency slot "until the command
-			// ends" would release it while git still runs. Reading to the
-			// end means this promise settles when the process has exited
-			// (the in-container `timeout` bounds how long that can take).
-			if (truncated) return;
-			pending = (pending.length === 0 ? chunk : Buffer.concat([pending, chunk])) as Buffer;
-			let off = 0;
-			while (off + 8 <= pending.length) {
-				const frameType = pending[off]!;
-				const size = pending.readUInt32BE(off + 4);
-				if (off + 8 + size > pending.length) break;
-				const payload = pending.subarray(off + 8, off + 8 + size);
-				off += 8 + size;
-				if (frameType === 1) {
-					const room = opts.maxBytes - outLen;
-					if (payload.length > room) {
-						if (room > 0) out.push(Buffer.from(payload.subarray(0, room)));
-						outLen = opts.maxBytes;
-						truncated = true;
-						pending = Buffer.alloc(0);
-						return;
-					}
-					out.push(Buffer.from(payload));
-					outLen += payload.length;
-				} else if (frameType === 2 && errLen < STDERR_MAX) {
-					const take = payload.subarray(0, STDERR_MAX - errLen);
-					err.push(Buffer.from(take));
-					errLen += take.length;
+		// Past the cap the output is DRAINED, not abandoned (the demuxer
+		// stops, the stream is still read to its end): a docker exec cannot
+		// be killed through the API, and destroying our end of the stream
+		// doesn't stop the process — it only hides it, and a caller holding
+		// a concurrency slot "until the command ends" would release it while
+		// git still runs. Reading to the end means this promise settles when
+		// the process has exited (the in-container `timeout` bounds how long
+		// that can take).
+		const onFrame = (type: number, payload: Buffer) => {
+			if (type === 1) {
+				const room = opts.maxBytes - outLen;
+				if (payload.length > room) {
+					if (room > 0) out.push(Buffer.from(payload.subarray(0, room)));
+					outLen = opts.maxBytes;
+					truncated = true;
+					return false;
 				}
+				out.push(Buffer.from(payload));
+				outLen += payload.length;
+			} else if (type === 2 && errLen < STDERR_MAX) {
+				const take = payload.subarray(0, STDERR_MAX - errLen);
+				err.push(Buffer.from(take));
+				errLen += take.length;
 			}
-			pending = off === pending.length ? Buffer.alloc(0) : Buffer.from(pending.subarray(off));
 		};
-		stream.on("data", onData);
 
-		// Host-side backstop at timeoutMs + grace: by then the container's
-		// `timeout` has fired and the stream has ended; if it hasn't, cut.
-		// This is the ONE place the stream is destroyed with the process
-		// possibly alive — the exit code is then reported as unknown.
-		let timedOut = false;
-		const guard = setTimeout(() => {
-			timedOut = true;
-			cut = true;
-			stream.destroy();
-		}, opts.timeoutMs + 5_000);
-
-		try {
-			await new Promise<void>((resolve, reject) => {
-				stream.on("end", () => resolve());
-				stream.on("close", () => resolve());
-				stream.on("error", (e: Error) => (cut ? resolve() : reject(e)));
-			});
-		} finally {
-			clearTimeout(guard);
-		}
-
-		let exitCode: number | null = null;
-		if (!cut) {
-			const info = await exec.inspect();
-			exitCode = info.ExitCode ?? null;
-			// coreutils timeout: 124 = deadline hit, 137 = it had to KILL.
-			if (exitCode === 124 || exitCode === 137) timedOut = true;
-		}
+		const { exitCode, cut } = await this.runAttachedExec(
+			containerId,
+			{
+				// `-k 2`: SIGKILL two seconds after the SIGTERM if the process
+				// ignores it. Exit 124 (or 137) is how we learn it fired.
+				cmd: ["timeout", "-k", "2", String(timeoutSec), ...cmd],
+				env: opts.env,
+				workingDir: opts.cwd ?? "/home/developer/workspace",
+				stdin: opts.stdin,
+			},
+			onFrame,
+			// Host-side backstop at timeoutMs + grace: by then the container's
+			// `timeout` has fired and the stream has ended; if it hasn't, cut.
+			{ cutAfterMs: opts.timeoutMs + 5_000 },
+		);
+		// coreutils timeout: 124 = deadline hit, 137 = it had to KILL.
+		const timedOut = cut || exitCode === 124 || exitCode === 137;
 		return {
 			stdout: Buffer.concat(out),
 			stderr: Buffer.concat(err),
@@ -3310,43 +3199,119 @@ export class DockerManager {
 		const timeoutMs = opts.timeoutMs ?? ONE_SHOT_TIMEOUT_MS;
 		const containerId = opts.containerId ?? (await this.sessions.getOrThrow(sessionId)).containerId;
 		if (!containerId) throw new ContainerNotFoundError();
-		const container = this.docker.getContainer(containerId);
-
-		const exec = await container.exec({
-			Cmd: cmd,
-			// `WorkingDir: undefined` preserves Docker's image-WORKDIR
-			// default for callers that don't pass `cwd` (every tmux
-			// one-shot — `-c` on `new-session` controls the tmux
-			// session's cwd, not the exec's, and tmux runs without
-			// caring about its own cwd anyway). The bootstrap-runner
-			// caller (#207 round 7 review) sets cwd to the workspace
-			// so hooks like `npm install` find the user's
-			// package.json instead of looking in `/home/developer`.
-			WorkingDir: opts.cwd,
-			AttachStdin: false,
-			AttachStdout: true,
-			AttachStderr: true,
-			// Tty:false keeps stdout in Docker multiplexed frames (type=1).
-			// Tty:true would allocate a PTY which expands \t → spaces,
-			// corrupting the tab-separated output from tmux list-sessions.
-			Tty: false,
-		});
-		const stream = await exec.start({ hijack: false, stdin: false });
-		const chunks: Buffer[] = [];
-		stream.on("data", (c: Buffer) => chunks.push(c));
-		// Every caller runs a short tmux or shell step; one that never ends
-		// (a wedged tmux, a daemon that stops answering mid-stream) used to
-		// hang its caller — attach() among them — forever. Past the bound the
-		// stream is cut and the outcome is unknown (exitCode null). The
-		// process itself may live on: a docker exec cannot be killed via the API.
-		let cut = false;
-		const guard = setTimeout(() => {
-			cut = true;
+		// `combineStreams: true` is the bootstrap-hook caller (#207
+		// review): npm/tsc/bash diagnostics go to stderr, and a hook
+		// failure modal that only shows stdout would render
+		// "(no output captured)" for the common "command not found"
+		// path. Frames are kept in arrival order, so a shell snippet like
+		// `echo step1; bad-command` still reads as
+		// "step1\nbash: bad-command: not found\n".
+		const kept: Buffer[] = [];
+		const { exitCode, cut } = await this.runAttachedExec(
+			containerId,
+			{
+				cmd,
+				// `WorkingDir: undefined` preserves Docker's image-WORKDIR
+				// default for callers that don't pass `cwd` (every tmux
+				// one-shot — `-c` on `new-session` controls the tmux
+				// session's cwd, not the exec's, and tmux runs without
+				// caring about its own cwd anyway). The bootstrap-runner
+				// caller (#207 round 7 review) sets cwd to the workspace
+				// so hooks like `npm install` find the user's
+				// package.json instead of looking in `/home/developer`.
+				workingDir: opts.cwd,
+			},
+			(type, payload) => {
+				if (type === 1 || (type === 2 && opts.combineStreams)) kept.push(payload);
+			},
+			// Every caller runs a short tmux or shell step; one that never
+			// ends (a wedged tmux, a daemon that stops answering mid-stream)
+			// used to hang its caller — attach() among them — forever.
+			{ cutAfterMs: timeoutMs },
+		);
+		if (cut) {
 			logger.warn(
 				`[docker] one-shot ${cmd[0]} ${cmd[1] ?? ""} in ${sessionId} cut after ${timeoutMs} ms`,
 			);
-			stream.destroy();
-		}, timeoutMs);
+			return { stdout: "", exitCode: null };
+		}
+		// Decoded once, whole: a UTF-8 character split across two frames
+		// stays intact.
+		return { stdout: Buffer.concat(kept).toString("utf-8"), exitCode };
+	}
+
+	/**
+	 * The one attached exec under `streamExec`, `execCapture` and
+	 * `execOneShot`: Tty:false (multiplexed frames keep stdout and stderr
+	 * apart and never translate bytes — a PTY would turn \n into \r\n and
+	 * expand the tabs of `tmux list-sessions`), frames handed to `onFrame`
+	 * as they arrive, and ONE rule for the outcome:
+	 *
+	 * - `exitCode` is Docker's, and null whenever it is unknown — Docker has
+	 *   not recorded the exit yet, the stream was cut, or the signal
+	 *   aborted. Never 0: isRuntimeReady caches a 0 for the container's life.
+	 * - `cutAfterMs` is the host-side bound: past it the stream is destroyed
+	 *   and `cut` is true. The process itself may live on — a docker exec
+	 *   cannot be killed through the API — so a caller that must stop it
+	 *   bounds it in the container too (`execCapture`'s `timeout(1)`).
+	 *
+	 * A stream error rejects, except after our own cut.
+	 */
+	private async runAttachedExec(
+		containerId: string,
+		spec: {
+			cmd: string[];
+			env?: Record<string, string>;
+			workingDir?: string;
+			/** Written to the process's stdin, then EOF. */
+			stdin?: Buffer;
+		},
+		onFrame: (type: number, payload: Buffer) => unknown,
+		ctl: {
+			cutAfterMs?: number;
+			/** Destroys the stream; the promise rejects with the AbortError. */
+			signal?: AbortSignal;
+			onStreamHandle?: (handle: { pause: () => void; resume: () => void }) => void;
+		} = {},
+	): Promise<{ exitCode: number | null; cut: boolean }> {
+		const withStdin = spec.stdin !== undefined;
+		const exec = await this.docker.getContainer(containerId).exec({
+			Cmd: spec.cmd,
+			Env: envList(spec.env),
+			// An exec's stdin stays open while attached; Docker closes it when
+			// our side half-closes (as `echo x | docker exec -i` does).
+			AttachStdin: withStdin,
+			AttachStdout: true,
+			AttachStderr: true,
+			Tty: false,
+			WorkingDir: spec.workingDir,
+		});
+		const stream = await exec.start({ hijack: withStdin, stdin: withStdin });
+		ctl.onStreamHandle?.({ pause: () => stream.pause(), resume: () => stream.resume() });
+		if (spec.stdin) {
+			// The socket is duplex: write the bytes, then end() sends the
+			// half-close (FIN) that Docker turns into the process's EOF. The
+			// read side stays open for the output.
+			const s = stream as NodeJS.ReadWriteStream;
+			s.write(spec.stdin);
+			s.end();
+		}
+
+		const onAbort = () => stream.destroy(new DOMException("aborted", "AbortError"));
+		ctl.signal?.addEventListener("abort", onAbort, { once: true });
+		stream.on("data", frameDemuxer(onFrame));
+
+		let cut = false;
+		const guard =
+			ctl.cutAfterMs === undefined
+				? undefined
+				: setTimeout(() => {
+						cut = true;
+						stream.destroy();
+					}, ctl.cutAfterMs);
+		// Resolve on whichever fires first: a typical Readable emits `end`
+		// then `close`, but Dockerode streams can emit `close` without `end`
+		// on a dropped daemon connection.
 		try {
 			await new Promise<void>((resolve, reject) => {
 				stream.on("end", () => resolve());
@@ -3355,25 +3320,12 @@ export class DockerManager {
 			});
 		} finally {
 			clearTimeout(guard);
+			// A late-firing signal must not destroy an already-closed stream.
+			ctl.signal?.removeEventListener("abort", onAbort);
 		}
-		if (cut) return { stdout: "", exitCode: null };
+		if (cut || ctl.signal?.aborted) return { exitCode: null, cut };
 		const info = await exec.inspect();
-		// `combineStreams: true` is the bootstrap-hook caller (#207
-		// review): npm/tsc/bash diagnostics go to stderr, and a hook
-		// failure modal that only shows stdout would render
-		// "(no output captured)" for the common "command not found"
-		// path. The combined demux preserves frame-arrival order, so a
-		// shell snippet like `echo step1; bad-command` still reads as
-		// "step1\nbash: bad-command: not found\n" rather than the two
-		// streams separated.
-		return {
-			stdout: opts.combineStreams
-				? demuxDockerOutputAll(Buffer.concat(chunks))
-				: demuxDockerOutput(Buffer.concat(chunks), 1),
-			// Docker reports null while it has not recorded the exit: unknown,
-			// never success — isRuntimeReady caches a 0 for the container's life.
-			exitCode: info.ExitCode ?? null,
-		};
+		return { exitCode: info.ExitCode ?? null, cut: false };
 	}
 
 	private async recomputeSize(s: SharedExec): Promise<void> {
@@ -3818,43 +3770,7 @@ export function sanitiseUploadName(original: string): string {
 	return cleaned.slice(0, MAX_LEN - ext.length) + ext;
 }
 
-// Parse the Docker multiplexed stream format used when Tty:false.
-// Frame layout: [type(1)][pad(3)][size(4 BE)] followed by `size` payload bytes.
-// type 1 = stdout, type 2 = stderr. We collect only the requested type.
-function demuxDockerOutput(raw: Buffer, type: 1 | 2): string {
-	const chunks: Buffer[] = [];
-	let off = 0;
-	while (off + 8 <= raw.length) {
-		const frameType = raw[off]!;
-		const size = raw.readUInt32BE(off + 4);
-		off += 8;
-		if (off + size > raw.length) break;
-		if (frameType === type) chunks.push(raw.subarray(off, off + size));
-		off += size;
-	}
-	return Buffer.concat(chunks).toString("utf-8");
-}
-
-// Same parser as `demuxDockerOutput` but collects BOTH stdout (type 1)
-// and stderr (type 2) in frame-arrival order. Used by the postCreate
-// hook runner (#207 review) so a `bash -c "echo step1; bad-cmd"`
-// failure renders as "step1\nbash: bad-cmd: not found\n" in the modal,
-// rather than just "step1\n" (stdout-only) or worse, "(no output)" if
-// the entire failure went to stderr. Frame-order interleaving is
-// approximate at the byte level — Docker only delivers complete
-// frames, and within a frame the ordering vs. the OTHER stream's
-// preceding bytes is whatever the writer happened to flush first —
-// but it's good enough for a log panel. Exported for tests.
-export function demuxDockerOutputAll(raw: Buffer): string {
-	const chunks: Buffer[] = [];
-	let off = 0;
-	while (off + 8 <= raw.length) {
-		const frameType = raw[off]!;
-		const size = raw.readUInt32BE(off + 4);
-		off += 8;
-		if (off + size > raw.length) break;
-		if (frameType === 1 || frameType === 2) chunks.push(raw.subarray(off, off + size));
-		off += size;
-	}
-	return Buffer.concat(chunks).toString("utf-8");
+// `KEY=value` list for an exec's Env; undefined keeps the container's own.
+function envList(env: Record<string, string> | undefined): string[] | undefined {
+	return env ? Object.entries(env).map(([k, v]) => `${k}=${v}`) : undefined;
 }
