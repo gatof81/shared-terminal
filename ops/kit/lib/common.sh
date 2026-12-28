@@ -984,9 +984,13 @@ done
 echo "  markers checked: $n"; exit $fail'
 }
 
-# ledger_versions_in_image <image> — the migration versions the image's dist/db.js declares, sorted, one per line.
+# ledger_versions_in_image <image> — the migration versions the image declares, sorted, one per line. Since #1516 they
+# live in dist/migrations.js (dist/db.js only re-exports them); an older image, the one a rollback or a restore test
+# starts, still has them in dist/db.js. Text, not `require`: loading the backend's db layer is never needed to read it.
+# shellcheck disable=SC2016 # a script for sh -c: $1 is its own
+_LEDGER_SRC='cat "$1/dist/migrations.js" 2>/dev/null || cat "$1/dist/db.js"'
 ledger_versions_in_image() {
-	docker run --rm --network none --entrypoint cat "$1" /app/dist/db.js | grep -oE 'version: [0-9]+' | awk '{print $2}' | sort -n | uniq
+	docker run --rm --network none --entrypoint sh "$1" -c "$_LEDGER_SRC" sh /app | grep -oE 'version: [0-9]+' | awk '{print $2}' | sort -n | uniq
 }
 expected_ledger() { if [ "${R[MIGRATION]}" = none ]; then echo "${R[LEDGER_VERSION]}"; else echo "${R[MIGRATION]}"; fi; }
 
