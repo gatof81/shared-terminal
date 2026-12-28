@@ -92,10 +92,10 @@ else
 fi
 
 echo "── npm run restore of $(basename "$BK") ──"
+# Decided by its exit code: probe runs with LOG_LEVEL=warn (copy_run), so "[restore] complete" is never in the log.
 probe --env-file <(copy_key) -e DB_PATH=/db/db.sqlite -e WORKSPACE_ROOT=/ws -v "$DEST/db:/db" -v "$DEST/ws:/ws" -v "$BK:/bk:ro" -- \
-	npm run -s restore -- /bk >"$OUT/restore.log" 2>&1
-grep -q '\[restore\] complete' "$OUT/restore.log" ||
-	stop "npm run restore failed: $(grep -vE '\[restore\] workspace ' "$OUT/restore.log" | tail -1 | cut -c1-200)"
+	npm run -s restore -- /bk >"$OUT/restore.log" 2>&1 ||
+	stop "npm run restore failed (rc=$?): $(grep -vE '\[restore\] workspace ' "$OUT/restore.log" | tail -1 | cut -c1-200)"
 echo "  ok: restored into $DEST"
 
 echo "── the restored copy ──"
