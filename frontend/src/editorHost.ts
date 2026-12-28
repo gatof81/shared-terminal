@@ -58,7 +58,8 @@ export function loadEditor(): Promise<EditorModule> {
 
 // ── Size, hashes, the unknown outcome ───────────────────────────────────────
 
-let sizeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Each draft's own pending measure: one draft's typing never cancels another's. */
+const sizeTimers = new WeakMap<EditDraft, ReturnType<typeof setTimeout>>();
 
 export function utf8Bytes(text: string): number {
 	return new TextEncoder().encode(text).length;
@@ -75,12 +76,15 @@ export function checkSize(d: EditDraft, text: () => string, late: () => void): v
 		d.tooLarge = false;
 		return;
 	}
-	if (sizeTimer !== null) clearTimeout(sizeTimer);
-	sizeTimer = setTimeout(() => {
-		sizeTimer = null;
-		d.tooLarge = utf8Bytes(text()) > EDIT_MAX_BYTES;
-		late();
-	}, 250);
+	clearTimeout(sizeTimers.get(d));
+	sizeTimers.set(
+		d,
+		setTimeout(() => {
+			sizeTimers.delete(d);
+			d.tooLarge = utf8Bytes(text()) > EDIT_MAX_BYTES;
+			late();
+		}, 250),
+	);
 }
 
 async function sha256Hex(text: string): Promise<string | null> {
