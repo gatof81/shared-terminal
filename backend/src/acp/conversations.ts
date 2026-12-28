@@ -25,6 +25,7 @@ import { logger } from "../logger.js";
 import type { AcpConversation } from "../wire.js";
 import type { AcpAgents, MessageRow, QuestionRow } from "./agents.js";
 import { budgetWarn, budgetWarnSql } from "./budgets.js";
+import { AcpRefusal } from "./refusal.js";
 
 const TITLE_MAX = 120;
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -66,15 +67,7 @@ const SUMMARY = `c.*,
 	${UNREAD_SQL} AS unread,
 	${NEEDS_ACTION} AS needs_action`;
 
-export class ConversationError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class ConversationError extends AcpRefusal {}
 
 export interface ConversationRow {
 	id: string;

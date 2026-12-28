@@ -20,6 +20,7 @@ import { dbQuery } from "../db.js";
 import { checkEnvVarSafety, MAX_ENV_VAR_VALUE_LENGTH } from "../envVarValidation.js";
 import { logger } from "../logger.js";
 import { decryptSecret, encryptSecret } from "../secrets.js";
+import { AcpRefusal } from "./refusal.js";
 
 const NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -32,15 +33,7 @@ const MAX_PROJECT_SECRETS = 64;
  */
 export const RESERVED_SECRETS: ReadonlySet<string> = new Set(["ST_GITHUB_TOKEN"]);
 
-export class SecretError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class SecretError extends AcpRefusal {}
 
 interface SecretRow {
 	project_id: string;

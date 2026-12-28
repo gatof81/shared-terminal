@@ -38,6 +38,7 @@ import { intFromEnv } from "../envInt.js";
 import type { AcpAgents } from "./agents.js";
 import { repoHtml, waitConfigFromEnv } from "./externalWaits.js";
 import { redactorFor } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 import { fold, foldedMatches, ftsQuery, type Snippet, termsOf } from "./searchText.js";
 import type { TaskActor } from "./tasks.js";
 
@@ -75,15 +76,7 @@ const OFFER_MIN_SHARED = 2;
  */
 const SIMILAR_MIN = 0.5;
 
-export class KnowledgeError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class KnowledgeError extends AcpRefusal {}
 
 export interface KnowledgeRow {
 	id: number;

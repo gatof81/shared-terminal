@@ -21,6 +21,7 @@
 
 import { logger } from "../logger.js";
 import type { AcpAgents, AgentRow } from "./agents.js";
+import { AcpRefusal } from "./refusal.js";
 
 /** The native memory of an agent, as the reset needs it (AgentDisk + agentMemory in production). */
 export interface ManagerMemoryFiles {
@@ -43,15 +44,7 @@ interface ManagerKnowledge {
 
 type ResetScope = "context" | "memory";
 
-export class ManagerResetError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class ManagerResetError extends AcpRefusal {}
 
 const RESET_CONFIRM = "reiniciar";
 const RESET_REASON = "reinicio de memoria";

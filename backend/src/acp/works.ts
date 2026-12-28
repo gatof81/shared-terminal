@@ -25,6 +25,7 @@ import type { DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { type AcpConfig, type AgentRow, CONTEXT_RE } from "./agents.js";
 import { redactorFor } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 
 export const WORK_ID_RE = CONTEXT_RE;
 // A ref or sha as `git rev-parse` reads it: no leading `-` (never an option),
@@ -64,15 +65,7 @@ export interface WorkRow {
 }
 
 /** A refusal with its HTTP status, error code and what the caller needs to act on it. */
-export class WorkError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class WorkError extends AcpRefusal {}
 
 // ── Container scripts ($1 = id, $2 = base ref or sha) ──────────────────────
 

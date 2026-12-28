@@ -11,6 +11,7 @@
  */
 
 import { dbQuery } from "../db.js";
+import { AcpRefusal } from "./refusal.js";
 
 /** Templates per owner (as session templates). */
 export const MAX_MESSAGE_TEMPLATES = 100;
@@ -25,15 +26,7 @@ const NAME_BAD = /[\u0000-\u001f\u007f]/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: that is the point
 const BODY_BAD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
-export class TemplateError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class TemplateError extends AcpRefusal {}
 
 interface Row {
 	id: number;
