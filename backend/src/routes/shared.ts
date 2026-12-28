@@ -11,7 +11,6 @@ import type { BootstrapBroadcaster } from "../bootstrap.js";
 import type { BrowserManager } from "../browser/manager.js";
 import type { StatsBySession } from "../containerStats.js";
 import type { DockerManager } from "../dockerManager.js";
-import { UploadQuotaExceededError } from "../dockerManager.js";
 import type { ExecRegistry } from "../execRegistry.js";
 import type { IdleSweeperStats } from "../idleSweeper.js";
 import { logger } from "../logger.js";
@@ -21,6 +20,7 @@ import { SessionBusyError } from "../sessionLifecycleLock.js";
 import type { SessionManager } from "../sessionManager.js";
 import { ForbiddenError, NotFoundError } from "../sessionManager.js";
 import type { SessionMeta } from "../types.js";
+import { UploadQuotaExceededError } from "../uploads.js";
 
 // Mirrors the optional-sweeper shape `buildRouter` accepts (tests build a
 // router without one). Defined once so the buildRouter signature and the

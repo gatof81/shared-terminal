@@ -3,7 +3,7 @@
  * (#311). Largest surface; moved verbatim from routes.ts, deps from `ctx`.
  */
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import type { NextFunction, Request, Response, Router } from "express";
@@ -36,6 +36,7 @@ import {
 import { sessionLifecycleLock } from "../sessionLifecycleLock.js";
 import type { SessionManager } from "../sessionManager.js";
 import { NotFoundError, SessionQuotaExceededError } from "../sessionManager.js";
+import { uploadTmpStorage, writeUploads } from "../uploads.js";
 import {
 	assertBudgetAllows,
 	computeRunningAllocations,
@@ -1482,23 +1483,8 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 	//   - 8 files per request: enough for a typical "drop a few
 	//     screenshots" gesture, low enough to bound peak disk usage
 	//     per request.
-	const uploadTmpDir = docker.getUploadTmpDir();
 	const upload = multer({
-		storage: multer.diskStorage({
-			destination: (_req, _file, cb) => {
-				// Idempotent — the dir often already exists; recursive: true
-				// makes mkdir a no-op in that case.
-				fs.mkdir(uploadTmpDir, { recursive: true })
-					.then(() => cb(null, uploadTmpDir))
-					.catch((err: Error) => cb(err, ""));
-			},
-			filename: (_req, _file, cb) => {
-				// multer-internal name only; writeUploads renames to the
-				// user-facing `<ts>-<rand>-<safeBase>` form when it moves
-				// the file into the per-session uploads/ dir.
-				cb(null, `${Date.now().toString(36)}-${randomBytes(8).toString("hex")}`);
-			},
-		}),
+		storage: uploadTmpStorage(""),
 		limits: {
 			fileSize: 25 * 1024 * 1024,
 			files: 8,
@@ -1633,7 +1619,7 @@ export function registerSessionRoutes(router: Router, ctx: RouteContext): void {
 						.json({ error: "no files provided (use 'files' field, multipart/form-data)" });
 					return;
 				}
-				const paths = await docker.writeUploads(
+				const paths = await writeUploads(
 					req.params.id,
 					// diskStorage — pass the on-disk tmp path, not a buffer.
 					files.map((f) => ({ originalname: f.originalname, path: f.path })),

@@ -19,7 +19,6 @@ import {
 	RECONCILE_RETRY_DELAYS_MS,
 	RUNTIME_READY_SENTINEL,
 	sanitiseHostname,
-	sanitiseUploadName,
 	TabNotFoundError,
 	TMUX_ATTACH_SCRIPT,
 	TMUX_CLIENT_SENTINEL,
@@ -27,6 +26,7 @@ import {
 } from "./dockerManager.js";
 import { logger } from "./logger.js";
 import type { SessionManager } from "./sessionManager.js";
+import { sanitiseUploadName } from "./uploads.js";
 
 // ── Test harness ────────────────────────────────────────────────────────────
 

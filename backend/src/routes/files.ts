@@ -29,7 +29,7 @@
  * soft-deleted sessions (workspace preserved) are browsable too.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
@@ -40,6 +40,7 @@ import type { AuthedRequest } from "../auth.js";
 import { requireAuth } from "../auth.js";
 import { InFlightLimiter } from "../inFlightLimiter.js";
 import { logger } from "../logger.js";
+import { uploadTmpStorage } from "../uploads.js";
 import { ARCHIVE_MAX_BYTES, archiveSource, planArchive } from "../workspaceArchive.js";
 import {
 	contentDispositionFilename,
@@ -297,17 +298,8 @@ export function registerFileRoutes(router: Router, ctx: RouteContext): void {
 	// Uploads into a folder land in a host temp dir first (never the
 	// workspace), then go into the container through stdin. Same caps as
 	// the uploads route; UTF-8 file names (multer's default is latin1).
-	const uploadTmpDir = docker.getUploadTmpDir();
 	const uploadToFolder = multer({
-		storage: multer.diskStorage({
-			destination: (_req, _file, cb) => {
-				fs.mkdir(uploadTmpDir, { recursive: true })
-					.then(() => cb(null, uploadTmpDir))
-					.catch((err: Error) => cb(err, ""));
-			},
-			filename: (_req, _file, cb) =>
-				cb(null, `fs-${Date.now().toString(36)}-${randomBytes(8).toString("hex")}`),
-		}),
+		storage: uploadTmpStorage("fs-"),
 		defParamCharset: "utf8",
 		limits: {
 			fileSize: FS_UPLOAD_MAX_BYTES,

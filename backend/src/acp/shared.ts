@@ -21,9 +21,9 @@ import { createHash } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
 import { dbQuery } from "../db.js";
-import { sanitiseUploadName } from "../dockerManager.js";
 import { logger } from "../logger.js";
 import { IMAGE_MIME_BY_EXT } from "../routes/files.js";
+import { sanitiseUploadName } from "../uploads.js";
 import { redactorFor } from "./projectSecrets.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
