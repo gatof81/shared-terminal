@@ -15,9 +15,10 @@
  * (one list per topic); nothing survives a reload in v1.
  */
 
-import { type AcpSharedFile, ApiCodeError, acpDeleteShared, acpUploadShared } from "./api.js";
+import { type AcpSharedFile, acpDeleteShared, acpUploadShared } from "./api.js";
 import { showToast } from "./components/toast.js";
 import { fileIcon } from "./fileIcons.js";
+import { ApiError } from "./http.js";
 import { projectRouteHash } from "./router.js";
 import {
 	ACCEPT_ATTR,
@@ -84,9 +85,8 @@ export function uploadError(
 	size: number,
 	name = "",
 ): { text: string; actions: Action[] } {
-	const e = err as { status?: number; code?: string | null; body?: Record<string, unknown> };
-	const status = err instanceof ApiCodeError ? err.status : (e.status ?? 0);
-	const code = e.code ?? null;
+	const e = err instanceof ApiError ? err : new ApiError(0, null, String(err));
+	const { status, code } = e;
 	if (status === 415 || code === "unsupported-type") return { text: typeError(name), actions: [] };
 	if (code === "quota-exceeded") {
 		const gib = 1024 ** 3;

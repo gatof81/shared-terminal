@@ -3,6 +3,7 @@
 // memory shows.
 
 import { describe, expect, it } from "vitest";
+import { ApiError } from "./http.js";
 import {
 	CRITICAL_PROMISE,
 	indexLines,
@@ -107,10 +108,15 @@ describe("Perfil and Memoria words (8B.1-a)", () => {
 	});
 
 	it("a failed delete says why", () => {
-		expect(memoryDeleteFailed({ status: 409, code: "busy" }, "Ada")).toBe(
+		expect(memoryDeleteFailed(new ApiError(409, "busy", "busy"), "Ada")).toBe(
 			"No se borró: Ada está respondiendo. Probá cuando termine.",
 		);
+		expect(memoryDeleteFailed(new ApiError(409, "session-stopped", "x"), "Ada")).toMatch(
+			/sesión está detenida/,
+		);
 		expect(memoryDeleteFailed(new Error("x"), "Ada")).toMatch(/no hay conexión/);
-		expect(memoryDeleteFailed({ status: 500 }, "Ada")).toMatch(/el servidor respondió/);
+		expect(memoryDeleteFailed(new ApiError(500, null, "x"), "Ada")).toMatch(
+			/el servidor respondió/,
+		);
 	});
 });

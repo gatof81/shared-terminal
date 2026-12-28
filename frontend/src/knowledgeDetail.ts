@@ -37,7 +37,7 @@ import {
 	verificationText,
 } from "./knowledgeModel.js";
 import { navigateProject, projectRouteHash } from "./router.js";
-import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
+import { button, el, errorState, errorText, serverErrorText, stateBox } from "./ui.js";
 
 export interface DetailHost {
 	/** The project whose page shows it (a global entry opens in any). */
@@ -167,12 +167,18 @@ export class KnowledgeDetailView {
 			await acpKnowledgeVerify(k.id, k.version);
 			await this.read();
 		} catch (err) {
-			const e = err as { code?: string };
-			if (e.code === "stale") {
-				this.verifyErr =
-					"Cambió mientras la mirabas: se volvió a leer. Revisala y verificá de nuevo.";
-				await this.read();
-			} else this.verifyErr = "No se pudo verificar. Volvé a intentar.";
+			// A 409 means what is on screen is out of date: read it again, so a
+			// retry is never sent against the same version.
+			const e = err as { status?: number };
+			this.verifyErr = errorText(err, {
+				failed: "No se pudo verificar",
+				codes: {
+					stale: "Cambió mientras la mirabas: se volvió a leer. Revisala y verificá de nuevo.",
+					"already-verified": "Ya estaba verificada: se volvió a leer.",
+					"not-live": "Ya no está vigente (se reemplazó o se invalidó): se volvió a leer.",
+				},
+			});
+			if (e.status === 409) await this.read();
 			this.verifyErrVersion = this.k?.version ?? 0;
 		} finally {
 			this.verifying = false;
@@ -270,13 +276,16 @@ export class KnowledgeDetailView {
 				go.disabled = cancel.disabled = reason.disabled = false;
 				go.removeAttribute("aria-busy");
 				const e = err as { code?: string; body?: { secret?: string } };
-				status.textContent =
-					e.code === "stale"
-						? "Cambió mientras la mirabas: cerrá y revisala de nuevo."
-						: e.code === "contains-secret"
-							? `Tiene el valor del secreto ${e.body?.secret ?? ""}: sacalo antes de guardar.`
-							: "No se pudo invalidar. Volvé a intentar.";
-				if (e.code === "stale") void this.read();
+				status.textContent = errorText(err, {
+					failed: "No se pudo invalidar",
+					codes: {
+						stale: "Cambió mientras la mirabas: cerrá y revisala de nuevo.",
+						"not-live":
+							"Ya no está vigente: se reemplazó o se invalidó. Cerrá y revisala de nuevo.",
+						"contains-secret": `Tiene el valor del secreto ${e.body?.secret ?? ""}: sacalo antes de guardar.`,
+					},
+				});
+				if (e.code === "stale" || e.code === "not-live") void this.read();
 			}
 		});
 		d.open(opener);

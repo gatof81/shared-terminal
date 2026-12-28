@@ -18,7 +18,6 @@ interface Api {
 	listSessions: typeof import("./api.js").listSessions;
 	deleteTab: typeof import("./api.js").deleteTab;
 	deleteSession: typeof import("./api.js").deleteSession;
-	ApiCodeError: typeof import("./api.js").ApiCodeError;
 	createInvite: typeof import("./api.js").createInvite;
 	listInvites: typeof import("./api.js").listInvites;
 	revokeInvite: typeof import("./api.js").revokeInvite;
@@ -560,20 +559,19 @@ describe("downloadSessionFile", () => {
 // ── deleteSession: the server's refusal code travels with the error ────────
 
 describe("deleteSession", () => {
-	it("a 409 agent-active keeps the code; the message stays generic", async () => {
+	type ApiErr = import("./http.js").ApiError;
+	it("a 409 keeps the code and the body; the message is the server's", async () => {
 		const api = await loadApi();
-		fetchSpy.mockResolvedValueOnce(
-			mockFetchResponse({ status: 409, json: { error: "agent-active" } }),
-		);
-		const err = await api.deleteSession("s1", true).catch((e: unknown) => e);
-		expect(err).toBeInstanceOf(api.ApiCodeError);
-		expect((err as InstanceType<typeof api.ApiCodeError>).code).toBe("agent-active");
-		expect((err as InstanceType<typeof api.ApiCodeError>).status).toBe(409);
-		expect((err as Error).message).toBe("Failed to delete session");
+		fetchSpy.mockResolvedValueOnce(mockFetchResponse({ status: 409, json: { error: "busy" } }));
+		const err = (await api.deleteSession("s1", true).catch((e: unknown) => e)) as ApiErr;
+		expect(err.name).toBe("ApiError");
+		expect(err.code).toBe("busy");
+		expect(err.status).toBe(409);
+		expect(err.body).toEqual({ error: "busy" });
 		expect(fetchSpy.mock.calls[0][0]).toContain("/sessions/s1?hard=true");
 	});
 
-	it("an unreadable or code-less body gives code null", async () => {
+	it("an unreadable or code-less body gives code null and the generic message", async () => {
 		const api = await loadApi();
 		fetchSpy.mockResolvedValueOnce({
 			status: 500,
@@ -582,13 +580,21 @@ describe("deleteSession", () => {
 				throw new SyntaxError("not json");
 			}),
 		} as unknown as Response);
-		const err = await api.deleteSession("s1").catch((e: unknown) => e);
-		expect((err as InstanceType<typeof api.ApiCodeError>).code).toBeNull();
-		expect((err as Error).message).toBe("Failed to delete session");
+		const err = (await api.deleteSession("s1").catch((e: unknown) => e)) as ApiErr;
+		expect(err.code).toBeNull();
+		expect(err.message).toBe("Failed to delete session");
 
 		fetchSpy.mockResolvedValueOnce(mockFetchResponse({ status: 500, json: { error: 42 } }));
-		const err2 = await api.deleteSession("s1").catch((e: unknown) => e);
-		expect((err2 as InstanceType<typeof api.ApiCodeError>).code).toBeNull();
+		const err2 = (await api.deleteSession("s1").catch((e: unknown) => e)) as ApiErr;
+		expect(err2.code).toBeNull();
+
+		// An old route's English sentence is a message, never a code.
+		fetchSpy.mockResolvedValueOnce(
+			mockFetchResponse({ status: 404, json: { error: "Session not found" } }),
+		);
+		const err3 = (await api.deleteSession("s1").catch((e: unknown) => e)) as ApiErr;
+		expect(err3.code).toBeNull();
+		expect(err3.message).toBe("Session not found");
 	});
 
 	it("a 204 resolves", async () => {

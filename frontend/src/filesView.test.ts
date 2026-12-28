@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./http.js";
 
 const mainState = vi.hoisted(() => ({
 	activeSessionId: null as string | null,
@@ -36,18 +37,7 @@ vi.mock("./sessionState.js", () => ({
 }));
 
 const api = vi.hoisted(() => {
-	class WorkspaceFsError extends Error {
-		constructor(
-			message: string,
-			readonly status: number,
-			readonly code: string | null = null,
-			readonly sha256: string | null = null,
-		) {
-			super(message);
-		}
-	}
 	return {
-		WorkspaceFsError,
 		listWorkspaceDir: vi.fn(),
 		previewWorkspaceFile: vi.fn(),
 		fetchWorkspaceImage: vi.fn(),
@@ -308,7 +298,7 @@ describe("tree", () => {
 	});
 
 	it("shows an error state with retry when listing fails", async () => {
-		api.listWorkspaceDir.mockRejectedValueOnce(new api.WorkspaceFsError("boom", 500));
+		api.listWorkspaceDir.mockRejectedValueOnce(new ApiError(500, null, "boom"));
 		selectSession("s1");
 		$("view-files-btn").click();
 		await flush();
@@ -486,7 +476,7 @@ describe("preview", () => {
 	});
 
 	it("explains a 403 from the server as restricted", async () => {
-		api.previewWorkspaceFile.mockRejectedValue(new api.WorkspaceFsError("nope", 403));
+		api.previewWorkspaceFile.mockRejectedValue(new ApiError(403, null, "nope"));
 		selectSession("s1");
 		$("view-files-btn").click();
 		await flush();
@@ -629,7 +619,7 @@ describe("editing (#895)", () => {
 		const v = await view();
 		v.dispatch({ changes: { from: 0, insert: "mine " } });
 		api.writeWorkspaceFile.mockRejectedValueOnce(
-			new api.WorkspaceFsError("stale", 409, "stale", H2),
+			new ApiError(409, "stale", "stale", { sha256: H2 }),
 		);
 		btn("Guardar")?.click();
 		await flush();
@@ -656,9 +646,7 @@ describe("editing (#895)", () => {
 	it("never loses the buffer: a failed save keeps it and offers a retry", async () => {
 		await startEditing(text("x\n"));
 		(await view()).dispatch({ changes: { from: 0, insert: "y" } });
-		api.writeWorkspaceFile.mockRejectedValueOnce(
-			new api.WorkspaceFsError("boom", 502, "write-failed"),
-		);
+		api.writeWorkspaceFile.mockRejectedValueOnce(new ApiError(502, "write-failed", "boom"));
 		btn("Guardar")?.click();
 		await flush();
 		expect($("files-preview").textContent).toContain("No se pudo guardar. Tus cambios siguen acá.");
@@ -691,7 +679,7 @@ describe("editing (#895)", () => {
 		rowFor("blob.bin")?.click();
 		await flush();
 		// Meanwhile an agent moved README.md away.
-		api.previewWorkspaceFile.mockRejectedValue(new api.WorkspaceFsError("gone", 404));
+		api.previewWorkspaceFile.mockRejectedValue(new ApiError(404, null, "gone"));
 		rowFor("README.md")?.click();
 		await flush();
 		expect((await view()).state.doc.toString()).toBe("mine v1\n");
@@ -704,7 +692,7 @@ describe("editing (#895)", () => {
 		await startEditing(text("one\n"));
 		(await view()).dispatch({ changes: { from: 0, insert: "mine " } });
 		api.writeWorkspaceFile.mockRejectedValueOnce(
-			new api.WorkspaceFsError("stale", 409, "stale", H2),
+			new ApiError(409, "stale", "stale", { sha256: H2 }),
 		);
 		btn("Guardar")?.click();
 		await flush();
@@ -774,7 +762,7 @@ describe("editing (#895)", () => {
 	it("an unanswered save reads the file back: same hash as sent ⇒ saved", async () => {
 		await startEditing(text("v1\n"));
 		(await view()).dispatch({ changes: { from: 0, insert: "x" } });
-		api.writeWorkspaceFile.mockRejectedValueOnce(new api.WorkspaceFsError("network", 0));
+		api.writeWorkspaceFile.mockRejectedValueOnce(new ApiError(0, null, "network"));
 		const sent = "xv1\n";
 		const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sent));
 		const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");

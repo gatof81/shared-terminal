@@ -5,6 +5,7 @@
 
 import type { AgentMemoryFile } from "./api.js";
 import { managerLabel } from "./personalSpace.js";
+import { errorText } from "./ui.js";
 
 export const REMOVED_TEXT = (name: string) =>
 	`Quitaste ${name}. Desde ahora ${managerLabel()} no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.`;
@@ -308,9 +309,12 @@ export const memoryDeleted = (text: string) => ({
 
 /** Not deleted (§3.3, 3), by what came back: busy, no connection, the server. */
 export function memoryDeleteFailed(err: unknown, name: string): string {
-	const e = err as { status?: unknown; code?: unknown } | null;
-	if (e?.code === "busy") return `No se borró: ${name} está respondiendo. Probá cuando termine.`;
-	if (typeof e?.status !== "number" || e.status === 0)
-		return "No se borró: no hay conexión con el servidor. Volvé a intentar.";
-	return "No se borró: el servidor respondió con un error. Volvé a intentar en unos segundos.";
+	return errorText(err, {
+		failed: "No se borró",
+		codes: {
+			busy: `No se borró: ${name} está respondiendo. Probá cuando termine.`,
+			"session-stopped":
+				"No se borró: su sesión está detenida. Ponela en marcha en Ajustes y probá de nuevo.",
+		},
+	});
 }
