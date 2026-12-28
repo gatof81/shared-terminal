@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { PassThrough } from "node:stream";
 import type Dockerode from "dockerode";
 import { isNotFound } from "../dockerErrors.js";
-import { demuxDockerOutputAll } from "../dockerManager.js";
+import { demuxDockerOutputAll } from "../dockerFrames.js";
 import { logger } from "../logger.js";
 import {
 	BROWSER_IMAGE,

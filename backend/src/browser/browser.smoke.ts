@@ -25,7 +25,7 @@ import type { AddressInfo } from "node:net";
 import Dockerode from "dockerode";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AgentRow } from "../acp/agents.js";
-import { demuxDockerOutputAll } from "../dockerManager.js";
+import { demuxDockerOutputAll } from "../dockerFrames.js";
 import { muxScript, PortForwarder } from "./forward.js";
 import { BrowserManager, dockerodeBrowserDocker } from "./manager.js";
 import { BROWSER_LABELS, type BrowserOwner, CDP_PORT } from "./spec.js";
