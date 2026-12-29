@@ -19,13 +19,16 @@ import {
 	type TaskBrief,
 	type TaskLink,
 } from "./api.js";
+import { askableProject, askManager, askManagerItem, askPrText } from "./askManager.js";
 import { automationOf, ensureAutomation, onAutomation } from "./automationStore.js";
 import { percentText } from "./budgetModel.js";
 import { markdownBlock } from "./chatMarkdown.js";
+import { openActionMenu } from "./components/actionMenu.js";
 import { escapeHandledByDialog, isAnyDialogOpen } from "./components/dialog.js";
 import { nowReasonText } from "./continuationModel.js";
 import { libraryDate } from "./format.js";
 import { type BugCount, bugCount, bugsText, openedText, tokensText } from "./goalBalance.js";
+import { onManagerInfo } from "./managerTopic.js";
 import { TOKENS_NOTE } from "./metricsModel.js";
 import { railWorks, topicTitle } from "./projectRail.js";
 import { depth, navigateProject, projectRouteHash } from "./router.js";
@@ -309,6 +312,8 @@ document.addEventListener("visibilitychange", () => {
 });
 onTasks(() => paint());
 onInbox(() => paint());
+// What the Manager reads decides the PR row's ⋯ («Preguntarle…», 8B.1-b §4).
+onManagerInfo(() => paint());
 onTaskWritten((t) => {
 	if (t.id === id) written = t;
 	if (shown?.task.id === t.id && t.version >= shown.task.version) shown = { ...shown, task: t };
@@ -1041,10 +1046,12 @@ function linksSection(p: string, t: AcpTask, root: AcpTask | null): HTMLElement 
 	// Links between elements are «Relaciones»: here only work, PR and topic.
 	const links = (t.links ?? []).filter((l) => l.kind === "work" || l.kind === "pr");
 	if (!topic && !links.length) return null;
+	const ask = links.some((l) => l.kind === "pr") ? askableProject(p) : null;
 	const sig = [
 		topic,
 		origin,
 		title,
+		ask,
 		links.map((l) => [
 			l.kind,
 			l.ref,
@@ -1105,6 +1112,22 @@ function linksSection(p: string, t: AcpTask, root: AcpTask | null): HTMLElement 
 						`${prLabel(l.ref)} en ${github ? "GitHub" : url.host} (pestaña nueva)`,
 					);
 					li.append(a);
+				}
+				// Its ⋯ exists only with its one item: an empty or disabled menu says nothing.
+				if (ask) {
+					const pr = prLabel(l.ref);
+					const more = kebab(`Más acciones de ${pr}`, (opener) =>
+						openActionMenu({
+							title: pr,
+							opener,
+							anchor: opener,
+							anchorAlign: "end",
+							className: "menu-hint-below",
+							items: [{ ...askManagerItem(), sepBefore: false }],
+							onPick: () => askManager(ask.space, askPrText(pr, ask.project)),
+						}),
+					);
+					li.append(more);
 				}
 				ul.append(li);
 			}

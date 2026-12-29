@@ -21,6 +21,13 @@ import {
 	acpReadMany,
 	acpRenameConversation,
 } from "./api.js";
+import {
+	ASK_MANAGER,
+	askableProject,
+	askManagerItem,
+	askTopicText,
+	setDraftOpener,
+} from "./askManager.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
@@ -380,6 +387,8 @@ export function openManagerDraft(projectId: string, text?: string): void {
 	});
 }
 
+setDraftOpener(openManagerDraft);
+
 /** The message box with the caret at the end of what is written (a phone opens its keyboard). */
 function focusField(): void {
 	const i = thread.input;
@@ -736,12 +745,13 @@ export function openTopicMenu(
 	// The Manager has no Actividad (silencing would mean nothing) and no Archivo:
 	// its archived topics are under «Ver archivadas» (ux-manager §11.1).
 	const manager = isPersonalSpace(c.projectId);
+	const ask = askableProject(c.projectId);
 	openActionMenu({
 		title: c.title,
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
-		className: "topic-menu",
+		className: "menu-hint-below",
 		items: [
 			...lead,
 			...((c.unread ?? 0) > 0 ? [{ id: "read", label: "Marcar como leída" }] : []),
@@ -758,6 +768,7 @@ export function openTopicMenu(
 									hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
 								},
 					]),
+			...(ask ? [askManagerItem()] : []),
 			{
 				id: "archive",
 				label: "Archivar…",
@@ -778,6 +789,8 @@ export function openTopicMenu(
 			else if (id === "mute" || id === "unmute") void muteTopic(c, id === "mute");
 			else if (id === "archive") void archiveTopic(c);
 			else if (id === "delete") void deleteLiveTopic(c);
+			else if (id === ASK_MANAGER && ask)
+				openManagerDraft(ask.space, askTopicText(c.title, ask.project));
 		},
 	});
 }
