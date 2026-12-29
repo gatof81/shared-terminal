@@ -59,11 +59,14 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 
 	router.delete("/projects/:pid", requireAuth, projectIp, async (req: Request, res: Response) => {
 		const { userId } = req as AuthedRequest;
+		let agentsLeft = false;
 		try {
 			try {
 				// Its agents leave it and it is archived: both cancel its open waits (v44 triggers).
 				await closingWaits(ctx.acp, { projectId: req.params.pid }, () =>
-					projects.archiveProject(userId, req.params.pid),
+					projects.archiveProject(userId, req.params.pid, () => {
+						agentsLeft = true;
+					}),
 				);
 			} finally {
 				// Its secrets went with the archive (v34 trigger): their values must not stay cached.
@@ -74,6 +77,9 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 				await ctx.acp?.list(userId).catch((err: Error) => {
 					logger.warn(`[projects] agent cache refresh after archive failed: ${err.message}`);
 				});
+				// After the refresh, so an open browser that reloads the agents on
+				// this event reads them already out of the project.
+				if (agentsLeft) ctx.acp?.emit(userId, { type: "agents" });
 			}
 			res.status(204).send();
 		} catch (err) {
