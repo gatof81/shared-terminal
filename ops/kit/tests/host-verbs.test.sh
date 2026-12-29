@@ -35,6 +35,35 @@ ok "cleanup: it removes only the listed targets" '[ "$(code | grep -c "rm -rf --
 WS=$(line '^	workspace\)$')
 ok "cleanup: a workspace is checked against the sessions again right before it goes" 'sed -n "$WS,$((WS + 5))p" "$S" | grep -F "IDS=\$(session_ids)" >/dev/null && sed -n "$WS,$((WS + 5))p" "$S" | grep -F "kept workspace" >/dev/null'
 CTL=$(line 'every session row has its folder in WORKSPACE_ROOT')
+# restore-test's previous image containers: the real plan_containers and apply_container of bin/cleanup.sh, with
+# remove_container (lib/common.sh), on a Docker double. $T/ps is what `docker ps -a` lists; `docker rm -f` removes the
+# name from it unless $T/rm-keeps says so.
+T=$(mktemp -d)
+cct() { # $1 = shell body run after the functions are loaded
+	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"
+T=$2; OLDBOOT_RE=$(grep "^OLDBOOT_RE=" "$1/bin/cleanup.sh" | cut -d= -f2- | tr -d "'"'"'")
+docker() { echo "$*" >>"$T/docker.log"; case $1 in
+ps) [ -e "$T/ps-fails" ] && return 1; if [ "$2" = -aq ]; then n=${4#name=^/}; awk -v n="${n%\$}" "\$1 == n { print \$2 }" "$T/ps"; else cat "$T/ps"; fi ;;
+rm) [ -e "$T/rm-keeps" ] && { echo "Error response from daemon: cannot kill" >&2; return 1; }; grep -v "^$3 " "$T/ps" >"$T/ps.new"; mv "$T/ps.new" "$T/ps" ;;
+esac; }
+eval "$(sed -n "/^plan_containers() {/,/^}/p; /^apply_container() {/,/^}/p" "$1/bin/cleanup.sh")"
+eval "$3"' _ "$HERE" "$T" "$1"
+}
+printf '%s\n' "st-restore-test-old-r51-20261229T010917Z sha256:aaa running" "st-restore-test-old-x sha256:bbb running" "st-restore-test-old-r51-20261229T010917Z-copy sha256:ccc exited" "st-0fc38090-58f sha256:ddd running" >"$T/ps"
+ok "cleanup: the plan lists restore-test's previous image containers, by that exact name, with image and state" '[ "$(cct plan_containers)" = "container st-restore-test-old-r51-20261229T010917Z 0 sha256:aaa running" ]'
+ok "cleanup: the pattern is exactly st-restore-test-old-r<n>-<UTC>" 'grep -qx "OLDBOOT_RE='"'"'^st-restore-test-old-r\[0-9\]+-\[0-9TZ\]+\$'"'"'" "$S"'
+ok "cleanup: Docker that cannot be listed fails the plan" 'touch "$T/ps-fails"; cct plan_containers >/dev/null; rc=$?; rm -f "$T/ps-fails"; [ "$rc" = 1 ]'
+ok "cleanup: plan() lists the containers and fails with them" 'code | sed -n "/^plan() {/,/^}/p" | grep -qxF "	plan_containers || return 1"'
+out=$(cct 'apply_container st-restore-test-old-r51-20261229T010917Z; echo rc=$?')
+ok "cleanup: apply removes it, says so, and the other names stay" '[ "$(tail -1 <<<"$out")" = rc=0 ] && grep -qx "  removed container st-restore-test-old-r51-20261229T010917Z" <<<"$out" && [ "$(cut -d" " -f1 "$T/ps" | paste -sd,)" = "st-restore-test-old-x,st-restore-test-old-r51-20261229T010917Z-copy,st-0fc38090-58f" ]'
+rm -f "$T/docker.log"
+out=$(cct 'apply_container st-0fc38090-58f; echo rc=$?; apply_container st-restore-test-old-x; echo rc=$?')
+ok "cleanup: apply never touches another name (a session, a near miss)" '[ "$(grep -c "^rc=1$" <<<"$out")" = 2 ] && ! grep -q "^rm " "$T/docker.log" 2>/dev/null && grep -q "^st-0fc38090-58f " "$T/ps"'
+printf '%s\n' "st-restore-test-old-r52-20261230T010000Z sha256:aaa running" >"$T/ps"; touch "$T/rm-keeps"; rm -f "$T/docker.log"
+out=$(cct 'apply_container st-restore-test-old-r52-20261230T010000Z; echo rc=$?')
+ok "cleanup: a container that is not removed is a FAIL, with the error, never removed" '[ "$(tail -1 <<<"$out")" = rc=1 ] && grep -q "NOT REMOVED: container st-restore-test-old-r52-20261230T010000Z" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -qx "  FAIL: could not remove container st-restore-test-old-r52-20261230T010000Z" <<<"$out" && ! grep -q "^  removed" <<<"$out"'
+ok "cleanup: apply sends a container line to apply_container, and its failure fails the step" 'code | grep -qxF "	container) apply_container \"\$target\" || FAIL=1 ;;"'
+rm -rf "$T"
 ok "cleanup: after removing, sessions ⊆ folders, as a check that fails the step" '[ -n "$CTL" ] && [ "$CTL" -gt "$(line "^done <<<")" ] && sed -n "${CTL}p" "$S" | grep "^chk " >/dev/null && [ "$(tail -1 "$S")" = "[ \"\$FAIL\" = 0 ]" ]'
 ok "cleanup: an unreadable sessions table after removing is a stop, never a pass" 'code | grep -F "IDS=\$(session_ids) || stop" >/dev/null'
 

@@ -220,7 +220,8 @@ mensaje; su `OK` vale si no tiene más de `REQUEST_TTL` segundos (el de `cleanup
 - **`settle`** reemplaza el `echo … > closed` a mano de root para un paso que murió sin resultado (un reinicio del host,
   una unidad matada): solo si el host prueba que no corre. Escribe `FAIL settled by the owner (message <m>)` en ese paso
   y `requests/<id>/settled/`; nunca reintenta.
-- **`cleanup`**: la lista solo puede tener las imágenes descartables del kit sin contenedor, sus directorios de
+- **`cleanup`**: la lista solo puede tener los contenedores de la imagen anterior que dejó `restore-test` (nombre exacto
+  `st-restore-test-old-r<n>-<UTC>`; quitarlos lo comprueba después, y uno que queda es FAIL), las imágenes descartables del kit sin contenedor, sus directorios de
   `/var/tmp`, las copias del árbol (`src`, `src.git`) de cada LOG menos el más nuevo (el LOG en sí nunca), y los
   workspaces con nombre de sesión **sin fila en `sessions`** (se vuelve a comprobar justo antes de borrar cada uno; cada
   línea lleva su último cambio). **Un workspace sin fila no está en ningún backup**: borrarlo es definitivo. El plan dice
