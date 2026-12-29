@@ -3592,11 +3592,14 @@ export class AcpThread {
 			this.templates.close();
 		}
 		// Not in a topic (the Manager's draft has none to upload to yet): the
-		// field and its arrow only, the grid without their cells.
+		// field and its arrow only, the grid without their cells. In the field
+		// only when «Para:» is hidden: on its row they leave the field's grid
+		// and its own inset alone (placeTools).
 		this.tray.clipBtn.hidden = !topic;
 		this.templates.btn.hidden = !topic;
-		this.surface.classList.toggle("has-clip", topic);
-		this.surface.classList.toggle("has-tpl", topic);
+		const inField = topic && this.toRow.hidden;
+		this.surface.classList.toggle("has-clip", inField);
+		this.surface.classList.toggle("has-tpl", inField);
 		this.templates.btn.disabled = !(topic && writable);
 		this.tray.setEnabled(topic && writable);
 		// The field stays a multi-line textbox that offers a list (DEC-27): no

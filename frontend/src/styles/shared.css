@@ -623,11 +623,6 @@
 .acp-clip-btn[hidden] {
 	display: none;
 }
-/* Neither (the Manager's draft, 8B.1-b §3: no topic to upload to yet): `[field] [arrow]`. */
-.acp-chat-field:not(.has-clip) {
-	grid-template-columns: minmax(0, 1fr) auto;
-	padding-left: var(--s-3);
-}
 @media (hover: hover) and (pointer: fine) {
 	.acp-tpl-btn:hover .acp-cbtn-face {
 		background: var(--c-surface-2);
