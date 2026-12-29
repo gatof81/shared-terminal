@@ -114,8 +114,9 @@ Después del reinicio, un turno en C (#19) contestó que no tiene nada anotado s
 - **V6:** el diálogo de «Reiniciar memoria completa» (§2.3).
 - **F2:** la tira y el teclado (§2.2).
 
-Capturas: el diálogo nuevo en escritorio y en teléfono, el ⋯ de una tarea de A y de una de B, y la
-tira a 360 px con «Muy grande»: ver la respuesta de la tarea #1628.
+Capturas: el diálogo nuevo en escritorio y en teléfono (`shared:2181`, `shared:2182`), el ⋯ de una
+tarea de A y de una de B (`shared:2183`, `shared:2184`) y la tira a 360 px con «Muy grande»
+(`shared:2185`).
 
 ## 3. e2e
 
