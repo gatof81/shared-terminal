@@ -209,6 +209,7 @@ export function agentState(a: AcpAgentInfo): TeamState {
 		titleOf: topicTitle,
 		interrupted: interrupted(a.name),
 		stopped: agentStopped(a.name),
+		terminated: sessions.find((x) => x.sessionId === a.sessionId)?.status === "terminated",
 	});
 }
 

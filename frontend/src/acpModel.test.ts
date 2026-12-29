@@ -371,6 +371,14 @@ describe("teamState (the seven words)", () => {
 	it("is available with nothing to do", () => {
 		expect(teamState({}, ctx).label).toBe("disponible");
 	});
+	it("says its session is terminated over what was left running or queued (#1638)", () => {
+		const t = { ...ctx, stopped: true, terminated: true };
+		expect(teamState({}, t)).toEqual({ label: "sesión terminada", tone: "idle" });
+		expect(teamState({ runningIn: [{ id: 1, conversationId: "c1", work: null }] }, t).label).toBe(
+			"sesión terminada",
+		);
+		expect(teamState({ waitingInput: true }, t).label).toBe("espera tu decisión");
+	});
 	it("waits for GitHub like it waits for an agent (5B), behind work and questions", () => {
 		const gh = {
 			externalWaits: [wait(1), wait(2, { kind: "run", ref: "9", conversationId: "c1" })],
