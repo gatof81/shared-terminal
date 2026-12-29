@@ -36,15 +36,27 @@ test.describe("ACP composer: one surface", () => {
 		backend.enableConversations();
 	});
 
-	test("44 px at rest; the arrow sits at the bottom at any height; the field starts after 📎 and «Insertar plantilla»", async ({
+	test("44 px at rest; the arrow sits at the bottom at any height; 📎 and «Insertar plantilla» on «Para:»'s row, the field the whole width", async ({
 		app,
 		page,
 	}) => {
 		const { surface, input, send } = await openTopic(page, app);
 		expect(Math.round((await box(surface)).height)).toBe(44);
-		// 📎 (#894) and «Insertar plantilla» (#938 §3) are the first two 44-px
-		// cells, inside the 1-px border.
-		expect(Math.round((await box(input)).x - (await box(surface)).x)).toBe(89);
+		// 📎 (#894) and «Insertar plantilla» (#938 §3) are off the field (#1662):
+		// at «Para:»'s right end, over the arrow, 44 px each.
+		const row = page.locator(`${P} .acp-to-row`);
+		const clip = row.locator(".acp-clip-btn");
+		const tpl = row.locator(".acp-tpl-btn");
+		await expect(clip).toBeVisible();
+		await expect(tpl).toBeVisible();
+		expect(Math.round((await box(clip)).width)).toBe(44);
+		const r = await box(row);
+		const t = await box(tpl);
+		expect(Math.round(r.x + r.width - (t.x + t.width))).toBeLessThanOrEqual(2);
+		expect((await box(clip)).x).toBeGreaterThan((await box(row.locator(".acp-pick-btn"))).x);
+		// The text starts after the border and a 12-px inset.
+		expect(Math.round((await box(input)).x - (await box(surface)).x)).toBe(1);
+		expect(await input.evaluate((e) => getComputedStyle(e).paddingLeft)).toBe("12px");
 		const rest = await fromBottom(surface, send);
 		expect(Math.round((await box(send.locator(".acp-cbtn-face"))).width)).toBe(30);
 

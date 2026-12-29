@@ -50,6 +50,16 @@ body {
 html[data-kb="open"] body {
   padding-bottom: 0;
 }
+/* Keyboard down on a topic, its message box is the screen's last thing: the
+   whole inset (34 px on an iPhone) plus the composer's 8 px left a 42-px band
+   under it (#1662). The home indicator is 5 px drawn 8 px up the edge: 13
+   px of the inset is kept, so the box ends 21 px up, clear of the indicator
+   and of its swipe. Nothing else moves: Herramientas over the topic, a read-
+   only topic and every other page keep the whole inset. */
+html:not([data-kb="open"])
+  body:not(.tools-on):has(.ps-topic > .acp-thread:not([hidden]) > .acp-chat-composer:not(.acp-composer-off)) {
+  padding-bottom: max(0px, env(safe-area-inset-bottom) - 21px);
+}
 /* Installed app, keyboard down: the body is 100lvh, the whole screen, but
    the layout viewport iOS reports is shorter by the status bar (#1615), so
    the document could be dragged by that difference. Nothing of the app

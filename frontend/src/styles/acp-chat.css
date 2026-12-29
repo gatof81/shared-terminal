@@ -387,13 +387,15 @@
 	display: none;
 }
 /* The message box (UX iter3 §3): ONE surface — the border, the radius and
-   the focus ring are its own — laid out as a grid `[+] [field] [arrow]`,
-   aligned at the bottom: as the field grows, the buttons stay by its last
-   line. No offsets: each button is its 44-px cell and centres its circle. */
+   the focus ring are its own — laid out as a grid `[field] [arrow]`
+   (📎 and «Insertar plantilla» are on «Para:»'s row, #1662; in the field
+   only without it, shared.css), aligned at the bottom: as the field grows,
+   the arrow stays by its last line. No offsets: each button is its 44-px
+   cell and centres its circle. */
 .acp-chat-field {
 	position: relative;
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: end;
 	box-sizing: border-box;
 	min-height: 44px;
@@ -422,7 +424,7 @@
 	box-sizing: border-box;
 	/* One line at rest: 42 px inside the 1-px border = a 44-px surface. */
 	min-height: 42px;
-	padding: 10px 0;
+	padding: 10px 0 10px var(--s-3);
 	margin: 0;
 	border: 0;
 	/* The focus is drawn on the surface (:focus-within), never here. */
@@ -680,15 +682,35 @@
 		max-height: max(42px, min(calc(8 * 22px + 20px), calc(var(--app-vh, 100dvh) * 0.3)));
 	}
 }
-/* 16 px on a touch screen: iOS zooms into a smaller field on focus. Focused
-   (the keyboard up), it grows to 4 lines at most, then scrolls inside: the
-   thread keeps room above it. */
+/* 16 px on a touch screen: iOS zooms into a smaller field on focus. Focused,
+   it grows to 4 lines at most, then scrolls inside; with a phone's keyboard
+   up (main.ts), to 3: the band above the keyboard is short and the thread
+   keeps room in it (#1662). */
 @media (pointer: coarse) {
 	.acp-chat-input {
 		font-size: var(--fs-base);
 	}
 	.acp-chat-input:focus {
 		max-height: calc(4 * 22px + 20px);
+	}
+	html[data-kb="open"] .acp-chat-input {
+		max-height: calc(3 * 22px + 20px);
+	}
+	/* Keyboard down, the box sits low by the screen's rounded corners
+	   (base.css): half its one-line height rounds its ends to match them
+	   (SPC-4). Keyboard up it goes back to the card radius, against the
+	   keyboard's straight edge — the radius alone eases, paint only (MOT-2). */
+	.acp-chat-field {
+		border-radius: 22px;
+		transition: border-radius var(--dur-fast) var(--ease-out);
+	}
+	html[data-kb="open"] .acp-chat-field {
+		border-radius: var(--radius-m);
+	}
+}
+@media (pointer: coarse) and (prefers-reduced-motion: reduce) {
+	.acp-chat-field {
+		transition: none;
 	}
 }
 
