@@ -160,7 +160,7 @@ thread.root.addEventListener("click", (e) => {
 	const t = e.target;
 	if (!(t instanceof Element)) return;
 	const who = t.closest<HTMLElement>(".acp-agent-id[data-agent]");
-	// The Manager has no Herramientas here: its session opens from its Ajustes.
+	// The Manager has no Herramientas here: its session opens from its Técnico.
 	if (who?.dataset.agent && !isManagerAgent(who.dataset.agent))
 		openAgentMenu(who.dataset.agent, who);
 });

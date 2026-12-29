@@ -1,4 +1,4 @@
-// The words of the Manager's Ajustes and Memoria (8B·9): what the resets
+// The words of the Manager's pages (8B·9, 8B.1-b): what the resets
 // say they take and keep (spec-8b-ajustes §6.2, §7) and what a line of its
 // memory shows.
 
@@ -8,6 +8,8 @@ import {
 	CRITICAL_PROMISE,
 	indexLines,
 	instructionsRoom,
+	isStale,
+	memoryDate,
 	memoryDeleteFailed,
 	memoryGroup,
 	memoryLineText,
@@ -15,6 +17,7 @@ import {
 	resetDoneText,
 	resetMemoryText,
 	resetRefusal,
+	STALE_DAYS,
 	savedOn,
 	timezoneLine,
 	utf8Bytes,
@@ -140,3 +143,37 @@ describe("Perfil and Memoria words (8B.1-a)", () => {
 		);
 	});
 });
+
+describe("«¿sigue valiendo?» (8B.1-b §2, ux-8b1b-detalle §3)", () => {
+	const now = new Date(2026, 11, 29, 9, 30);
+	const daysAgo = (n: number, h = 12) => new Date(2026, 11, 29 - n, h).toISOString();
+
+	it("more than 90 whole local days, counted between midnights", () => {
+		expect(STALE_DAYS).toBe(90);
+		expect(isStale(daysAgo(91), now)).toBe(true);
+		expect(isStale(daysAgo(90), now)).toBe(false);
+		// The hour does not count: 90 days at 23:59 is still 90.
+		expect(isStale(daysAgo(90, 23), now)).toBe(false);
+		expect(isStale(daysAgo(91, 0), now)).toBe(true);
+		expect(isStale(daysAgo(400), now)).toBe(true);
+	});
+
+	it("never for a future, unreadable or missing date", () => {
+		expect(isStale(daysAgo(-5), now)).toBe(false);
+		expect(isStale("hace mucho", now)).toBe(false);
+		expect(isStale(null, now)).toBe(false);
+		expect(isStale(undefined, now)).toBe(false);
+	});
+
+	it("goes by the date the line shows: its header's, else the file's", () => {
+		const mtime = "2026-12-20T10:00:00Z";
+		expect(memoryDate({ frontmatter: fm("2026-08-18T10:00:00Z"), mtime })).toBe(
+			"2026-08-18T10:00:00Z",
+		);
+		expect(memoryDate({ frontmatter: fm("ayer"), mtime })).toBe(mtime);
+		expect(memoryDate({ frontmatter: fm(null), mtime })).toBe(mtime);
+		expect(memoryDate({ frontmatter: fm(null), mtime: "x" })).toBeNull();
+	});
+});
+
+const fm = (modified: string | null) => ({ name: null, description: null, type: null, modified });

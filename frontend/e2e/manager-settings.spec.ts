@@ -1,9 +1,10 @@
-// The Manager's Ajustes, Memoria and «Pantalla inicial» (Etapa 8B, PR 9:
-// task #1087) against the mock's Manager (`enableManager()`): the projects it
-// may read (saved per box, «Deshacer»), its model and session, its memory
-// with «Corregir…», the two resets with their confirmations, and the
-// account's start screen. Case ids: docs/design/etapa-8/plan-pruebas-8b.md
-// (F5, F6, F6c, I-17, RV10, M4, M6, M7).
+// The Manager's pages (Etapa 8B, PR 9: task #1087; 8B.1-b §2: Perfil ·
+// Memoria · Avisos · Acceso · Técnico) against the mock's Manager
+// (`enableManager()`): its strip and routes, the projects it may read (saved
+// per box, «Deshacer») and what it can and cannot do, its model and session,
+// its memory with «Corregir…» and «¿sigue valiendo?», the two resets with
+// their confirmations, and the account's start screen. Case ids:
+// docs/design/etapa-8/plan-pruebas-8b.md (F5, F6, F6c, I-17, RV10, M4, M6, M7).
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
@@ -12,15 +13,21 @@ import { MANAGER_IDS, PROJECT_IDS } from "./mockBackend.js";
 const B = "6b1f2c3d-0000-4000-8000-0000000000b2";
 const PAGE = ".mp-page";
 
+const WORDS = {
+	profile: "Perfil",
+	memory: "Memoria",
+	notices: "Avisos",
+	access: "Acceso",
+	technical: "Técnico",
+} as const;
+
 /** Its pages, from the strip of its list (a phone: its screen; wide: beside). */
-async function openPage(page: Page, name: "Memoria" | "Ajustes"): Promise<void> {
-	await page.locator(".rail-pages a.rail-page", { hasText: name }).click();
-	await expect(page).toHaveURL(
-		name === "Memoria" ? /#\/manager\/memory$/ : /#\/manager\/settings$/,
-	);
+async function openPage(page: Page, to: keyof typeof WORDS): Promise<void> {
+	await page.locator(".rail-pages a.rail-page", { hasText: WORDS[to] }).click();
+	await expect(page).toHaveURL(new RegExp(`#/manager/${to}$`));
 }
 
-test.describe("Manager · Ajustes", () => {
+test.describe("Manager · its pages (8B.1-b §2)", () => {
 	test.beforeEach(({ backend }) => {
 		backend.enableManager();
 		// A second project of alice's, not authorised; an archived one the read still names.
@@ -33,17 +40,52 @@ test.describe("Manager · Ajustes", () => {
 		backend.managerProjects = [PROJECT_IDS.web, MANAGER_IDS.archived];
 	});
 
-	test("I-17 · its strip has Memoria, Avisos and Ajustes only; a box per live project, no archived row", async ({
+	test("I-17 · its strip is its five pages, in order; each opens by its route, titled by its word", async ({
 		app,
 		page,
 	}) => {
 		await app.login("alice", "#/manager");
-		await expect(page.locator(".rail-pages a.rail-page:visible")).toHaveText([
-			"Memoria",
-			"Avisos",
-			"Ajustes",
-		]);
-		await openPage(page, "Ajustes");
+		const strip = page.locator(".rail-pages");
+		await expect(strip).toHaveAttribute("aria-label", "Páginas de Manager");
+		await expect(strip.locator("a.rail-page:visible")).toHaveText(Object.values(WORDS));
+		// No icons: three over two only fit with the label alone (ux-8b1b-detalle §1.1).
+		await expect(strip.locator(".rail-page-icon")).toHaveCount(0);
+		for (const to of Object.keys(WORDS) as Array<keyof typeof WORDS>) {
+			if (app.mobile && to !== "profile") await page.locator(".mp-page-head .ps-back").click();
+			await openPage(page, to);
+			await expect(strip.locator('[aria-current="page"]')).toHaveText(WORDS[to]);
+			// One form at every width: the word, the name under it (§1.3).
+			const head = page.locator(".mp-page-head");
+			if (to !== "notices") await expect(head.locator(".pv-title")).toHaveText(WORDS[to]);
+			await expect(head.locator(".ps-topic-sub")).toBeVisible();
+			await expect(page).toHaveTitle(
+				to === "notices" ? /Manager/ : new RegExp(`^${WORDS[to]} · Manager`),
+			);
+		}
+		expect(app.errors).toEqual([]);
+	});
+
+	test("Ajustes is gone: its old address opens none of its pages", async ({ app, page }) => {
+		await app.login("alice", "#/manager/settings");
+		// An unknown address: what any other one does (no redirect, spec §2).
+		await expect(page).not.toHaveURL(/#\/manager\/settings$/);
+		await expect(page.locator(PAGE)).toHaveCount(0);
+	});
+
+	test("Perfil: its profile, and nothing of Acceso or Técnico", async ({ app, page }) => {
+		await app.login("alice", "#/manager/profile");
+		await expect(page.locator(`${PAGE} .mp-profile`)).toBeVisible();
+		await expect(page.getByRole("textbox", { name: "Nombre" })).toHaveValue("Manager");
+		await expect(page.locator(`${PAGE} .mp-project`)).toHaveCount(0);
+		await expect(page.locator(`${PAGE} .acp-chat-model`)).toHaveCount(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("Acceso: a box per live project, no archived row; what it can and cannot do, fixed", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", "#/manager/access");
 		const boxes = page.locator(`${PAGE} .mp-project`);
 		await expect(boxes).toHaveText(["Plataforma web", "Proyecto B"]);
 		await expect(boxes.locator("input")).toHaveCount(2);
@@ -54,6 +96,37 @@ test.describe("Manager · Ajustes", () => {
 		// An archived project is not shown, even if the read still names it (@architect, #10419).
 		await expect(page.locator(PAGE)).not.toContainText("Proyecto viejo");
 		await expect(page.locator(PAGE)).not.toContainText("Archivado");
+		// The two lists, under their headings (ux-8b1b-detalle §5.2).
+		const can = page.getByRole("region", { name: "Qué puede hacer" });
+		await expect(can.getByRole("listitem")).toHaveText([
+			"Leer los proyectos que marcaste arriba: sus tareas, temas, conocimiento e historial.",
+			"Anotar en su propio espacio lo que te sirve recordar.",
+			"Recordar lo que le decís sobre cómo preferís las cosas.",
+			"Avisarte por su cuenta, solo si lo encendiste en Avisos ›",
+		]);
+		const cannot = page.getByRole("region", { name: "Qué no puede hacer" });
+		await expect(cannot.getByRole("listitem")).toHaveText([
+			"Escribir en un proyecto.",
+			"Mandarle mensajes a un agente.",
+			"Leer secretos.",
+			"Leer un proyecto que no marcaste.",
+			"Cambiar sus propios permisos, su nombre o su personalidad.",
+		]);
+		await expect(page.locator(`${PAGE} .mp-access-foot`)).toHaveText(
+			"Lo impone Shared Terminal en el servidor, no su personalidad: ni sus instrucciones ni lo que recuerda lo cambian.",
+		);
+		// Nothing of Técnico here.
+		await expect(page.locator(`${PAGE} .acp-chat-model`)).toHaveCount(0);
+		await can.getByRole("link", { name: "Avisos ›" }).click();
+		await expect(page).toHaveURL(/#\/manager\/notices$/);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("Técnico: model and effort, its session, its internal name and the start screen", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", "#/manager/technical");
 		// Modelo y Esfuerzo (the rows of an agent's settings), its session, the start screen.
 		await expect(page.locator(`${PAGE} .acp-chat-model select`)).toHaveValue("claude-sonnet-5-5");
 		await expect(page.locator(`${PAGE} .acp-chat-effort select`)).toBeVisible();
@@ -72,6 +145,7 @@ test.describe("Manager · Ajustes", () => {
 			`#/sessions/${MANAGER_IDS.session}/terminal`,
 		);
 		await expect(page.locator(".mp-home-line")).toContainText("Pantalla inicial: Resumen");
+		await expect(page.locator(`${PAGE} .mp-profile, ${PAGE} .mp-project`)).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});
 
@@ -80,7 +154,7 @@ test.describe("Manager · Ajustes", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/access");
 		const web = page.getByRole("checkbox", { name: "Plataforma web" });
 		await web.uncheck();
 		// No dialog: saved in the act, only live projects sent (never the archived).
@@ -106,7 +180,7 @@ test.describe("Manager · Ajustes", () => {
 	});
 
 	test("a refused write puts the box back and says so", async ({ app, backend, page }) => {
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/access");
 		await expect(page.getByRole("checkbox", { name: "Proyecto B" })).toBeVisible();
 		// Archived elsewhere meanwhile: the server refuses the whole list.
 		backend.projects.find((p) => p.projectId === B)!.archivedAt = "2026-10-31T10:00:00.000Z";
@@ -122,7 +196,7 @@ test.describe("Manager · Ajustes", () => {
 		app,
 		page,
 	}) => {
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/technical");
 		await page.getByRole("button", { name: "Cambiar en Cuenta ›" }).click();
 		const menu = page.locator('[role="menu"].action-menu');
 		await expect(menu.getByRole("group", { name: "Pantalla inicial" })).toBeVisible();
@@ -139,7 +213,7 @@ test.describe("Manager · Memoria", () => {
 		page,
 	}) => {
 		await app.login("alice", "#/manager");
-		await openPage(page, "Memoria");
+		await openPage(page, "memory");
 		// Native memory: one line per file by its kind (8B.1-a), the index left out.
 		await expect(page.locator(`${PAGE} .mp-subtitle`)).toHaveText(["Quién sos", "Cómo trabajás"]);
 		await expect(page.locator(`${PAGE} .mp-memline-text`)).toHaveText([
@@ -258,7 +332,7 @@ test.describe("Manager · Memoria", () => {
 		await all.getByRole("textbox").fill("reiniciar");
 		await all.getByRole("button", { name: "Reiniciar memoria" }).click();
 		await expect(all.locator(".modal-field-error")).toHaveText(
-			"Su sesión está detenida: ponela en marcha en Ajustes y probá de nuevo. No se borró nada.",
+			"Su sesión está detenida: ponela en marcha en Técnico y probá de nuevo. No se borró nada.",
 		);
 	});
 
@@ -337,10 +411,11 @@ test.describe("Manager · a phone's touch targets", () => {
 			const box = await page.getByRole(role, { name, exact: true }).boundingBox();
 			expect(box?.height ?? 0, name).toBeGreaterThanOrEqual(44);
 		};
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/access");
 		await page.getByRole("checkbox", { name: "Plataforma web" }).uncheck();
 		await tall("Deshacer");
 		await tall("Ir a Memoria ›", "link");
+		await page.goto("/#/manager/technical");
 		await tall("Abrir su sesión ›", "link");
 		await tall("Cambiar en Cuenta ›");
 		await page.goto("/#/manager/memory");

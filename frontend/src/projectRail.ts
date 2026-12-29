@@ -48,7 +48,13 @@ import { projectName, projects } from "./projectDirectory.js";
 import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.js";
 import { offered, openRecent, recentItem } from "./recentsView.js";
 import { pruneRecents } from "./recentTopics.js";
-import { navigateMetrics, navigateProject, projectRouteHash } from "./router.js";
+import {
+	MANAGER_PAGES,
+	type ManagerPage,
+	navigateMetrics,
+	navigateProject,
+	projectRouteHash,
+} from "./router.js";
 import { sessions } from "./sessionState.js";
 import { icon } from "./taskIcons.js";
 import { el, syncChildren } from "./ui.js";
@@ -96,16 +102,8 @@ let pid: string | null = null;
 let here: string | null = null;
 /** The Archive or the task board is on screen (its row is the current one). */
 let page: RailPage | null = null;
-/** A page of the rail's strip; «memory» and «settings» are the Manager's (Etapa 8B). */
-export type RailPage =
-	| "archive"
-	| "tasks"
-	| "shared"
-	| "saved"
-	| "knowledge"
-	| "memory"
-	| "notices"
-	| "settings";
+/** A page of the rail's strip; the Manager's are its five (8B.1-b §2). */
+export type RailPage = "archive" | "tasks" | "shared" | "saved" | "knowledge" | ManagerPage;
 /** The rail on screen is the Manager's (its personal space): conversations only. */
 let manager = false;
 let gen = 0;
@@ -277,27 +275,37 @@ boardLink.append(" ", boardPill, boardWaits);
 const libraryLink = pageLink("shared", "Biblioteca", fileIcon("clip"), "rail-library-row");
 const savedLink = pageLink("saved", "Guardados", fileIcon("bookmark"), "rail-saved-row");
 const knowledgeLink = pageLink("knowledge", "Conocimiento", fileIcon("book"), "rail-knowledge-row");
-// The Manager's two pages (ux-manager §1, CMP-13 with two cells): the only
-// ones its strip shows, and none of the project's.
-const memoryLink = pageLink("memory", "Memoria", fileIcon("book"), "rail-memory-row");
-// «Avisos» (8D, ux-8d §5.1: Memoria · Avisos · Ajustes).
-const noticesLink = pageLink("notices", "Avisos", fileIcon("bell"), "rail-notices-row");
-const mgrSettingsLink = pageLink("settings", "Ajustes", fileIcon("gear"), "rail-mgr-settings-row");
+// The Manager's five pages (8B.1-b §2, ux-8b1b-detalle §1.1): the only ones
+// its strip shows, and none of the project's. Without icons: three over two
+// only fit at 288 px with the label alone.
+const MANAGER_PAGE_WORD: Record<ManagerPage, string> = {
+	profile: "Perfil",
+	memory: "Memoria",
+	notices: "Avisos",
+	access: "Acceso",
+	technical: "Técnico",
+};
+const managerLinks = MANAGER_PAGES.map(
+	(to) => [pageLink(to, MANAGER_PAGE_WORD[to], null, `rail-mgr-${to}-row`), to] as const,
+);
 const PROJECT_PAGES = [boardLink, libraryLink, savedLink, knowledgeLink];
-const MANAGER_PAGES = [memoryLink, noticesLink, mgrSettingsLink];
+const MANAGER_LINKS = managerLinks.map(([a]) => a);
 pagesNav.append(...PROJECT_PAGES);
 
 function pageLink(
-	to: "tasks" | "shared" | "saved" | "knowledge" | "memory" | "notices" | "settings",
+	to: "tasks" | "shared" | "saved" | "knowledge" | ManagerPage,
 	label: string,
-	face: Element,
+	face: Element | null,
 	cls: string,
 ): HTMLAnchorElement {
 	const a = el("a", `rail-page ${cls}`);
-	const f = el("span", "rail-page-icon");
-	f.setAttribute("aria-hidden", "true");
-	f.append(face);
-	a.append(f, el("span", "rail-page-label", label));
+	if (face) {
+		const f = el("span", "rail-page-icon");
+		f.setAttribute("aria-hidden", "true");
+		f.append(face);
+		a.append(f);
+	}
+	a.append(el("span", "rail-page-label", label));
 	a.addEventListener("click", (e) => {
 		if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || !pid) return;
 		e.preventDefault();
@@ -887,9 +895,7 @@ function paint(): void {
 		[libraryLink, "shared"],
 		[savedLink, "saved"],
 		[knowledgeLink, "knowledge"],
-		[memoryLink, "memory"],
-		[noticesLink, "notices"],
-		[mgrSettingsLink, "settings"],
+		...managerLinks,
 	] as const) {
 		a.href = projectRouteHash({ projectId: p, page: to });
 		if (page === to) a.setAttribute("aria-current", "page");
@@ -1055,10 +1061,10 @@ function paintManagerMode(): void {
 	mgrHead.hidden = !manager;
 	pagesNav.setAttribute("aria-label", manager ? `Páginas de ${name}` : "Páginas del proyecto");
 	// The strip holds one set or the other, never both (a hidden link still counts as one).
-	const strip = manager ? MANAGER_PAGES : PROJECT_PAGES;
+	const strip = manager ? MANAGER_LINKS : PROJECT_PAGES;
 	if (pagesNav.firstChild !== strip[0] || pagesNav.childElementCount !== strip.length)
 		pagesNav.replaceChildren(...strip);
-	pagesNav.classList.toggle("is-three", strip.length === 3);
+	pagesNav.classList.toggle("is-five", manager);
 	teamSection.hidden = manager;
 	archiveSection.hidden = manager;
 	if (manager && footNew.parentElement !== foot) foot.prepend(footNew);

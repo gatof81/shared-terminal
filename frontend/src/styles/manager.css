@@ -543,6 +543,19 @@ p.mp-lead {
   font-size: var(--fs-s);
   color: var(--c-text-2);
 }
+/* Acceso (ux-8b1b-detalle §5.2): two plain lists — the heading says which,
+   no ✓/✕ nor colour (COL-3) — and whose rule it is, with the promise's rule. */
+.mp-access-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: var(--fs-m);
+  line-height: var(--lh-read);
+}
+p.mp-access-foot {
+  margin-top: 1.5rem;
+  padding-left: var(--s-3);
+  border-left: 2px solid var(--c-border-control);
+}
 .mp-seg.acp-inbox-tabs {
   flex: 0 1 auto;
   margin: 0;
@@ -731,9 +744,11 @@ p.mp-lead {
     padding-block: 0;
     margin-block: 0;
   }
-  /* A memory's origin is a link inside its line of text (WCAG 2.5.8's
-     inline exception): a 44 px box would push it to a line of its own. */
-  .mp-page .acp-link.mp-origin {
+  /* A memory's origin, and Acceso's «Avisos ›», are links inside a line of
+     text (WCAG 2.5.8's inline exception): a 44 px box would push them to a
+     line of their own. */
+  .mp-page .acp-link.mp-origin,
+  .mp-page .acp-link.mp-inline-link {
     display: inline;
     min-height: 0;
   }

@@ -751,7 +751,7 @@ function renderGroupedSessions(): void {
 	// "not in the list" says nothing — an agent with a project waits for it
 	// instead of showing under «Agentes sin proyecto» and jumping away.
 	// The Manager's session is in none of the lists: it has its own row
-	// (ux-manager §1; its session opens from its Ajustes).
+	// (ux-manager §1; its session opens from its Técnico).
 	const loose = sessions.filter((s) => {
 		if (isManagerSession(s.sessionId)) return false;
 		const pid = acpEntry(s.sessionId)?.projectId ?? "";

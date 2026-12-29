@@ -727,9 +727,9 @@ test.describe("visual", () => {
 		await shot(page, "manager-list");
 	});
 
-	// ── Its Ajustes, Memoria and «Pantalla inicial» (Etapa 8B, #1087): only new screens ──
+	// ── Its pages (Etapa 8B, #1087; 8B.1-b §2): only new screens ──
 
-	test("Manager: Ajustes, a project just taken away", async ({ app, backend, page }) => {
+	test("Manager: Acceso, a project just taken away", async ({ app, backend, page }) => {
 		backend.enableManager();
 		backend.projects.push({
 			projectId: "6b1f2c3d-0000-4000-8000-0000000000b2",
@@ -742,19 +742,26 @@ test.describe("visual", () => {
 			"6b1f2c3d-0000-4000-8000-0000000000b2",
 			MANAGER_IDS.archived,
 		];
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/access");
 		await page.getByRole("checkbox", { name: "Proyecto B" }).uncheck();
 		await expect(page.locator(".mp-removed")).toBeVisible();
+		await expect(page.locator(".mp-access-foot")).toBeVisible();
+		await page.mouse.move(0, 0);
+		await shot(page, "manager-access");
+	});
+
+	test("Manager: Técnico", async ({ app, backend, page }) => {
+		backend.enableManager({ displayName: "Ada", hue: 265 });
+		await app.login("alice", "#/manager/technical");
 		await expect(page.locator(".mp-page .acp-chat-model select")).toBeVisible();
-		// Under the Perfil (8B.1-a): the note is brought into view.
-		await page.locator(".mp-removed").scrollIntoViewIfNeeded();
-		await shot(page, "manager-settings");
+		await expect(page.locator(".mp-home-line")).toBeVisible();
+		await shot(page, "manager-technical");
 	});
 
 	// 8B.1-a (#1356): its Perfil, a field just saved; and a memory just deleted.
-	test("Manager: Ajustes › Perfil, a style just saved", async ({ app, backend, page }) => {
+	test("Manager: Perfil, a style just saved", async ({ app, backend, page }) => {
 		backend.enableManager({ displayName: "Ada", hue: 265 });
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/profile");
 		const styles = page.getByRole("radiogroup", { name: "Estilo" });
 		await styles.getByRole("radio", { name: /^Cercano/ }).click();
 		await page.getByRole("button", { name: "Guardar estilo" }).click();
