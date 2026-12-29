@@ -84,7 +84,7 @@ cleanup() {
 	fi
 	[ ${#gone[@]} = 0 ] || echo "  removed ${gone[*]}"
 	[ "$left" = 0 ] && return 0
-	echo "  FAIL: the cleanup left what is NOT REMOVED above on this host: the step fails whatever its checks said"
+	echo "  FAIL: the cleanup left what is NOT REMOVED above on this host, and the step fails whatever its checks said: st-ops cleanup-plan lists it, cleanup <plan> removes it"
 	# The evidence of an automatic rollback is only a run in OK's: the file of one that ends in FAIL is withdrawn (st-ops
 	# reads the line only of a run in OK, record_evidence; the file must not say otherwise to whoever reads the LOG).
 	if [ -e "$OUT/rollback-evidence.txt" ]; then

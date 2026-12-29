@@ -1116,20 +1116,18 @@ boot_on_copy() {
 
 # remove_container <name> — the container of exactly that name removed, and then looked for: answers 0 only once
 # Docker lists no container of that name (one that never existed included). `docker rm -f` alone proves nothing: a
-# cleanup that sent its error to /dev/null and printed "removed" anyway left a previous image's container running on
-# the host for hours, and the next verify failed on it. A start still in flight when a trap runs can also put the
-# container there after the first rm, so it tries a few rounds. If it is still there, or Docker cannot be listed, it
-# says so on stdout with Docker's own words and answers 1: the caller decides what that means for its step.
+# cleanup that sent its error to /dev/null and checked nothing printed "removed" and left a previous image's
+# container running on the host for hours, and the next verify failed on it. One rm, one look: `docker rm -f` answers
+# once the daemon has removed it, so a container still listed after it is one that is not going away by itself. If it
+# is still there, or Docker cannot be listed, it says so on stdout with Docker's own words and answers 1: the caller
+# says what removes it and what that means for its step.
 remove_container() {
-	local name=$1 i err left rc
-	for i in 1 2 3 4 5; do
-		err=$(docker rm -f "$name" 2>&1 >/dev/null | tr '\n' ' ')
-		left=$(docker ps -aq --filter "name=^/$name\$" 2>&1)
-		rc=$?
-		[ "$rc" = 0 ] && [ -z "$left" ] && return 0
-		[ "$i" = 5 ] || sleep 2
-	done
-	echo "  NOT REMOVED: container $name is still there or could not be listed (docker rm -f: ${err:-no error}; docker ps: $(tr '\n' ' ' <<<"${left:-rc=$rc}")): remove it by hand"
+	local name=$1 err left rc
+	err=$(docker rm -f "$name" 2>&1 >/dev/null | tr '\n' ' ')
+	left=$(docker ps -aq --filter "name=^/$name\$" 2>&1)
+	rc=$?
+	[ "$rc" = 0 ] && [ -z "$left" ] && return 0
+	echo "  NOT REMOVED: container $name is still there or could not be listed (docker rm -f: ${err:-no error}; docker ps: $(tr '\n' ' ' <<<"${left:-rc=$rc}"))"
 	return 1
 }
 

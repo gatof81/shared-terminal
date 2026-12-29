@@ -359,27 +359,24 @@ ok "ops_gate: every BACKUP_SCRIPT is looked for, dots literal" '[ "$(gbk "$(prin
 
 # ── remove_container: gone only when Docker no longer lists it ──
 # The double: `docker rm` answers $T/rm-rc (and says $T/rm-err on stderr); `docker ps` answers $T/ps-rc and lists the
-# container while $T/ps-left holds a positive number of looks (each look spends one).
+# container when $T/ps-left is 1.
 rmc() {
 	rm -f "$T/docker.log"
-	step "sleep() { :; }
-docker() { echo \"\$*\" >>$T/docker.log; case \$1 in
+	step "docker() { echo \"\$*\" >>$T/docker.log; case \$1 in
 rm) cat $T/rm-err >&2 2>/dev/null; return \$(cat $T/rm-rc) ;;
-ps) n=\$(cat $T/ps-left); [ \"\$n\" -gt 0 ] && echo abc123 && echo \$((n - 1)) >$T/ps-left; return \$(cat $T/ps-rc) ;;
+ps) [ \"\$(cat $T/ps-left)\" = 1 ] && echo abc123; return \$(cat $T/ps-rc) ;;
 esac; }
 remove_container st-old-x; echo rc=\$?" | sed \$d
 }
 rmset() { echo "$1" >"$T/rm-rc"; echo "$2" >"$T/ps-left"; echo "$3" >"$T/ps-rc"; printf %s "${4-}" >"$T/rm-err"; }
 rmset 0 0 0
-ok "remove_container: rm and nothing listed ⇒ 0, silent, by its exact name" '[ "$(rmc)" = rc=0 ] && grep -qxF "rm -f st-old-x" "$T/docker.log" && grep -qxF "ps -aq --filter name=^/st-old-x\$" "$T/docker.log"'
-rmset 0 99 0
-ok "remove_container: rm answers 0 but the container is still listed ⇒ 1, NOT REMOVED, after 5 rounds" 'out=$(rmc); [ "$(tail -1 <<<"$out")" = rc=1 ] && grep -q "^  NOT REMOVED: container st-old-x is still there" <<<"$out" && [ "$(grep -c "^rm " "$T/docker.log")" = 5 ] && ! grep -q removed <<<"$out"'
-rmset 1 99 0 "Error response from daemon: cannot kill container"
+ok "remove_container: rm and nothing listed ⇒ 0, silent, by its exact name, one rm and one look" '[ "$(rmc)" = rc=0 ] && [ "$(paste -sd, "$T/docker.log")" = "rm -f st-old-x,ps -aq --filter name=^/st-old-x\$" ]'
+rmset 0 1 0
+ok "remove_container: rm answers 0 but the container is still listed ⇒ 1, NOT REMOVED" 'out=$(rmc); [ "$(tail -1 <<<"$out")" = rc=1 ] && grep -q "^  NOT REMOVED: container st-old-x is still there" <<<"$out" && ! grep -q removed <<<"$out"'
+rmset 1 1 0 "Error response from daemon: cannot kill container"
 ok "remove_container: rm fails ⇒ 1, with the error of Docker in the line" 'out=$(rmc); [ "$(tail -1 <<<"$out")" = rc=1 ] && grep -qF "(docker rm -f: Error response from daemon: cannot kill container" <<<"$out"'
 rmset 0 0 1
 ok "remove_container: Docker cannot be listed ⇒ 1, never taken as gone" 'out=$(rmc); [ "$(tail -1 <<<"$out")" = rc=1 ] && grep -q "NOT REMOVED" <<<"$out"'
-rmset 0 1 0
-ok "remove_container: listed once (a start in flight), gone at the next round ⇒ 0" '[ "$(rmc)" = rc=0 ] && [ "$(grep -c "^rm " "$T/docker.log")" = 2 ]'
 
 # ── rollback_data_text (#1393): the backup is the way back only after a migration that drops ──
 rdt() { step "R[LEDGER_VERSION]=60; R[MIGRATION]=$1; R[MIGRATION_DROPS]=\$'$2'; H[NAS_MANUAL_DIR]=manual; rollback_data_text 49 /bk/pre-r49" | sed '$d'; }

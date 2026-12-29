@@ -60,7 +60,7 @@ cleanrun() { # $1 = the double's docker body; $2 = the step's own exit status
 	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"
 KIT_STEP=restore-test; KIT_RESULT_FILE=
 OUT=$2; echo "ROLLBACK_EVIDENCE=yes" >"$OUT/rollback-evidence.txt"; DEST=$2/dest; PROBE=st-restore-test:abc; OLDBOOT=st-restore-test-old-r9-X; mkdir -p "$DEST"
-sleep() { :; }; wait_image_unused() { :; }
+wait_image_unused() { :; }
 eval "docker() { $3; }"
 eval "$(sed -n "/^cleanup() {/,/^}/p" "$1/bin/restore-test.sh")"
 eval "$(grep "^trap '"'"'_rc=" "$1/bin/restore-test.sh")"
@@ -70,7 +70,7 @@ STAYS='case $1 in rm) echo "Error response from daemon: cannot kill" >&2; return
 GONE='case $1 in image) return 1 ;; esac'
 out=$(cleanrun "$STAYS" 0); rc=$?
 ok "cleanup on a double whose rm fails: the step is not OK, exits 1" '[ "$rc" = 1 ] && [ "$(tail -1 <<<"$out")" = "RESULT restore-test FAIL rc=1" ]'
-ok "cleanup on a double whose rm fails: never says it removed the container, says what it left" '! grep -E "removed.*st-restore-test-old" <<<"$out" >/dev/null && grep -q "NOT REMOVED: container st-restore-test-old-r9-X" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -q "^  FAIL: the cleanup left" <<<"$out"'
+ok "cleanup on a double whose rm fails: never says it removed the container, says what it left" '! grep -E "removed.*st-restore-test-old" <<<"$out" >/dev/null && grep -q "NOT REMOVED: container st-restore-test-old-r9-X" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -q "^  FAIL: the cleanup left .*: st-ops cleanup-plan lists it, cleanup <plan> removes it$" <<<"$out"'
 ok "cleanup that leaves something withdraws the rollback evidence file, and says so" '! [ -e "$T/rollback-evidence.txt" ] && grep -q "^  rollback evidence withdrawn: " <<<"$out"'
 out=$(cleanrun "$STAYS" 1); rc=$?
 ok "cleanup that leaves something keeps a failed step's own status" '[ "$(tail -1 <<<"$out")" = "RESULT restore-test FAIL rc=1" ]'
