@@ -161,9 +161,10 @@ export function composerNote(
  * An empty conversation: what it does and what not, which projects it reads,
  * and three suggestions that FILL the field — never send it (ux-manager §8).
  * With no project to read, the suggestions ask nothing of a project
- * (§11.6).
+ * (§11.6). `fill` null: a field already written (a draft that came with its
+ * text, ux-8b1b-detalle §7.2) — no suggestions to write over it.
  */
-export function firstUse(fill: (text: string) => void): HTMLElement {
+export function firstUse(fill: ((text: string) => void) | null): HTMLElement {
 	const box = el("div", "mgr-first");
 	box.setAttribute("role", "status");
 	box.append(
@@ -192,6 +193,7 @@ export function firstUse(fill: (text: string) => void): HTMLElement {
 				"Prefiero los resúmenes en listas cortas",
 				"Trabajo de lunes a viernes",
 			];
+	if (!fill) return box;
 	const list = el("div", "mgr-first-sugg");
 	for (const s of suggestions) list.append(button(s, "btn sm", () => fill(s)));
 	box.append(

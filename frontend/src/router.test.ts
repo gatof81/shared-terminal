@@ -466,4 +466,11 @@ describe("the Manager's routes (Etapa 8B)", () => {
 		// The space has no project settings: its address names its conversations.
 		expect(projectRouteHash(parseProjectRoute(`#/projects/${SPACE}/settings`)!)).toBe("#/manager");
 	});
+
+	it("its draft is a page of its own (8B.1-b §3)", () => {
+		setManager({ name: "manager", sessionId: "s", spaceId: SPACE });
+		expect(parseProjectRoute("#/manager/new")).toEqual({ projectId: SPACE, page: "new" });
+		expect(projectRouteHash({ projectId: SPACE, page: "new" })).toBe("#/manager/new");
+		expect(parseProjectRoute("#/manager/new/x")).toBeNull();
+	});
 });

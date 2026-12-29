@@ -232,18 +232,20 @@ test.describe("Manager · Memoria", () => {
 		expect(app.errors).toEqual([]);
 	});
 
-	test("F6 · «Corregir…» opens a conversation with the request written, not sent", async ({
+	test("F6 · «Corregir…» opens the draft with the request written, not sent", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		await app.login("alice", "#/manager/memory");
 		const sent = backend.acpMessages.length;
+		const topics = backend.acpConversations.length;
 		await page
 			.getByRole("button", { name: "Corregir «Prefiere listas cortas, primero lo trabado.»" })
 			.click();
-		await page.getByRole("button", { name: "Crear" }).click();
-		await expect(page).toHaveURL(/#\/manager\/c\/[^/]+$/);
+		// No title asked, nothing created (8B.1-b §3): the draft, its field written.
+		await expect(page).toHaveURL(/#\/manager\/new$/);
+		expect(backend.acpConversations.length).toBe(topics);
 		await expect(page.locator(".ps-topic textarea")).toHaveValue(
 			"Corregí en tu memoria: «Prefiere listas cortas, primero lo trabado.» → ",
 		);

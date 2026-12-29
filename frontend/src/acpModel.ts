@@ -1284,3 +1284,23 @@ export function saveErrorText(what: string, err: unknown): string {
 		return `No se pudo cambiar ${what}: el servidor respondió con un error (${status}). Volvé a intentar en unos segundos.`;
 	return `No se pudo cambiar ${what}.`;
 }
+
+/**
+ * The title of a conversation the Manager's draft creates (spec-8b1b §3,
+ * ux-8b1b-detalle §7.4): the message's first line, its spaces folded; over
+ * 60 letters, cut at the last space within them with «…» (no space: at 60).
+ * Nothing written: «Conversación del dd-mm» (it is always this year's).
+ */
+export function titleFromFirstLine(text: string, now: Date): string {
+	const line = (text.split("\n").find((l) => l.trim() !== "") ?? "").trim().replace(/\s+/g, " ");
+	if (line === "") {
+		const dd = String(now.getDate()).padStart(2, "0");
+		const mm = String(now.getMonth() + 1).padStart(2, "0");
+		return `Conversación del ${dd}-${mm}`;
+	}
+	const chars = [...line];
+	if (chars.length <= 60) return line;
+	const head = chars.slice(0, 60).join("");
+	const space = head.lastIndexOf(" ");
+	return `${space > 0 ? head.slice(0, space) : head}…`;
+}

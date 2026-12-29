@@ -17,7 +17,7 @@
 // is taken before the first await, so a second tap never sends twice — and a
 // failure is said inside the dialog, which stays open.
 
-import { newTopicDialog } from "./acpConversation.js";
+import { openManagerDraft } from "./acpConversation.js";
 import { effortRow, modelRow, onAgentSaved } from "./acpSettings.js";
 import { acpAgentsList, onAcpAgentsRead, readAcpAgents } from "./acpStatusFeed.js";
 import {
@@ -649,7 +649,7 @@ function memLine(f: AgentMemoryFile): HTMLElement {
 	body.append(t);
 	body.append(memorySub(f));
 	const acts = el("div", "mp-memline-acts");
-	const fix = button("Corregir…", "acp-link", () => void correct(text, fix));
+	const fix = button("Corregir…", "acp-link", () => correct(text));
 	fix.dataset.ctl = `fix:${f.file}`;
 	fix.setAttribute("aria-label", `Corregir «${text}»`);
 	acts.append(fix);
@@ -854,24 +854,13 @@ if (typeof document !== "undefined") {
 }
 
 /**
- * «Corregir…»: a new conversation with the request written in its field —
- * never sent (ux-manager §6, the template of DEC-32). The Manager edits its
- * memory and its answer shows the new line.
+ * «Corregir…»: the Manager's draft with the request written in its field —
+ * never sent (ux-manager §6, the template of DEC-32; ux-8b1b-detalle §7.6).
+ * The Manager edits its memory and its answer shows the new line.
  */
-async function correct(text: string, opener: HTMLElement): Promise<void> {
+function correct(text: string): void {
 	const m = managerRef();
-	if (!m) return;
-	const c = await newTopicDialog(m.spaceId, { initial: "Corregir mi memoria" });
-	if (!c) {
-		opener.focus();
-		return;
-	}
-	window.dispatchEvent(
-		new CustomEvent("st:mention", {
-			detail: { conversationId: c.id, text: `Corregí en tu memoria: «${text}» → ` },
-		}),
-	);
-	navigateProject({ projectId: m.spaceId, page: "conversation", conversationId: c.id });
+	if (m) openManagerDraft(m.spaceId, `Corregí en tu memoria: «${text}» → `);
 }
 
 /** What it noted: the space's live entries (never the archived: spec-8b-ajustes §6.3). */
