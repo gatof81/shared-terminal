@@ -102,7 +102,7 @@ Each one breaks silently; the pointer has the why.
 - A new WebSocket route goes on `WS_PATH_PREFIXES` (`wsUpgrade.ts`) with a case in `wsUpgrade.test.ts`, or it is a 404 in production — ARCHITECTURE → Auth.
 - `assertCanObserve` (read) and `assertCanOperate` (write) stay separate primitives — ARCHITECTURE → Auth.
 - Teardown is fail-closed: only Docker's own 404 (304 on stop) means "already done"; a hard delete never drops the row after a failed purge — ARCHITECTURE → Delete semantics.
-- Every ACP write goes through `AcpAgents` (`acp/agents.ts`): its in-process events are what makes `/ws/acp`, push and the claim's wake-up complete; a write around it is invisible to all three — ARCHITECTURE → ACP agents: implementation.
+- Every write of `agent_messages`, `agent_questions` and `acp_agents` publishes its event through `AcpAgents` (`acp/agents.ts`; its `emit` from outside): those in-process events are what makes `/ws/acp`, push and the claim's wake-up complete, and a write that publishes none is invisible to all three. `acp.sqlite.test.ts` checks it after every case and pins which modules write those tables (other ACP tables — works, secrets, templates, shared files — are written without it) — ARCHITECTURE → ACP agents: implementation.
 - Why a message waits (`acp/waitReason.ts`) mirrors the claim's conditions: a change to one is a change to both (`queue.sqlite.test.ts` compares them) — same.
 - Agent text passes through `redactSecrets` before it is stored or shown (ACP_AGENTS §4d); content from outside (GitHub) through `externalText` (ACP_AGENTS §4h).
 - DOM is built with `textContent` (`ui.ts` builders, `el()`), never `innerHTML` — ARCHITECTURE → Workspace Explorer.
