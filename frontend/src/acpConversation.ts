@@ -11,7 +11,8 @@
 
 import { openInbox } from "./acpInbox.js";
 import { refreshInbox } from "./acpInboxStore.js";
-import { AcpThread, type ThreadState } from "./acpThread.js";
+import { titleFromFirstLine } from "./acpModel.js";
+import { AcpThread, type ThreadSource, type ThreadState } from "./acpThread.js";
 import {
 	type AcpConversation,
 	acpArchiveConversation,
@@ -20,6 +21,13 @@ import {
 	acpReadMany,
 	acpRenameConversation,
 } from "./api.js";
+import {
+	ASK_MANAGER,
+	askableProject,
+	askManagerItem,
+	askTopicText,
+	setDraftOpener,
+} from "./askManager.js";
 import { type MenuItem, openActionMenu } from "./components/actionMenu.js";
 import { alertDialog, confirmDialog, promptDialog } from "./components/dialog.js";
 import { showToast } from "./components/toast.js";
@@ -150,6 +158,8 @@ root.append(noteEl, thread.root);
 
 let pid: string | null = null;
 let cid: string | null = null;
+/** The Manager's draft is on screen (`#/manager/new`): `cid` is null then. */
+let drafting = false;
 let state: ThreadState | null = null;
 /** Whether the person reached this topic from the project's rail (‹ is then Back). */
 let fromRail = false;
@@ -160,7 +170,7 @@ thread.root.addEventListener("click", (e) => {
 	const t = e.target;
 	if (!(t instanceof Element)) return;
 	const who = t.closest<HTMLElement>(".acp-agent-id[data-agent]");
-	// The Manager has no Herramientas here: its session opens from its Ajustes.
+	// The Manager has no Herramientas here: its session opens from its Técnico.
 	if (who?.dataset.agent && !isManagerAgent(who.dataset.agent))
 		openAgentMenu(who.dataset.agent, who);
 });
@@ -243,6 +253,7 @@ export function topicPage(
 	if (pendingReveal && pendingReveal.cid !== conversationId) pendingReveal = null;
 	pid = projectId;
 	cid = conversationId;
+	drafting = false;
 	back.href = projectRouteHash({ projectId });
 	// The Manager's topics (Etapa 8B): one recipient and no «Para:», its
 	// answers with their provenance, a first use when empty.
@@ -271,6 +282,123 @@ export function topicPage(
 	paint();
 	queueMicrotask(revealPending);
 	return root;
+}
+
+// ── The Manager's draft (8B.1-b §3) ────────────────────────────────────────
+//
+// «+» in the Manager's space opens an empty topic that does not exist yet: the
+// thread with source "draft" (nothing read, nothing created). Its first send
+// creates the conversation, titled from the text, then sends to it; leaving
+// creates nothing. Its text is kept per tab like any topic's draft.
+
+const draftOf = (projectId: string): ThreadSource => ({ kind: "draft", projectId });
+
+/**
+ * The creation the draft's send started: its client request id AND its title,
+ * kept until the server confirms one. A retry after a failure sends both
+ * unchanged — the same id with another title would be refused as an
+ * idempotency conflict, and a new id could create a second topic when the
+ * first answer was only lost.
+ */
+let creation: { crid: string; title: string } | null = null;
+/** A text that arrived for a draft already written (Corregir…): offered, not written over it. */
+let offer: string | null = null;
+/** The draft came with its text written (Corregir…): the first use without suggestions. */
+let withText = false;
+
+thread.createTopic = async (text) => {
+	const p = pid;
+	if (!p) throw new Error("No se pudo crear la conversación. Probá de nuevo.");
+	creation ??= { crid: crypto.randomUUID(), title: titleFromFirstLine(text, new Date()) };
+	try {
+		const c = await acpCreateConversation(p, creation.title, creation.crid);
+		creation = null;
+		offer = null;
+		withText = false;
+		patchConversation(c);
+		return c;
+	} catch (err) {
+		const e = err as { code?: string; status?: number };
+		// A refusal (4xx) created nothing: the next send is a new creation, titled
+		// from what it sends. Only an outcome not known keeps both for its retry.
+		if (e.status !== undefined && e.status < 500 && e.code !== "outcome-unknown") creation = null;
+		throw new Error(
+			e.code === "outcome-unknown" || e.status === undefined
+				? "No se pudo confirmar. Volvé a intentar: no se duplica."
+				: "No se pudo crear la conversación. Probá de nuevo.",
+		);
+	}
+};
+// The address becomes the topic's in the draft's place: Back does not return to an empty draft.
+thread.onTopicCreated = (c) =>
+	navigateProject(
+		{ projectId: c.projectId, page: "conversation", conversationId: c.id },
+		{ replace: true },
+	);
+
+/**
+ * The draft's page of space `projectId`. `opener` "rail": reached by a tap
+ * within the space (‹ is then Back).
+ */
+export function draftPage(projectId: string, opener: "rail" | "other"): HTMLElement {
+	if (!drafting || pid !== projectId) {
+		fromRail = opener === "rail";
+		linkNote.hidden = true;
+		search.close(false);
+	}
+	pendingReveal = null;
+	pid = projectId;
+	cid = null;
+	drafting = true;
+	back.href = projectRouteHash({ projectId });
+	const mgr = managerRef();
+	thread.fixedRecipient = mgr ? { name: mgr.name } : null;
+	thread.resultBody = null;
+	thread.decor = null;
+	thread.emptyContent = firstUseEl;
+	back.setAttribute("aria-label", "Volver a las conversaciones");
+	back.title = "Volver a las conversaciones";
+	void readManagerInfo();
+	thread.open(draftOf(projectId));
+	state = thread.state;
+	paint();
+	return root;
+}
+
+/**
+ * Opens the Manager's draft of space `projectId` («+», Corregir…). With
+ * `text`: written in it, unsent — unless the draft already holds another
+ * text, which is kept and the new one offered over the field.
+ */
+export function openManagerDraft(projectId: string, text?: string): void {
+	const src = draftOf(projectId);
+	offer = null;
+	withText = text !== undefined;
+	if (text !== undefined) {
+		const had = thread.draftOf(src);
+		if (had.trim() === "") thread.setDraft(src, text);
+		else if (had !== text) offer = text;
+	}
+	navigateProject({ projectId, page: "new" });
+	// Already on it (the address did not change): what changed is painted here.
+	if (drafting && pid === projectId) paint();
+	requestAnimationFrame(() => {
+		if (drafting) focusField();
+	});
+}
+
+setDraftOpener(openManagerDraft);
+
+/** The message box with the caret at the end of what is written (a phone opens its keyboard). */
+function focusField(): void {
+	const i = thread.input;
+	i.focus();
+	i.setSelectionRange(i.value.length, i.value.length);
+}
+
+/** Where the focus goes when the draft, or the topic it became, comes on screen. */
+export function topicField(): HTMLElement {
+	return thread.input;
 }
 
 // ── Going to a message from elsewhere (Pendientes, a review) ────────────────
@@ -386,6 +514,9 @@ export function resetTopic(): void {
 	thread.close();
 	pid = null;
 	cid = null;
+	drafting = false;
+	creation = null;
+	offer = null;
 	state = null;
 }
 
@@ -397,6 +528,10 @@ function topic(): AcpConversation | null {
 }
 
 function paint(): void {
+	if (pid && drafting) {
+		paintDraft(pid);
+		return;
+	}
 	if (!pid || !cid) return;
 	const c = topic();
 	const missing = state?.feed === "not-found";
@@ -466,6 +601,26 @@ function paint(): void {
 	);
 }
 
+/** The draft: a topic's page with nothing to name, rename or search yet (ux-8b1b-detalle §7.2). */
+function paintDraft(p: string): void {
+	const title = "Conversación nueva";
+	if (titleEl.textContent !== title) titleEl.textContent = title;
+	titleEl.title = title;
+	if (root.isConnected) setTitlePage(title);
+	const sub = "Se crea al enviar el primer mensaje.";
+	if (subEl.textContent !== sub) subEl.textContent = sub;
+	paintManagerNote(true);
+	goalPill.hidden = true;
+	mutedEl.hidden = true;
+	menuBtn.hidden = true;
+	searchBtn.hidden = true;
+	thread.setComposer(projectState(p) === "active" ? "on" : "disabled");
+	noteEl.hidden = true;
+	linkNote.hidden = true;
+	thread.root.hidden = false;
+	syncChildren(root, headerInPage ? [topicHeader, noteEl, thread.root] : [noteEl, thread.root]);
+}
+
 /**
  * The tasks are read only for a project that has some to name: open ones
  * (the rail's counts) or a message here that belongs to one.
@@ -501,19 +656,22 @@ let noteSaid = "";
 /** The first use, kept while what it says holds (a render must not drop its buttons' focus). */
 let firstUseKept: { key: string; el: HTMLElement } | null = null;
 function firstUseEl(): HTMLElement {
-	const key = JSON.stringify([cid, managerProjects()]);
+	const bare = drafting && withText;
+	const key = JSON.stringify([cid, managerProjects(), bare]);
 	if (firstUseKept?.key !== key)
-		firstUseKept = { key, el: firstUse((text) => thread.fillDraft(text)) };
+		firstUseKept = { key, el: firstUse(bare ? null : (text) => thread.fillDraft(text)) };
 	return firstUseKept.el;
 }
 function paintManagerNote(on: boolean): void {
 	const a = on ? (railAgents().find((x) => isManagerAgent(x.name)) ?? null) : null;
 	const stopped = a ? agentStopped(a.name) : false;
+	const offered = drafting ? offer : null;
 	const said = JSON.stringify([
 		a?.name,
 		a?.authRequired,
 		a?.loginMethods?.map((m) => m.id),
 		stopped,
+		offered,
 	]);
 	if (said === noteSaid) return;
 	noteSaid = said;
@@ -521,8 +679,25 @@ function paintManagerNote(on: boolean): void {
 		noteSaid = "";
 		paint();
 	});
-	thread.composerNote.replaceChildren(...(note ? [note] : []));
-	thread.composerNote.hidden = note === null;
+	const lines = [note, offered === null ? null : offerLine(offered)].filter(
+		(x): x is HTMLElement => x !== null,
+	);
+	thread.composerNote.replaceChildren(...lines);
+	thread.composerNote.hidden = lines.length === 0;
+}
+
+/** «Tenías un borrador sin enviar.»: the new text replaces it only if the person says so. */
+function offerLine(text: string): HTMLElement {
+	const line = el("p", "pset-note", "Tenías un borrador sin enviar. ");
+	line.append(
+		button("Reemplazar por el texto nuevo", "btn sm", () => {
+			if (pid) thread.setDraft(draftOf(pid), text);
+			offer = null;
+			paint();
+			focusField();
+		}),
+	);
+	return line;
 }
 onManagerInfo(() => {
 	if (root.isConnected && isPersonalSpace(pid)) thread.titlesChanged();
@@ -570,12 +745,13 @@ export function openTopicMenu(
 	// The Manager has no Actividad (silencing would mean nothing) and no Archivo:
 	// its archived topics are under «Ver archivadas» (ux-manager §11.1).
 	const manager = isPersonalSpace(c.projectId);
+	const ask = askableProject(c.projectId);
 	openActionMenu({
 		title: c.title,
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
-		className: "topic-menu",
+		className: "menu-hint-below",
 		items: [
 			...lead,
 			...((c.unread ?? 0) > 0 ? [{ id: "read", label: "Marcar como leída" }] : []),
@@ -592,6 +768,7 @@ export function openTopicMenu(
 									hint: "Sus resultados no aparecen en Actividad; preguntas e interrupciones sí.",
 								},
 					]),
+			...(ask ? [askManagerItem()] : []),
 			{
 				id: "archive",
 				label: "Archivar…",
@@ -612,6 +789,8 @@ export function openTopicMenu(
 			else if (id === "mute" || id === "unmute") void muteTopic(c, id === "mute");
 			else if (id === "archive") void archiveTopic(c);
 			else if (id === "delete") void deleteLiveTopic(c);
+			else if (id === ASK_MANAGER && ask)
+				openManagerDraft(ask.space, askTopicText(c.title, ask.project));
 		},
 	});
 }

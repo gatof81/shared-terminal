@@ -151,10 +151,16 @@ export type ProjectPage =
 	| "shared"
 	| "saved"
 	| "knowledge"
-	/** The Manager's only (`#/manager/memory`, Etapa 8B). */
-	| "memory"
-	/** The Manager's only (`#/manager/notices`, Etapa 8D: «Avisos»). */
-	| "notices";
+	/** The Manager's only: its five pages (`#/manager/<page>`, 8B.1-b §2). */
+	| ManagerPage
+	/** The Manager's only (`#/manager/new`, 8B.1-b §3): a conversation not created yet. */
+	| "new";
+
+/** The Manager's pages, in the order of its rail's grid (ux-8b1b-detalle §1.1). */
+export const MANAGER_PAGES = ["profile", "memory", "notices", "access", "technical"] as const;
+export type ManagerPage = (typeof MANAGER_PAGES)[number];
+export const isManagerPage = (page: string | null | undefined): page is ManagerPage =>
+	(MANAGER_PAGES as readonly unknown[]).includes(page);
 
 export type ToolName = "terminal" | "files" | "git";
 const TOOLS: readonly ToolName[] = ["terminal", "files", "git"];
@@ -218,9 +224,9 @@ export const KNOWLEDGE_KEYS = ["q", "scope", "author", "category", "state"] as c
  * (ux-manager §11.1):
  *   #/manager                  its conversations (wide: the last one opens)
  *   #/manager/c/<cid>[/m/<id>] one of them, or a link to one of its messages
- *   #/manager/memory           its Memoria (page "memory", PR 9: #1087)
- *   #/manager/notices          its Avisos (page "notices", 8D: #1411)
- *   #/manager/settings         its Ajustes (page "settings": its own, not a project's)
+ *   #/manager/<page>           one of its five pages (MANAGER_PAGES, 8B.1-b §2):
+ *                              profile · memory · notices · access · technical
+ *   #/manager/new              a draft: created on its first message (page "new", 8B.1-b §3)
  * The space's id is known once the agents are read (personalSpace.ts); until
  * then the route names MANAGER_PENDING and projectsView.ts waits for it.
  * `#/projects/<space>` parses as a project route whose canonical form is
@@ -235,9 +241,9 @@ export function isManagerRoute(r: Pick<ProjectRoute, "projectId"> | null): boole
 
 function parseManagerRoute(hash: string): ProjectRoute | null | undefined {
 	const projectId = managerRef()?.spaceId ?? MANAGER_PENDING;
-	if (hash === "#/manager/memory") return { projectId, page: "memory" };
-	if (hash === "#/manager/notices") return { projectId, page: "notices" };
-	if (hash === "#/manager/settings") return { projectId, page: "settings" };
+	const page = hash.startsWith("#/manager/") ? hash.slice("#/manager/".length) : null;
+	if (isManagerPage(page)) return { projectId, page };
+	if (page === "new") return { projectId, page };
 	const m = /^#\/manager(?:\/c\/([^/?#]+)(?:\/m\/(\d{1,15}))?)?$/.exec(hash);
 	if (!m) return undefined;
 	if (m[1] === undefined) return { projectId, page: "home" };
@@ -352,7 +358,7 @@ export function projectRouteHash(route: ProjectRoute): string {
 			? `#/manager/c/${encodeURIComponent(route.conversationId)}${
 					route.messageId ? `/m/${route.messageId}` : ""
 				}`
-			: page === "memory" || page === "notices" || page === "settings"
+			: isManagerPage(page) || page === "new"
 				? `#/manager/${page}`
 				: "#/manager";
 	const base = `#/projects/${encodeURIComponent(route.projectId)}`;

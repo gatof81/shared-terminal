@@ -4,6 +4,8 @@
 # `OK clean-<plan>`: the plan id is 12 hex of the list's sha256, so the owner approves exactly what is removed.
 #
 # What can be on the list, and nothing else (every name is the kit's own, or a workspace nobody owns):
+#   container <name> 0 <image> <state>  a container of restore-test's previous image (st-restore-test-old-r<n>-<UTC>,
+#                             that exact name) that its cleanup could not remove: it would fail the next 05-verify
 #   image <ref> <bytes>       the kit's throwaway images (st-backup-tool, st-restore-probe, st-restore-test,
 #                             st-rbprobe-app), when no container uses them
 #   tmpdir <path> <bytes>     the kit's throwaway directories in /var/tmp (02b's download, restore-test's restore,
@@ -43,6 +45,7 @@ KIT_IMAGES='^(st-backup-tool|st-restore-probe|st-restore-test|st-rbprobe-app):[A
 TMP_DIRS=(/var/tmp/st-offhost-verify-* /var/tmp/st-restore-test-* /var/tmp/st-session-image-*)
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 SAFE_RE='^/[A-Za-z0-9._/:-]+$'
+OLDBOOT_RE='^st-restore-test-old-r[0-9]+-[0-9TZ]+$'
 
 [ -z "$(systemctl list-units --plain --no-legend --state=active 'st-kit-*' 2>/dev/null)" ] ||
 	stop "a kit step runs as a unit (st-kit-*): its files would be on the list; nothing listed or removed"
@@ -58,10 +61,27 @@ session_ids() {
 	python3 -I -c 'import json,sys; [print(r["session_id"]) for r in json.loads(sys.argv[1])]' "$rows"
 }
 size() { du -sb -- "$1" 2>/dev/null | cut -f1; }
+# restore-test's previous image containers, by that exact name only: `container <name> 0 <image> <state>`. The image and
+# the state (running, exited…), never the status ("Up 14 hours"), so the plan does not change while it waits for its OK.
+# Answers 1 if Docker cannot be listed.
+plan_containers() {
+	local out name img state
+	out=$(docker ps -a --filter name=^/st-restore-test-old- --format '{{.Names}} {{.Image}} {{.State}}') || return 1
+	while read -r name img state; do
+		[[ $name =~ $OLDBOOT_RE ]] && echo "container $name 0 $img $state"
+	done <<<"$out"
+	return 0
+}
+# apply_container <name>: removed and looked for after (remove_container); a name outside the pattern is never touched.
+apply_container() {
+	[[ $1 =~ $OLDBOOT_RE ]] || { echo "  FAIL: $1 is not a restore-test container: kept"; return 1; }
+	remove_container "$1" && echo "  removed container $1" || { echo "  FAIL: could not remove container $1"; return 1; }
+}
 
 # The list: one `<kind> <target> <bytes>` line each, sorted, ASCII; a name outside SAFE_RE is never listed.
 plan() {
 	local ref id p sid ids log newest
+	plan_containers || return 1
 	docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E "$KIT_IMAGES" | while read -r ref; do
 		[ -z "$(docker ps -aq --filter ancestor="$ref")" ] || continue
 		echo "image $ref $(docker image inspect "$ref" --format '{{.Size}}')"
@@ -111,6 +131,8 @@ echo "── removing plan $ID ──"
 while read -r kind target bytes _; do
 	[ -n "$kind" ] || continue
 	case $kind in
+	# Sorted, `container` lines come first: the container mounts restore-test's directory in /var/tmp, also listed.
+	container) apply_container "$target" || FAIL=1 ;;
 	image) docker image rm "$target" >/dev/null && echo "  removed image $target ($bytes bytes)" || { echo "  FAIL: could not remove image $target"; FAIL=1; } ;;
 	tmpdir | logsrc) rm -rf -- "$target" && echo "  removed $kind $target ($bytes bytes)" || { echo "  FAIL: could not remove $target"; FAIL=1; } ;;
 	workspace)

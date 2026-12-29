@@ -87,12 +87,14 @@ test.describe("Manager", () => {
 		const list = page.locator(".rail-convs a.rail-conv .rail-row-title");
 		await expect(list).toHaveText(["Cómo prefiero los resúmenes", "Qué cambió en Plataforma web"]);
 		// No selector, project pages, Equipo, Trabajos nor Archivo of agents
-		// (ux-manager §2): its strip has its own three pages only (8B·9, 8D).
+		// (ux-manager §2): its strip has its own five pages only (8B.1-b §2).
 		await expect(page.locator(".rail-project")).toBeHidden();
 		await expect(page.locator(".rail-pages a.rail-page:visible")).toHaveText([
+			"Perfil",
 			"Memoria",
 			"Avisos",
-			"Ajustes",
+			"Acceso",
+			"Técnico",
 		]);
 		await expect(page.locator(".rail-section-team")).toBeHidden();
 		await expect(page.locator(".rail-archive-row")).toBeHidden();
@@ -426,7 +428,7 @@ test.describe("Manager · estados", () => {
 		await expect(first).toContainText("Todavía no puede leer ningún proyecto.");
 		await expect(first.getByRole("link", { name: "Elegí cuáles ›" })).toHaveAttribute(
 			"href",
-			"#/manager/settings",
+			"#/manager/access",
 		);
 		const before = backend.acpMessages.length;
 		await first.getByRole("button", { name: "Prefiero los resúmenes en listas cortas" }).click();
@@ -440,7 +442,7 @@ test.describe("Manager · estados", () => {
 });
 
 test.describe("Manager · sin proyectos", () => {
-	test("#1329 · new, with no project to read: «Elegí cuáles ›» leads to its Ajustes", async ({
+	test("#1329 · new, with no project to read: «Elegí cuáles ›» leads to its Acceso", async ({
 		app,
 		backend,
 		page,
@@ -458,6 +460,7 @@ test.describe("Manager · sin proyectos", () => {
 		await expect(where).toContainText("Todavía no puede leer ningún proyecto.");
 		await expect(hidden).toBeHidden();
 		await where.getByRole("link", { name: "Elegí cuáles ›" }).click();
-		await expect(page).toHaveURL(/#\/manager\/settings$/);
+		await expect(page).toHaveURL(/#\/manager\/access$/);
+		await expect(page.locator(".mp-page .mp-project").first()).toBeVisible();
 	});
 });

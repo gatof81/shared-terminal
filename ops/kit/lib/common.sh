@@ -301,15 +301,17 @@ const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query;
 .catch(e=>{process.stdout.write("ERR "+e.message);})' 2>/dev/null </dev/null
 }
 
-# mint_token <seconds> — an owner token for TOKEN_OWNER_USER_ID, signed inside the backend with its own JWT
-# secret (same claims as the CLI token), on stdout. Never printed to a terminal by any step.
+# MINT_JS — run by node inside the backend container (cwd /app): an owner token for $OWNER, signed with the
+# backend's own JWT secret, valid $TTL seconds, on stdout. `tv` is the account's `users.token_version` (#1483):
+# the backend refuses a token without the current one. The whole row is read because the steps before a deploy
+# run on the schema before that column (no column ⇒ 0, and the backend of before ignores the claim).
+# One line: 06 hands it to /bin/sh (dash) through MINT_CMD, where %q must not produce bash-only $'…' quoting.
+MINT_JS='const jwt=require("jsonwebtoken"); const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query; const {validateJwtSecret}=require("./dist/auth.js"); validateJwtSecret(); (async()=>{const u=await query("SELECT * FROM users WHERE id = ?",[process.env.OWNER]); if(u.results.length!==1) process.exit(1); const r=u.results[0]; process.stdout.write(jwt.sign({sub:r.id,username:r.username,tv:r.token_version??0},process.env.JWT_SECRET,{expiresIn:Number(process.env.TTL)}));})().catch(()=>process.exit(1));'
+
+# mint_token <seconds> — MINT_JS for TOKEN_OWNER_USER_ID (same claims as the CLI token), on stdout. Never
+# printed to a terminal by any step.
 mint_token() {
-	docker exec -e LOG_LEVEL=warn -e OWNER="${H[TOKEN_OWNER_USER_ID]}" -e TTL="$1" "$(app_id)" node -e '
-const jwt=require("jsonwebtoken"); const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query; const {validateJwtSecret}=require("./dist/auth.js"); validateJwtSecret();
-(async()=>{const u=await query("SELECT id, username FROM users WHERE id = ?",[process.env.OWNER]);
-if(u.results.length!==1) process.exit(1);
-process.stdout.write(jwt.sign({sub:u.results[0].id,username:u.results[0].username},process.env.JWT_SECRET,{expiresIn:Number(process.env.TTL)}));})()
-.catch(()=>process.exit(1));' 2>/dev/null </dev/null
+	docker exec -e LOG_LEVEL=warn -e OWNER="${H[TOKEN_OWNER_USER_ID]}" -e TTL="$1" "$(app_id)" node -e "$MINT_JS" 2>/dev/null </dev/null
 }
 
 # approval_code_ok <code> — the codes st-ops asks the owner to write (owner-approval.sh): a deploy's

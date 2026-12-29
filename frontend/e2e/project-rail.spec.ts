@@ -7,7 +7,7 @@
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, type MockBackend, PROJECT_IDS } from "./mockBackend.js";
+import { CONV_IDS, type MockBackend, PROJECT_IDS, PROJECT_SESSION_IDS } from "./mockBackend.js";
 import { expectMinPx, SUBPIXEL } from "./px.js";
 
 const WEB = PROJECT_IDS.web;
@@ -834,6 +834,42 @@ test.describe("project rail and topics", () => {
 			44 - SUBPIXEL,
 		);
 		expect(small).toEqual([]);
+		expect(app.errors).toEqual([]);
+	});
+});
+
+test.describe("a project agent whose session was terminated (#1638)", () => {
+	test.beforeEach(({ backend }) => backend.enableConversations());
+
+	test("Equipo says «sesión terminada»; its Terminal offers «Restaurar», with «Mostrar terminadas» off", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const dev = backend.acpAgents.find((a) => a.name === "dev")!;
+		dev.running = [];
+		dev.runningIn = [];
+		dev.queue = [];
+		backend.session(PROJECT_SESSION_IDS.developer2)!.status = "terminated";
+		await app.login("alice", RAIL);
+		const row = rail(page).locator(".rail-agent", { hasText: "@dev" });
+		await expect(row.locator(".rail-state")).toHaveText("sesión terminada");
+		await expect(page.locator("#show-terminated-toggle")).not.toBeChecked();
+		await row.click();
+		const state = page.locator(".terminal-state-box");
+		await expect(state).toContainText("Esta sesión está terminada");
+		await state.getByRole("button", { name: "Restaurar" }).click();
+		await expect
+			.poll(() =>
+				backend.requests.some(
+					(r) =>
+						r.method === "POST" && r.path === `/sessions/${PROJECT_SESSION_IDS.developer2}/start`,
+				),
+			)
+			.toBe(true);
+		await expect(state).toHaveCount(0);
+		// The tree is as the toggle says: a plain terminated session stays out of it.
+		await expect(app.sessionRow("old-poc")).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});
 });

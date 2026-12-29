@@ -1,7 +1,8 @@
-// managerWords.ts — the words of the Manager's Ajustes and Memoria (8B·9,
+// managerWords.ts — the words of the Manager's pages (8B·9, 8B.1-b §2,
 // managerPages.ts): what the resets say they take and keep, a refusal, a
-// line of its memory; and of its name and colour (8B.1-a,
-// ux-8b1a-detalle §1.4, §1.5, §2). A leaf, so its tests load no page.
+// line of its memory and its «¿sigue valiendo?», what Acceso says it can and
+// cannot do; and of its name and colour (8B.1-a, ux-8b1a-detalle §1.4, §1.5,
+// §2). A leaf, so its tests load no page.
 
 import type { AgentMemoryFile } from "./api.js";
 import { managerLabel } from "./personalSpace.js";
@@ -14,26 +15,45 @@ export const resetContextText = () =>
 	`${managerLabel()} empieza cada conversación sin recordar lo conversado.\n\nSe conserva: tus conversaciones, su memoria y lo que anotó.`;
 
 /**
- * «Reiniciar memoria completa» (ux-8b1a-detalle §3.4): what goes — `n`, the
- * memories on screen — and what stays, where it may still be. Without native
- * memory (spec-8b-ajustes §7) there are no files to delete: the first
- * sentence is left out.
+ * «Reiniciar memoria completa» (ux-8b1a-detalle §3.4, spec-8b1b §6): what
+ * goes — `n`, the memories on screen, and the transcripts and logs of its
+ * session — and what stays, where it may still be. Without native memory
+ * (spec-8b-ajustes §7) nothing in its container is reached: the first
+ * sentence is left out. It names no temporary copy (medicion-purga-8b1b D3):
+ * those are not deleted, and SECURITY.md says so.
  */
 export function resetMemoryText(nativeMemory: boolean, n = 0): string {
 	const memories = n === 1 ? "1 recuerdo" : n > 1 ? `los ${n} recuerdos` : "";
 	const goes = nativeMemory
-		? `Se borra su memoria: ${memories ? `${memories} y su índice` : "su índice"}. `
+		? `Se borra su memoria: ${memories ? `${memories} y su índice` : "su índice"}, y las transcripciones y registros de su sesión. `
 		: "";
-	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas transcripciones y copias.`;
+	// Without native memory nothing in its container is purged either
+	// (managerReset.ts runs the purge only with its files): the transcripts
+	// and logs of its session stay, and the dialog says so.
+	const kept = nativeMemory
+		? "lo archivado"
+		: "las transcripciones y registros de su sesión, lo archivado";
+	const where = nativeMemory
+		? "esas conversaciones y copias"
+		: "esas conversaciones, transcripciones y copias";
+	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, ${kept}, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en ${where}, y en lo que ya recibió el proveedor del modelo.`;
 }
 
-/** A refused reset, in the dialog's words: what to do, and that nothing broke. */
-export function resetRefusal(code: string | undefined): string {
+/**
+ * A refused reset, in the dialog's words: what to do, and that nothing broke.
+ * `step` "purge": it was refused half-way through, after its memory went —
+ * what was deleted stays so, and repeating completes it.
+ */
+export function resetRefusal(code: string | undefined, step?: unknown): string {
+	if (step === "purge")
+		return code === "busy"
+			? `${managerLabel()} empezó a responder mientras se borraba su sesión. Probá de nuevo cuando termine: se completa lo que falta.`
+			: "No se pudo borrar todo lo de su sesión. Repetirlo es seguro: se completa lo que falta.";
 	switch (code) {
 		case "busy":
 			return `${managerLabel()} está respondiendo. Probá de nuevo cuando termine: no se cambió nada.`;
 		case "session-stopped":
-			return "Su sesión está detenida: ponela en marcha en Ajustes y probá de nuevo. No se borró nada.";
+			return "Su sesión está detenida: ponela en marcha en Técnico y probá de nuevo. No se borró nada.";
 		case "no-manager":
 			return "Ya no tenés un Manager.";
 		default:
@@ -55,18 +75,19 @@ export function resetDoneText(r: {
 	scope: "context" | "memory";
 	memoryFilesDeleted: number;
 	knowledgeArchived: number;
+	sessionFilesDeleted: number;
 }): string {
 	if (r.scope === "context")
 		return "Listo: cada conversación empieza de nuevo desde su próximo mensaje.";
 	const files = r.memoryFilesDeleted === 1 ? "1 archivo" : `${r.memoryFilesDeleted} archivos`;
 	const kn = r.knowledgeArchived === 1 ? "1 entrada" : `${r.knowledgeArchived} entradas`;
-	return `Listo: se borraron ${files} de su memoria y se archivaron ${kn} de lo que anotó.`;
+	return `Listo: se borraron ${files} de su memoria y ${r.sessionFilesDeleted} de las transcripciones y registros de su sesión, y se archivaron ${kn} de lo que anotó.`;
 }
 
 // ── Its name and colour (8B.1-a) ────────────────────────────────────────────
 
 /** Under «Nombre» when «Crear mi Manager» is checked (ux-8b1a-detalle §1.5). */
-export const NEW_MANAGER_NAME_HELP = "Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.";
+export const NEW_MANAGER_NAME_HELP = "Cómo se va a llamar. Lo cambiás cuando quieras en Perfil.";
 
 /**
  * The six hues it can take, in the order they show (ux-8b1a-detalle §2):
@@ -267,6 +288,63 @@ export function savedOn(when: string | null | undefined, now = new Date()): stri
 	return `guardado el ${dd}-${mm}${d.getFullYear() === now.getFullYear() ? "" : `-${d.getFullYear()}`}`;
 }
 
+// ── «¿sigue valiendo?» (ux-8b1b-detalle §3) ─────────────────────────────────
+
+export const STALE_DAYS = 90;
+export const STALE_MARK = "¿sigue valiendo?";
+export const STALE_HELP =
+	"«¿sigue valiendo?»: lleva más de 90 días sin cambios. Si ya no vale, corregilo o borralo.";
+
+/**
+ * The date a memory's line shows (`savedOn`'s): its header's `modified`, else
+ * the file's mtime — the first of the two that reads as a date.
+ */
+export function memoryDate(f: Pick<AgentMemoryFile, "frontmatter" | "mtime">): string | null {
+	return savedOn(f.frontmatter.modified)
+		? (f.frontmatter.modified ?? null)
+		: savedOn(f.mtime)
+			? f.mtime
+			: null;
+}
+
+/**
+ * More than STALE_DAYS whole local days between `when` and today. Counted
+ * between local midnights, rounded: a day of 23 or 25 hours (a DST change)
+ * is still one day. A future, unreadable or missing date is never stale.
+ */
+export function isStale(when: string | null | undefined, now = new Date()): boolean {
+	if (!when) return false;
+	const d = new Date(when);
+	if (Number.isNaN(d.getTime())) return false;
+	const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+	return Math.round((day(now) - day(d)) / 86_400_000) > STALE_DAYS;
+}
+
+// ── Acceso (ux-8b1b-detalle §5.2) ───────────────────────────────────────────
+//
+// Fixed text, not the state of anything: what the backend imposes on the
+// `manager` profile. managerAccess.test.ts holds each line against that
+// profile as the runner applies it (acp-runtime/manager.mjs, manager-hook.mjs):
+// a command or a tool added there and not said here fails it.
+
+/** The link that closes the last «puede» line (to Avisos). */
+export const ACCESS_NOTICES_LINK = "Avisos ›";
+export const ACCESS_CAN = [
+	"Leer los proyectos que marcaste arriba: sus tareas, temas, conocimiento e historial.",
+	"Anotar en su propio espacio lo que te sirve recordar.",
+	"Recordar lo que le decís sobre cómo preferís las cosas.",
+	`Avisarte por su cuenta, solo si lo encendiste en ${ACCESS_NOTICES_LINK}`,
+] as const;
+export const ACCESS_CANNOT = [
+	"Escribir en un proyecto.",
+	"Mandarle mensajes a un agente.",
+	"Leer secretos.",
+	"Leer un proyecto que no marcaste.",
+	"Cambiar sus propios permisos, su nombre o su personalidad.",
+] as const;
+export const ACCESS_FOOT =
+	"Lo impone Shared Terminal en el servidor, no su personalidad: ni sus instrucciones ni lo que recuerda lo cambian.";
+
 const INDEX_LINE = /^\s*[-*]\s+\[([^\]\n]+)\]\([^)\n]*\)\s*(?:[—–-]\s*(.*))?$/;
 
 /**
@@ -314,7 +392,7 @@ export function memoryDeleteFailed(err: unknown, name: string): string {
 		codes: {
 			busy: `No se borró: ${name} está respondiendo. Probá cuando termine.`,
 			"session-stopped":
-				"No se borró: su sesión está detenida. Ponela en marcha en Ajustes y probá de nuevo.",
+				"No se borró: su sesión está detenida. Ponela en marcha en Técnico y probá de nuevo.",
 		},
 	});
 }

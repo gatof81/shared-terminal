@@ -5066,6 +5066,7 @@ export class MockBackend {
 				contextEpoch: this.managerContextEpoch,
 				memoryFilesDeleted,
 				knowledgeArchived,
+				sessionFilesDeleted: b.scope === "memory" ? 5 : 0,
 			});
 			return true;
 		}

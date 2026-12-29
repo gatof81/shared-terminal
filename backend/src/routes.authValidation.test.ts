@@ -19,6 +19,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { relaxedRateLimits } from "./rateLimit.testutil.js";
 
 const authStubs = vi.hoisted(() => ({
 	requireAuth: (req: { userId?: string }, _res: unknown, next: () => void) => {
@@ -34,6 +35,8 @@ const authStubs = vi.hoisted(() => ({
 	clearAuthCookie: vi.fn(),
 	extractTokenFromCookieHeader: vi.fn(() => null),
 	verifyJwt: vi.fn(() => null),
+	verifySession: vi.fn(async () => null),
+	revokeAllSessions: vi.fn(async () => undefined),
 	hasAnyUsers: vi.fn(async () => true),
 	registerUser: vi.fn(),
 	loginUser: vi.fn(),
@@ -96,19 +99,7 @@ async function spinUp() {
 		getUploadTmpDir: () => "/tmp/shared-terminal-test-uploads",
 	} as unknown as DockerManager;
 	const broadcaster = {} as BootstrapBroadcaster;
-	const router = buildRouter(sessions, docker, broadcaster, {
-		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-		logout: { ipMax: 1000, ipWindowMs: 60_000 },
-		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-		exec: { ipMax: 1000, ipWindowMs: 60_000 },
-	});
+	const router = buildRouter(sessions, docker, broadcaster, relaxedRateLimits());
 	const app = express();
 	app.use(express.json());
 	app.use("/api", router);
@@ -354,5 +345,26 @@ describe("non-string credentials", () => {
 		}
 		expect(authStubs.registerUser).not.toHaveBeenCalled();
 		expect(authStubs.loginUser).not.toHaveBeenCalled();
+	});
+});
+
+describe("POST /auth/logout-all (E9·S1)", () => {
+	it("cuts the caller's sessions and clears this cookie", async () => {
+		await spinUp();
+		authStubs.revokeAllSessions.mockClear();
+		authStubs.clearAuthCookie.mockClear();
+		const res = await post("/auth/logout-all", {});
+		expect(res.status).toBe(204);
+		expect(authStubs.revokeAllSessions).toHaveBeenCalledWith("u1");
+		expect(authStubs.clearAuthCookie).toHaveBeenCalledTimes(1);
+	});
+
+	it("500s and keeps the cookie when the cut fails", async () => {
+		await spinUp();
+		authStubs.clearAuthCookie.mockClear();
+		authStubs.revokeAllSessions.mockRejectedValueOnce(new Error("db down"));
+		const res = await post("/auth/logout-all", {});
+		expect(res.status).toBe(500);
+		expect(authStubs.clearAuthCookie).not.toHaveBeenCalled();
 	});
 });

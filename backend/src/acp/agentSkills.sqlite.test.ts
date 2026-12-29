@@ -182,6 +182,7 @@ beforeAll(async () => {
 	const { AcpWorks } = await import("./works.js");
 	const { AgentSkills } = await import("./agentSkills.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	const acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	const qa = await acp.create(SID, OWNER, "qa");
 	agentToken = acp.tokenFor(qa.agent_id, "c:");
@@ -189,11 +190,9 @@ beforeAll(async () => {
 	app.use(
 		"/api/acp",
 		buildAcpRouter(
-			acp,
-			new AcpWorks(acp.config, {} as never),
-			undefined,
-			undefined,
-			new AgentSkills(docker),
+			acpRouterDeps(acp, new AcpWorks(acp.config, {} as never), {
+				skills: new AgentSkills(docker),
+			}),
 		),
 	);
 	server = app.listen(0);

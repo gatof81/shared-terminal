@@ -36,15 +36,9 @@ import type { AcpAgents, AgentRow } from "./agents.js";
 import { UNREAD_SQL } from "./conversations.js";
 import { externalText } from "./externalText.js";
 import { redactorFor } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 
-export class ChangesError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-	) {
-		super(code);
-	}
-}
+export class ChangesError extends AcpRefusal {}
 
 /** Lines per section (AJ §11.3): a median day of the busiest project fits whole. */
 const SECTION_MAX = 100;

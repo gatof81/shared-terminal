@@ -22,7 +22,7 @@ import { pipeline } from "node:stream/promises";
 import express, { type NextFunction, type Request, type Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 import multer from "multer";
-import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
+import type { AgentDisk } from "../acp/agentDisk.js";
 import { memoryEntries, readAgentMemory, readStateFile } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
@@ -43,25 +43,25 @@ import {
 	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
-import { ChangesError, ManagerChanges } from "../acp/changes.js";
+import { ManagerChanges } from "../acp/changes.js";
 import { claimPause } from "../acp/claimPause.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
 import { readyCounts, scopedTask } from "../acp/continuation.js";
 import {
 	AcpConversations,
 	BATCH_MAX,
-	ConversationError,
 	type ConversationRow,
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
 import { Digests } from "../acp/digest.js";
 import { ExternalWaits, WaitError } from "../acp/externalWaits.js";
-import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { AcpKnowledge, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
-import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
-import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
+import { purgeEntries } from "../acp/managerPurge.js";
+import { type ManagerMemoryFiles, resetManager } from "../acp/managerReset.js";
+import { MAX_MESSAGE_TEMPLATES, MessageTemplates } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
@@ -69,9 +69,9 @@ import {
 	RESERVED_SECRETS,
 	redactDeep,
 	redactorFor,
-	SecretError,
 } from "../acp/projectSecrets.js";
-import { ReminderError, type ReminderRow, Reminders, reminderView } from "../acp/reminders.js";
+import { AcpRefusal } from "../acp/refusal.js";
+import { type ReminderRow, Reminders, reminderView } from "../acp/reminders.js";
 import {
 	AcpSearch,
 	GROUPS,
@@ -79,7 +79,6 @@ import {
 	MORE_PAGE_MAX,
 	QUERY_MAX,
 	QUERY_MIN,
-	SearchError,
 } from "../acp/search.js";
 import {
 	LIBRARY_PAGE,
@@ -88,7 +87,6 @@ import {
 	SHARED_BATCH_MAX,
 	SHARED_KINDS,
 	SHARED_UPLOAD_MAX_BYTES,
-	SharedError,
 	type SharedKind,
 	type SharedRow,
 	type SharedStore,
@@ -96,9 +94,9 @@ import {
 	sharedTypeOf,
 	sharedView,
 } from "../acp/shared.js";
-import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
+import { AcpTasks, type TaskActor, taskView } from "../acp/tasks.js";
 import { closingWaits, waitView } from "../acp/waitRow.js";
-import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
+import { type AcpWorks, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
 import type { BrowserManager } from "../browser/manager.js";
 import { registerBrowserRoutes } from "../browser/routes.js";
@@ -201,22 +199,24 @@ declare module "express-serve-static-core" {
 	}
 }
 
-/**
- * Memory in files (P16): N′ passed on the adapter of the release (#1084,
- * lab-herramientas.md §8), so 8B ships with it (ajustes §7). False would be:
- * GET /manager says so and «memoria completa» deletes no files and needs no
- * running session.
- */
-const MANAGER_NATIVE_MEMORY = true;
+/** What the router serves from: production's index.ts builds every one (the tests, stubs). */
+export interface AcpRouterDeps {
+	acp: AcpAgents;
+	works: AcpWorks;
+	shared: SharedStore;
+	disk: AgentDisk;
+	skills: AgentSkills;
+	browsers: BrowserManager;
+}
 
-export function buildAcpRouter(
-	acp: AcpAgents,
-	works: AcpWorks,
-	shared?: SharedStore,
-	disk?: AgentDisk,
-	skills?: AgentSkills,
-	browsers?: BrowserManager,
-): Router {
+export function buildAcpRouter({
+	acp,
+	works,
+	shared,
+	disk,
+	skills,
+	browsers,
+}: AcpRouterDeps): Router {
 	const router = Router();
 	const conversations = new AcpConversations(acp);
 	const tasks = new AcpTasks(acp, works);
@@ -271,7 +271,7 @@ export function buildAcpRouter(
 	};
 	router.use(identify);
 	// The isolated browsers (#576 phase 1): its own module, after identify.
-	if (browsers) registerBrowserRoutes(router, acp, works, browsers);
+	registerBrowserRoutes(router, acp, works, browsers);
 
 	const caller = (res: Response) => res.locals.acpCaller as Caller;
 	const ownerOf = (c: Caller) => (c.kind === "owner" ? c.userId : c.agent.owner_user_id);
@@ -318,19 +318,17 @@ export function buildAcpRouter(
 			sharedCheckout: running.sharedCheckout,
 			// The person's attachments (only the person's posts carry them: an agent
 			// picks its own client ids): the runner downloads them before the prompt.
-			attachments: shared
-				? (
-						await shared.attachmentsOf(
-							agent.owner_user_id,
-							msg.from_id === "owner" ? msg.client_id : null,
-						)
-					).map((f) => ({
-						id: f.id,
-						name: f.name,
-						mime: f.mime,
-						size: f.size,
-					}))
-				: [],
+			attachments: (
+				await shared.attachmentsOf(
+					agent.owner_user_id,
+					msg.from_id === "owner" ? msg.client_id : null,
+				)
+			).map((f) => ({
+				id: f.id,
+				name: f.name,
+				mime: f.mime,
+				size: f.size,
+			})),
 			work: work
 				? { id: work.id, branch: work.branch, dir: workDir(work.id), portBase: work.port_base }
 				: null,
@@ -351,24 +349,79 @@ export function buildAcpRouter(
 				}
 			: {}),
 	});
-	const refuse = (res: Response, err: unknown) => {
-		if (err instanceof ConversationError)
-			return void res.status(err.status).json({ error: err.code, ...err.detail });
-		if (
-			!(err instanceof WorkError) &&
-			!(err instanceof TaskError) &&
-			!(err instanceof SecretError) &&
-			!(err instanceof WaitError)
-		)
-			throw err;
-		res.status(err.status).json({ error: err.code, ...err.detail });
-	};
 	const wrap =
 		(fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) =>
 			fn(req, res).catch((err) => {
+				// The one mapper of a service's refusal to HTTP (acp/refusal.ts).
+				if (err instanceof AcpRefusal && !res.headersSent)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
 				logger.error(`[acp] ${req.method} ${req.path}: ${(err as Error).message}`);
 				if (!res.headersSent) res.status(500).json({ error: "internal" });
 			});
+	const ownerOnly = (res: Response): string | null => {
+		const c = caller(res);
+		if (c.kind !== "owner") {
+			res.status(403).json({ error: "owner-only" });
+			return null;
+		}
+		return c.userId;
+	};
+
+	/** The person's only, never cached. */
+	const ownerRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
+		wrap(async (req, res) => {
+			const owner = ownerOnly(res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			await fn(owner, req, res);
+		});
+	/**
+	 * The message an agent's session credential acts for; none ⇒ 409
+	 * `execution-ended` (answered). The credential IS that execution, and a
+	 * process that outlived its message (a server it left) acts for nobody (#295).
+	 */
+	const acting = async (res: Response, c: { agent: AgentRow; key: string }) => {
+		const running = await acp.runningIn(c.agent, c.key);
+		if (!running) res.status(409).json({ error: "execution-ended" });
+		return running;
+	};
+	/**
+	 * Both callers, never cached: an agent writes only while a message of its
+	 * session runs — as `st send`, waits and secrets — and `fn` gets that
+	 * message (null for the person, and for a read: reading is not acting).
+	 */
+	const actingRoute = (
+		fn: (
+			owner: string,
+			actor: TaskActor,
+			req: Request,
+			res: Response,
+			running: MessageRow | null,
+		) => Promise<void>,
+	) =>
+		wrap(async (req, res) => {
+			const c = caller(res);
+			res.setHeader("Cache-Control", "no-store");
+			let running: MessageRow | null = null;
+			if (c.kind === "agent" && req.method !== "GET") {
+				running = await acting(res, c);
+				if (!running) return;
+			}
+			await fn(ownerOf(c), actorOf(c), req, res, running);
+		});
+	// Per caller, not per IP: agents all reach the backend from the sessions network.
+	const perCaller = (limit: number, scope: string) =>
+		rateLimit({
+			windowMs: 60_000,
+			limit,
+			standardHeaders: "draft-7",
+			legacyHeaders: false,
+			keyGenerator: (_req, res) => {
+				const c = res.locals.acpCaller as Caller | undefined;
+				return !c ? "runner" : c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
+			},
+			message: { error: "rate-limited", scope },
+		});
 
 	// The agent's state in the words of the UI (PROPUESTA §4), never slots:
 	// what it runs and where, its queue, what it waits for, its open question.
@@ -510,12 +563,7 @@ export function buildAcpRouter(
 			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
 				return void res.status(403).json({ error: "manager-only" });
 			res.setHeader("Cache-Control", "no-store");
-			try {
-				res.json(await changes.read(acp.current(c.agent), c.key, req.query));
-			} catch (err) {
-				if (!(err instanceof ChangesError)) throw err;
-				res.status(err.status).json({ error: err.code });
-			}
+			res.json(await changes.read(acp.current(c.agent), c.key, req.query));
 		}),
 	);
 
@@ -569,7 +617,7 @@ export function buildAcpRouter(
 			// Attachments (#894): the person's own uploads; a message that carries
 			// some may have no text. An agent shares with `st share` and a reference.
 			const hasAttachments = attachments !== undefined && attachments !== null;
-			if (hasAttachments && (c.kind !== "owner" || !shared))
+			if (hasAttachments && c.kind !== "owner")
 				return void res.status(400).json({ error: "attachments-owner-only" });
 			// Attachments hang on the post's id, written before its messages.
 			if (hasAttachments && typeof clientId !== "string")
@@ -781,15 +829,9 @@ export function buildAcpRouter(
 			}
 			// Checked against the message's final scope, before anything is written.
 			let files: SharedRow[] = [];
-			if (hasAttachments && shared) {
-				try {
-					files = await shared.attachable(owner, attachments, scope);
-					await shared.attach(owner, clientId as string, files);
-				} catch (err) {
-					if (err instanceof SharedError)
-						return void res.status(err.status).json({ error: err.code, ...err.detail });
-					throw err;
-				}
+			if (hasAttachments) {
+				files = await shared.attachable(owner, attachments, scope);
+				await shared.attach(owner, clientId as string, files);
 			}
 			const from = c.kind === "owner" ? "owner" : c.agent.name;
 			const sent: Array<{ message: MessageRow; replayed: boolean }> = [];
@@ -855,7 +897,7 @@ export function buildAcpRouter(
 				}
 				sent.push(r);
 			}
-			if (files.length && shared)
+			if (files.length)
 				await shared.sentWith(owner, Math.min(...sent.map((r) => r.message.id)), convId, files);
 			if (conv) {
 				const recipients: Recipients = isTeam
@@ -899,9 +941,8 @@ export function buildAcpRouter(
 				return void res.status(403).json({ error: "work-other-project", agent: target.name });
 			let origin: string | null = null;
 			if (c.kind === "agent") {
-				const running = await acp.runningIn(c.agent, c.key);
-				// The credential is that run: none ⇒ it acts for nobody (#295).
-				if (!running) return void res.status(409).json({ error: "execution-ended" });
+				const running = await acting(res, c);
+				if (!running) return;
 				origin = running.conversation_id;
 			} else if (conversationId !== undefined && conversationId !== null) {
 				const conv =
@@ -913,21 +954,17 @@ export function buildAcpRouter(
 					return void res.status(400).json({ error: "not-in-project", agent: target.name });
 				origin = conv.id;
 			}
-			try {
-				const r = await works.create({
-					conversationId: origin,
-					ownerUserId: owner,
-					createdBy: c.kind === "owner" ? "owner" : c.agent.name,
-					target,
-					id,
-					base: typeof base === "string" ? base : null,
-				});
-				res
-					.status(r.created ? 201 : 200)
-					.json({ ...workView({ ...r.work, agent: target.name }), base: r.base ?? null });
-			} catch (err) {
-				refuse(res, err);
-			}
+			const r = await works.create({
+				conversationId: origin,
+				ownerUserId: owner,
+				createdBy: c.kind === "owner" ? "owner" : c.agent.name,
+				target,
+				id,
+				base: typeof base === "string" ? base : null,
+			});
+			res
+				.status(r.created ? 201 : 200)
+				.json({ ...workView({ ...r.work, agent: target.name }), base: r.base ?? null });
 		}),
 	);
 
@@ -937,10 +974,7 @@ export function buildAcpRouter(
 	// outside its project is the same 404 as a missing one.
 	const ownWork = async (req: Request, res: Response) => {
 		const c = caller(res);
-		if (c.kind === "agent" && !(await acp.runningIn(c.agent, c.key))) {
-			res.status(409).json({ error: "execution-ended" });
-			return null;
-		}
+		if (c.kind === "agent" && !(await acting(res, c))) return null;
 		const w = await works.get(ownerOf(c), String(req.params.id));
 		const agent = w && (await acp.list(w.owner_user_id)).find((a) => a.agent_id === w.agent_id);
 		if (
@@ -963,18 +997,14 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const found = await ownWork(req, res);
 			if (!found) return;
-			try {
-				// Closing cancels the work's open waits (v44 trigger): say so.
-				const closed = await closingWaits(
-					acp,
-					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
-					() => works.close(found.w),
-				);
-				acp.workClosed(found.w.agent_id);
-				res.json(workView({ ...closed, agent: found.agent.name }));
-			} catch (err) {
-				refuse(res, err);
-			}
+			// Closing cancels the work's open waits (v44 trigger): say so.
+			const closed = await closingWaits(
+				acp,
+				{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
+				() => works.close(found.w),
+			);
+			acp.workClosed(found.w.agent_id);
+			res.json(workView({ ...closed, agent: found.agent.name }));
 		}),
 	);
 	router.post(
@@ -982,13 +1012,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const found = await ownWork(req, res);
 			if (!found) return;
-			try {
-				res.json(
-					workView({ ...(await works.clean(found.w, found.agent)), agent: found.agent.name }),
-				);
-			} catch (err) {
-				refuse(res, err);
-			}
+			res.json(workView({ ...(await works.clean(found.w, found.agent)), agent: found.agent.name }));
 		}),
 	);
 
@@ -1048,36 +1072,17 @@ export function buildAcpRouter(
 
 	// ── Knowledge (v57, both callers; acp/knowledge.ts has who may do what) ──
 
-	// As the task routes: an agent's credential writes only while a message of
-	// its session runs (#295); reading is not acting.
-	const knowledgeRoute = (
-		fn: (owner: string, actor: TaskActor, req: Request, res: Response) => Promise<void>,
-	) =>
-		wrap(async (req, res) => {
-			const c = caller(res);
-			res.setHeader("Cache-Control", "no-store");
-			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
-				return void res.status(409).json({ error: "execution-ended" });
-			try {
-				await fn(ownerOf(c), actorOf(c), req, res);
-			} catch (err) {
-				if (err instanceof KnowledgeError)
-					return void res.status(err.status).json({ error: err.code, ...err.detail });
-				throw err;
-			}
-		});
-
 	// GET /knowledge?projectId=&q=&scope=project|global&author=&category=&state=live|current|unverified|stale30|superseded|invalidated|all&before=
 	// — a page, newest change first (an agent: its project's and the global ones).
 	router.get(
 		"/knowledge",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await knowledge.list(owner, actor, req.query));
 		}),
 	);
 	router.get(
 		"/knowledge/:id",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await knowledge.show(owner, actor, req.params.id));
 		}),
 	);
@@ -1085,25 +1090,25 @@ export function buildAcpRouter(
 	// supersedes? + version; the person: projectId | scope: "global"} — 201; 409 `similar`.
 	router.post(
 		"/knowledge",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.status(201).json(knowledgeListView(await knowledge.create(owner, actor, req.body)));
 		}),
 	);
 	router.patch(
 		"/knowledge/:id",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(knowledgeListView(await knowledge.update(owner, actor, req.params.id, req.body)));
 		}),
 	);
 	router.post(
 		"/knowledge/:id/verify",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(knowledgeListView(await knowledge.verify(owner, actor, req.params.id, req.body)));
 		}),
 	);
 	router.post(
 		"/knowledge/:id/invalidate",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(
 				knowledgeListView(await knowledge.invalidate(owner, actor, req.params.id, req.body)),
 			);
@@ -1112,7 +1117,7 @@ export function buildAcpRouter(
 	// DELETE /knowledge/:id — the person's purge (25.08): the entry and its history.
 	router.delete(
 		"/knowledge/:id",
-		knowledgeRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			await knowledge.purge(owner, actor, req.params.id);
 			res.status(204).end();
 		}),
@@ -1120,32 +1125,13 @@ export function buildAcpRouter(
 
 	// ── Tasks (v29, both callers; acp/tasks.ts has who may do what) ───────
 
-	const taskRoute = (
-		fn: (owner: string, actor: TaskActor, req: Request, res: Response) => Promise<void>,
-	) =>
-		wrap(async (req, res) => {
-			const c = caller(res);
-			res.setHeader("Cache-Control", "no-store");
-			// An agent's session credential writes only while a message of that
-			// session runs: the credential IS that execution, and a process that
-			// outlived its message (a server it left) acts for nobody (#295) — as
-			// `st send`, waits and secrets. Reading the board is not acting.
-			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
-				return void res.status(409).json({ error: "execution-ended" });
-			try {
-				await fn(ownerOf(c), actorOf(c), req, res);
-			} catch (err) {
-				refuse(res, err);
-			}
-		});
-
 	// POST /tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?,
 	// priority?; the person: projectId, originMessageId?, coordinator?} — a goal
 	// already created for the same request of the person answers 200 with it
 	// (`existing: true`) and its coordinator.
 	router.post(
 		"/tasks",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			const r = await tasks.create(owner, actor, req.body);
 			res.status(r.created ? 201 : 200).json({ ...taskView(r.task), existing: !r.created });
 		}),
@@ -1155,7 +1141,7 @@ export function buildAcpRouter(
 	// &archived=1[&archivedBefore=] — the archived epics.
 	router.get(
 		"/tasks",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.board(owner, actor, req.query));
 		}),
 	);
@@ -1163,7 +1149,7 @@ export function buildAcpRouter(
 	// GET /tasks/summary?project= — the rail: {open, blocked, awaitingOwner, archived}.
 	router.get(
 		"/tasks/summary",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.summary(owner, actor, req.query));
 		}),
 	);
@@ -1171,7 +1157,7 @@ export function buildAcpRouter(
 	// GET /tasks/goals — the person only: every live project's open goals, for Resumen (acp/tasks.ts goals).
 	router.get(
 		"/tasks/goals",
-		taskRoute(async (owner, actor, _req, res) => {
+		actingRoute(async (owner, actor, _req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await tasks.goals(owner));
 		}),
@@ -1180,14 +1166,14 @@ export function buildAcpRouter(
 	// GET /tasks/next[?agent=] — `st task next` (#520): read only.
 	router.get(
 		"/tasks/next",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.next(owner, actor, req.query));
 		}),
 	);
 
 	router.get(
 		"/tasks/:id",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.show(owner, actor, req.params.id));
 		}),
 	);
@@ -1195,7 +1181,7 @@ export function buildAcpRouter(
 	// GET /tasks/:id/tree — the element's subtree (acp/tasks.ts tree).
 	router.get(
 		"/tasks/:id/tree",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.tree(owner, actor, req.params.id));
 		}),
 	);
@@ -1204,7 +1190,7 @@ export function buildAcpRouter(
 	// before, ≤ 2 KB, with its three sections (acp/tasks.ts note).
 	router.post(
 		"/tasks/:id/note",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(taskView(await tasks.note(owner, actor, req.params.id, req.body)));
 		}),
 	);
@@ -1215,7 +1201,7 @@ export function buildAcpRouter(
 	// row; hierarchy / open-children / parent-done.
 	router.patch(
 		"/tasks/:id",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.view(owner, await tasks.update(owner, actor, req.params.id, req.body)));
 		}),
 	);
@@ -1223,7 +1209,7 @@ export function buildAcpRouter(
 	// POST /tasks/:id/parent {version, parentId | null} — move it (acp/tasks.ts reparent).
 	router.post(
 		"/tasks/:id/parent",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.reparent(owner, actor, req.params.id, req.body));
 		}),
 	);
@@ -1231,7 +1217,7 @@ export function buildAcpRouter(
 	// POST /tasks/:id/archive {version, archived} — an epic done in or out of the default view.
 	router.post(
 		"/tasks/:id/archive",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.archive(owner, actor, req.params.id, req.body));
 		}),
 	);
@@ -1243,7 +1229,7 @@ export function buildAcpRouter(
 	// it answers the refusal with `linked: true`.
 	router.post(
 		"/tasks/:id/links",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res, running) => {
 			const b = (req.body ?? {}) as { kind?: unknown; ref?: unknown; wait?: unknown };
 			if (b.wait === undefined) {
 				res.json(await tasks.view(owner, await tasks.link(owner, actor, req.params.id, req.body)));
@@ -1252,7 +1238,6 @@ export function buildAcpRouter(
 			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
 			if (b.kind !== "pr" || (b.wait !== "checks" && b.wait !== "merged"))
 				return void res.status(400).json({ error: "bad-wait", allowed: ["checks", "merged"] });
-			const running = await acp.runningIn(actor.agent, actor.key);
 			if (!running) return void res.status(409).json({ error: "execution-ended" });
 			const t = await tasks.link(owner, actor, req.params.id, req.body);
 			try {
@@ -1281,9 +1266,8 @@ export function buildAcpRouter(
 	// message of this session runs; the wait takes that message's key, task and root.
 	router.post(
 		"/waits",
-		taskRoute(async (_owner, actor, req, res) => {
+		actingRoute(async (_owner, actor, req, res, running) => {
 			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
-			const running = await acp.runningIn(actor.agent, actor.key);
 			if (!running) return void res.status(409).json({ error: "execution-ended" });
 			const r = await waits.declare(actor.agent, running, req.body ?? {});
 			res.status(r.existing ? 200 : 201).json({
@@ -1297,7 +1281,7 @@ export function buildAcpRouter(
 	// GET /waits — the agent's own waits, newest first.
 	router.get(
 		"/waits",
-		taskRoute(async (_owner, actor, _req, res) => {
+		actingRoute(async (_owner, actor, _req, res) => {
 			if (actor.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
 			res.json(
 				(await waits.ofAgent(actor.agent)).map((w) => ({
@@ -1312,7 +1296,7 @@ export function buildAcpRouter(
 	// POST /waits/:id/cancel — its agent, or the person (the only thing the person does to a wait).
 	router.post(
 		"/waits/:id/cancel",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res, running) => {
 			const id = Number(req.params.id);
 			if (!Number.isSafeInteger(id) || id < 1)
 				return void res.status(404).json({ error: "wait-not-found" });
@@ -1325,7 +1309,6 @@ export function buildAcpRouter(
 				const k = await reminders.kindOf(owner, actor.agent.agent_id, id);
 				if (k === "digest") return void res.status(403).json({ error: "owner-only" });
 				if (k === "at") {
-					const running = await acp.runningIn(actor.agent, actor.key);
 					if (!running || running.from_id !== "owner" || running.wait_id !== null)
 						return void res.status(403).json({ error: "owner-message-required" });
 				}
@@ -1342,7 +1325,7 @@ export function buildAcpRouter(
 	// POST /waits/:id/review — «Dar por vista» on a held result (the person only).
 	router.post(
 		"/waits/:id/review",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			const id = Number(req.params.id);
 			if (!Number.isSafeInteger(id) || id < 1)
@@ -1354,7 +1337,7 @@ export function buildAcpRouter(
 	// POST /tasks/:id/links/remove {version, kind, ref} — «Quitar relación» (acp/tasks.ts unlink).
 	router.post(
 		"/tasks/:id/links/remove",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			res.json(await tasks.view(owner, await tasks.unlink(owner, actor, req.params.id, req.body)));
 		}),
 	);
@@ -1364,7 +1347,7 @@ export function buildAcpRouter(
 	// and with `also` other caps of the same root, all or none.
 	router.post(
 		"/tasks/:id/budget",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await tasks.raiseBudget(owner, req.params.id, req.body));
 		}),
@@ -1374,7 +1357,7 @@ export function buildAcpRouter(
 	// on a root's 80 % notice, for the limit in force (idempotent).
 	router.post(
 		"/tasks/:id/budget-warning/dismiss",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await tasks.dismissBudgetWarning(owner, req.params.id));
 		}),
@@ -1384,22 +1367,13 @@ export function buildAcpRouter(
 	// scope approved by the person, answering a question or in a message (acp/tasks.ts scopeApproved).
 	router.post(
 		"/tasks/:id/scope-approved",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			const r = await tasks.scopeApproved(owner, actor, req.params.id, req.body);
 			res.status(r.recorded ? 201 : 200).json(r);
 		}),
 	);
 
 	// ── Owner ─────────────────────────────────────────────────────────────
-
-	const ownerOnly = (res: Response): string | null => {
-		const c = caller(res);
-		if (c.kind !== "owner") {
-			res.status(403).json({ error: "owner-only" });
-			return null;
-		}
-		return c.userId;
-	};
 
 	router.get(
 		"/runtimes",
@@ -1415,10 +1389,7 @@ export function buildAcpRouter(
 	// routes of today), the projects it may read, its context epoch.
 	router.get(
 		"/manager",
-		wrap(async (_req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, _req, res) => {
 			const m = await acp.managerOf(owner);
 			if (!m) return void res.status(404).json({ error: "no-manager" });
 			const profile = await acp.managerProfile(owner);
@@ -1430,7 +1401,8 @@ export function buildAcpRouter(
 				spaceId: m.project_id,
 				projects: await acp.managerProjects(owner),
 				contextEpoch: m.context_epoch,
-				nativeMemory: MANAGER_NATIVE_MEMORY,
+				// Memory in files (P16): what the UI's reset and preferences offer.
+				nativeMemory: true,
 			});
 		}),
 	);
@@ -1446,19 +1418,13 @@ export function buildAcpRouter(
 	// saved: the route against what it read, the write again against its row.
 	router.get(
 		"/manager/profile",
-		wrap(async (_req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, _req, res) => {
 			res.json(await acp.managerProfile(owner));
 		}),
 	);
 	router.put(
 		"/manager/profile",
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, req, res) => {
 			const r = profilePatchOf(req.body, await acp.otherAgentNames(owner));
 			if ("error" in r) return void res.status(400).json(r);
 			const conflict = profileConflict(await acp.managerProfile(owner), r.patch);
@@ -1485,10 +1451,6 @@ export function buildAcpRouter(
 	// while a message the PERSON wrote runs (rule 3: checked on the message in
 	// course, not its root). 201 with the reminder, 200 `existing` when the
 	// same one is already open; `dueAt`/`quiet` say when it really arrives.
-	const reminderRefusal = (res: Response, err: unknown) => {
-		if (!(err instanceof ReminderError)) throw err;
-		res.status(err.status).json({ error: err.code, ...err.detail });
-	};
 	router.post(
 		"/manager/reminders",
 		wrap(async (req, res) => {
@@ -1496,16 +1458,12 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
 				return void res.status(403).json({ error: "manager-only" });
-			const running = await acp.runningIn(c.agent, c.key);
-			if (!running) return void res.status(409).json({ error: "execution-ended" });
-			try {
-				const r = await reminders.declare(acp.current(c.agent), running, req.body);
-				res
-					.status(r.existing ? 200 : 201)
-					.json({ ...reminderView(r.row, r.profile), existing: r.existing });
-			} catch (err) {
-				reminderRefusal(res, err);
-			}
+			const running = await acting(res, c);
+			if (!running) return;
+			const r = await reminders.declare(acp.current(c.agent), running, req.body);
+			res
+				.status(r.existing ? 200 : 201)
+				.json({ ...reminderView(r.row, r.profile), existing: r.existing });
 		}),
 	);
 	// GET /manager/reminders — the person's: open ones and the last 30 days'.
@@ -1514,28 +1472,18 @@ export function buildAcpRouter(
 	// person's only, by their browser session: none wakes the model.
 	router.get(
 		"/manager/reminders",
-		wrap(async (_req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, _req, res) => {
 			const p = await acp.managerProfile(owner);
 			res.json((await reminders.list(owner)).map((w) => reminderView(w, p)));
 		}),
 	);
 	const reminderAction = (fn: (owner: string, id: number, body: unknown) => Promise<ReminderRow>) =>
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, req, res) => {
 			const id = Number(req.params.id);
 			if (!Number.isSafeInteger(id) || id < 1)
 				return void res.status(404).json({ error: "reminder-not-found" });
-			try {
-				const w = await fn(owner, id, req.body);
-				res.json(reminderView(w, await acp.managerProfile(owner)));
-			} catch (err) {
-				reminderRefusal(res, err);
-			}
+			const w = await fn(owner, id, req.body);
+			res.json(reminderView(w, await acp.managerProfile(owner)));
 		});
 	router.post(
 		"/manager/reminders/:id/done",
@@ -1559,19 +1507,13 @@ export function buildAcpRouter(
 	// pressed on. The person's only, as every route of their profile.
 	router.get(
 		"/manager/digest",
-		wrap(async (_req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, _req, res) => {
 			res.json(await digests.status(owner));
 		}),
 	);
 	router.post(
 		"/manager/digest/run",
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, req, res) => {
 			const r = await digests.runNow(owner, req.body);
 			if ("error" in r) return void res.status(r.status).json({ error: r.error });
 			res.status(r.replayed ? 200 : 201).json({ messageId: r.message.id, replayed: r.replayed });
@@ -1581,72 +1523,34 @@ export function buildAcpRouter(
 	// POST /manager/reset {scope: "context"} | {scope: "memory", confirm: "reiniciar"}
 	// — the two resets (acp/managerReset.ts, ajustes §6.2). Each answer names
 	// what it did; a failure half-way says the step, and repeating completes it.
-	// Without a way into the container (no docker here), «memoria completa»
-	// refuses at its session check instead of archiving and saying done with
-	// the files still there.
-	const managerFiles: ManagerMemoryFiles = disk
-		? {
-				running: (a) => disk.isRunning(a),
-				entries: (a) => memoryEntries(a.session_id),
-				remove: (a, e) => disk.deleteStateEntry(a, e.rel, e.dir),
-			}
-		: {
-				running: async () => {
-					throw new ManagerResetError(503, "unavailable");
-				},
-				entries: async () => [],
-				remove: async () => false,
-			};
+	const managerFiles: ManagerMemoryFiles = {
+		running: (a) => disk.isRunning(a),
+		entries: (a) => memoryEntries(a.session_id),
+		remove: (a, e) => disk.deleteStateEntry(a, e.rel, e.dir),
+		purgeEntries: (a) => purgeEntries(a.session_id),
+		purge: (a, root, rels) => disk.deleteStateEntries(a, root, rels),
+	};
 	router.post(
 		"/manager/reset",
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
-			try {
-				res.json(
-					await resetManager(
-						{ acp, knowledge, files: MANAGER_NATIVE_MEMORY ? managerFiles : null },
-						owner,
-						req.body,
-					),
-				);
-			} catch (err) {
-				if (!(err instanceof ManagerResetError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+		ownerRoute(async (owner, req, res) => {
+			res.json(await resetManager({ acp, knowledge, files: managerFiles }, owner, req.body));
 		}),
 	);
 
 	// DELETE /manager/memory/:file — «Borrar» one memory (acp/managerMemory.ts):
 	// the person only; the file and its line of the index, inside the container;
 	// busy with a turn in course, as the reset. The context epoch stays.
-	const memoryDisk: MemoryDisk | null = disk
-		? {
-				running: (a) => disk.isRunning(a),
-				entries: (a) => memoryEntries(a.session_id),
-				read: (a, rel) => readStateFile(a.session_id, rel),
-				remove: (a, rel) => disk.deleteStateEntry(a, rel),
-				write: (a, rel, content, base) => disk.writeStateFile(a, rel, content, base),
-			}
-		: null;
+	const memoryDisk: MemoryDisk = {
+		running: (a) => disk.isRunning(a),
+		entries: (a) => memoryEntries(a.session_id),
+		read: (a, rel) => readStateFile(a.session_id, rel),
+		remove: (a, rel) => disk.deleteStateEntry(a, rel),
+		write: (a, rel, content, base) => disk.writeStateFile(a, rel, content, base),
+	};
 	router.delete(
 		"/manager/memory/:file",
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
-			if (!memoryDisk || !MANAGER_NATIVE_MEMORY)
-				return void res.status(503).json({ error: "unavailable" });
-			try {
-				res.json(await deleteManagerMemory({ acp, disk: memoryDisk }, owner, req.params.file));
-			} catch (err) {
-				if (err instanceof ManagerResetError)
-					return void res.status(err.status).json({ error: err.code, ...err.detail });
-				if (err instanceof AgentDiskError)
-					return void res.status(err.status).json({ error: err.code, ...err.detail });
-				throw err;
-			}
+		ownerRoute(async (owner, req, res) => {
+			res.json(await deleteManagerMemory({ acp, disk: memoryDisk }, owner, req.params.file));
 		}),
 	);
 
@@ -1948,36 +1852,14 @@ export function buildAcpRouter(
 	const diskRoute = (
 		fn: (agent: AgentRow, d: AgentDisk, req: Request, res: Response) => Promise<void>,
 	) =>
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
-			if (!disk) return void res.status(503).json({ error: "unavailable" });
+		ownerRoute(async (owner, req, res) => {
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
-			try {
-				await fn(agent, disk, req, res);
-			} catch (err) {
-				if (!(err instanceof AgentDiskError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			await fn(agent, disk, req, res);
 		});
-	// Per caller, not per IP (agents share the sessions network's address).
-	const diskLimit = (scope: string, limit: number) =>
-		rateLimit({
-			windowMs: 60_000,
-			limit,
-			standardHeaders: "draft-7",
-			legacyHeaders: false,
-			keyGenerator: (_req, res) => {
-				const c = res.locals.acpCaller as Caller | undefined;
-				return !c ? "runner" : c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
-			},
-			message: { error: "rate-limited", scope },
-		});
-	const instructionsLimit = diskLimit(
-		"instructions",
+	const instructionsLimit = perCaller(
 		intFromEnv(process.env, "ACP_INSTRUCTIONS_PER_MINUTE", INSTRUCTIONS_PER_MINUTE),
+		"instructions",
 	);
 	const ownerGate = (_req: Request, res: Response, next: NextFunction) => {
 		if (ownerOnly(res)) next();
@@ -2017,10 +1899,7 @@ export function buildAcpRouter(
 		"/agents/:name/memory",
 		ownerGate,
 		instructionsLimit,
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, req, res) => {
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
 			res.json(await readAgentMemory(owner, agent.session_id));
@@ -2034,28 +1913,19 @@ export function buildAcpRouter(
 	const skillsRoute = (
 		fn: (agent: AgentRow, s: AgentSkills, req: Request, res: Response) => Promise<void>,
 	) =>
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
-			if (!skills) return void res.status(503).json({ error: "unavailable" });
+		ownerRoute(async (owner, req, res) => {
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
 			// The Manager runs with no skills (the runner removes the packaged ones):
 			// none installed, listed or removed through here, by any method (spec-8b1a §2).
 			if (agent.profile === "manager")
 				return void res.status(403).json({ error: "manager-no-skills" });
-			try {
-				await fn(agent, skills, req, res);
-			} catch (err) {
-				if (!(err instanceof AgentDiskError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			await fn(agent, skills, req, res);
 		});
 	// Each call is a docker exec; an install, two fetches from GitHub.
-	const skillsLimit = diskLimit(
-		"skills",
+	const skillsLimit = perCaller(
 		intFromEnv(process.env, "ACP_SKILLS_PER_MINUTE", INSTRUCTIONS_PER_MINUTE),
+		"skills",
 	);
 	router.use("/agents/:name/skills", ownerGate, skillsLimit);
 	router.get(
@@ -2099,22 +1969,15 @@ export function buildAcpRouter(
 	// running a message, for the project it is in now.
 
 	const secretRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
+		ownerRoute(async (owner, req, res) => {
 			if (!(await acp.ownsProject(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
-			try {
-				await fn(owner, req, res);
-			} catch (err) {
-				refuse(res, err);
-			}
+			await fn(owner, req, res);
 		});
 	// GET /projects/:pid/automation[?before=] — mode, repo, read state, open waits, record page.
 	router.get(
 		"/projects/:pid/automation",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await waits.automation(owner, req.params.pid, beforeOf(req)));
 		}),
@@ -2122,7 +1985,7 @@ export function buildAcpRouter(
 	// PATCH /projects/:pid/automation {automation?: off|observe, repo?: "owner/name"|null}
 	router.patch(
 		"/projects/:pid/automation",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await waits.setAutomation(owner, req.params.pid, req.body));
 		}),
@@ -2130,7 +1993,7 @@ export function buildAcpRouter(
 	// POST /projects/:pid/automation/probe — «Probar acceso» (#335): the diagnosis, now.
 	router.post(
 		"/projects/:pid/automation/probe",
-		taskRoute(async (owner, actor, req, res) => {
+		actingRoute(async (owner, actor, req, res) => {
 			if (actor.kind !== "owner") return void res.status(403).json({ error: "owner-only" });
 			res.json(await waits.probeAccess(owner, req.params.pid));
 		}),
@@ -2184,12 +2047,7 @@ export function buildAcpRouter(
 				if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== req.params.id)
 					return void res.status(404).json({ error: "template-not-found" });
 			}
-			try {
-				await fn(owner, id, req, res);
-			} catch (err) {
-				if (!(err instanceof TemplateError)) throw err;
-				res.status(err.status).json({ error: err.code });
-			}
+			await fn(owner, id, req, res);
 		});
 	router.get(
 		"/message-templates",
@@ -2248,11 +2106,8 @@ export function buildAcpRouter(
 			return null;
 		}
 		res.setHeader("Cache-Control", "no-store");
-		const running = await acp.runningIn(c.agent, c.key);
-		if (!running) {
-			res.status(409).json({ error: "execution-ended" });
-			return null;
-		}
+		const running = await acting(res, c);
+		if (!running) return null;
 		const owner = c.agent.owner_user_id;
 		const projectId = c.agent.project_id;
 		if (!projectId || !(await acp.ownsProject(owner, projectId))) {
@@ -2298,37 +2153,21 @@ export function buildAcpRouter(
 			}
 			const a = await agentSecrets(res);
 			if (!a) return;
-			try {
-				const values = await secrets.values(a.owner, a.projectId, only);
-				logger.info(
-					`[acp] secrets read by @${a.agent.name} for message #${a.running.id}: ${Object.keys(values).join(", ") || "(none)"}`,
-				);
-				res.json(values);
-			} catch (err) {
-				refuse(res, err);
-			}
+			const values = await secrets.values(a.owner, a.projectId, only);
+			logger.info(
+				`[acp] secrets read by @${a.agent.name} for message #${a.running.id}: ${Object.keys(values).join(", ") || "(none)"}`,
+			);
+			res.json(values);
 		}),
 	);
 
 	// ── Conversations (v27, owner) ────────────────────────────────────────
 
-	const conversationRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
-		wrap(async (req, res) => {
-			const owner = ownerOnly(res);
-			if (!owner) return;
-			res.setHeader("Cache-Control", "no-store");
-			try {
-				await fn(owner, req, res);
-			} catch (err) {
-				refuse(res, err);
-			}
-		});
-
 	// POST /conversations {projectId, title, clientRequestId} — idempotent by
 	// clientRequestId (a retry answers 200 with `replayed`).
 	router.post(
 		"/conversations",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const r = await conversations.create(owner, req.body);
 			res.status(r.replayed ? 200 : 201).json({ ...conversationView(r.row), replayed: r.replayed });
 		}),
@@ -2338,7 +2177,7 @@ export function buildAcpRouter(
 	// each with `unread` and `needsAction`.
 	router.get(
 		"/projects/:pid/conversations",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
 			const rows = await conversations.list(owner, req.params.pid, req.query.archived === "1");
@@ -2349,7 +2188,7 @@ export function buildAcpRouter(
 	// PATCH /conversations/:id {title}
 	router.patch(
 		"/conversations/:id",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			res.json(conversationView(await conversations.rename(owner, req.params.id, req.body)));
 		}),
 	);
@@ -2359,13 +2198,13 @@ export function buildAcpRouter(
 	// {done: [ids], skipped: [{id, reasons}]}; `retry`: nothing holds it now.
 	router.post(
 		"/conversations/archive",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			res.json(await conversations.archiveMany(owner, req.body?.ids));
 		}),
 	);
 	router.post(
 		"/conversations/delete",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			res.json(await conversations.removeMany(owner, req.body?.ids));
 		}),
 	);
@@ -2375,7 +2214,7 @@ export function buildAcpRouter(
 	// now. {done: [ids], skipped: []}
 	router.post(
 		"/conversations/read",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const body = (req.body ?? {}) as { projectId?: unknown; ids?: unknown };
 			// {ids}: the topics named («Ordenar conversaciones»), each up to what it lists.
 			if (body.ids !== undefined) {
@@ -2397,7 +2236,7 @@ export function buildAcpRouter(
 	// one statement. {done, skipped: [{id, reasons: ["not-found"]}]}
 	router.post(
 		"/conversations/mute",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const body = (req.body ?? {}) as { ids?: unknown; muted?: unknown };
 			res.json(await conversations.muteMany(owner, body.ids, body.muted));
 		}),
@@ -2407,7 +2246,7 @@ export function buildAcpRouter(
 	// after it. 409 `in-use` {reasons} while something of it is in course.
 	router.post(
 		"/conversations/:id/archive",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			res.json(conversationView(await conversations.archive(owner, req.params.id)));
 		}),
 	);
@@ -2417,7 +2256,7 @@ export function buildAcpRouter(
 	// `not-archived`, 409 `in-use` {reasons}. The person only.
 	router.delete(
 		"/conversations/:id",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			await conversations.remove(owner, req.params.id);
 			res.status(204).end();
 		}),
@@ -2427,7 +2266,7 @@ export function buildAcpRouter(
 	// Chat (its messages without a topic); what is in course stays. {deleted, kept}
 	router.delete(
 		"/projects/:pid/archive",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
 			res.json(await conversations.emptyArchive(owner, { projectId: req.params.pid }));
@@ -2439,7 +2278,7 @@ export function buildAcpRouter(
 	// with other agents; what is in course stays. {deleted, kept}
 	router.delete(
 		"/agents/:name/archive",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "not-found" });
 			res.json(await conversations.emptyArchive(owner, { agent: agent.name }));
@@ -2454,7 +2293,7 @@ export function buildAcpRouter(
 	] as const)
 		router.post(
 			`/conversations/:id/${verb}`,
-			conversationRoute(async (owner, req, res) => {
+			ownerRoute(async (owner, req, res) => {
 				res.json(conversationView(await conversations.mute(owner, req.params.id, muted)));
 			}),
 		);
@@ -2463,7 +2302,7 @@ export function buildAcpRouter(
 	// shown (conversations.ts); only advances.
 	router.post(
 		"/conversations/:id/read",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const at = (req.body as { at?: unknown } | undefined)?.at;
 			res.json(conversationView(await conversations.read(owner, req.params.id, at)));
 		}),
@@ -2477,7 +2316,7 @@ export function buildAcpRouter(
 	// {older, newer}`: whether the topic goes on past it (before / after).
 	router.get(
 		"/conversations/:id/feed",
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const at = (k: "around" | "after") => {
 				if (req.query[k] === undefined) return undefined;
 				const n = Number(req.query[k]);
@@ -2523,21 +2362,11 @@ export function buildAcpRouter(
 	// — per agent, over the messages finished in the window: finished /
 	// failed / uncertain, wait and duration (p50/max), busy time, reported
 	// tokens; per local day on 7d/30d. acp/metrics.ts has the contract.
-	const metricsLimit = rateLimit({
-		windowMs: 60_000,
-		limit: METRICS_PER_MINUTE,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		keyGenerator: (_req, res) => {
-			const c = res.locals.acpCaller as Caller;
-			return c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
-		},
-		message: { error: "rate-limited", scope: "metrics" },
-	});
+	const metricsLimit = perCaller(METRICS_PER_MINUTE, "metrics");
 	router.get(
 		"/metrics",
 		metricsLimit,
-		conversationRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const window = req.query.window ?? "7d";
 			if (!isWindow(window)) return void res.status(400).json({ error: "invalid-window" });
 			const project = req.query.project;
@@ -2560,27 +2389,8 @@ export function buildAcpRouter(
 
 	// ── Search, saved messages, pinned topics (#147, owner) ─────────────────
 
-	const searchRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
-		conversationRoute(async (owner, req, res) => {
-			try {
-				await fn(owner, req, res);
-			} catch (err) {
-				if (!(err instanceof SearchError)) throw err;
-				res.status(err.status).json({ error: err.code });
-			}
-		});
 	// Typing searches: the client waits 250 ms, this bounds a runaway one.
-	const searchLimit = rateLimit({
-		windowMs: 60_000,
-		limit: SEARCHES_PER_MINUTE,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		keyGenerator: (_req, res) => {
-			const c = res.locals.acpCaller as Caller;
-			return c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
-		},
-		message: { error: "rate-limited", scope: "search" },
-	});
+	const searchLimit = perCaller(SEARCHES_PER_MINUTE, "search");
 	/** `q` (2–200 chars), or null when refused (answered). */
 	const queryOf = (req: Request, res: Response): string | null => {
 		const q = req.query.q;
@@ -2598,7 +2408,7 @@ export function buildAcpRouter(
 	router.get(
 		"/search",
 		searchLimit,
-		searchRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const q = queryOf(req, res);
 			if (q === null) return;
 			const projectId = req.query.projectId;
@@ -2636,7 +2446,7 @@ export function buildAcpRouter(
 	router.get(
 		"/conversations/:id/search",
 		searchLimit,
-		searchRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const q = queryOf(req, res);
 			if (q === null) return;
 			const conv = await conversations.get(owner, req.params.id);
@@ -2658,7 +2468,7 @@ export function buildAcpRouter(
 	};
 	router.put(
 		"/messages/:id/saved",
-		searchRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const id = messageIdOf(req, res);
 			if (id === null) return;
 			const r = await search.save(owner, id);
@@ -2667,7 +2477,7 @@ export function buildAcpRouter(
 	);
 	router.delete(
 		"/messages/:id/saved",
-		searchRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const id = messageIdOf(req, res);
 			if (id === null) return;
 			await search.unsave(owner, id);
@@ -2679,7 +2489,7 @@ export function buildAcpRouter(
 	// {items: [{messageId, savedAt, …, exists}], next}.
 	router.get(
 		"/saved",
-		searchRoute(async (owner, req, res) => {
+		ownerRoute(async (owner, req, res) => {
 			const b = req.query.before;
 			const p = req.query.projectId;
 			if (
@@ -2705,7 +2515,7 @@ export function buildAcpRouter(
 	] as const)
 		router.post(
 			`/conversations/:id/${verb}`,
-			conversationRoute(async (owner, req, res) => {
+			ownerRoute(async (owner, req, res) => {
 				res.json(conversationView(await conversations.pin(owner, req.params.id, pinned)));
 			}),
 		);
@@ -2713,7 +2523,7 @@ export function buildAcpRouter(
 	// GET /inbox — every project's pending attention (conversations.ts `inbox`).
 	router.get(
 		"/inbox",
-		conversationRoute(async (owner, _req, res) => {
+		ownerRoute(async (owner, _req, res) => {
 			const [inbox, automation] = await Promise.all([
 				conversations.inbox(owner),
 				waits.inbox(owner),
@@ -2789,323 +2599,300 @@ export function buildAcpRouter(
 	// the owner, or by an agent of the file's project (a direct one: only the
 	// agent that shared it); anything else is the same 404 as a missing id.
 
-	if (shared) {
-		const perCaller = (limit: number, what: string) =>
-			rateLimit({
-				windowMs: 60_000,
-				limit,
-				standardHeaders: "draft-7",
-				legacyHeaders: false,
-				// Agents all reach the backend from the sessions network: by caller, not by IP.
-				keyGenerator: (_req, res) => {
-					const c = res.locals.acpCaller as Caller;
-					return c.kind === "owner" ? `o:${c.userId}` : `a:${c.agent.agent_id}`;
-				},
-				message: { error: "rate-limited", scope: what },
-			});
-		const shareLimit = perCaller(
-			intFromEnv(process.env, "ACP_SHARE_PER_MINUTE", SHARE_PER_MINUTE),
-			"share",
-		);
-		const sharedReadLimit = perCaller(SHARED_READS_PER_MINUTE, "shared-read");
-		const upload = multer({
-			storage: multer.diskStorage({
-				destination: (_req, _file, cb) => {
-					fs.mkdir(shared.tmpDir, { recursive: true })
-						.then(() => cb(null, shared.tmpDir))
-						.catch((err: Error) => cb(err, ""));
-				},
-				filename: (_req, _file, cb) => cb(null, `shared-${randomBytes(12).toString("hex")}`),
-			}),
-			// Browsers send the file name in UTF-8; busboy's default (latin1) turned
-			// «grabación.webm» into mojibake before the name was folded.
-			defParamCharset: "utf8",
-			// One file part named "file", nothing else (busboy trips `parts` on reaching it: 2).
-			limits: {
-				fileSize: SHARED_UPLOAD_MAX_BYTES,
-				files: 1,
-				fields: 0,
-				parts: 2,
-				fieldNameSize: 16,
+	const shareLimit = perCaller(
+		intFromEnv(process.env, "ACP_SHARE_PER_MINUTE", SHARE_PER_MINUTE),
+		"share",
+	);
+	const sharedReadLimit = perCaller(SHARED_READS_PER_MINUTE, "shared-read");
+	const upload = multer({
+		storage: multer.diskStorage({
+			destination: (_req, _file, cb) => {
+				fs.mkdir(shared.tmpDir, { recursive: true })
+					.then(() => cb(null, shared.tmpDir))
+					.catch((err: Error) => cb(err, ""));
 			},
-		}).single("file");
-		const refuseShared = (res: Response, err: unknown) => {
-			if (!(err instanceof SharedError)) throw err;
-			res.status(err.status).json({ error: err.code, ...err.detail });
-		};
-		const sharedId = (req: Request): number | null => {
-			const n = Number(req.params.id);
-			return Number.isSafeInteger(n) && n > 0 && String(n) === req.params.id ? n : null;
-		};
+			filename: (_req, _file, cb) => cb(null, `shared-${randomBytes(12).toString("hex")}`),
+		}),
+		// Browsers send the file name in UTF-8; busboy's default (latin1) turned
+		// «grabación.webm» into mojibake before the name was folded.
+		defParamCharset: "utf8",
+		// One file part named "file", nothing else (busboy trips `parts` on reaching it: 2).
+		limits: {
+			fileSize: SHARED_UPLOAD_MAX_BYTES,
+			files: 1,
+			fields: 0,
+			parts: 2,
+			fieldNameSize: 16,
+		},
+	}).single("file");
+	const sharedId = (req: Request): number | null => {
+		const n = Number(req.params.id);
+		return Number.isSafeInteger(n) && n > 0 && String(n) === req.params.id ? n : null;
+	};
 
-		// POST /shared (multipart, one part `file`) — 201 with the record; the
-		// reference for a message is its `ref` (`shared:<id>`).
-		router.post(
-			"/shared",
-			shareLimit,
-			wrap(async (req, res) => {
-				const c = caller(res);
-				// Everything decided before the body is read: a caller that may not
-				// share streams nothing to disk.
-				let where: Omit<SharePut, "tmpPath" | "originalName">;
-				if (c.kind === "agent") {
-					const running = await acp.runningIn(c.agent, c.key);
-					if (!running) return void res.status(409).json({ error: "execution-ended" });
-					where = {
-						ownerUserId: c.agent.owner_user_id,
-						projectId: running.project_id,
-						messageId: running.id,
-						conversationId: running.conversation_id,
-						author: { agentId: c.agent.agent_id, name: c.agent.name },
-					};
-				} else {
-					// A multipart POST is a "simple" cross-site request (no preflight)
-					// that carries the cookie: this header makes it a preflighted one,
-					// which CORS allows only from the app's origins.
-					if (req.headers["x-st-upload"] !== "1")
-						return void res.status(403).json({ error: "upload-header-required" });
-					const q = req.query as Record<string, unknown>;
-					let projectId: string | null = null;
-					let conversationId: string | null = null;
-					if (q.conversationId !== undefined) {
-						const conv =
-							typeof q.conversationId === "string"
-								? await conversations.get(c.userId, q.conversationId)
-								: null;
-						if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
-						if (conv.archived_at)
-							return void res.status(409).json({ error: "conversation-archived" });
-						if (q.projectId !== undefined && q.projectId !== conv.project_id)
-							return void res.status(400).json({ error: "project-mismatch" });
-						projectId = conv.project_id;
-						conversationId = conv.id;
-					} else if (q.projectId !== undefined) {
-						if (
-							typeof q.projectId !== "string" ||
-							!(await acp.ownsProjectOrSpace(c.userId, q.projectId))
-						)
-							return void res.status(404).json({ error: "project-not-found" });
-						projectId = q.projectId;
-					}
-					where = {
-						ownerUserId: c.userId,
-						projectId,
-						messageId: null,
-						conversationId,
-						author: null,
-					};
-				}
-				const err = await new Promise<unknown>((resolve) => upload(req, res, resolve));
-				const file = req.file;
-				if (err || !file) {
-					if (file) await fs.unlink(file.path).catch(() => undefined);
-					if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE")
-						return void res
-							.status(413)
-							.json({ error: "too-large", maxBytes: SHARED_UPLOAD_MAX_BYTES });
-					return void res.status(400).json({ error: "bad-upload" });
-				}
-				try {
-					const row = await shared.put({
-						...where,
-						tmpPath: file.path,
-						originalName: file.originalname,
-					});
-					res.status(201).json(sharedView(row));
-				} catch (e) {
-					refuseShared(res, e);
-				}
-			}),
-		);
-
-		const readable = async (c: Caller, id: number): Promise<SharedRow | null> => {
-			const row = await shared.get(ownerOf(c), id);
-			if (!row || c.kind === "owner") return row;
-			const projectId = acp.current(c.agent).project_id;
-			if (
-				row.project_id !== null
-					? row.project_id === projectId
-					: row.author_agent_id === c.agent.agent_id
-			)
-				return row;
-			// The person's attachment to a message addressed to it (a direct one too).
-			return (await shared.attachedTo(row.owner_user_id, c.agent.name, agentSince(c.agent), row.id))
-				? row
-				: null;
-		};
-
-		// GET /shared/:id/meta — the record (`st shared get` names the file by it).
-		router.get(
-			"/shared/:id/meta",
-			sharedReadLimit,
-			wrap(async (req, res) => {
-				const id = sharedId(req);
-				const row = id === null ? null : await readable(caller(res), id);
-				if (!row) return void res.status(404).json({ error: "not-found" });
-				res.setHeader("Cache-Control", "no-store");
-				res.json(sharedView(row));
-			}),
-		);
-
-		// GET /shared/:id — the content, always as a download: never rendered by
-		// the browser on this origin (attachment + nosniff + a sandbox CSP); the
-		// frontend fetches it into a blob.
-		router.get(
-			"/shared/:id",
-			sharedReadLimit,
-			wrap(async (req, res) => {
-				const id = sharedId(req);
-				const row = id === null ? null : await readable(caller(res), id);
-				if (!row) return void res.status(404).json({ error: "not-found" });
-				let fh: FileHandle;
-				try {
-					fh = await fs.open(
-						shared.fileOf(row.sha256),
-						fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
-					);
-				} catch (e) {
-					logger.error(
-						`[acp] shared #${row.id}: content missing (${(e as NodeJS.ErrnoException).code})`,
-					);
-					return void res.status(404).json({ error: "content-missing" });
-				}
-				try {
-					const st = await fh.stat();
-					if (!st.isFile() || st.size !== row.size) {
-						logger.error(`[acp] shared #${row.id}: stored content does not match its record`);
-						return void res.status(500).json({ error: "content-mismatch" });
-					}
-					const text = sharedTypeOf(row.name)?.text === true;
-					res.setHeader("Content-Type", text ? `${row.mime}; charset=utf-8` : row.mime);
-					res.setHeader("Content-Length", String(row.size));
-					res.setHeader("Content-Disposition", `attachment; filename="${row.name}"`);
-					res.setHeader("X-Content-Type-Options", "nosniff");
-					res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
-					res.setHeader("Cache-Control", "private, no-store");
-					await pipeline(fh.createReadStream({ autoClose: false }), res);
-				} finally {
-					await fh.close();
-				}
-			}),
-		);
-
-		// The library's routes: the person only, a project of theirs (archived = the same 404).
-		const libraryOwner = async (req: Request, res: Response): Promise<string | null> => {
-			const owner = ownerOnly(res);
-			if (!owner) return null;
-			if (!(await acp.ownsProjectOrSpace(owner, req.params.pid as string))) {
-				res.status(404).json({ error: "project-not-found" });
-				return null;
-			}
-			return owner;
-		};
-		const collectLimit = perCaller(COLLECTS_PER_MINUTE, "shared-collect");
-
-		// GET /projects/:pid/shared[?q&type&author&topic&deleted=1&before&limit] —
-		// the project's library, newest first, with the space it uses. `author`
-		// is an agent's name or `_me` (the person), `topic` a topic's id or
-		// `_none`; neither can be an agent name nor an id.
-		router.get(
-			"/projects/:pid/shared",
-			sharedReadLimit,
-			wrap(async (req, res) => {
-				const owner = await libraryOwner(req, res);
-				if (!owner) return;
-				const filter = libraryFilterOf(req.query as Record<string, unknown>);
-				if (!filter) return void res.status(400).json({ error: "bad-filter" });
-				const n = Number(req.query.limit ?? LIBRARY_PAGE);
-				const limit = Number.isInteger(n) && n > 0 ? Math.min(n, LIBRARY_PAGE) : LIBRARY_PAGE;
-				res.setHeader("Cache-Control", "no-store");
-				res.json(await shared.library(owner, req.params.pid, filter, beforeOf(req), limit));
-			}),
-		);
-
-		// GET /projects/:pid/shared/facets — what the filters can offer.
-		router.get(
-			"/projects/:pid/shared/facets",
-			sharedReadLimit,
-			wrap(async (req, res) => {
-				const owner = await libraryOwner(req, res);
-				if (!owner) return;
-				res.setHeader("Cache-Control", "no-store");
-				res.json(await shared.facets(owner, req.params.pid));
-			}),
-		);
-
-		// POST /projects/:pid/shared/delete|restore|purge {ids} — a batch:
-		// {done, skipped: [{id, reason}]}. Deletion is logical (restorable for
-		// `retentionDays`); the collection frees the content. `purge` («Eliminar
-		// definitivamente», #147): only rows already deleted, dropped now with
-		// their content freed as the collection does (`purgeMany`), plus
-		// {freedBytes, pendingBytes}; a content less than an hour old keeps its
-		// row (`too-recent`, `retryAfter`).
-		for (const verb of ["delete", "restore", "purge"] as const)
-			router.post(
-				`/projects/:pid/shared/${verb}`,
-				// A purge walks and unlinks files, as «Liberar espacio».
-				verb === "purge"
-					? collectLimit
-					: (_req: Request, _res: Response, next: NextFunction) => next(),
-				wrap(async (req, res) => {
-					const owner = await libraryOwner(req, res);
-					if (!owner) return;
-					const raw = (req.body as { ids?: unknown } | undefined)?.ids;
+	// POST /shared (multipart, one part `file`) — 201 with the record; the
+	// reference for a message is its `ref` (`shared:<id>`).
+	router.post(
+		"/shared",
+		shareLimit,
+		wrap(async (req, res) => {
+			const c = caller(res);
+			// Everything decided before the body is read: a caller that may not
+			// share streams nothing to disk.
+			let where: Omit<SharePut, "tmpPath" | "originalName">;
+			if (c.kind === "agent") {
+				const running = await acting(res, c);
+				if (!running) return;
+				where = {
+					ownerUserId: c.agent.owner_user_id,
+					projectId: running.project_id,
+					messageId: running.id,
+					conversationId: running.conversation_id,
+					author: { agentId: c.agent.agent_id, name: c.agent.name },
+				};
+			} else {
+				// A multipart POST is a "simple" cross-site request (no preflight)
+				// that carries the cookie: this header makes it a preflighted one,
+				// which CORS allows only from the app's origins.
+				if (req.headers["x-st-upload"] !== "1")
+					return void res.status(403).json({ error: "upload-header-required" });
+				const q = req.query as Record<string, unknown>;
+				let projectId: string | null = null;
+				let conversationId: string | null = null;
+				if (q.conversationId !== undefined) {
+					const conv =
+						typeof q.conversationId === "string"
+							? await conversations.get(c.userId, q.conversationId)
+							: null;
+					if (!conv) return void res.status(404).json({ error: "conversation-not-found" });
+					if (conv.archived_at)
+						return void res.status(409).json({ error: "conversation-archived" });
+					if (q.projectId !== undefined && q.projectId !== conv.project_id)
+						return void res.status(400).json({ error: "project-mismatch" });
+					projectId = conv.project_id;
+					conversationId = conv.id;
+				} else if (q.projectId !== undefined) {
 					if (
-						!Array.isArray(raw) ||
-						raw.length === 0 ||
-						raw.length > SHARED_BATCH_MAX ||
-						!raw.every((x) => Number.isSafeInteger(x) && (x as number) > 0)
+						typeof q.projectId !== "string" ||
+						!(await acp.ownsProjectOrSpace(c.userId, q.projectId))
 					)
-						return void res.status(400).json({ error: "bad-ids", max: SHARED_BATCH_MAX });
-					const ids = [...new Set(raw as number[])];
-					res.json(
-						verb === "delete"
-							? await shared.deleteMany(owner, req.params.pid, ids)
-							: verb === "restore"
-								? await shared.restoreMany(owner, req.params.pid, ids)
-								: await shared.purgeMany(owner, req.params.pid, ids),
-					);
-				}),
-			);
+						return void res.status(404).json({ error: "project-not-found" });
+					projectId = q.projectId;
+				}
+				where = {
+					ownerUserId: c.userId,
+					projectId,
+					messageId: null,
+					conversationId,
+					author: null,
+				};
+			}
+			const err = await new Promise<unknown>((resolve) => upload(req, res, resolve));
+			const file = req.file;
+			if (err || !file) {
+				if (file) await fs.unlink(file.path).catch(() => undefined);
+				if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE")
+					return void res
+						.status(413)
+						.json({ error: "too-large", maxBytes: SHARED_UPLOAD_MAX_BYTES });
+				return void res.status(400).json({ error: "bad-upload" });
+			}
+			const row = await shared.put({
+				...where,
+				tmpPath: file.path,
+				originalName: file.originalname,
+			});
+			res.status(201).json(sharedView(row));
+		}),
+	);
 
-		// GET /projects/:pid/shared/collect?dryRun=1 — what «Liberar espacio» would
-		// free; POST — frees it and answers what it really freed. `files` = the
-		// expired deleted rows dropped, `bytes` = the content freed (none that
-		// another row, of any project, still names). Never automatic.
-		router.get(
-			"/projects/:pid/shared/collect",
-			collectLimit,
-			wrap(async (req, res) => {
-				const owner = await libraryOwner(req, res);
-				if (!owner) return;
-				if (req.query.dryRun !== "1") return void res.status(400).json({ error: "dry-run-only" });
-				const r = await shared.collect({
-					retainDays: shared.retainDays,
-					write: false,
-					scope: { ownerUserId: owner, projectId: req.params.pid },
-				});
-				res.setHeader("Cache-Control", "no-store");
-				res.json({ files: r.rowsDropped, bytes: r.bytesRemoved });
-			}),
-		);
-		router.post(
-			"/projects/:pid/shared/collect",
-			collectLimit,
-			wrap(async (req, res) => {
-				const owner = await libraryOwner(req, res);
-				if (!owner) return;
-				const r = await shared.collect({
-					retainDays: shared.retainDays,
-					write: true,
-					scope: { ownerUserId: owner, projectId: req.params.pid },
-				});
-				logger.info(
-					`[acp] shared collected in project ${req.params.pid}: ${r.rowsDropped} row(s), ${r.filesRemoved} file(s), ${r.bytesRemoved} bytes`,
+	const readable = async (c: Caller, id: number): Promise<SharedRow | null> => {
+		const row = await shared.get(ownerOf(c), id);
+		if (!row || c.kind === "owner") return row;
+		const projectId = acp.current(c.agent).project_id;
+		if (
+			row.project_id !== null
+				? row.project_id === projectId
+				: row.author_agent_id === c.agent.agent_id
+		)
+			return row;
+		// The person's attachment to a message addressed to it (a direct one too).
+		return (await shared.attachedTo(row.owner_user_id, c.agent.name, agentSince(c.agent), row.id))
+			? row
+			: null;
+	};
+
+	// GET /shared/:id/meta — the record (`st shared get` names the file by it).
+	router.get(
+		"/shared/:id/meta",
+		sharedReadLimit,
+		wrap(async (req, res) => {
+			const id = sharedId(req);
+			const row = id === null ? null : await readable(caller(res), id);
+			if (!row) return void res.status(404).json({ error: "not-found" });
+			res.setHeader("Cache-Control", "no-store");
+			res.json(sharedView(row));
+		}),
+	);
+
+	// GET /shared/:id — the content, always as a download: never rendered by
+	// the browser on this origin (attachment + nosniff + a sandbox CSP); the
+	// frontend fetches it into a blob.
+	router.get(
+		"/shared/:id",
+		sharedReadLimit,
+		wrap(async (req, res) => {
+			const id = sharedId(req);
+			const row = id === null ? null : await readable(caller(res), id);
+			if (!row) return void res.status(404).json({ error: "not-found" });
+			let fh: FileHandle;
+			try {
+				fh = await fs.open(
+					shared.fileOf(row.sha256),
+					fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
 				);
-				res.json({ files: r.rowsDropped, bytes: r.bytesRemoved });
+			} catch (e) {
+				logger.error(
+					`[acp] shared #${row.id}: content missing (${(e as NodeJS.ErrnoException).code})`,
+				);
+				return void res.status(404).json({ error: "content-missing" });
+			}
+			try {
+				const st = await fh.stat();
+				if (!st.isFile() || st.size !== row.size) {
+					logger.error(`[acp] shared #${row.id}: stored content does not match its record`);
+					return void res.status(500).json({ error: "content-mismatch" });
+				}
+				const text = sharedTypeOf(row.name)?.text === true;
+				res.setHeader("Content-Type", text ? `${row.mime}; charset=utf-8` : row.mime);
+				res.setHeader("Content-Length", String(row.size));
+				res.setHeader("Content-Disposition", `attachment; filename="${row.name}"`);
+				res.setHeader("X-Content-Type-Options", "nosniff");
+				res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+				res.setHeader("Cache-Control", "private, no-store");
+				await pipeline(fh.createReadStream({ autoClose: false }), res);
+			} finally {
+				await fh.close();
+			}
+		}),
+	);
+
+	// The library's routes: the person only, a project of theirs (archived = the same 404).
+	const libraryOwner = async (req: Request, res: Response): Promise<string | null> => {
+		const owner = ownerOnly(res);
+		if (!owner) return null;
+		if (!(await acp.ownsProjectOrSpace(owner, req.params.pid as string))) {
+			res.status(404).json({ error: "project-not-found" });
+			return null;
+		}
+		return owner;
+	};
+	const collectLimit = perCaller(COLLECTS_PER_MINUTE, "shared-collect");
+
+	// GET /projects/:pid/shared[?q&type&author&topic&deleted=1&before&limit] —
+	// the project's library, newest first, with the space it uses. `author`
+	// is an agent's name or `_me` (the person), `topic` a topic's id or
+	// `_none`; neither can be an agent name nor an id.
+	router.get(
+		"/projects/:pid/shared",
+		sharedReadLimit,
+		wrap(async (req, res) => {
+			const owner = await libraryOwner(req, res);
+			if (!owner) return;
+			const filter = libraryFilterOf(req.query as Record<string, unknown>);
+			if (!filter) return void res.status(400).json({ error: "bad-filter" });
+			const n = Number(req.query.limit ?? LIBRARY_PAGE);
+			const limit = Number.isInteger(n) && n > 0 ? Math.min(n, LIBRARY_PAGE) : LIBRARY_PAGE;
+			res.setHeader("Cache-Control", "no-store");
+			res.json(await shared.library(owner, req.params.pid, filter, beforeOf(req), limit));
+		}),
+	);
+
+	// GET /projects/:pid/shared/facets — what the filters can offer.
+	router.get(
+		"/projects/:pid/shared/facets",
+		sharedReadLimit,
+		wrap(async (req, res) => {
+			const owner = await libraryOwner(req, res);
+			if (!owner) return;
+			res.setHeader("Cache-Control", "no-store");
+			res.json(await shared.facets(owner, req.params.pid));
+		}),
+	);
+
+	// POST /projects/:pid/shared/delete|restore|purge {ids} — a batch:
+	// {done, skipped: [{id, reason}]}. Deletion is logical (restorable for
+	// `retentionDays`); the collection frees the content. `purge` («Eliminar
+	// definitivamente», #147): only rows already deleted, dropped now with
+	// their content freed as the collection does (`purgeMany`), plus
+	// {freedBytes, pendingBytes}; a content less than an hour old keeps its
+	// row (`too-recent`, `retryAfter`).
+	for (const verb of ["delete", "restore", "purge"] as const)
+		router.post(
+			`/projects/:pid/shared/${verb}`,
+			// A purge walks and unlinks files, as «Liberar espacio».
+			verb === "purge"
+				? collectLimit
+				: (_req: Request, _res: Response, next: NextFunction) => next(),
+			wrap(async (req, res) => {
+				const owner = await libraryOwner(req, res);
+				if (!owner) return;
+				const raw = (req.body as { ids?: unknown } | undefined)?.ids;
+				if (
+					!Array.isArray(raw) ||
+					raw.length === 0 ||
+					raw.length > SHARED_BATCH_MAX ||
+					!raw.every((x) => Number.isSafeInteger(x) && (x as number) > 0)
+				)
+					return void res.status(400).json({ error: "bad-ids", max: SHARED_BATCH_MAX });
+				const ids = [...new Set(raw as number[])];
+				res.json(
+					verb === "delete"
+						? await shared.deleteMany(owner, req.params.pid, ids)
+						: verb === "restore"
+							? await shared.restoreMany(owner, req.params.pid, ids)
+							: await shared.purgeMany(owner, req.params.pid, ids),
+				);
 			}),
 		);
-	}
+
+	// GET /projects/:pid/shared/collect?dryRun=1 — what «Liberar espacio» would
+	// free; POST — frees it and answers what it really freed. `files` = the
+	// expired deleted rows dropped, `bytes` = the content freed (none that
+	// another row, of any project, still names). Never automatic.
+	router.get(
+		"/projects/:pid/shared/collect",
+		collectLimit,
+		wrap(async (req, res) => {
+			const owner = await libraryOwner(req, res);
+			if (!owner) return;
+			if (req.query.dryRun !== "1") return void res.status(400).json({ error: "dry-run-only" });
+			const r = await shared.collect({
+				retainDays: shared.retainDays,
+				write: false,
+				scope: { ownerUserId: owner, projectId: req.params.pid },
+			});
+			res.setHeader("Cache-Control", "no-store");
+			res.json({ files: r.rowsDropped, bytes: r.bytesRemoved });
+		}),
+	);
+	router.post(
+		"/projects/:pid/shared/collect",
+		collectLimit,
+		wrap(async (req, res) => {
+			const owner = await libraryOwner(req, res);
+			if (!owner) return;
+			const r = await shared.collect({
+				retainDays: shared.retainDays,
+				write: true,
+				scope: { ownerUserId: owner, projectId: req.params.pid },
+			});
+			logger.info(
+				`[acp] shared collected in project ${req.params.pid}: ${r.rowsDropped} row(s), ${r.filesRemoved} file(s), ${r.bytesRemoved} bytes`,
+			);
+			res.json({ files: r.rowsDropped, bytes: r.bytesRemoved });
+		}),
+	);
 
 	// ── Runner (agent token) ──────────────────────────────────────────────
 

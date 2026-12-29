@@ -101,13 +101,16 @@ beforeAll(async () => {
 	const { AcpWorks } = await import("./works.js");
 	const { AgentDisk } = await import("./agentDisk.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	const acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	const qa = await acp.create(SID, OWNER, "qa");
 	agentToken = acp.tokenFor(qa.agent_id, "c:");
 	const app = express();
 	app.use(
 		"/api/acp",
-		buildAcpRouter(acp, new AcpWorks(acp.config, {} as never), undefined, new AgentDisk(docker)),
+		buildAcpRouter(
+			acpRouterDeps(acp, new AcpWorks(acp.config, {} as never), { disk: new AgentDisk(docker) }),
+		),
 	);
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;

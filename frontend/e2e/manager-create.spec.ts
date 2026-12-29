@@ -132,7 +132,7 @@ test.describe("Manager create", () => {
 		const name = page.locator("#new-session-input");
 		await expect(page.locator("#new-session-input-label")).toHaveText("Nombre");
 		await expect(name).toHaveAccessibleDescription(
-			"Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.",
+			"Cómo se va a llamar. Lo cambiás cuando quieras en Perfil.",
 		);
 		await name.fill("Ada");
 		await page.click("#new-session-submit");

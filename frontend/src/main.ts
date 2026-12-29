@@ -99,7 +99,6 @@ import { writeStored } from "./storage.js";
 import { resetTabTitle, setTitleParts } from "./tabTitle.js";
 import { textSizeControl } from "./textSize.js";
 import { getView, isOverlayActive, onViewChange } from "./viewSwitch.js";
-import { initVvDebug } from "./vvDebug.js";
 
 // ── DOM refs ────────────────────────────────────────────────────────────────
 
@@ -182,13 +181,25 @@ const actionsBtn = document.getElementById("actions-btn") as HTMLButtonElement;
 // which the keyboard does not change: against `innerHeight` the flag stayed
 // off for seconds with the keyboard up in that log (vv 394 px, flag empty
 // until n23).
+//
+// Installed on the iPhone's home screen (standalone, black-translucent status
+// bar) the page is drawn on the whole screen, but innerHeight, the visual
+// viewport and 100dvh all come out short by the status bar (on-device log,
+// #1615: 759 px each, 100lvh 810 = the screen; body padded by both safe
+// areas left an 85 px band under the composer). With the keyboard down the
+// app takes 100lvh there instead; with it up nothing changes (vv.height is
+// the band above the keyboard, as in a tab). A Safari tab keeps vv.height:
+// its lvh is the height with the address bar collapsed, taller than what
+// is visible while it shows.
 const KEYBOARD_MIN_PX = 120;
+const standalone = window.matchMedia?.("(display-mode: standalone)");
 function syncViewportHeight() {
 	const vv = window.visualViewport;
 	const h = vv ? vv.height : window.innerHeight;
 	const root = document.documentElement;
-	root.style.setProperty("--app-vh", `${h}px`);
-	if (root.clientHeight - h > KEYBOARD_MIN_PX) root.dataset.kb = "open";
+	const kb = root.clientHeight - h > KEYBOARD_MIN_PX;
+	root.style.setProperty("--app-vh", standalone?.matches && !kb ? "100lvh" : `${h}px`);
+	if (kb) root.dataset.kb = "open";
 	else delete root.dataset.kb;
 	pinDocument();
 }
@@ -208,10 +219,6 @@ window.visualViewport?.addEventListener("resize", syncViewportHeight);
 window.visualViewport?.addEventListener("scroll", syncViewportHeight);
 window.addEventListener("resize", syncViewportHeight);
 window.addEventListener("scroll", pinDocument, { passive: true });
-// `?vvdebug=1`: on-device measurements of the app's height (#1615).
-// AFTER the viewport listeners: listeners run in registration order, so
-// each sample then shows what the app applied for that same event.
-initVvDebug();
 
 // The tab names the view next to the project (tabTitle.ts); the project
 // half follows the selected session (sessionState.ts).
@@ -604,7 +611,7 @@ function openUserMenu(opener: HTMLElement): void {
 }
 const userMenuBtn = document.getElementById("user-menu-btn") as HTMLButtonElement;
 userMenuBtn.addEventListener("click", () => openUserMenu(userMenuBtn));
-// «Cambiar en Cuenta ›» (Ajustes del Manager): the same menu, from that link.
+// «Cambiar en Cuenta ›» (the Manager's Técnico): the same menu, from that link.
 window.addEventListener("st:open-account", (e) => {
 	const from = (e as CustomEvent<{ opener?: HTMLElement }>).detail?.opener;
 	openUserMenu(from ?? userMenuBtn);

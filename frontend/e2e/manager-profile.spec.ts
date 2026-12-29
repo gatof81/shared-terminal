@@ -1,4 +1,4 @@
-// The Manager's Perfil in Ajustes and its Memoria with date, origin and
+// The Manager's Perfil (#/manager/profile, 8B.1-b) and its Memoria with date, origin and
 // «Borrar» (8B.1-a, task #1356; ux-8b1a-detalle §1, §3): saved per field
 // (CMP-16, never on change), one text per refusal, «¿Lo llamamos …?», the
 // time zone, and the deferred delete with «Deshacer» and its expiry.
@@ -25,7 +25,7 @@ test.describe("Manager · Perfil", () => {
 	}) => {
 		// Never saved: the defaults, as if saved (§1.6).
 		backend.managerProfile = null;
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/profile");
 		const name = page.getByRole("textbox", { name: "Nombre" });
 		await expect(name).toHaveValue("Manager");
 		const nameField = field(page, "Nombre");
@@ -95,7 +95,7 @@ test.describe("Manager · Perfil", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/profile");
 		const name = page.getByRole("textbox", { name: "Nombre" });
 		const said = field(page, "Nombre").locator(".mp-said");
 		await name.fill("Ada@casa");
@@ -130,7 +130,7 @@ test.describe("Manager · Perfil", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/profile");
 		const box = page.getByRole("textbox", { name: "Instrucciones" });
 		const f = field(page, "Instrucciones");
 		await expect(box).toHaveAccessibleDescription("Queda el 100 % del espacio");
@@ -158,7 +158,7 @@ test.describe("Manager · Perfil", () => {
 	}) => {
 		backend.managerProfile = null;
 		backend.sessions.find((s) => s.sessionId === MANAGER_IDS.session)!.name = "Ada";
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/profile");
 		const offer = page.locator(`${PAGE} .mp-offer`);
 		await expect(offer).toContainText(
 			"¿Lo llamamos «Ada»? Es el nombre que le pusiste a su sesión al crearlo.",
@@ -179,7 +179,7 @@ test.describe("Manager · Perfil · another time zone", () => {
 		page,
 	}) => {
 		backend.enableManager({ displayName: "Ada" });
-		await app.login("alice", "#/manager/settings");
+		await app.login("alice", "#/manager/profile");
 		const line = page.locator(`${PROFILE} .mp-zone`);
 		await expect(line).toContainText("Tu zona guardada es");
 		const use = line.getByRole("button", { name: /^Usar / });
@@ -220,6 +220,51 @@ test.describe("Manager · Memoria", () => {
 		// Its origin opens that conversation.
 		await row(page, "Prefiere listas cortas").getByRole("link").click();
 		await expect(page).toHaveURL(new RegExp(`#/manager/c/${MANAGER_IDS.prefs}$`));
+	});
+
+	test("«¿sigue valiendo?» past 90 days, after the date, with one help line (8B.1-b §2)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		// FIXED_NOW is 31-10-2026: 91 days back is 01-08, 90 is 02-08. Noon UTC,
+		// the same local day wherever the browser runs.
+		const files = backend.agentMemory.get("manager") as unknown as Array<{
+			file: string;
+			frontmatter: { modified: string | null };
+		}>;
+		const at = (file: string, modified: string) => {
+			files.find((f) => f.file === file)!.frontmatter.modified = modified;
+		};
+		at("listas-cortas.md", "2026-08-01T12:00:00.000Z");
+		at("semana.md", "2026-08-02T12:00:00.000Z");
+		await app.login("alice", "#/manager/memory");
+		await expect(row(page, "Prefiere listas cortas").locator(".mp-memline-sub")).toHaveText(
+			"guardado el 01-08 · ¿sigue valiendo? · en «Cómo prefiero los resúmenes» ›",
+		);
+		await expect(row(page, "Trabaja de lunes").locator(".mp-memline-sub")).toHaveText(
+			"guardado el 02-08 · sin origen · no está en el índice",
+		);
+		const help = page.locator(`${PAGE} .mp-stale-help`);
+		await expect(help).toHaveText(
+			"«¿sigue valiendo?»: lleva más de 90 días sin cambios. Si ya no vale, corregilo o borralo.",
+		);
+		// The actions are today's, nothing new (spec §2).
+		await expect(row(page, "Prefiere listas cortas").getByRole("button")).toHaveText([
+			"Corregir…",
+			"Borrar",
+		]);
+		// Marked, then waiting to be deleted: no date, no mark, no help.
+		await row(page, "Prefiere listas cortas").getByRole("button", { name: "Borrar" }).click();
+		await expect(page.locator(PAGE)).not.toContainText("¿sigue valiendo?");
+		await expect(help).toHaveCount(0);
+	});
+
+	test("no mark and no help line within 90 days", async ({ app, page }) => {
+		await app.login("alice", "#/manager/memory");
+		await expect(row(page, "Prefiere listas cortas")).toBeVisible();
+		await expect(page.locator(PAGE)).not.toContainText("¿sigue valiendo?");
+		await expect(page.locator(`${PAGE} .mp-stale-help`)).toHaveCount(0);
 	});
 
 	test("«Borrar» then «Deshacer»: nothing is sent, the row comes back", async ({
@@ -283,10 +328,10 @@ test.describe("Manager · Memoria", () => {
 		);
 		await expect(back.locator(".mp-memline-error")).toHaveAttribute("role", "alert");
 		await expect(back.getByRole("button", { name: "Borrar" })).toBeVisible();
-		// Again, and away to Ajustes before 10 s: sent on leaving; told by a toast there.
+		// Again, and away to Perfil before 10 s: sent on leaving; told by a toast there.
 		await back.getByRole("button", { name: "Borrar" }).click();
 		await page.evaluate(() => {
-			location.hash = "#/manager/settings";
+			location.hash = "#/manager/profile";
 		});
 		await expect.poll(() => backend.managerMemoryDeletes).toEqual(["semana.md", "semana.md"]);
 		const toast = page.locator("#toast");

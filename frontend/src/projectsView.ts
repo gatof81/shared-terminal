@@ -31,14 +31,17 @@ import {
 } from "./acpArchive.js";
 import {
 	deleteTopic,
+	draftPage,
 	newTopicDialog,
 	onTopicWork,
+	openManagerDraft,
 	openTopicMenu,
 	placeTopicHeader,
 	repaintTopic,
 	resetTopic,
 	revealInTopic,
 	suspendTopic,
+	topicField,
 	topicHeader,
 	topicPage,
 	writeInTopic,
@@ -67,7 +70,6 @@ import {
 	suspendKnowledge,
 } from "./knowledgePage.js";
 import {
-	type ManagerPage,
 	managerHeader,
 	managerPage,
 	managerPageTitle,
@@ -126,9 +128,11 @@ import {
 	disableProjectRoutes,
 	enableProjectRoutes,
 	fromHistory,
+	isManagerPage,
 	isManagerRoute,
 	lastPushFromHome,
 	MANAGER_PENDING,
+	type ManagerPage,
 	navigateProject,
 	onAddressWrite,
 	type ProjectPage,
@@ -353,11 +357,10 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	shownTopic = topic;
 	shownArchive = archive;
 	if (!pageEl) return;
-	// The Manager's Ajustes and Memoria (Etapa 8B) are its own pages, never a project's.
-	const mgrPage: ManagerPage | null =
-		isManagerRoute(r) && (page === "memory" || page === "notices" || page === "settings")
-			? page
-			: null;
+	// The Manager's draft (8B.1-b §3): its topic's page, before there is a topic.
+	const draft = page === "new" && isManagerRoute(r);
+	// The Manager's five pages (8B.1-b §2) are its own, never a project's.
+	const mgrPage: ManagerPage | null = isManagerRoute(r) && isManagerPage(page) ? page : null;
 	// Before anything below hides it: its place is read as it leaves.
 	if (page !== "tasks") suspendBoard();
 	if (page !== "settings" || mgrPage) suspendSettings();
@@ -378,11 +381,11 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	document.body.classList.toggle(
 		"ps-on-topic",
 		topic !== null ||
+			draft ||
 			page === "archive" ||
 			page === "tasks" ||
 			page === "settings" ||
-			page === "memory" ||
-			page === "notices" ||
+			mgrPage !== null ||
 			page === "shared" ||
 			page === "saved" ||
 			page === "knowledge",
@@ -414,6 +417,12 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 		const opener =
 			prevPid === r.projectId && prevPage === "home" && !fromHistory() ? "rail" : "other";
 		place(mainSlot, topicPage(r.projectId, topic, opener, r.messageId));
+	} else if (draft) {
+		// From within the space by a tap, not Back / Forward: ‹ is then Back.
+		place(
+			mainSlot,
+			draftPage(r.projectId, prevPid === r.projectId && !fromHistory() ? "rail" : "other"),
+		);
 	} else if (page === "archive") {
 		suspendTopic();
 		// A chat picked from the Archive's list by a tap: its ‹ is Back.
@@ -469,23 +478,27 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	if (topicChanged || prevPage !== page) {
 		// The page's heading, for a screen reader (a phone's project screen has
 		// none of its own: the rail's head is the app's header there).
-		const target = topic
-			? topicHeader.querySelector<HTMLElement>(".pv-title")
-			: page === "archive"
-				? archiveHeader.querySelector<HTMLElement>(".pv-title")
-				: page === "tasks"
-					? boardHeaderEl().querySelector<HTMLElement>(".pv-title")
-					: mgrPage
-						? managerHeader.querySelector<HTMLElement>(".pv-title")
-						: page === "settings"
-							? settingsHeader.querySelector<HTMLElement>(".pv-title")
-							: page === "shared"
-								? libraryHeader.querySelector<HTMLElement>(".pv-title")
-								: page === "saved"
-									? savedHeader.querySelector<HTMLElement>(".pv-title")
-									: page === "knowledge"
-										? knowledgeHeader.querySelector<HTMLElement>(".pv-title")
-										: homeTitle;
+		// The draft, and the topic it just became, keep the person in the field.
+		const target =
+			draft || (prevPage === "new" && topic)
+				? topicField()
+				: topic
+					? topicHeader.querySelector<HTMLElement>(".pv-title")
+					: page === "archive"
+						? archiveHeader.querySelector<HTMLElement>(".pv-title")
+						: page === "tasks"
+							? boardHeaderEl().querySelector<HTMLElement>(".pv-title")
+							: mgrPage
+								? managerHeader.querySelector<HTMLElement>(".pv-title")
+								: page === "settings"
+									? settingsHeader.querySelector<HTMLElement>(".pv-title")
+									: page === "shared"
+										? libraryHeader.querySelector<HTMLElement>(".pv-title")
+										: page === "saved"
+											? savedHeader.querySelector<HTMLElement>(".pv-title")
+											: page === "knowledge"
+												? knowledgeHeader.querySelector<HTMLElement>(".pv-title")
+												: homeTitle;
 		if (target?.offsetParent) target.focus({ preventScroll: true });
 		if (!projectsLoaded()) void loadProjects();
 	}
@@ -599,9 +612,8 @@ function paintManagerHome(empty: boolean): void {
 	homeNew.hidden = !empty;
 	homeAddAgent.hidden = true;
 	document.body.classList.remove("ps-gone");
-	if (shownPage === "memory" || shownPage === "notices" || shownPage === "settings")
-		setTitlePage(managerPageTitle(shownPage));
-	else if (!shownTopic) setTitlePage(managerLabel());
+	if (isManagerPage(shownPage)) setTitlePage(managerPageTitle(shownPage));
+	else if (!shownTopic && shownPage !== "new") setTitlePage(managerLabel());
 }
 
 function placeSpace(): void {
@@ -621,8 +633,7 @@ function placeSpace(): void {
 						? archiveHeader
 						: shownPage === "tasks"
 							? boardHeaderEl()
-							: (shownPage === "settings" || shownPage === "memory" || shownPage === "notices") &&
-									isPersonalSpace(shown)
+							: isManagerPage(shownPage) && isPersonalSpace(shown)
 								? managerHeader
 								: shownPage === "settings"
 									? settingsHeader
@@ -632,7 +643,7 @@ function placeSpace(): void {
 											? savedHeader
 											: shownPage === "knowledge"
 												? knowledgeHeader
-												: shownTopic
+												: shownTopic || shownPage === "new"
 													? topicHeader
 													: railHead,
 				);
@@ -705,8 +716,16 @@ function leaveSpace(): void {
 	shownArchive = null;
 }
 
-/** "+" of Conversaciones (and the space's own button): a new topic, then into it. */
+/**
+ * "+" of Conversaciones (and the space's own button): a new topic, then into
+ * it. The Manager's opens its draft instead: no title asked, nothing created
+ * until its first message (8B.1-b §3; a project's topics keep their title).
+ */
 async function newConversationFlow(pid: string): Promise<void> {
+	if (isPersonalSpace(pid)) {
+		openManagerDraft(pid);
+		return;
+	}
 	const c = await newTopicDialog(pid);
 	if (c && shown === pid)
 		navigateProject({ projectId: pid, page: "conversation", conversationId: c.id });

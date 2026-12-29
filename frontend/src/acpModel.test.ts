@@ -37,6 +37,7 @@ import {
 	sidebarAgentStatus,
 	splitByAgent,
 	teamState as teamStateOf,
+	titleFromFirstLine,
 	topicTimeline,
 	typedParts,
 	upsert,
@@ -370,6 +371,14 @@ describe("teamState (the seven words)", () => {
 	};
 	it("is available with nothing to do", () => {
 		expect(teamState({}, ctx).label).toBe("disponible");
+	});
+	it("says its session is terminated over what was left running or queued (#1638)", () => {
+		const t = { ...ctx, stopped: true, terminated: true };
+		expect(teamState({}, t)).toEqual({ label: "sesión terminada", tone: "idle" });
+		expect(teamState({ runningIn: [{ id: 1, conversationId: "c1", work: null }] }, t).label).toBe(
+			"sesión terminada",
+		);
+		expect(teamState({ waitingInput: true }, t).label).toBe("espera tu decisión");
 	});
 	it("waits for GitHub like it waits for an agent (5B), behind work and questions", () => {
 		const gh = {
@@ -1080,5 +1089,30 @@ describe("saveErrorText (CMP-16: by status, never the server's words)", () => {
 			"No se pudo cambiar el modelo: el servidor respondió con un error (503). Volvé a intentar en unos segundos.",
 		);
 		expect(saveErrorText(w, { status: 403 })).toBe("No se pudo cambiar el modelo.");
+	});
+});
+
+describe("titleFromFirstLine (the Manager's draft, ux-8b1b-detalle §7.4)", () => {
+	const now = new Date(2026, 11, 29, 10, 0);
+	it("keeps a short first line, its spaces folded", () => {
+		expect(titleFromFirstLine("  ¿Qué quedó   trabado en Plataforma web?\nY otra cosa", now)).toBe(
+			"¿Qué quedó trabado en Plataforma web?",
+		);
+	});
+	it("cuts a long one at the last space within 60 letters, with «…»", () => {
+		expect(
+			titleFromFirstLine(
+				"Contame qué pasó con el deploy de ayer y por qué tardó tanto en terminar la etapa de pruebas",
+				now,
+			),
+		).toBe("Contame qué pasó con el deploy de ayer y por qué tardó…");
+	});
+	it("cuts one word of 60 or more at 60, counting letters, not code units", () => {
+		const word = "ñ".repeat(59) + "😀".repeat(5);
+		expect([...titleFromFirstLine(word, now)]).toHaveLength(61);
+		expect(titleFromFirstLine(word, now).endsWith("😀…")).toBe(true);
+	});
+	it("nothing written: «Conversación del dd-mm»", () => {
+		expect(titleFromFirstLine(" \n  ", now)).toBe("Conversación del 29-12");
 	});
 });

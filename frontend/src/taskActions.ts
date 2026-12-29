@@ -19,6 +19,13 @@ import {
 	type TaskStatus,
 } from "./api.js";
 import {
+	ASK_MANAGER,
+	askableProject,
+	askManager,
+	askManagerItem,
+	askTaskText,
+} from "./askManager.js";
+import {
 	budgetSteps,
 	budgetTone,
 	type LinkedCap,
@@ -127,6 +134,10 @@ function pick(t: AcpTask, id: string): void {
 	else if (id === "budget-goal") openBudget(latest(t), "goal");
 	else if (id === "budget-task") openBudget(latest(t), "task");
 	else if (id === "open") navigateProject({ projectId: t.projectId, page: "tasks", taskId: t.id });
+	else if (id === ASK_MANAGER) {
+		const ask = askableProject(t.projectId);
+		if (ask) askManager(ask.space, askTaskText(t.id, t.title));
+	}
 }
 
 export function openMoveMenu(t: AcpTask, opener: HTMLElement): void {
@@ -148,6 +159,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
+		className: "menu-hint-below",
 		items: [
 			...moveItems(t),
 			...PRIORITIES.map((p, i) => ({
@@ -167,6 +179,7 @@ export function openTaskMenu(t: AcpTask, opener: HTMLElement, inDetail = false):
 					]),
 			...hierItems(t),
 			...(inDetail ? [] : [{ id: "open", label: "Abrir detalle" }]),
+			...(askableProject(t.projectId) ? [askManagerItem()] : []),
 		],
 		onPick: (id) => pick(t, id),
 	});

@@ -25,6 +25,7 @@ import { logger } from "../logger.js";
 import { IMAGE_MIME_BY_EXT } from "../routes/files.js";
 import { sanitiseUploadName } from "../uploads.js";
 import { redactorFor } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -145,15 +146,7 @@ export function sharedTypeOf(name: string): SharedType | null {
 	return SHARED_TYPES.get(name.slice(dot + 1).toLowerCase()) ?? null;
 }
 
-export class SharedError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class SharedError extends AcpRefusal {}
 
 export interface SharedRow {
 	id: number;

@@ -1827,7 +1827,7 @@ Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.m
 |---|---|
 | **The agent** | An `acp_agents` row with `profile = 'manager'` (v60; every other agent is `developer`). At most one per person (partial unique index), and `profile` never changes (trigger). Session, container, queue, one slot, model and effort like any agent |
 | **The personal space** | A `projects` row with `kind = 'personal'` (every other is `project`), one per person, named «Manager», created with the Manager. No repo, no deploy source, automation and continuation `off`, for good (triggers). It is where the Manager lives — its `project_id` never changes (trigger) — and where its conversations, its attachments and its knowledge are. **Deny by default:** `ownsProject` means "a live **common** project", so every route answers the space the same 404 as a project that does not exist; the few person-only routes that accept it (the Manager's conversations, their attachments, Metrics' filter, search) say so with `ownsProjectOrSpace`, and a test lists them. The space is in no project list (`GET /api/projects`), in no cap of projects, and no other agent is ever in it (trigger) |
-| **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (Ajustes del Manager). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
+| **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (the Manager's Acceso). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
 | **Reads** | `readableProject(agent, project)` (`acp/agents.ts`): its own space, or — for the Manager only — a project on the list. Applied to tasks (list, detail, tree), knowledge, a message by id of a topic of that project, and `GET /agents`. Outside the list: the same 404 as something that does not exist. Writes never come here: they stay tied to its own space |
 | **Sends** | Closed both ways: the Manager to any agent is 403 `manager-no-send`, any agent to the Manager is 403 `manager-owner-only`. Only the person writes to it; its answer is the turn's result, which the runner delivers by its own route |
 | **Secrets** | Refused by profile before anything else (`no-project`, as an agent without a project), and the space admits no secrets: two locks, plus deny by default |
@@ -1921,7 +1921,7 @@ number gets 204 and nothing else.
 
 ### Its profile: name, colour and how it talks
 
-The person sets it in Ajustes › Perfil (`GET`/`PUT /api/acp/manager/profile`, the person's browser
+The person sets it in the Manager's Perfil (`GET`/`PUT /api/acp/manager/profile`, the person's browser
 session only: any agent's `ST_TOKEN`, the Manager's included, is 403). One `manager_profile` row per
 person, keyed by the person and not by the agent, so it survives re-creating the Manager; without a
 row every value is its default and a Manager of before runs as it did.
@@ -2040,7 +2040,7 @@ stay in the database and are the new Manager's.
 
 ### The two resets (`POST /api/acp/manager/reset`)
 
-Offered only for the Manager (Ajustes del Manager › Memoria). Both raise `acp_agents.context_epoch`;
+Offered only for the Manager (its Memoria). Both raise `acp_agents.context_epoch`;
 the claim sends it with every message and the runner opens a **new** ACP session for any conversation
 whose saved session has another number — every conversation, the idle and the resumable ones too,
 without walking them and without the session running. A session file without the field counts as 0,
@@ -2050,19 +2050,46 @@ like the column's default: the deploy resets nobody.
 |---|---|---|
 | ACP sessions of all its conversations | New from the next message | Same |
 | Native memory (files) | Kept | **Deleted**, inside the container |
+| Transcripts of its sessions and the runner's logs and session files (the list below) | Kept | **Deleted**, inside the container, after the epoch |
 | Knowledge of the space | Kept | **Archived**: `invalidated` with reason «reinicio de memoria». The rows stay |
 | Conversations and messages | Kept | Kept |
 | Authorised projects, markers, model, effort, instructions | Kept | Kept |
+| Temporary copies in the container's `/tmp` (see below) | Kept | Kept |
 | Needs | No turn in course | Same, and the session running |
 
-Order of «memoria completa»: check → delete files → archive knowledge → raise the epoch. No transaction
-spans a `docker exec` and the database, so the order is what makes a cut safe: a failure stops there,
-says the step, and leaves the epoch where it was; each step is idempotent, so repeating completes it.
-The answer is `{scope, contextEpoch, memoryFilesDeleted, knowledgeArchived}`. Errors: 400 `bad-scope`,
-400 `confirm-required`, 404 `no-manager`, 409 `busy` (a turn in course — also when one started while the
-files went: what was deleted and archived stays so, retry), 409 `session-stopped` (memory only), 502
+**What the purge deletes** (spec-8b1b §6) is a fixed list, by exact pattern, from the lab's measurement
+([medicion-purga-8b1b.md §4](./design/etapa-8/8b1/medicion-purga-8b1b.md)) and pinned by its test
+(`acp/managerPurge.ts`; `UUID` = lowercase `8-4-4-4-12` hex): under `~/.claude` (`.st/claude-state`),
+inside each `projects/<p>/` only `UUID.jsonl` (a transcript) and `UUID/` (its `tool-results/` and
+`subagents/`, whole); under the runner's `.st/acp`, `log/m-<n>.ndjson` and `log/m-<n>.other-<ts>.ndjson`
+(a message's log), `conv/UUID.json` and `session.json` (session files: no text, but one left pointing at a
+deleted transcript breaks its conversation at every message). Anything else — `sessions/`, `session-env/`,
+`shell-snapshots/`, `backups/`, settings, skills, the credential, `keep/`, `ctx/`, any other name — stays.
+Listed on the host bind mount (names only, never following a link), deleted inside the container by
+Files' batch delete with each root fixed by the backend: a symlink goes itself, never its target, and a
+folder is walked without following links.
+
+Order of «memoria completa»: check → delete memory files → archive knowledge → raise the epoch → purge.
+No transaction spans a `docker exec` and the database, so the order is what makes a cut safe: a failure
+stops there and says the step; each step is idempotent, so repeating completes it. A failure before the
+epoch leaves it where it was. The epoch goes up before the purge so that no old session is resumed while
+its transcript goes, and a cut half-way leaves no conversation pointing at a deleted one. With the epoch
+raised, the turn check runs again before each batch of the purge: a message that started meanwhile stops
+it (its `m-<n>.ndjson` is not deleted), 409 `busy` with what went. The window between that check and the
+batch is accepted; there is no lock on the queue.
+The answer is `{scope, contextEpoch, memoryFilesDeleted, knowledgeArchived, sessionFilesDeleted}`. Errors:
+400 `bad-scope`, 400 `confirm-required`, 404 `no-manager`, 409 `busy` (a turn in course — also when one
+started while the files went: what was deleted and archived stays so, retry; past the epoch it carries
+`{step: "purge", contextEpoch, …, sessionFilesDeleted}`), 409 `session-stopped` (memory only), 502
 `memory-delete-failed` `{step, memoryFilesDeleted, memoryFilesLeft?}` (a file left over is a failure,
-never «se borra»), 500 `knowledge-archive-failed` `{step, memoryFilesDeleted}`.
+never «se borra»), 500 `knowledge-archive-failed` `{step, memoryFilesDeleted}`, 502 `purge-failed`
+`{step: "purge", contextEpoch, …, sessionFilesDeleted, sessionFilesLeft?}` (likewise: a file of the list
+left, or a folder too big to list whole, is a failure).
+
+**Temporary copies are not purged** (medicion D3): an attachment the runner downloaded
+(`/tmp/st-attach/<msg>/`, pruned after 7 days) and the parts of a long read `st` keeps
+(`/tmp/st-pages-<uid>/`, until the next long read or until the container is re-created) stay. Both are
+copies of what stays anyway in the conversation or the project, and a new session cannot open either.
 
 **Archived is not deleted.** The knowledge rows stay `invalidated` in the database and its backups;
 deleting one is the person's purge (`DELETE /knowledge/:id`). What keeps them from coming back: the
