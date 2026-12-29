@@ -9,13 +9,13 @@
  * idempotent sends, and what each feed shows.
  */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncT } from "node:sqlite";
 import express from "express";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 import { AcpTasks } from "./tasks.js";
 
@@ -124,6 +124,23 @@ const realFetch = globalThis.fetch;
 let captured: Array<{ sql: string; params: unknown[] }> | null = null;
 /** The next statement matching it fails with an unknown outcome (then it clears). */
 let failOnce: RegExp | null = null;
+// ── Every write publishes (CLAUDE.md → Invariants) ───
+// A statement the code sends that changes agent_messages, agent_questions or
+// acp_agents must be followed by an event of that table's kind: those events
+// are what makes /ws/acp, push and the claim's wake-up complete, and a write
+// with none is invisible to all three. Checked after each case on every write
+// through dbQuery (the fixtures' own `db.prepare` writes are not the code's).
+const PUBLISHED_TABLE =
+	/^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(agent_messages|agent_questions|acp_agents)\b/i;
+const EVENTS_OF: Record<string, readonly string[]> = {
+	agent_messages: ["message", "deleted"],
+	agent_questions: ["question", "deleted"],
+	acp_agents: ["agents", "deleted"],
+};
+/** Each such write, and how many events had been published when it landed. */
+const writes: Array<{ table: string; sql: string; at: number }> = [];
+/** The type of every event AcpAgents published, in order. */
+const published: string[] = [];
 
 const bindOf = (params: unknown[]) =>
 	params.map((p) => (typeof p === "boolean" ? Number(p) : p)) as Array<string | number | null>;
@@ -132,7 +149,7 @@ vi.mock("../db.js", async (orig) => {
 	const real = (await orig()) as typeof import("../db.js");
 	return {
 		...real,
-		dbQuery: (sql: string, params: unknown[] = []) => {
+		dbQuery: async (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
 				/^\s*(SELECT|WITH|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c)\b/i.test(
@@ -144,7 +161,11 @@ vi.mock("../db.js", async (orig) => {
 				failOnce = null;
 				return Promise.reject(new Error("database: outcome unknown (test)"));
 			}
-			return real.dbQuery(sql, params);
+			const r = await real.dbQuery(sql, params);
+			const t = PUBLISHED_TABLE.exec(sql);
+			if (t && Number(r.meta?.changes ?? 0) > 0)
+				writes.push({ table: t[1].toLowerCase(), sql, at: published.length });
+			return r;
 		},
 	};
 });
@@ -191,6 +212,7 @@ beforeAll(async () => {
 	acp = new AcpAgents({ ...acpConfigFromEnv("/nonexistent", 3001), maxDepth: 2 }, {} as never);
 	const { AcpWorks } = await import("./works.js");
 	const works = new AcpWorks(acp.config, container as never);
+	acp.onEvent((_o, ev) => published.push(ev.type));
 	acp.onEvent((owner, ev) =>
 		events.push({ owner, type: ev.type, ...(ev.type === "message" ? { id: ev.message.id } : {}) }),
 	);
@@ -213,6 +235,18 @@ beforeAll(async () => {
 	app.use("/api", projectRouter);
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
+});
+
+afterEach(() => {
+	const silent = writes.filter(
+		(w) => !published.slice(w.at).some((type) => EVENTS_OF[w.table].includes(type)),
+	);
+	writes.length = 0;
+	published.length = 0;
+	expect(
+		silent.map((w) => `${w.table}: ${w.sql.replace(/\s+/g, " ").trim().slice(0, 140)}`),
+		"a write to agent_messages / agent_questions / acp_agents that published no event",
+	).toEqual([]);
 });
 
 afterAll(async () => {
@@ -9754,5 +9788,31 @@ describe("indexed reads: the Manager's GET /changes goes by index (8B, #1082)", 
 			])
 				expect(bad(await changesPlans(path), true), path).toEqual([]);
 		});
+	});
+});
+
+describe("every write publishes: who writes agent_messages, agent_questions and acp_agents", () => {
+	// The check after each case sees only the paths these cases drive. This one
+	// sees the source: a module that starts writing one of the three tables
+	// must publish that write through AcpAgents (its `emit`, or a method of
+	// its own), get a case above, and be added here saying how it publishes.
+	const WRITERS: Record<string, string> = {
+		"acp/agents.ts": "AcpAgents itself",
+		"acp/conversations.ts": "deleting topics and emptying the Archive: acp.emit 'deleted'",
+		"projects/directory.ts":
+			"archiving a project unassigns its agents: the route publishes 'agents'",
+		"migrations.ts":
+			"migrations, before the server listens; the reply trigger, published by settle",
+	};
+	const WRITE =
+		/(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(?:agent_messages|agent_questions|acp_agents)\b/i;
+	it("only the known modules write them", () => {
+		const src = path.resolve(__dirname, "..");
+		const found = (readdirSync(src, { recursive: true }) as string[])
+			.map((f) => f.split(path.sep).join("/"))
+			.filter((f) => f.endsWith(".ts") && !/\.(test|testutil|smoke)\.ts$/.test(f))
+			.filter((f) => WRITE.test(readFileSync(path.join(src, f), "utf8")))
+			.sort();
+		expect(found).toEqual(Object.keys(WRITERS).sort());
 	});
 });
