@@ -24,7 +24,8 @@
 # the key that encrypted the backup), as 02b does, straight into the restore's environment: never printed or
 # written; the previous image also gets a throwaway JWT_SECRET (it refuses to start without one), drawn here and
 # never kept. The destination, the image and the previous image's container are removed at the end, whatever
-# happened.
+# happened, and looked for after: one still there ends the step in FAIL, its evidence file withdrawn (a container
+# left over would only fail 05-verify after the deploy).
 #
 # Usage: bash bin/restore-test.sh <LOG>
 # Output: <LOG>/restore-test-<UTC>/ (build, restore and migration logs, the snapshots, the invariants' counts)
@@ -82,8 +83,14 @@ cleanup() {
 		echo "  NOT REMOVED: image $PROBE ($(tr '\n' ' ' <<<"$err"))" && left=1
 	fi
 	[ ${#gone[@]} = 0 ] || echo "  removed ${gone[*]}"
-	[ "$left" = 0 ] || echo "  FAIL: the cleanup left what is NOT REMOVED above on this host: the step fails whatever its checks said"
-	return "$left"
+	[ "$left" = 0 ] && return 0
+	echo "  FAIL: the cleanup left what is NOT REMOVED above on this host: the step fails whatever its checks said"
+	# The evidence of an automatic rollback is only a run in OK's: the file of one that ends in FAIL is withdrawn (st-ops
+	# reads the line only of a run in OK, record_evidence; the file must not say otherwise to whoever reads the LOG).
+	if [ -e "$OUT/rollback-evidence.txt" ]; then
+		rm -f -- "$OUT/rollback-evidence.txt" && echo "  rollback evidence withdrawn: $OUT/rollback-evidence.txt removed, the step fails"
+	fi
+	return 1
 }
 # Keep the step's own status for the result line; a cleanup that left something turns an OK into a FAIL (never the
 # other way round).

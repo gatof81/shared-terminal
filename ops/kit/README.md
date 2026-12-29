@@ -82,7 +82,8 @@ copia migrada, sin red ni socket de Docker y con un `JWT_SECRET` descartable, y 
 contenedor. Comprueba integridad, ledger antes y después, que cada tabla tenga las filas
 del manifiesto y las conserve tras la migración (salvo las que la release declara borradas) y ninguna violación de
 claves foráneas ni de invariantes. Antes de escribir nada mide el disco contra `RESTORE_TEST_MIN_FREE_GIB`. Al terminar,
-pase lo que pase, borra el directorio y la imagen; los logs y las fotos (solo números y hashes) quedan en
+pase lo que pase, borra el contenedor de la imagen anterior, el directorio y la imagen, y comprueba que no quedaron: si algo
+quedó, lo dice y el paso termina en FAIL aunque los checks hayan pasado (sin `rollback-evidence.txt`); los logs y las fotos (solo números y hashes) quedan en
 `<LOG>/restore-test-<UTC>/`. Si todo pasó, la imagen anterior respondió y el control del Manager no aplica a ese
 rollback (la imagen anterior llega a `MANAGER_SCHEMA`), imprime la evidencia de la vuelta automática,
 `ROLLBACK_EVIDENCE=yes image=<FROM_IMAGE> ledger=<v> manager-gate=not-needed`, y la deja en `rollback-evidence.txt`:
