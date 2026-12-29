@@ -5,7 +5,7 @@
  * mode, so the numbers have to come from the device — the same way #739
  * settled the keyboard). Temporary: it goes away with the fix.
  *
- * In the installed app it is ON by default until its "Close" button: iOS
+ * In the installed app it is ON by default until its «Cerrar» button: iOS
  * gives the home-screen app its own storage and always opens it at the
  * manifest's start_url, so neither a `?vvdebug=1` typed in Safari nor one
  * in the address (there is none) can reach it. In a browser tab
@@ -15,7 +15,7 @@
  * display mode, screen, innerHeight, the visual viewport, the layout
  * viewport, 100dvh/100lvh/100svh/100vh and the four safe-area insets
  * measured with probes, what main.ts puts in --app-vh/data-kb, and the boxes
- * of the body and the composer — and shows a small panel with "Copy log".
+ * of the body and the composer — and shows a small panel with «Copiar registro».
  * Read-only and local: it changes nothing it measures and sends nothing.
  */
 
@@ -43,7 +43,7 @@ export function vvDebugEnabled(
 	}
 }
 
-/** The panel's "Close": off for good in this browser (or installed app). */
+/** The panel's «Cerrar»: off for good in this browser (or installed app). */
 export function vvDebugDismiss(storage: Pick<Storage, "setItem"> | null): void {
 	try {
 		storage?.setItem(KEY, "0");
@@ -211,13 +211,13 @@ export function initVvDebug(): void {
 	const text = document.createElement("div");
 	const copy = document.createElement("button");
 	copy.type = "button";
-	copy.textContent = "Copy log";
+	copy.textContent = "Copiar registro";
 	const clear = document.createElement("button");
 	clear.type = "button";
-	clear.textContent = "Clear";
+	clear.textContent = "Borrar";
 	const close = document.createElement("button");
 	close.type = "button";
-	close.textContent = "Close";
+	close.textContent = "Cerrar";
 	for (const b of [copy, clear, close])
 		Object.assign(b.style, { font: "inherit", marginRight: "4px", minHeight: "28px" });
 	panel.append(text, copy, clear, close);
@@ -240,9 +240,9 @@ export function initVvDebug(): void {
 		copying = true;
 		void copyText([header(), ...log].join("\n"), copy).then((ok) => {
 			copying = false;
-			copy.textContent = ok ? "Copied ✓" : "Copy failed";
+			copy.textContent = ok ? "Copiado ✓" : "No se pudo copiar";
 			setTimeout(() => {
-				copy.textContent = "Copy log";
+				copy.textContent = "Copiar registro";
 			}, 1500);
 		});
 	});
