@@ -385,5 +385,26 @@ ok "rollback text: additive migration — old image on the new schema, do NOT re
 ok "rollback text: a migration that drops — restore from that backup, owner decision" 'out=$(rdt 61 "t\nt.c"); grep -q "means restoring /bk/pre-r49 (npm run restore" <<<"$out" && grep -q "DELETES data (t t.c )" <<<"$out" && grep -q "ALSO needs the pre-deploy backup restored" <<<"$out" && grep -q "owner decision only" <<<"$out" && grep -q "under ./manual/" <<<"$out"'
 ok "rollback text: two paragraphs, Schema then Database" '(for a in "none \"\"" "61 \"\"" "61 t"; do eval "out=\$(rdt $a)"; [ "$(grep -c "^Schema: " <<<"$out") $(grep -c "^Database: " <<<"$out")" = "1 1" ] || exit 1; done)'
 
+# ── mint_token / MINT_JS (#1483): the token carries the account's token_version as `tv`; 0 without the column ──
+# A fake backend tree: dist/db.js answers the rows in $FA/row.json, jsonwebtoken "signs" by printing the claims.
+FA=$T/fakeapp
+mkdir -p "$FA/dist" "$FA/node_modules/jsonwebtoken"
+echo 'exports.dbQuery=async()=>({results:JSON.parse(require("fs").readFileSync(__dirname+"/../row.json","utf8"))});' >"$FA/dist/db.js"
+echo 'exports.validateJwtSecret=()=>{};' >"$FA/dist/auth.js"
+echo 'exports.sign=(p,s,o)=>JSON.stringify({p,s,o});' >"$FA/node_modules/jsonwebtoken/index.js"
+# docker exec -e LOG_LEVEL=… -e OWNER=… -e TTL=… <app> node -e <js>: the env and the js, run in the fake tree.
+# The token has no newline: the `echo` keeps it off the RESULT line that `sed \$d` drops.
+mint() {
+	printf '%s' "$1" >"$FA/row.json"
+	step "H[TOKEN_OWNER_USER_ID]=u1; app_id() { echo app; }; docker() { (cd $FA && env \"\$3\" \"\$5\" \"\$7\" JWT_SECRET=k node -e \"\${11}\"); }; mint_token 60; echo" | sed \$d
+}
+if command -v node >/dev/null; then
+	ok "mint_token: tv is the row's token_version, with sub, username, the secret and the TTL" '[ "$(mint "[{\"id\":\"u1\",\"username\":\"a\",\"token_version\":3}]")" = "{\"p\":{\"sub\":\"u1\",\"username\":\"a\",\"tv\":3},\"s\":\"k\",\"o\":{\"expiresIn\":60}}" ]'
+	ok "mint_token: a schema without the column signs tv 0" '[ "$(mint "[{\"id\":\"u1\",\"username\":\"a\"}]")" = "{\"p\":{\"sub\":\"u1\",\"username\":\"a\",\"tv\":0},\"s\":\"k\",\"o\":{\"expiresIn\":60}}" ]'
+	ok "mint_token: no such user ⇒ nothing printed" '[ -z "$(mint "[]")" ]'
+else
+	echo "mint_token: node not available (skipped)"
+fi
+
 echo "common tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

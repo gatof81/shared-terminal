@@ -28,14 +28,9 @@ command -v node >/dev/null || stop "node not found on the host"
 lst R ACP_RUNTIME | grep -qx st-test-agent || stop "the release does not declare the st-test-agent runtime"
 APP=$(app_id)
 sessions_snapshot >"$LOG/sessions-before-acceptance.txt"
-# The acceptance mints its own short-lived tokens with MINT_CMD. The command is built from validated values only
-# (container id, a uuid) and quoted word by word (%q); the token is never printed.
-JS='const jwt=require("jsonwebtoken"); const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query; const {validateJwtSecret}=require("./dist/auth.js"); validateJwtSecret();
-(async()=>{const u=await query("SELECT id, username FROM users WHERE id = ?",[process.env.OWNER]); if(u.results.length!==1) process.exit(1);
-process.stdout.write(jwt.sign({sub:u.results[0].id,username:u.results[0].username},process.env.JWT_SECRET,{expiresIn:120}));})().catch(()=>process.exit(1));'
-# node runs MINT_CMD with /bin/sh (dash): one line, so %q never produces bash-only $'…' quoting.
-JS=${JS//$'\n'/ }
-MINT_CMD=$(printf '%q ' docker exec -e LOG_LEVEL=warn -e "OWNER=${H[TOKEN_OWNER_USER_ID]}" "$APP" node -e "$JS")
+# The acceptance mints its own short-lived tokens with MINT_CMD: lib/common.sh's MINT_JS, 120 s. The command is
+# built from validated values only (container id, a uuid) and quoted word by word (%q); the token is never printed.
+MINT_CMD=$(printf '%q ' docker exec -e LOG_LEVEL=warn -e "OWNER=${H[TOKEN_OWNER_USER_ID]}" -e TTL=120 "$APP" node -e "$MINT_JS")
 export MINT_CMD="$MINT_CMD 2>/dev/null </dev/null"
 RC=0
 # pipefail: the pipeline fails when node does (tee only copies the output to the LOG).
