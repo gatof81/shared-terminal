@@ -1,16 +1,16 @@
-// managerPages.ts — the Manager's two pages (Etapa 8B, PR 9: task #1087):
-// «Ajustes» (`#/manager/settings`, ux-manager §11.4) and «Memoria»
-// (`#/manager/memory`, §11.5 with spec-8b-ajustes §6). Pages of its space in
-// projectsView.ts, with the shape of «Ajustes del proyecto» (pset): its list
-// beside them wide, a screen of their own with ‹ on a phone.
+// managerPages.ts — the Manager's five pages (8B.1-b §2, ux-8b1b-detalle):
+// Perfil, Memoria, Avisos, Acceso and Técnico (`#/manager/<page>`). Pages of
+// its space in projectsView.ts, with the shape of «Ajustes del proyecto»
+// (pset): its list beside them wide, a screen of their own with ‹ on a phone.
 //
-// Ajustes: its Perfil (8B.1-a, managerProfileSection.ts), the projects it may
-// read (saved per box, no dialog — undone in one tap, CMP-14), its model and
-// effort (the rows of an agent's settings), its session, and the start
-// screen's line. Memoria: its native memory by kind, each with its date, the
-// conversation it came from and «Borrar» (deferred, ux-8b1a-detalle §3.3);
-// its index; what it noted (the space's knowledge, live entries only) and
-// the two resets.
+// Perfil: managerProfileSection.ts (8B.1-a). Acceso: the projects it may read
+// (saved per box, no dialog — undone in one tap, CMP-14) and what it can and
+// cannot do, fixed text (managerWords.ts). Técnico: its model and effort (the
+// rows of an agent's settings), its session, and the start screen's line.
+// Memoria: its native memory by kind, each with its date, «¿sigue valiendo?»
+// past 90 days, the conversation it came from and «Borrar» (deferred,
+// ux-8b1a-detalle §3.3); its index; what it noted (the space's knowledge,
+// live entries only) and the two resets. Avisos: managerNotices.ts.
 //
 // The resets are destructive: each confirms first with what goes and what
 // stays (the memory one asks to type «reiniciar»), one at a time — the flag
@@ -54,9 +54,15 @@ import {
 	readManagerInfo,
 } from "./managerTopic.js";
 import {
+	ACCESS_CAN,
+	ACCESS_CANNOT,
+	ACCESS_FOOT,
+	ACCESS_NOTICES_LINK,
 	indexLines,
+	isStale,
 	MEMORY_GROUP_ORDER,
 	MEMORY_LEAD,
+	memoryDate,
 	memoryDeleted,
 	memoryDeleteFailed,
 	memoryDeleting,
@@ -69,16 +75,16 @@ import {
 	resetDoneText,
 	resetMemoryText,
 	resetRefusal,
+	STALE_HELP,
+	STALE_MARK,
 	savedOn,
 } from "./managerWords.js";
 import { managerLabel, managerRef } from "./personalSpace.js";
 import { projects } from "./projectDirectory.js";
-import { navigateProject, routeHash } from "./router.js";
+import { type ManagerPage, navigateProject, projectRouteHash, routeHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
 import { sessions } from "./sessionState.js";
 import { button, el, errorState, errorText, stateBox } from "./ui.js";
-
-export type ManagerPage = "memory" | "notices" | "settings";
 
 // ── Elements ────────────────────────────────────────────────────────────────
 
@@ -115,7 +121,7 @@ scroller.append(column);
 let shown: ManagerPage | null = null;
 let headerInPage = true;
 
-/** Ajustes: a write of its projects in flight (one at a time), its failure, the last one taken away. */
+/** Acceso: a write of its projects in flight (one at a time), its failure, the last one taken away. */
 let savingProjects = false;
 let projectsError = "";
 let removed: { projectId: string; name: string } | null = null;
@@ -127,7 +133,7 @@ let memory: AgentMemory | null = null;
 let notesLoad: Load = "loading";
 let notes: KnowledgeEntry[] = [];
 let readGen = 0;
-/** Ajustes' Perfil: one node, built and read by managerProfileSection.ts. */
+/** Perfil: one node, built and read by managerProfileSection.ts. */
 let profileEl: HTMLElement = document.createElement("div");
 
 /** The space's conversations (active and archived): a memory's origin is named by its title. */
@@ -169,7 +175,7 @@ export function managerPage(page: ManagerPage): HTMLElement {
 		removed = null;
 		projectsError = "";
 		resetSaid = "";
-		// Leaving Memoria for Ajustes sends what was waiting to be deleted.
+		// Leaving Memoria for another page sends what was waiting to be deleted.
 		if (page !== "memory") leaveMemory();
 		if (page !== "notices") leaveNotices();
 		// Read on every visit: another device may have changed it.
@@ -178,10 +184,8 @@ export function managerPage(page: ManagerPage): HTMLElement {
 			indexOpen = false;
 			void readMemory();
 		} else if (page === "notices") openNotices(repaint);
-		else {
-			void readAcpAgents();
-			profileEl = openProfile();
-		}
+		else if (page === "profile") profileEl = openProfile();
+		else if (page === "technical") void readAcpAgents();
 	}
 	render();
 	return root;
@@ -206,17 +210,17 @@ export function placeManagerHeader(inPage: boolean): void {
 	render();
 }
 
-const PAGE_WORD: Record<ManagerPage, string> = {
+export const MANAGER_PAGE_WORD: Record<ManagerPage, string> = {
+	profile: "Perfil",
 	memory: "Memoria",
 	notices: "Avisos",
-	settings: "Ajustes",
+	access: "Acceso",
+	technical: "Técnico",
 };
 
-/** The page's title for the document (projectsView's setTitlePage). */
+/** The page's title for the document (projectsView's setTitlePage): «Técnico · Ada». */
 export function managerPageTitle(page: ManagerPage): string {
-	// «Ajustes de Manager» with the default name: accepted, so that no text
-	// carries an article tied to the name (ux-8b1a-detalle §1).
-	return `${PAGE_WORD[page]} de ${managerLabel()}`;
+	return `${MANAGER_PAGE_WORD[page]} · ${managerLabel()}`;
 }
 
 const repaint = () => {
@@ -236,10 +240,9 @@ if (typeof window !== "undefined") {
 
 function render(): void {
 	if (!shown) return;
-	const wide = headerInPage;
+	// One form at every width (ux-8b1b-detalle §1.3): the page's word, its name under it.
 	const head = shown === "notices" ? noticesHead() : null;
-	titleEl.textContent = head?.title ?? (wide ? managerPageTitle(shown) : PAGE_WORD[shown]);
-	subEl.hidden = wide && !head;
+	titleEl.textContent = head?.title ?? MANAGER_PAGE_WORD[shown];
 	subEl.textContent = head?.sub ?? managerLabel();
 	// The focus survives a re-render: it goes back to the same control.
 	const focused = document.activeElement as HTMLElement | null;
@@ -256,7 +259,9 @@ function render(): void {
 					}),
 				]
 			: [stateBox("loading", "Cargando…")];
-	else if (shown === "settings") parts = settingsSections();
+	else if (shown === "profile") parts = [profileEl];
+	else if (shown === "access") parts = accessSections(info.projects);
+	else if (shown === "technical") parts = technicalSections();
 	else if (shown === "notices") parts = noticesSections();
 	else parts = memorySections(info.nativeMemory);
 	// The Perfil is the same node across repaints (managerProfileSection.ts):
@@ -281,14 +286,50 @@ function section(title: string, id: string, ...body: Array<HTMLElement | null>):
 	return s;
 }
 
-// ── Ajustes ─────────────────────────────────────────────────────────────────
+// ── Acceso ──────────────────────────────────────────────────────────────────
 
-function settingsSections(): HTMLElement[] {
-	const info = managerInfo()!;
+/**
+ * What it may read (the only thing changed here), then what it can and cannot
+ * do — fixed, never the state of Avisos (ux-8b1b-detalle §5.2) — and whose
+ * rule that is.
+ */
+function accessSections(
+	authorised: ReadonlyArray<{ projectId: string; name: string }>,
+): HTMLElement[] {
+	return [
+		projectsSection(authorised),
+		section("Qué puede hacer", "mp-acc-can-h", accessList(ACCESS_CAN)),
+		section("Qué no puede hacer", "mp-acc-cannot-h", accessList(ACCESS_CANNOT)),
+		el("p", "pset-help mp-access-foot", ACCESS_FOOT),
+	];
+}
+
+function accessList(lines: readonly string[]): HTMLElement {
+	const ul = el("ul", "mp-access-list");
+	for (const line of lines) {
+		const li = el("li");
+		if (line.endsWith(ACCESS_NOTICES_LINK)) {
+			const a = el("a", "acp-link mp-inline-link", ACCESS_NOTICES_LINK);
+			a.dataset.ctl = "to-notices";
+			const m = managerRef();
+			if (m) a.href = projectRouteHash({ projectId: m.spaceId, page: "notices" });
+			a.addEventListener("click", (e) => {
+				if (!m || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+				e.preventDefault();
+				navigateProject({ projectId: m.spaceId, page: "notices" });
+			});
+			li.append(line.slice(0, -ACCESS_NOTICES_LINK.length), a);
+		} else li.textContent = line;
+		ul.append(li);
+	}
+	return ul;
+}
+
+// ── Técnico ─────────────────────────────────────────────────────────────────
+
+function technicalSections(): HTMLElement[] {
 	const a = managerAgent();
 	return [
-		profileEl,
-		projectsSection(info.projects),
 		section(
 			"Modelo y esfuerzo",
 			"mp-set-model-h",
@@ -552,6 +593,11 @@ function prefsSection(): HTMLElement {
 			}
 			body.push(...goneNotes.map(([file, text]) => deletedNote(file, text)));
 			body.push(indexBlock());
+			// Only a line that shows its date carries the mark (ux-8b1b-detalle §3).
+			const marked = files.some(
+				(f) => !pending.has(f.file) && !deleted.has(f.file) && isStale(memoryDate(f)),
+			);
+			if (marked) body.push(el("p", "pset-help mp-stale-help", STALE_HELP));
 		}
 	}
 	return section("Lo que recuerda de vos", "mp-mem-prefs-h", ...body);
@@ -561,8 +607,9 @@ function prefsSection(): HTMLElement {
 function memorySub(f: AgentMemoryFile): HTMLElement {
 	const sub = el("div", "mp-note-sub mp-memline-sub");
 	const parts: Array<string | HTMLElement> = [];
-	const when = savedOn(f.frontmatter.modified) ?? savedOn(f.mtime);
-	if (when) parts.push(when);
+	const date = memoryDate(f);
+	if (date) parts.push(savedOn(date)!);
+	if (isStale(date)) parts.push(STALE_MARK);
 	const m = managerRef();
 	const conv = f.originConversationId
 		? conversations.find((c) => c.id === f.originConversationId)

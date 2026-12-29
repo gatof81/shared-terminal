@@ -307,7 +307,7 @@ let managerAsk = 0;
  * no «Nombre interno»). A common agent already called that (409
  * `agent-name-taken`, answered before anything is created) moves it to
  * `manager-2`, `manager-3`… — the interface knows it by its profile and
- * shows the name the person wrote, so the id is seen only in Ajustes.
+ * shows the name the person wrote, so the id is seen only in Técnico.
  */
 const MANAGER_AGENT_NAME = "manager";
 const MANAGER_AGENT_TRIES = 9;
@@ -1422,7 +1422,7 @@ newSessionForm.addEventListener("submit", async (e) => {
 		if (manager) {
 			// Its name is its profile's (spec-8b1a §4), saved with the device's
 			// time zone — the first save carries it (amendment R3). A failure
-			// leaves «Manager»; Ajustes offers the name again («¿Lo llamamos …?»).
+			// leaves «Manager»; Perfil offers the name again («¿Lo llamamos …?»).
 			if (!session.replayed)
 				await acpSetManagerProfile({ displayName: name, timezone: deviceTimeZone() }).then(
 					setManagerIdentity,

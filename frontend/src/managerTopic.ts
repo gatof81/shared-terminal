@@ -28,21 +28,21 @@ export function managerInfo(): AcpManager | null {
 	return info && info.name === managerRef()?.name ? info : null;
 }
 
-/** The last read failed (its Ajustes and Memoria say so, with «Reintentar»). */
+/** The last read failed (its pages say so, with «Reintentar»). */
 export function managerInfoFailed(): boolean {
 	return failed;
 }
 
 /**
  * It may read no project (none authorized yet): the line that says so, with
- * the way to its Ajustes — on its first use, its empty page wide and its list
+ * the way to its Acceso — on its first use, its empty page wide and its list
  * on a phone (ux-manager §8, «Sin proyectos autorizados»).
  */
 export function noProjectsNotice(cls: string): HTMLElement {
 	const p = el("p", `mgr-noprojects ${cls}`, "Todavía no puede leer ningún proyecto. ");
 	const a = el("a", "mgr-noprojects-link", "Elegí cuáles ›");
 	const space = managerRef()?.spaceId;
-	if (space) a.href = projectRouteHash({ projectId: space, page: "settings" });
+	if (space) a.href = projectRouteHash({ projectId: space, page: "access" });
 	p.append(a);
 	return p;
 }

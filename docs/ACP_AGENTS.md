@@ -1827,7 +1827,7 @@ Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.m
 |---|---|
 | **The agent** | An `acp_agents` row with `profile = 'manager'` (v60; every other agent is `developer`). At most one per person (partial unique index), and `profile` never changes (trigger). Session, container, queue, one slot, model and effort like any agent |
 | **The personal space** | A `projects` row with `kind = 'personal'` (every other is `project`), one per person, named «Manager», created with the Manager. No repo, no deploy source, automation and continuation `off`, for good (triggers). It is where the Manager lives — its `project_id` never changes (trigger) — and where its conversations, its attachments and its knowledge are. **Deny by default:** `ownsProject` means "a live **common** project", so every route answers the space the same 404 as a project that does not exist; the few person-only routes that accept it (the Manager's conversations, their attachments, Metrics' filter, search) say so with `ownsProjectOrSpace`, and a test lists them. The space is in no project list (`GET /api/projects`), in no cap of projects, and no other agent is ever in it (trigger) |
-| **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (Ajustes del Manager). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
+| **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (the Manager's Acceso). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
 | **Reads** | `readableProject(agent, project)` (`acp/agents.ts`): its own space, or — for the Manager only — a project on the list. Applied to tasks (list, detail, tree), knowledge, a message by id of a topic of that project, and `GET /agents`. Outside the list: the same 404 as something that does not exist. Writes never come here: they stay tied to its own space |
 | **Sends** | Closed both ways: the Manager to any agent is 403 `manager-no-send`, any agent to the Manager is 403 `manager-owner-only`. Only the person writes to it; its answer is the turn's result, which the runner delivers by its own route |
 | **Secrets** | Refused by profile before anything else (`no-project`, as an agent without a project), and the space admits no secrets: two locks, plus deny by default |
@@ -1921,7 +1921,7 @@ number gets 204 and nothing else.
 
 ### Its profile: name, colour and how it talks
 
-The person sets it in Ajustes › Perfil (`GET`/`PUT /api/acp/manager/profile`, the person's browser
+The person sets it in the Manager's Perfil (`GET`/`PUT /api/acp/manager/profile`, the person's browser
 session only: any agent's `ST_TOKEN`, the Manager's included, is 403). One `manager_profile` row per
 person, keyed by the person and not by the agent, so it survives re-creating the Manager; without a
 row every value is its default and a Manager of before runs as it did.
@@ -2040,7 +2040,7 @@ stay in the database and are the new Manager's.
 
 ### The two resets (`POST /api/acp/manager/reset`)
 
-Offered only for the Manager (Ajustes del Manager › Memoria). Both raise `acp_agents.context_epoch`;
+Offered only for the Manager (its Memoria). Both raise `acp_agents.context_epoch`;
 the claim sends it with every message and the runner opens a **new** ACP session for any conversation
 whose saved session has another number — every conversation, the idle and the resumable ones too,
 without walking them and without the session running. A session file without the field counts as 0,

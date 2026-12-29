@@ -1,5 +1,5 @@
-// managerProfileSection.ts — «Perfil», the first section of the Manager's
-// Ajustes (8B.1-a, ux-8b1a-detalle §1): its name, colour, style, detail,
+// managerProfileSection.ts — «Perfil», the Manager's page
+// (#/manager/profile; 8B.1-a, ux-8b1a-detalle §1): its name, colour, style, detail,
 // initiative, instructions and time zone, and «¿Lo llamamos …?» above it.
 //
 // Saved per field, as CMP-16: each field has its «Guardar», shown only while
@@ -59,10 +59,10 @@ let load: "loading" | "ready" | "error" = "loading";
 let readGen = 0;
 let seq = 0;
 
-/** The element managerPages.ts puts first in Ajustes: the same node across its repaints. */
+/** The element managerPages.ts puts first in Perfil: the same node across its repaints. */
 const box = el("div", "mp-profile-box");
 
-/** A visit to Ajustes: the profile is read again (another device may have changed it). */
+/** A visit to Perfil: the profile is read again (another device may have changed it). */
 export function openProfile(): HTMLElement {
 	void readProfile();
 	return box;

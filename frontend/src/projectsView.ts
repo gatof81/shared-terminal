@@ -67,7 +67,6 @@ import {
 	suspendKnowledge,
 } from "./knowledgePage.js";
 import {
-	type ManagerPage,
 	managerHeader,
 	managerPage,
 	managerPageTitle,
@@ -126,9 +125,11 @@ import {
 	disableProjectRoutes,
 	enableProjectRoutes,
 	fromHistory,
+	isManagerPage,
 	isManagerRoute,
 	lastPushFromHome,
 	MANAGER_PENDING,
+	type ManagerPage,
 	navigateProject,
 	onAddressWrite,
 	type ProjectPage,
@@ -353,11 +354,8 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 	shownTopic = topic;
 	shownArchive = archive;
 	if (!pageEl) return;
-	// The Manager's Ajustes and Memoria (Etapa 8B) are its own pages, never a project's.
-	const mgrPage: ManagerPage | null =
-		isManagerRoute(r) && (page === "memory" || page === "notices" || page === "settings")
-			? page
-			: null;
+	// The Manager's five pages (8B.1-b §2) are its own, never a project's.
+	const mgrPage: ManagerPage | null = isManagerRoute(r) && isManagerPage(page) ? page : null;
 	// Before anything below hides it: its place is read as it leaves.
 	if (page !== "tasks") suspendBoard();
 	if (page !== "settings" || mgrPage) suspendSettings();
@@ -381,8 +379,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 			page === "archive" ||
 			page === "tasks" ||
 			page === "settings" ||
-			page === "memory" ||
-			page === "notices" ||
+			mgrPage !== null ||
 			page === "shared" ||
 			page === "saved" ||
 			page === "knowledge",
@@ -599,8 +596,7 @@ function paintManagerHome(empty: boolean): void {
 	homeNew.hidden = !empty;
 	homeAddAgent.hidden = true;
 	document.body.classList.remove("ps-gone");
-	if (shownPage === "memory" || shownPage === "notices" || shownPage === "settings")
-		setTitlePage(managerPageTitle(shownPage));
+	if (isManagerPage(shownPage)) setTitlePage(managerPageTitle(shownPage));
 	else if (!shownTopic) setTitlePage(managerLabel());
 }
 
@@ -621,8 +617,7 @@ function placeSpace(): void {
 						? archiveHeader
 						: shownPage === "tasks"
 							? boardHeaderEl()
-							: (shownPage === "settings" || shownPage === "memory" || shownPage === "notices") &&
-									isPersonalSpace(shown)
+							: isManagerPage(shownPage) && isPersonalSpace(shown)
 								? managerHeader
 								: shownPage === "settings"
 									? settingsHeader

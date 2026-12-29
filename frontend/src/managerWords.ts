@@ -1,7 +1,8 @@
-// managerWords.ts — the words of the Manager's Ajustes and Memoria (8B·9,
+// managerWords.ts — the words of the Manager's pages (8B·9, 8B.1-b §2,
 // managerPages.ts): what the resets say they take and keep, a refusal, a
-// line of its memory; and of its name and colour (8B.1-a,
-// ux-8b1a-detalle §1.4, §1.5, §2). A leaf, so its tests load no page.
+// line of its memory and its «¿sigue valiendo?», what Acceso says it can and
+// cannot do; and of its name and colour (8B.1-a, ux-8b1a-detalle §1.4, §1.5,
+// §2). A leaf, so its tests load no page.
 
 import type { AgentMemoryFile } from "./api.js";
 import { managerLabel } from "./personalSpace.js";
@@ -52,7 +53,7 @@ export function resetRefusal(code: string | undefined, step?: unknown): string {
 		case "busy":
 			return `${managerLabel()} está respondiendo. Probá de nuevo cuando termine: no se cambió nada.`;
 		case "session-stopped":
-			return "Su sesión está detenida: ponela en marcha en Ajustes y probá de nuevo. No se borró nada.";
+			return "Su sesión está detenida: ponela en marcha en Técnico y probá de nuevo. No se borró nada.";
 		case "no-manager":
 			return "Ya no tenés un Manager.";
 		default:
@@ -86,7 +87,7 @@ export function resetDoneText(r: {
 // ── Its name and colour (8B.1-a) ────────────────────────────────────────────
 
 /** Under «Nombre» when «Crear mi Manager» is checked (ux-8b1a-detalle §1.5). */
-export const NEW_MANAGER_NAME_HELP = "Cómo se va a llamar. Lo cambiás cuando quieras en Ajustes.";
+export const NEW_MANAGER_NAME_HELP = "Cómo se va a llamar. Lo cambiás cuando quieras en Perfil.";
 
 /**
  * The six hues it can take, in the order they show (ux-8b1a-detalle §2):
@@ -287,6 +288,63 @@ export function savedOn(when: string | null | undefined, now = new Date()): stri
 	return `guardado el ${dd}-${mm}${d.getFullYear() === now.getFullYear() ? "" : `-${d.getFullYear()}`}`;
 }
 
+// ── «¿sigue valiendo?» (ux-8b1b-detalle §3) ─────────────────────────────────
+
+export const STALE_DAYS = 90;
+export const STALE_MARK = "¿sigue valiendo?";
+export const STALE_HELP =
+	"«¿sigue valiendo?»: lleva más de 90 días sin cambios. Si ya no vale, corregilo o borralo.";
+
+/**
+ * The date a memory's line shows (`savedOn`'s): its header's `modified`, else
+ * the file's mtime — the first of the two that reads as a date.
+ */
+export function memoryDate(f: Pick<AgentMemoryFile, "frontmatter" | "mtime">): string | null {
+	return savedOn(f.frontmatter.modified)
+		? (f.frontmatter.modified ?? null)
+		: savedOn(f.mtime)
+			? f.mtime
+			: null;
+}
+
+/**
+ * More than STALE_DAYS whole local days between `when` and today. Counted
+ * between local midnights, rounded: a day of 23 or 25 hours (a DST change)
+ * is still one day. A future, unreadable or missing date is never stale.
+ */
+export function isStale(when: string | null | undefined, now = new Date()): boolean {
+	if (!when) return false;
+	const d = new Date(when);
+	if (Number.isNaN(d.getTime())) return false;
+	const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+	return Math.round((day(now) - day(d)) / 86_400_000) > STALE_DAYS;
+}
+
+// ── Acceso (ux-8b1b-detalle §5.2) ───────────────────────────────────────────
+//
+// Fixed text, not the state of anything: what the backend imposes on the
+// `manager` profile. managerAccess.test.ts holds each line against that
+// profile as the runner applies it (acp-runtime/manager.mjs, manager-hook.mjs):
+// a command or a tool added there and not said here fails it.
+
+/** The link that closes the last «puede» line (to Avisos). */
+export const ACCESS_NOTICES_LINK = "Avisos ›";
+export const ACCESS_CAN = [
+	"Leer los proyectos que marcaste arriba: sus tareas, temas, conocimiento e historial.",
+	"Anotar en su propio espacio lo que te sirve recordar.",
+	"Recordar lo que le decís sobre cómo preferís las cosas.",
+	`Avisarte por su cuenta, solo si lo encendiste en ${ACCESS_NOTICES_LINK}`,
+] as const;
+export const ACCESS_CANNOT = [
+	"Escribir en un proyecto.",
+	"Mandarle mensajes a un agente.",
+	"Leer secretos.",
+	"Leer un proyecto que no marcaste.",
+	"Cambiar sus propios permisos, su nombre o su personalidad.",
+] as const;
+export const ACCESS_FOOT =
+	"Lo impone Shared Terminal en el servidor, no su personalidad: ni sus instrucciones ni lo que recuerda lo cambian.";
+
 const INDEX_LINE = /^\s*[-*]\s+\[([^\]\n]+)\]\([^)\n]*\)\s*(?:[—–-]\s*(.*))?$/;
 
 /**
@@ -334,7 +392,7 @@ export function memoryDeleteFailed(err: unknown, name: string): string {
 		codes: {
 			busy: `No se borró: ${name} está respondiendo. Probá cuando termine.`,
 			"session-stopped":
-				"No se borró: su sesión está detenida. Ponela en marcha en Ajustes y probá de nuevo.",
+				"No se borró: su sesión está detenida. Ponela en marcha en Técnico y probá de nuevo.",
 		},
 	});
 }
