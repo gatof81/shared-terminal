@@ -327,9 +327,12 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-/* The label first, its hint takes what is left. */
+/* The label first, its hint takes what is left. A label that does not fit
+   goes to two lines: cut by «…» it is not read (ux-8b1b-detalle §8.1). */
 :is(.action-menu-end, .action-menu-start) .actions-menu-item-title {
   flex: 0 1 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 :is(.action-menu-end, .action-menu-start) .actions-menu-item-hint {
   flex: 1 1 0;
@@ -339,13 +342,14 @@
   white-space: nowrap;
   text-align: right;
 }
-/* A topic's ⋯ (acpConversation.openTopicMenu): why an action is off, or
-   what it does, under its label — a reason cut by «…» is not read. */
-.topic-menu .actions-menu-item {
+/* A topic's, a task's and a PR's ⋯ (openTopicMenu, openTaskMenu, the PR row
+   of a task's detail): why an action is off, or what it does, under its
+   label — a reason cut by «…» is not read. */
+.menu-hint-below .actions-menu-item {
   flex-wrap: wrap;
   row-gap: 0;
 }
-.topic-menu .actions-menu-item-hint {
+.menu-hint-below .actions-menu-item-hint {
   flex: 1 0 100%;
   white-space: normal;
   text-align: left;
