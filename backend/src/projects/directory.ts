@@ -290,14 +290,21 @@ export class ProjectDirectory {
 	 * Archive: the project leaves every list; its row stays (its id is still in
 	 * old messages' scope). Its agents leave it first, so nothing keeps posting
 	 * to a project nobody sees. Idempotent.
+	 *
+	 * `agentsLeft` runs as soon as that first statement moved any agent, before
+	 * the project's own update: the caller publishes the change of the agents
+	 * (this module has no AcpAgents), and it must do so even if the second
+	 * statement then fails — a retry finds no agent left to move and would
+	 * never publish it.
 	 */
-	async archiveProject(ownerId: string, projectId: string): Promise<void> {
+	async archiveProject(ownerId: string, projectId: string, agentsLeft: () => void): Promise<void> {
 		if (!(await this.ownsProject(ownerId, projectId)))
 			throw new ProjectError(404, "project-not-found");
-		await dbQuery(
+		const moved = await dbQuery(
 			"UPDATE acp_agents SET project_id = NULL WHERE owner_user_id = ? AND project_id = ?",
 			[ownerId, projectId],
 		);
+		if (moved.meta.changes > 0) agentsLeft();
 		await dbQuery(
 			"UPDATE projects SET archived_at = COALESCE(archived_at, ?) WHERE project_id = ? AND owner_user_id = ?",
 			[dbNow(this.now()), projectId, ownerId],

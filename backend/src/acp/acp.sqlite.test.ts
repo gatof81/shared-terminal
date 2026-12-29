@@ -9322,11 +9322,14 @@ describe("#209: an agent's reads end at its life, its project and itself", () =>
 		// The agent's row is in the cache, as a live credential leaves it.
 		expect((await call(as("xx"), "GET", `/tasks?project=${PC}`)).status).toBe(200);
 		const projectsBase = base.replace(/\/acp$/, "");
+		events.length = 0;
 		const del = await realFetch(`${projectsBase}/projects/${PC}`, {
 			method: "DELETE",
 			headers: { "x-test-user": OWNER },
 		});
 		expect(del.status).toBe(204);
+		// Open browsers learn its agents left it without reloading (#1609).
+		expect(events).toContainEqual({ owner: OWNER, type: "agents" });
 		expect((await call(as("xx"), "GET", `/tasks?project=${PC}`)).status).toBeGreaterThanOrEqual(
 			400,
 		);
