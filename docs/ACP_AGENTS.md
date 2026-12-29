@@ -2149,7 +2149,8 @@ Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, 
    code but not forwarded by compose, so under compose they keep their defaults: `ACP_RUNTIME_DIR`
    (`<WORKSPACE_ROOT>/.acp-runtime`, the same path on host and backend), `ACP_BACKEND_URL`
    (`http://st-backend:<PORT>`, how runners reach the backend over the sessions network) and
-   `ACP_WATCHDOG_MS` (30000, the runner liveness check period).
+   `ACP_WATCHDOG_MS` (30000, the runner liveness check period). `ACP_ACCESS_PROBE` and
+   `ACP_RUNNER_SRC` are read too, and not forwarded either: they are test and lab seams, not knobs.
 
 2. **Install an adapter** once per version:
 
