@@ -28,10 +28,14 @@ describe("managerPages words", () => {
 		expect(resetMemoryText(true, 1)).toMatch(/^Se borra su memoria: 1 recuerdo y su índice, y las/);
 		expect(resetMemoryText(false, 4)).toMatch(/^Lo que anotó se archiva/);
 		// What stays, and where what goes may still be (spec-8b1b §6).
-		for (const t of [resetMemoryText(true, 2), resetMemoryText(false)])
-			expect(t).toContain(
-				"\n\nQuedan tus conversaciones y lo escrito en ellas, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones y copias, y en lo que ya recibió el proveedor del modelo.",
-			);
+		expect(resetMemoryText(true, 2)).toContain(
+			"\n\nQuedan tus conversaciones y lo escrito en ellas, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones y copias, y en lo que ya recibió el proveedor del modelo.",
+		);
+		// Without native memory nothing is purged: the transcripts stay, and it says so (#1637).
+		expect(resetMemoryText(false, 2)).toContain(
+			"\n\nQuedan tus conversaciones y lo escrito en ellas, las transcripciones y registros de su sesión, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones, transcripciones y copias, y en lo que ya recibió el proveedor del modelo.",
+		);
+		expect(resetMemoryText(false)).not.toContain("Se borra");
 	});
 
 	it("B11 the memory reset never says it forgets, nor promises anything of a temporary copy (D3)", () => {

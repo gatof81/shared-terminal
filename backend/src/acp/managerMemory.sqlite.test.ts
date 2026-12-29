@@ -495,6 +495,17 @@ describe("«Reiniciar memoria completa» purges transcripts and runner files (B1
 		for (const rel of GOES.runner) expect(gone(runner, rel), rel).toBe(true);
 	});
 
+	it("B3 a folder of the list that cannot be listed (not a directory) is purge-failed, never «done»", async () => {
+		put(runner, "log", "no soy una carpeta\n");
+		put(runner, `conv/${U3}.json`);
+		expect(await reset()).toMatchObject({
+			status: 502,
+			body: { error: "purge-failed", step: "purge", sessionFilesDeleted: 1, sessionFilesLeft: 0 },
+		});
+		expect(gone(runner, `conv/${U3}.json`)).toBe(true);
+		expect(readFileSync(path.join(runner, "log"), "utf8")).toBe("no soy una carpeta\n");
+	});
+
 	it("B9 past one listing (200 a folder): every file goes, in several passes", async () => {
 		for (let i = 1; i <= 450; i++) put(runner, `log/m-${i}.ndjson`, "x\n");
 		put(runner, "log/notas.txt");

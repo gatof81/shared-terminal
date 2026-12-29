@@ -3,7 +3,7 @@
  * memory (spec-8b1b §6): the transcripts of the Manager's sessions and the
  * runner's logs and session files. The list is fixed here, by exact pattern,
  * from the lab's measurement (medicion-purga-8b1b.md §4: T1, T2, R1, R2 — no
- * more, no less); `managerPurge.test.ts` pins it.
+ * more, no less); B10 in managerMemory.sqlite.test.ts pins it.
  *
  * Read like the memory (agentMemory.ts `memoryEntries`): on the host bind
  * mount, names and types only, never following a link. The delete itself
@@ -49,9 +49,10 @@ const MAX_FILES = 200;
 export interface PurgeListing {
 	entries: PurgeEntry[];
 	/**
-	 * Some folder held more than one listing shows: what was not shown may
-	 * match. The reset deletes what it got and lists again; at the end it is
-	 * a failure, never «done».
+	 * Some folder held more than one listing shows, or could not be listed
+	 * for a reason other than not existing: what was not shown may match.
+	 * The reset deletes what it got and lists again; at the end it is a
+	 * failure, never «done».
 	 */
 	truncated: boolean;
 }
@@ -63,7 +64,13 @@ export async function purgeEntries(sessionId: string): Promise<PurgeListing> {
 	let truncated = false;
 	const list = async (dir: string, max = MAX_FILES): Promise<Entry[]> => {
 		const r = await listWorkspaceDir(sessionId, dir, { maxEntries: max, allowRestricted: true });
-		if (!r.ok) return [];
+		if (!r.ok) {
+			// Only «not there» is nothing to purge. A folder refused for another
+			// reason (not a directory, out of the workspace) may still hold files
+			// of the list: the reset must end in `purge-failed`, never «done».
+			if (r.status !== 404) truncated = true;
+			return [];
+		}
 		if (r.truncated) truncated = true;
 		return r.entries;
 	};

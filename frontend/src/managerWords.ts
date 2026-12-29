@@ -26,7 +26,16 @@ export function resetMemoryText(nativeMemory: boolean, n = 0): string {
 	const goes = nativeMemory
 		? `Se borra su memoria: ${memories ? `${memories} y su índice` : "su índice"}, y las transcripciones y registros de su sesión. `
 		: "";
-	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones y copias, y en lo que ya recibió el proveedor del modelo.`;
+	// Without native memory nothing in its container is purged either
+	// (managerReset.ts runs the purge only with its files): the transcripts
+	// and logs of its session stay, and the dialog says so.
+	const kept = nativeMemory
+		? "lo archivado"
+		: "las transcripciones y registros de su sesión, lo archivado";
+	const where = nativeMemory
+		? "esas conversaciones y copias"
+		: "esas conversaciones, transcripciones y copias";
+	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, ${kept}, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en ${where}, y en lo que ya recibió el proveedor del modelo.`;
 }
 
 /**
