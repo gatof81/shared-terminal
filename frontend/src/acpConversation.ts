@@ -312,6 +312,9 @@ thread.createTopic = async (text) => {
 		return c;
 	} catch (err) {
 		const e = err as { code?: string; status?: number };
+		// A refusal (4xx) created nothing: the next send is a new creation, titled
+		// from what it sends. Only an outcome not known keeps both for its retry.
+		if (e.status !== undefined && e.status < 500 && e.code !== "outcome-unknown") creation = null;
 		throw new Error(
 			e.code === "outcome-unknown" || e.status === undefined
 				? "No se pudo confirmar. Volvé a intentar: no se duplica."
