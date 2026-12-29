@@ -23,12 +23,11 @@ test("a stale list answer does not hide a session created meanwhile", async ({
 	});
 	let hold = false;
 	backend.override = async (method, path, route) => {
-		if (method === "GET" && path === "/sessions" && hold) {
+		// The app reads the whole list, terminated sessions included (#1638).
+		if (method === "GET" && path === "/sessions?all=true" && hold) {
 			hold = false;
 			// The list as the server read it when the request arrived: before the creation.
-			const before = backend.sessions
-				.filter((s) => s.ownerUserId === "u-alice" && s.status !== "terminated")
-				.map(serialize);
+			const before = backend.sessions.filter((s) => s.ownerUserId === "u-alice").map(serialize);
 			await held;
 			await route.fulfill({
 				status: 200,
