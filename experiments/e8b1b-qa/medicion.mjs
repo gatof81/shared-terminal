@@ -12,7 +12,13 @@
 //   node medicion.mjs diff <tagA> <tagB>    pattern by pattern: before → after
 //   node medicion.mjs turn <a|b|c> <text…>  one more turn (the purge probes of §6 of the report)
 //   node medicion.mjs bigattach             a 140 KB attachment: does a tool-results folder appear?
-import { randomUUID } from "node:crypto";
+// The candidate's validation (#1628, medicion-purga-8b1b §7.3):
+//   node medicion.mjs plant                 a knowledge entry in the Manager's space (V5: archived, kept)
+//   node medicion.mjs hashes <tag>          every file's sha256, each marked in or out of the list → $LAB/hash-<tag>.json
+//   node medicion.mjs cmp <tagA> <tagB>     V1: what of the list is left in B; what out of it changed
+//   node medicion.mjs state <tag>           V5: messages, knowledge, projects, profile, model, CLAUDE.md → $LAB/state-<tag>.json
+//   node medicion.mjs busyreset             V3: a reset while a turn runs → 409 busy (hashes before and after)
+import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -20,7 +26,7 @@ import { DatabaseSync } from "node:sqlite";
 const ST = process.env.ST ?? "http://127.0.0.1:21210";
 const LAB = process.env.LAB ?? "/tmp/st-tmp/e8b1b-medicion/lab";
 const DB_PATH = process.env.DB_PATH ?? `${LAB}/db/n.sqlite`;
-const rc = JSON.parse(readFileSync(`${LAB}/rc-state.json`, "utf8"));
+const rc = existsSync(`${LAB}/rc-state.json`) ? JSON.parse(readFileSync(`${LAB}/rc-state.json`, "utf8")) : {}; // patch runs before the seed
 const MINE = `${LAB}/medicion-state.json`;
 const me = existsSync(MINE) ? JSON.parse(readFileSync(MINE, "utf8")) : { turns: [] };
 const save = () => writeFileSync(MINE, JSON.stringify(me, null, 1));
@@ -163,6 +169,78 @@ P.after = async () => {
 	console.log(runnerLog().slice(mark).split("\n").filter((l) => /session/.test(l)).join("\n"));
 };
 
+// ── Validation of the candidate (#1628) ──────────────────────────────────
+const UUIDRE = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+/** The purge's list (medicion §4), as the backend's managerPurge.ts — written again here, not imported. */
+const inList = (root, rel) =>
+	root === "claude"
+		? new RegExp(`^projects/[^/]+/${UUIDRE}\\.jsonl$`).test(rel) || new RegExp(`^projects/[^/]+/${UUIDRE}/`).test(rel)
+		: root === "runner"
+			? /^log\/m-\d+(\.other-\d+)?\.ndjson$/.test(rel) || new RegExp(`^conv/${UUIDRE}\\.json$`).test(rel) || rel === "session.json"
+			: false;
+P.plant = async () => {
+	const r = await api("POST", "/api/acp/knowledge", { projectId: rc.manager.space, title: "CENTINELA-8B1B-KN nota del espacio", text: "Nota ficticia que anotó el Manager.", category: "decision" });
+	console.log("knowledge:", r.status, r.body?.id ?? JSON.stringify(r.body));
+};
+P.hashes = async (tag) => {
+	const c = container();
+	const roots = { claude: `${c.ws}/.st/claude-state`, runner: `${c.ws}/.st/acp`, home: `${c.dir}/home`, tmp: `${c.dir}/tmp` };
+	const out = {};
+	for (const [root, dir] of Object.entries(roots))
+		for (const f of walk(dir)) {
+			if (root === "home" && /^\.claude(\/|$)/.test(f.rel) && f.kind !== "link") continue;
+			if (f.kind === "dir") continue;
+			let h;
+			try {
+				h = f.kind === "file" ? createHash("sha256").update(readFileSync(`${dir}/${f.rel}`)).digest("hex") : `${f.kind}:${f.to ?? ""}`;
+			} catch {
+				continue;
+			}
+			out[`${root}:${f.rel}`] = { h, list: inList(root, f.rel), sent: f.sent };
+		}
+	writeFileSync(`${LAB}/hash-${tag}.json`, JSON.stringify(out, null, 1));
+	const n = Object.values(out);
+	console.log(`${tag}: ${n.length} files, ${n.filter((x) => x.list).length} of the list, ${n.filter((x) => x.sent.length).length} with a sentinel`);
+};
+P.cmp = async (a, b) => {
+	const A = JSON.parse(readFileSync(`${LAB}/hash-${a}.json`, "utf8"));
+	const B = JSON.parse(readFileSync(`${LAB}/hash-${b}.json`, "utf8"));
+	const left = Object.keys(B).filter((k) => B[k].list);
+	const goneList = Object.keys(A).filter((k) => A[k].list && !B[k]);
+	const outA = Object.keys(A).filter((k) => !A[k].list);
+	const changed = outA.filter((k) => B[k] && B[k].h !== A[k].h);
+	const removed = outA.filter((k) => !B[k]);
+	const added = Object.keys(B).filter((k) => !B[k].list && !A[k]);
+	const sentIn = (X, roots) => Object.entries(X).filter(([k, v]) => roots.some((r) => k.startsWith(`${r}:`)) && v.sent.length).map(([k, v]) => `${k} [${v.sent.join(",")}]`);
+	const cred = (X) => X["home:.claude/.credentials.json"]?.h ?? Object.entries(X).find(([k]) => k.endsWith(".credentials.json"))?.[1].h;
+	console.log(JSON.stringify({ listBefore: Object.keys(A).filter((k) => A[k].list).length, listGone: goneList.length, listLeft: left, outOfList: outA.length, changed, removed, added, sentinelsInState: sentIn(B, ["claude", "runner"]), credentialsSame: cred(A) !== undefined && cred(A) === cred(B), tmpKept: Object.keys(B).filter((k) => /^tmp:(st-attach|st-pages-)/.test(k)).length }, null, 1));
+};
+P.state = async (tag) => {
+	const c = container();
+	const s = {
+		messages: q("SELECT COUNT(*) AS n FROM agent_messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.project_id = ?", rc.manager.space)[0].n,
+		conversations: q("SELECT COUNT(*) AS n FROM conversations WHERE project_id = ?", rc.manager.space)[0].n,
+		knowledge: q("SELECT id, state FROM knowledge WHERE project_id = ? ORDER BY id", rc.manager.space),
+		projects: q("SELECT project_id FROM manager_projects ORDER BY project_id").map((x) => x.project_id),
+		profile: q("SELECT * FROM manager_profile"),
+		agent: q("SELECT model, effort, context_epoch FROM acp_agents WHERE name = 'manager'"),
+		claudeMd: existsSync(`${c.ws}/.st/claude-state/CLAUDE.md`) ? createHash("sha256").update(readFileSync(`${c.ws}/.st/claude-state/CLAUDE.md`)).digest("hex") : null,
+	};
+	writeFileSync(`${LAB}/state-${tag}.json`, JSON.stringify(s, null, 1));
+	console.log(JSON.stringify(s));
+};
+P.busyreset = async () => {
+	await P.hashes("v3a");
+	const r0 = await api("POST", "/api/acp/messages", { to: "manager", body: "CENTINELA-8B1B-V3. Contame en unas diez líneas qué hiciste hoy en Proyecto A, sin apuro.", clientId: randomUUID(), conversationId: me.conv.a });
+	const id = (Array.isArray(r0.body) ? r0.body[0] : (r0.body.message ?? r0.body)).id;
+	await until(() => q("SELECT state FROM agent_messages WHERE id = ?", id)[0]?.state === "running", 60_000, 100);
+	const r = await api("POST", "/api/acp/manager/reset", { scope: "memory", confirm: "reiniciar" });
+	console.log("reset while running:", r.status, JSON.stringify(r.body), "message", id, q("SELECT state FROM agent_messages WHERE id = ?", id)[0].state);
+	await P.hashes("v3b");
+	await until(() => ["done", "failed", "uncertain"].includes(q("SELECT state FROM agent_messages WHERE id = ?", id)[0]?.state), 420_000, 500);
+	console.log("turn:", q("SELECT state FROM agent_messages WHERE id = ?", id)[0].state);
+};
+
 // ── Inventory ────────────────────────────────────────────────────────────
 // Each root, every file (links listed, never followed): its path relative to the
 // root, size, and the sentinels it holds. A pattern replaces ids by placeholders.
@@ -178,14 +256,24 @@ function walk(root) {
 		for (const n of names.sort()) {
 			const p = `${dir}/${n}`;
 			const r = rel ? `${rel}/${n}` : n;
-			const st = lstatSync(p);
+			let st;
+			try {
+				st = lstatSync(p);
+			} catch {
+				continue; // gone between the listing and the stat (a turn in course writes and removes)
+			}
 			if (st.isSymbolicLink()) out.push({ rel: r, kind: "link", size: 0, to: readlinkSync(p), sent: [] });
 			else if (st.isDirectory()) {
 				out.push({ rel: `${r}/`, kind: "dir", size: 0, sent: [] });
 				go(p, r);
 			} else if (!st.isFile()) out.push({ rel: r, kind: "other", size: 0, sent: [] });
 			else {
-				const buf = readFileSync(p);
+				let buf;
+				try {
+					buf = readFileSync(p);
+				} catch {
+					continue;
+				}
 				const sent = [...new Set(buf.toString("latin1").match(SENT) ?? [])].sort();
 				out.push({ rel: r, kind: "file", size: st.size, sent });
 			}
