@@ -27,7 +27,6 @@ import {
 	cancelledText,
 	canEdit,
 	chipsOf,
-	eventTime,
 	isCancelled,
 	isTeamPost,
 	isUnread,
@@ -48,6 +47,7 @@ import {
 	type WaitPart,
 } from "./acpModel.js";
 import { questionCard } from "./acpQuestionCard.js";
+import { ReadMark } from "./acpReadMark.js";
 import { openReview } from "./acpReview.js";
 import { onAcpAgentsRead, requestAcpAgentsRead, watchAcpAgents } from "./acpStatusFeed.js";
 import {
@@ -66,7 +66,6 @@ import {
 	acpFeed,
 	acpPost,
 	acpProjectFeed,
-	acpReadConversation,
 	acpSave,
 	acpSend,
 	type MessageTemplate,
@@ -331,12 +330,23 @@ export class AcpThread {
 	 * A topic's read mark as it was when the topic was opened: the divider
 	 * «Nuevos desde tu última visita» goes before the first row newer than
 	 * it, and stays there while the topic is on screen (what the reader's own
-	 * reading posts is `readSent`).
+	 * reading posts is `readMark`'s).
 	 */
 	private dividerAt: string | null | undefined = undefined;
-	/** The newest event time already posted as read (or being posted). */
-	private readSent = "";
-	private readTimer: ReturnType<typeof setTimeout> | null = null;
+	private readonly readMark = new ReadMark({
+		thread: this.threadEl,
+		conversationId: () =>
+			this.source?.kind === "conversation" ? this.source.conversationId : null,
+		placing: () => this.placePending,
+		messages: () => this.messages,
+		readAt: () => this.conversation?.readAt ?? null,
+		gen: () => this.gen,
+		onLook: (bottom) => this.markForYouSeen(bottom),
+		onMarked: (c) => {
+			this.conversation = { ...this.conversation, ...c } as AcpConversation;
+			this.onState(this.state);
+		},
+	});
 	private readonly divider = dividerEl();
 	private error = "";
 	/** A one-off notice in the composer's line (a message looked for and not found). */
@@ -667,7 +677,7 @@ export class AcpThread {
 					// jump's last scroll event (WebKit sends none after it).
 					if (away < END_SLACK) {
 						this.renderPill();
-						this.noteSeenSoon();
+						this.readMark.soon();
 					}
 					return;
 				}
@@ -692,7 +702,7 @@ export class AcpThread {
 				// scroll hides the thread before that frame, and Back would find no
 				// place to return to (a one-row binary search: cheap per event).
 				this.noteAnchor();
-				this.noteSeenSoon();
+				this.readMark.soon();
 			},
 			{ passive: true },
 		);
@@ -988,7 +998,7 @@ export class AcpThread {
 			// The topic being left: its place and what was in view count before
 			// anything resets.
 			this.notePlaceAtLeave();
-			this.flushSeen();
+			this.readMark.flush();
 			this.gen++;
 			this.closePicker(false);
 			this.foldNotes();
@@ -1022,9 +1032,7 @@ export class AcpThread {
 			this.project = null;
 			this.conversation = null;
 			this.dividerAt = undefined;
-			this.readSent = "";
-			if (this.readTimer) clearTimeout(this.readTimer);
-			this.readTimer = null;
+			this.readMark.reset();
 			this.cursor = null;
 			this.error = "";
 			this.notice = "";
@@ -1109,7 +1117,7 @@ export class AcpThread {
 	close(): void {
 		this.notePlaceAtLeave();
 		this.closePicker(false);
-		this.flushSeen();
+		this.readMark.flush();
 		this.unsubscribe?.();
 		this.unsubscribe = null;
 		this.stopPoll();
@@ -1184,7 +1192,7 @@ export class AcpThread {
 					if (row) this.goToRow(row);
 				} else if (this.hasPlace()) this.restorePlace();
 				else if (!this.toDivider()) this.scrollToEnd();
-				this.noteSeen();
+				this.readMark.look();
 			}
 		} catch (err) {
 			if (gen !== this.gen) return;
@@ -1733,79 +1741,18 @@ export class AcpThread {
 		this.renderPill();
 		if (this.newIds.size > before) this.newAnnounce.textContent = `${this.pillText()} más abajo`;
 		this.renderComposer();
-		this.noteSeenSoon();
+		this.readMark.soon();
 	}
 
-	// ── Read mark (topics) ──────────────────────────────────────────────
-	//
-	// What the reader really saw: a row counts once its top edge is above the
-	// thread's bottom edge (in view, or scrolled past) while the thread is
-	// shown and the page visible — a person's message counts by its answer's
-	// edge, since what is news there is the result. The mark is the newest
-	// event time among those (a time: older rows are covered by it), posted
-	// debounced and only forward. Nothing else marks a topic read.
+	// ── Read mark (topics): acpReadMark.ts ─────────────────────────────
 
-	private noteSeenSoon(): void {
-		if (this.source?.kind !== "conversation" || this.readTimer) return;
-		this.readTimer = setTimeout(() => {
-			this.readTimer = null;
-			this.noteSeen();
-		}, 400);
-	}
-
-	private noteSeen(): void {
-		const src = this.source;
-		const t = this.threadEl;
-		if (src?.kind !== "conversation" || this.placePending || t.clientHeight === 0) return;
-		if (document.visibilityState === "hidden") return;
-		const bottom = t.getBoundingClientRect().bottom;
-		// «↓ N para vos» (#442): a new one that reached the screen is seen.
-		if (this.marksForYou) {
-			const before = this.forYouSeen.size;
-			for (const { key, target } of this.freshForYou())
-				if (target.getBoundingClientRect().top < bottom - 1) this.forYouSeen.add(key);
-			if (this.forYouSeen.size !== before) this.renderPill();
-		}
-		const byId = new Map(this.messages.map((m) => [m.id, m]));
-		let newest = "";
-		for (const row of t.querySelectorAll<HTMLElement>(":scope > [data-ids]")) {
-			if (row.getBoundingClientRect().top >= bottom) break;
-			for (const id of (row.dataset.ids ?? "").split(" ")) {
-				const m = byId.get(Number(id));
-				if (!m || !isUnread(m, null)) continue;
-				// A person's message is news by its answer: that bubble must be in
-				// view (in a topic, the answer is an item of its own).
-				if (m.from_id === "owner") {
-					if (row.dataset.result === undefined && row.dataset.anchor?.startsWith("post:")) continue;
-					const sub = row.querySelector<HTMLElement>(`[data-mid="${m.id}"]`);
-					if (sub && sub.getBoundingClientRect().top >= bottom) continue;
-				}
-				const at = eventTime(m);
-				if (at > newest) newest = at;
-			}
-		}
-		const mark = this.conversation?.readAt ?? null;
-		if (!newest || newest <= this.readSent) return;
-		if (mark !== null && Date.parse(newest) <= Date.parse(mark)) return;
-		this.readSent = newest;
-		const gen = this.gen;
-		void acpReadConversation(src.conversationId, newest)
-			.then((c) => {
-				if (gen !== this.gen) return;
-				this.conversation = { ...this.conversation, ...c } as AcpConversation;
-				this.onState(this.state);
-			})
-			.catch(() => {
-				// Not marked: the next look tries again.
-				if (gen === this.gen && this.readSent === newest) this.readSent = "";
-			});
-	}
-
-	/** Leaving the topic: what was in view when it was left counts. */
-	private flushSeen(): void {
-		if (this.readTimer) clearTimeout(this.readTimer);
-		this.readTimer = null;
-		this.noteSeen();
+	/** «↓ N para vos» (#442): a new one that reached the screen is seen. */
+	private markForYouSeen(bottom: number): void {
+		if (!this.marksForYou) return;
+		const before = this.forYouSeen.size;
+		for (const { key, target } of this.freshForYou())
+			if (target.getBoundingClientRect().top < bottom - 1) this.forYouSeen.add(key);
+		if (this.forYouSeen.size !== before) this.renderPill();
 	}
 
 	/** A saved reading place for this chat (a reader who left at the end has none). */
@@ -1856,7 +1803,7 @@ export class AcpThread {
 	 * bubble or nested answer itself, or for a «Para @owner:» paragraph the
 	 * card it is in. New is what «N nuevos» counts: past the news line, or
 	 * arrived while the reader was further up. One is seen once it reaches
-	 * the screen, when the read mark looks (noteSeen: not while the thread is
+	 * the screen, when the read mark looks (readMark: not while the thread is
 	 * being placed); what is left is below the view. Only the rows loaded.
 	 */
 	private forYouBelow(): HTMLElement[] {
@@ -1920,7 +1867,7 @@ export class AcpThread {
 		this.held = null;
 		this.holdPlace(!this.atBottom);
 		this.noteAnchor();
-		this.noteSeenSoon();
+		this.readMark.soon();
 		this.renderPill();
 		if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
 		target.focus({ preventScroll: true });
