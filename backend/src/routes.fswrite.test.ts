@@ -10,6 +10,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { relaxedRateLimits } from "./rateLimit.testutil.js";
 
 // uploads.ts derives the upload temp dir from WORKSPACE_ROOT when it loads.
 vi.hoisted(() => {
@@ -165,20 +166,12 @@ beforeEach(async () => {
 			}),
 	};
 	const sessions = new SessionManager();
-	const router = buildRouter(sessions, makeFakeDocker(), {} as BootstrapBroadcaster, {
-		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-		logout: { ipMax: 1000, ipWindowMs: 60_000 },
-		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-		exec: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileWrite: { ipMax: 1000, ipWindowMs: 60_000 },
-	});
+	const router = buildRouter(
+		sessions,
+		makeFakeDocker(),
+		{} as BootstrapBroadcaster,
+		relaxedRateLimits(),
+	);
 	const app = express();
 	// As index.ts: the global 100 KB parser leaves the write route alone.
 	const globalJson = express.json();

@@ -18,7 +18,6 @@ import { ExecRegistry } from "./execRegistry.js";
 import type { RateLimitConfig } from "./rateLimit.js";
 import {
 	createAuthRateLimiters,
-	DEFAULT_LOGIN_ACCOUNT_MAX,
 	DEFAULT_RATE_LIMIT_CONFIG,
 	UsernameRateLimiter,
 } from "./rateLimit.js";
@@ -59,7 +58,7 @@ export function buildRouter(
 		rateLimitConfig.login.usernameWindowMs,
 	);
 	const accountLimiter = new UsernameRateLimiter(
-		rateLimitConfig.login.accountMax ?? DEFAULT_LOGIN_ACCOUNT_MAX,
+		rateLimitConfig.login.accountMax,
 		rateLimitConfig.login.usernameWindowMs,
 	);
 

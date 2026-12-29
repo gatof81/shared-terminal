@@ -26,7 +26,6 @@ import {
 import { dbQuery } from "../db.js";
 import * as groups from "../groups.js";
 import { logger } from "../logger.js";
-import { DEFAULT_LOGIN_ACCOUNT_MAX } from "../rateLimit.js";
 import { EFFECTIVE_CPU_NANO_MAX, EFFECTIVE_MEM_BYTES_MAX } from "../sessionConfig.js";
 import type { RouteContext } from "./shared.js";
 
@@ -276,7 +275,7 @@ export function registerAuthRoutes(router: Router, ctx: RouteContext): void {
 		let limit = rateLimitConfig.login.usernameMax;
 		if (check.allowed) {
 			check = accountLimiter.beginAttempt(trimmedUsername);
-			limit = rateLimitConfig.login.accountMax ?? DEFAULT_LOGIN_ACCOUNT_MAX;
+			limit = rateLimitConfig.login.accountMax;
 			if (!check.allowed) usernameLimiter.endAttempt(clientKey);
 		}
 		if (!check.allowed) {
