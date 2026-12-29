@@ -619,7 +619,8 @@
 .acp-chat-field.has-clip.has-tpl {
 	grid-template-columns: auto auto minmax(0, 1fr) auto;
 }
-.acp-tpl-btn[hidden] {
+.acp-tpl-btn[hidden],
+.acp-clip-btn[hidden] {
 	display: none;
 }
 @media (hover: hover) and (pointer: fine) {

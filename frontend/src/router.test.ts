@@ -452,26 +452,25 @@ describe("the Manager's routes (Etapa 8B)", () => {
 		expect(appRouteHash(`#/manager/c/${CID}`)).toBe(`#/manager/c/${CID}`);
 	});
 
-	it("its Memoria and Ajustes are its own pages (8B·9), also from the space's address", () => {
+	it("its five pages are its own (8B.1-b §2), also from the space's address", () => {
 		setManager({ name: "manager", sessionId: "s", spaceId: SPACE });
-		expect(parseProjectRoute("#/manager/memory")).toEqual({ projectId: SPACE, page: "memory" });
-		expect(parseProjectRoute("#/manager/settings")).toEqual({ projectId: SPACE, page: "settings" });
-		expect(projectRouteHash({ projectId: SPACE, page: "memory" })).toBe("#/manager/memory");
-		expect(projectRouteHash({ projectId: MANAGER_PENDING, page: "settings" })).toBe(
-			"#/manager/settings",
-		);
-		// The space's project settings are its Ajustes, never a project's.
-		expect(projectRouteHash(parseProjectRoute(`#/projects/${SPACE}/settings`)!)).toBe(
-			"#/manager/settings",
-		);
-		for (const bad of ["#/manager/memory/", "#/manager/settings/x"])
-			expect(parseProjectRoute(bad)).toBeNull();
+		for (const page of ["profile", "memory", "notices", "access", "technical"] as const) {
+			expect(parseProjectRoute(`#/manager/${page}`)).toEqual({ projectId: SPACE, page });
+			expect(projectRouteHash({ projectId: SPACE, page })).toBe(`#/manager/${page}`);
+			expect(projectRouteHash({ projectId: MANAGER_PENDING, page })).toBe(`#/manager/${page}`);
+			expect(parseProjectRoute(`#/manager/${page}/x`)).toBeNull();
+		}
+		expect(parseProjectRoute("#/manager/memory/")).toBeNull();
+		// Ajustes is gone, with no redirect (a personal app): an unknown page.
+		expect(parseProjectRoute("#/manager/settings")).toBeNull();
+		// The space has no project settings: its address names its conversations.
+		expect(projectRouteHash(parseProjectRoute(`#/projects/${SPACE}/settings`)!)).toBe("#/manager");
 	});
 
-	it("its Avisos is a page of its own (8D)", () => {
+	it("its draft is a page of its own (8B.1-b §3)", () => {
 		setManager({ name: "manager", sessionId: "s", spaceId: SPACE });
-		expect(parseProjectRoute("#/manager/notices")).toEqual({ projectId: SPACE, page: "notices" });
-		expect(projectRouteHash({ projectId: SPACE, page: "notices" })).toBe("#/manager/notices");
-		expect(parseProjectRoute("#/manager/notices/x")).toBeNull();
+		expect(parseProjectRoute("#/manager/new")).toEqual({ projectId: SPACE, page: "new" });
+		expect(projectRouteHash({ projectId: SPACE, page: "new" })).toBe("#/manager/new");
+		expect(parseProjectRoute("#/manager/new/x")).toBeNull();
 	});
 });

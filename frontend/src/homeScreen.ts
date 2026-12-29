@@ -26,7 +26,7 @@ export function homeScreen(): HomeScreen {
 export const homeScreenLabel = (h: HomeScreen = homeScreen()) =>
 	OPTIONS().find((o) => o.id === h)?.label ?? "Resumen";
 
-/** Told after a change is saved (Ajustes del Manager repeats the value). */
+/** Told after a change is saved (the Manager's Técnico repeats the value). */
 export const HOME_SCREEN_EVENT = "st:home-screen";
 
 /**

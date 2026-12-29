@@ -611,7 +611,7 @@ function openUserMenu(opener: HTMLElement): void {
 }
 const userMenuBtn = document.getElementById("user-menu-btn") as HTMLButtonElement;
 userMenuBtn.addEventListener("click", () => openUserMenu(userMenuBtn));
-// «Cambiar en Cuenta ›» (Ajustes del Manager): the same menu, from that link.
+// «Cambiar en Cuenta ›» (the Manager's Técnico): the same menu, from that link.
 window.addEventListener("st:open-account", (e) => {
 	const from = (e as CustomEvent<{ opener?: HTMLElement }>).detail?.opener;
 	openUserMenu(from ?? userMenuBtn);

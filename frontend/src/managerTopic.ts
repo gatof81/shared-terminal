@@ -28,21 +28,21 @@ export function managerInfo(): AcpManager | null {
 	return info && info.name === managerRef()?.name ? info : null;
 }
 
-/** The last read failed (its Ajustes and Memoria say so, with «Reintentar»). */
+/** The last read failed (its pages say so, with «Reintentar»). */
 export function managerInfoFailed(): boolean {
 	return failed;
 }
 
 /**
  * It may read no project (none authorized yet): the line that says so, with
- * the way to its Ajustes — on its first use, its empty page wide and its list
+ * the way to its Acceso — on its first use, its empty page wide and its list
  * on a phone (ux-manager §8, «Sin proyectos autorizados»).
  */
 export function noProjectsNotice(cls: string): HTMLElement {
 	const p = el("p", `mgr-noprojects ${cls}`, "Todavía no puede leer ningún proyecto. ");
 	const a = el("a", "mgr-noprojects-link", "Elegí cuáles ›");
 	const space = managerRef()?.spaceId;
-	if (space) a.href = projectRouteHash({ projectId: space, page: "settings" });
+	if (space) a.href = projectRouteHash({ projectId: space, page: "access" });
 	p.append(a);
 	return p;
 }
@@ -161,9 +161,10 @@ export function composerNote(
  * An empty conversation: what it does and what not, which projects it reads,
  * and three suggestions that FILL the field — never send it (ux-manager §8).
  * With no project to read, the suggestions ask nothing of a project
- * (§11.6).
+ * (§11.6). `fill` null: a field already written (a draft that came with its
+ * text, ux-8b1b-detalle §7.2) — no suggestions to write over it.
  */
-export function firstUse(fill: (text: string) => void): HTMLElement {
+export function firstUse(fill: ((text: string) => void) | null): HTMLElement {
 	const box = el("div", "mgr-first");
 	box.setAttribute("role", "status");
 	box.append(
@@ -192,6 +193,7 @@ export function firstUse(fill: (text: string) => void): HTMLElement {
 				"Prefiero los resúmenes en listas cortas",
 				"Trabajo de lunes a viernes",
 			];
+	if (!fill) return box;
 	const list = el("div", "mgr-first-sugg");
 	for (const s of suggestions) list.append(button(s, "btn sm", () => fill(s)));
 	box.append(

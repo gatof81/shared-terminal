@@ -584,8 +584,23 @@ undoes nothing earlier:
 | The context of open and resumable sessions | It is the conversation's history with the model | «Reiniciar contexto» |
 | The messages of the Manager's conversations | They are the person's history; the Manager can reread them | Delete the conversation |
 | Its native memory | Files in its workspace | «Borrar» one (it deletes that file and its index line, but an open conversation may keep what it read until «Reiniciar contexto»), or «Reiniciar memoria completa» (deletes them all) |
+| The transcripts of its sessions, the runner's logs and session files | Files in its workspace | «Reiniciar memoria completa» (deletes them, after raising the epoch) |
 | The knowledge of its space | Rows in the database | «Reiniciar memoria completa» **archives** it: archived is not deleted — the rows stay, and in backups |
+| Temporary copies in its container's `/tmp`: attachments it downloaded, parts of a long read | Copies of what stays in the conversation or the project | Not by a reset: they expire (below) |
 | Backups | Earlier copies | They do not change |
+
+**The two resets.** «Reiniciar contexto» deletes nothing: every conversation starts a new session from
+its next message. «Reiniciar memoria completa» deletes, inside the Manager's container, its memory files
+and a fixed list of its session files — the transcripts under `~/.claude/projects/<p>/` and the runner's
+per-message logs and session files under `.st/acp` — and archives its knowledge; the list, the order and
+the errors are in [ACP_AGENTS.md → The two resets](./ACP_AGENTS.md#the-two-resets-post-apiacpmanagerreset).
+The request names no path: the backend lists by fixed patterns on its bind mount and deletes inside the
+container with each root fixed by it, never following a link. **What it does not delete**: the
+messages, the archived knowledge rows and the backups; what the model provider already received; and
+the temporary copies in the container's `/tmp` — an attachment the runner downloaded
+(`/tmp/st-attach`, kept up to 7 days) and the parts of a long read kept by `st` (`/tmp/st-pages-<uid>`,
+until the next long read or until the container is re-created). The confirmation promises nothing about
+those copies.
 
 The interface says the same when a project is removed: «Desde ahora el Manager no puede leerlo. No
 olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una

@@ -80,7 +80,7 @@ function byName(name: string): AcpAgentInfo | null {
 	return null;
 }
 
-/** Other places showing these rows (Ajustes del Manager): told of every save that landed. */
+/** Other places showing these rows (the Manager's Técnico): told of every save that landed. */
 const savedListeners = new Set<(info: AcpAgentInfo) => void>();
 export function onAgentSaved(fn: (info: AcpAgentInfo) => void): void {
 	savedListeners.add(fn);
@@ -464,7 +464,7 @@ function savedSelect(
 }
 
 /**
- * How a model/effort row speaks of its agent. The Manager's Ajustes name it
+ * How a model/effort row speaks of its agent. The Manager's Técnico names it
  * «el Manager» (never its id, ux-manager §7) without the adapter's jargon,
  * and carry one help line of their own for both selectors — so the rows
  * drop their «Se aplica cuando… esté libre» notes there.
