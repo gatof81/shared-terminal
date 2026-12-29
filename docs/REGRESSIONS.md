@@ -39,7 +39,7 @@ angulares, o `manual` si no hay test. Prefijos:
 | `b/` | `backend/src/` | CI «Backend» (vitest, SQLite real por `sqliteDb.testutil.ts`, Docker simulado) |
 | `f/` | `frontend/src/` | CI «Frontend» (vitest) |
 | `e2e/` | `frontend/e2e/` | CI «e2e» (Playwright `desktop` + `mobile` + `webkit`, contra el mock `e2e/mockBackend.ts`: **sin backend real**) |
-| `img:` | `session-image/smoke-test.sh`, `b/tmuxClients.smoke.ts`, `b/fsWrite.smoke.ts` | Workflow «Session Image» (Docker real; solo cuando cambian `session-image/**` o `dockerManager.ts`) |
+| `img:` | `session-image/smoke-test.sh`, `b/tmuxClients.smoke.ts`, `b/fsWrite.smoke.ts`, `b/browser/browser.smoke.ts` | Workflow «Session Image» (Docker real). Corre en cada PR: el humo, cuando el diff toca sus entradas (`INPUTS` de `session-image.yml`: `session-image/`, `b/browser/`, `dockerManager.ts`, `imagePins.ts`, `dockerErrors.ts`, `workspaceWrite.ts`, los dos `*.smoke.ts` y el workflow); el check obligatorio es «Session image gate» |
 | `ops/` | `ops/test/` | CI «ops» (shell, Docker simulado) |
 | `lab/` | `experiments/acp-agents/` | **Manual**, laboratorio con Docker real y el agente determinista `st-test-agent` (`lab-st.sh`) |
 | `iso/` | `experiments/5a-isolation/` | **Manual**, laboratorio de Docker simulado (`local/lab.sh`) |
