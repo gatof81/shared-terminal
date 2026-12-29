@@ -143,11 +143,11 @@ run)
 	echo "  ok: $TIMG, migrations up to $TMAX"
 
 	echo "── 3. the target's backend on the lab's copy (its boot migrates) ──"
-	lab_app_ours && docker rm -f "$LAB_APP" >/dev/null || stop "could not stop the lab's backend"
+	lab_app_ours && remove_container "$LAB_APP" || stop "could not stop the lab's backend"
 	copy_schema "$BASE" "$LAB_DIR/db" >"$OUT/schema-before.jsonl" # for the schema's diff only: a failure is said there
 	boot_on_copy "$LAB_APP" "$TIMG" "$LAB_DIR/db" "$LAB_DIR/ws" "$OUT/target-boot.log" "${LBL[@]}" || stop "the target did not start (target-boot.log)"
 	chk "the target ${SHA:0:12} answers /health on the lab's copy (target-boot.log)" "$BOOTED" yes
-	docker rm -f "$LAB_APP" >/dev/null || stop "could not stop the target's backend"
+	remove_container "$LAB_APP" || stop "could not stop the target's backend"
 	copy_snapshot "$TIMG" "$LAB_DIR/db" >"$OUT/snap-migrated.txt" && test -s "$OUT/snap-migrated.txt" || stop "could not read the migrated copy"
 	chk "ledger at the target's last migration" "$(snap_field ledger "$OUT/snap-migrated.txt")" "$TMAX $TMAX"
 	chk "integrity_check after the migration" "$(snap_field integrity "$OUT/snap-migrated.txt")" ok
@@ -162,7 +162,7 @@ run)
 	echo "── 4. the previous image ${BASE:7:12} on the new schema: the rollback ──"
 	boot_on_copy "$LAB_APP" "$BASE" "$LAB_DIR/db" "$LAB_DIR/ws" "$OUT/rollback-boot.log" "${LBL[@]}" || stop "the previous image did not start (rollback-boot.log)"
 	chk "the previous image ${BASE:7:12} answers /health on the migrated copy (rollback-boot.log)" "$BOOTED" yes
-	docker rm -f "$LAB_APP" >/dev/null || stop "could not stop the previous image's backend"
+	remove_container "$LAB_APP" || stop "could not stop the previous image's backend"
 
 	echo "── 5. the restore of $LBK (--force), then the lab's backend ──"
 	lab_restore "$BASE" "/ws/.backups/$LBK" "$OUT/restore.log" --force ||
