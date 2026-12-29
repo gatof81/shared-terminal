@@ -21,9 +21,9 @@ de pruebas focalizado de §8. En los ejemplos el Manager se llama «Ada».
   Resource not found») hasta un «Reiniciar contexto». Es la razón para incluirlo, no el texto (§6, D1).
 - **El registro del runner no guarda el texto del pedido** (solo su número), pero sí la respuesta entera y la salida de
   cada herramienta [M]. Entra a la lista igual.
-- **Cuatro decisiones para `@architect`** (§6): el criterio de `conv/*.json` (D1), el orden y la carrera con un
-  mensaje que entra durante la purga (D2), los dos patrones de `/tmp` (D3), y el camino de borrado para `.st/acp`,
-  porque `deleteStateEntry` hoy solo llega a `.st/claude-state` (D4).
+- **Cuatro decisiones, resueltas por `@architect`** (§6): `conv/*.json` entra (D1), el orden de la spec y la carrera
+  con un mensaje que entra durante la purga (D2), `/tmp` queda fuera (D3), y `.st/acp` se borra por el mismo camino
+  dentro del contenedor (D4).
 
 ---
 
@@ -131,7 +131,7 @@ nombre queda.
 | R1 | `log/m-<n>.ndjson` y `log/m-<n>.other-<ts>.ndjson` (`^m-\d+(\.other-\d+)?\.ndjson$`) | archivo | registro por mensaje |
 | R2 | `conv/UUID.json` y `session.json` | archivo | sesión que apuntaría a una transcripción borrada (D1) |
 
-**Raíz `/tmp`:** según D3. Mi recomendación es dejarla fuera.
+**Raíz `/tmp`:** fuera de la purga (D3).
 
 **Fuera de la lista, y por qué:** `sessions/`, `session-env/`, `shell-snapshots/`, `backups/`, `cache/`, `plugins/`,
 `skills/`, `.credentials.json`, `settings.json`, `CLAUDE.md`, `~/.claude.json` y `/tmp/st-acp-runner.log` no tienen texto
@@ -155,52 +155,40 @@ backups quedan, como dice la confirmación nueva de la spec.
    `st-attach` y en la transcripción.
 4. **Después de «Reiniciar contexto»**, en la conversación del adjunto el Manager dijo que no había ningún adjunto. El
    archivo seguía en `/tmp/st-attach/8/`, pero el encabezado del mensaje nuevo no lo nombra. Es lo esperado: un adjunto
-   se nombra en el mensaje que lo trae. Lo anoto porque D3 depende de esto.
+   se nombra en el mensaje que lo trae. Es parte de por qué `/tmp` queda fuera (D3).
 
 ---
 
-## 6. Decisiones para `@architect`
+## 6. Decisiones (resueltas)
 
-Ninguna cambia la spec acá: son lo que la medición contradice o deja abierto.
+Las resolvió `@architect` en la revisión del PR #1530. Son lo que implementa el PR 4.
 
-**D1. `conv/*.json` entra sin tener texto.** La spec §6 pide «solo lo que contenga texto de conversaciones», y su punto
-3 incluye `conv/*.json` «porque ya no sirven». Medido: no tiene texto, pero si sobrevive a la transcripción que apunta
-y la época no subió, la conversación falla en cada mensaje (§5.2). **Recomiendo:** dejarlo en la lista (R2) y escribir
-la razón en el código. Es lo que hace segura la purga en cualquier orden y ante una falla a mitad de camino.
+- **D1 — aceptada.** `conv/UUID.json` y `session.json` entran (R2) aunque no tengan texto. La razón (§5.2) va escrita
+  en el código.
+- **D2, orden — el de la spec:** memoria → archivo → época → purga. Si la época no sube (ocupado), `409 busy` y no se
+  purga nada.
+- **D2, carrera.** Con la época ya subida, se vuelve a preguntar `hasRunning` antes de empezar la purga y antes de cada
+  pasada. Si hay un mensaje corriendo, la purga se detiene y responde `busy` con lo borrado; repetir completa. Nunca se
+  borra el `m-<n>.ndjson` de un mensaje en curso. La ventana entre el chequeo y el borrado se acepta y se documenta; no
+  se agrega un bloqueo de la cola.
+- **D3 — fuera de la purga.** La confirmación no promete nada sobre `/tmp`. `SECURITY.md` «The two resets» dice
+  explícitamente que esas copias temporales no se borran y cuánto duran.
+- **D4 — aceptada.** El mismo borrado dentro del contenedor, con la raíz `.st/acp` fijada por el backend.
 
-**D2. Orden y carrera.**
-- **Orden:** la spec dice «primero lo de hoy (…corte de contexto), después la purga». El código de hoy sube la época al
-  final (`managerReset.ts:137`), y un mensaje que empezó en el medio deja la época igual y responde `busy`.
-  **Recomiendo el orden de la spec:** memoria → archivo → época → purga. Con la época arriba ninguna sesión vieja se
-  reanuda, aunque la purga falle a mitad (§5.2). Si se mantiene la época al final, R2 tiene que borrarse antes que T1.
-- **Carrera:** el chequeo de `busy` es al principio. Un mensaje reclamado durante la purga abre una sesión nueva. Su
-  transcripción y su `m-<n>.ndjson` son de la lista, y se pueden borrar mientras corre. Sin su log, `judgeInterrupted`
-  (`runner.mjs:1355`) no sabe si el pedido salió, y si el runner se cae puede volver a mandarlo (`runner.mjs:1145`). **Recomiendo:**
-  antes de borrar R1, volver a preguntar `hasRunning` y no tocar el log de un mensaje que corre. Al final, si hay uno
-  corriendo, responder `busy` con lo borrado, como hoy, para que repetir el reinicio complete. No lo medí: es un caso de
-  test (B7).
-
-**D3. `/tmp/st-attach` y `/tmp/st-pages-<uid>` tienen texto y la spec no los nombra.**
-- `st-attach` es una copia de un adjunto que queda en la conversación y en lo compartido del proyecto. Se poda a los 7
-  días.
-- `st-pages` es una copia de lo que leyó de un proyecto, que sigue en el proyecto. Dura indefinidamente si no hay otra
-  lectura larga.
-- Ninguno de los dos lo puede abrir una sesión nueva: el hook solo deja `Read` en la memoria y los adjuntos del
-  mensaje, y `st page` pide un id al azar de 16 hex.
-- Borrarlos necesita ejecutar en el contenedor fuera del workspace. Para un borrado que falla cerrado, también hay
-  que listar ahí: hoy se lista sobre el bind mount del workspace (`listWorkspaceDir`), y `/tmp` no está en él.
-- **Recomiendo dejarlos fuera** y que el texto no prometa lo contrario: «Quedan tus conversaciones y lo escrito en
-  ellas» ya cubre el adjunto. La alternativa es agregarlos con un listado y un borrado nuevos en el contenedor. Es más
-  código para dos copias de datos que quedan de todos modos.
-
-**D4. El camino de borrado.** `deleteStateEntry` fija la raíz en `CLAUDE_STATE_DIR` (`agentDisk.ts:126`): llega a T1 y
-T2, no a `.st/acp`. La primitiva que usa (`deleteWorkspaceEntry`, con `root`) acepta otra raíz del contenedor
-(`workspaceWrite.ts:395-422`). **Recomiendo:** el mismo método con la raíz `.st/acp` como parámetro del backend
-(nunca del cliente), dentro del contenedor y sin seguir enlaces, como hoy. Así se cumple «el borrado va por el camino
-que ya existe». El listado de `.st/acp` va por el bind mount, como el de la memoria.
-
-**Fuera de esta medición:** el texto de la confirmación (spec §6) sigue valiendo con la lista de §4. Si D3 queda como
-recomiendo, no hace falta nombrar `/tmp`.
+**De dónde salen [M, C].**
+- **D1:** si sobrevive el archivo de sesión de una transcripción borrada y la época no subió, la conversación falla en
+  cada mensaje (§5.2).
+- **D2:** el código de hoy sube la época al final (`managerReset.ts:137`). Con la época arriba primero, ninguna sesión
+  vieja se reanuda, aunque la purga falle a mitad. Un mensaje reclamado durante la purga abre una sesión nueva. Sin su
+  log, `judgeInterrupted` (`runner.mjs:1355`) no sabe si el pedido salió, y si el runner se cae puede volver a
+  mandarlo (`runner.mjs:1145`).
+- **D3:**
+  - `st-attach` es una copia de un adjunto que queda en la conversación. Se poda a los 7 días (`runner.mjs:1127`).
+  - `st-pages` es una copia de lo leído de un proyecto. Dura 1 h, pero solo se poda en la siguiente lectura larga.
+  - Una sesión nueva no puede abrir ninguno de los dos: el hook y el id al azar de `st page` lo impiden.
+  - Listarlos para fallar cerrado obligaría a ejecutar en el contenedor fuera del bind mount.
+- **D4:** `deleteStateEntry` fija la raíz en `CLAUDE_STATE_DIR` (`agentDisk.ts:126`). `deleteWorkspaceEntry` acepta otra
+  raíz del backend (`workspaceWrite.ts:395-422`). El listado de `.st/acp` va por el bind mount, como el de la memoria.
 
 ---
 
@@ -222,11 +210,11 @@ una carpeta de estado sembrada con los nombres reales de §3:
 | B4 | Repetir completa | Después de B3, un segundo reinicio borra lo que quedó y responde bien. Un reinicio sin nada que purgar responde bien con 0 |
 | B5 | Condiciones de hoy | Ocupado → `409 busy` sin borrar nada. Sesión detenida → `409 session-stopped` sin borrar nada. Sin `confirm` → 400 |
 | B6 | «Reiniciar contexto» | No borra nada de la lista (todo sembrado sobrevive) |
-| B7 | Carrera (D2) | Un mensaje pasa a `running` entre la época y la purga: su `m-<n>.ndjson` sobrevive, y la respuesta es `busy` con lo borrado |
-| B8 | Orden (D2) | Con la purga cortada a mitad, la época ya subió (o, si se decide al revés, R2 se borró antes que T1). Se comprueba en la falsa con el orden de las llamadas |
+| B7 | Carrera (D2) | Un mensaje pasa a `running` entre la época y la purga, o entre dos pasadas: la purga se detiene, su `m-<n>.ndjson` sobrevive y la respuesta es `busy` con lo borrado. Repetir el reinicio con el mensaje terminado completa |
+| B8 | Orden (D2) | En la falsa, el orden de las llamadas es memoria → archivo → época → purga. Si la época no sube (ocupado), `409 busy` y ninguna llamada de borrado de la purga. Con la purga cortada a mitad, la época ya subió |
 | B9 | Más de una página | Más archivos que el tope de un listado (200 por carpeta): todos se borran en varias pasadas |
 | B10 | La lista en el código | Un test que fija los patrones (los de §4, ni más ni menos), igual que el de la memoria |
-| B11 | Texto | `managerWords.ts`: la confirmación nueva dice lo que se borra y lo que queda, y no dice «olvida». `SECURITY.md` «The two resets» con la fila nueva |
+| B11 | Texto | `managerWords.ts`: la confirmación nueva dice lo que se borra y lo que queda, no dice «olvida» y no nombra `/tmp`. `SECURITY.md` «The two resets»: la fila nueva, y que las copias temporales de `/tmp` (`st-attach`, 7 días; `st-pages`, 1 h o hasta la próxima lectura larga) no se borran (D3) |
 
 ### 7.2 Frontend: PR 1 a 3
 
@@ -259,7 +247,7 @@ En el mismo laboratorio, con la rama candidata (`experiments/e8b1b-qa`), datos f
 | V4 | Reinicio con una sesión abierta en reposo, y un mensaje después | Su transcripción no reaparece (§5.1) |
 | V5 | Lo que no se toca | Los mensajes del espacio siguen (cantidad igual en la base). Lo anotado queda archivado. Proyectos autorizados, perfil, modelo y `CLAUDE.md` iguales |
 | V6 | La confirmación en la interfaz | El texto nuevo, con la cantidad de recuerdos |
-| V7 | Si D3 se decide «adentro» | En «después», cero en `st-attach` y `st-pages-<uid>`, con el parche de `/tmp` del laboratorio puesto |
+| V7 | ~~`/tmp` adentro~~ | **No aplica** (D3: `/tmp` queda fuera). En «después», `st-attach` y `st-pages-<uid>` siguen, como dice `SECURITY.md` |
 
 PR 1 a 3 en el navegador, con el mock y una pasada por la app real del laboratorio: las cinco páginas, un borrador
 enviado y uno abandonado, y «Preguntarle…» con un proyecto marcado y otro sin marcar. **Sin validar por diseño:** Safari
