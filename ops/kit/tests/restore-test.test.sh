@@ -70,7 +70,7 @@ STAYS='case $1 in rm) echo "Error response from daemon: cannot kill" >&2; return
 GONE='case $1 in image) return 1 ;; esac'
 out=$(cleanrun "$STAYS" 0); rc=$?
 ok "cleanup on a double whose rm fails: the step is not OK, exits 1" '[ "$rc" = 1 ] && [ "$(tail -1 <<<"$out")" = "RESULT restore-test FAIL rc=1" ]'
-ok "cleanup on a double whose rm fails: never says it removed the container, says what it left" '! grep -E "removed.*st-restore-test-old" <<<"$out" >/dev/null && grep -q "NOT REMOVED: container st-restore-test-old-r9-X" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -q "^  FAIL: the cleanup left .*: st-ops cleanup-plan lists it, cleanup <plan> removes it$" <<<"$out"'
+ok "cleanup on a double whose rm fails: never says it removed the container, says what it left" '! grep -E "removed.*st-restore-test-old" <<<"$out" >/dev/null && grep -q "NOT REMOVED: container st-restore-test-old-r9-X" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -q "^  FAIL: the cleanup left .*: root removes it on this host$" <<<"$out"'
 ok "cleanup that leaves something withdraws the rollback evidence file, and says so" '! [ -e "$T/rollback-evidence.txt" ] && grep -q "^  rollback evidence withdrawn: " <<<"$out"'
 out=$(cleanrun "$STAYS" 1); rc=$?
 ok "cleanup that leaves something keeps a failed step's own status" '[ "$(tail -1 <<<"$out")" = "RESULT restore-test FAIL rc=1" ]'
