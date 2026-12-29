@@ -41,6 +41,7 @@
 import { dbQuery } from "../db.js";
 import type { AcpAgents } from "./agents.js";
 import { type KnowledgeRow, knowledgeListView, NEXT_JOIN } from "./knowledge.js";
+import { AcpRefusal } from "./refusal.js";
 import { foldedMatches, ftsQuery, type Snippet, snippetOf, termsOf } from "./searchText.js";
 
 export const QUERY_MIN = 2;
@@ -72,15 +73,7 @@ export const GROUP_SCAN_MAX = 5000;
 /** Characters of a message shown in a saved row. */
 const EXCERPT = 280;
 
-export class SearchError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class SearchError extends AcpRefusal {}
 
 // ── Rows ────────────────────────────────────────────────────────────────────
 

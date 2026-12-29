@@ -22,7 +22,7 @@ import { pipeline } from "node:stream/promises";
 import express, { type NextFunction, type Request, type Response, Router } from "express";
 import rateLimit from "express-rate-limit";
 import multer from "multer";
-import { type AgentDisk, AgentDiskError } from "../acp/agentDisk.js";
+import type { AgentDisk } from "../acp/agentDisk.js";
 import { memoryEntries, readAgentMemory, readStateFile } from "../acp/agentMemory.js";
 import { type AgentSkills, cleanSkillSource } from "../acp/agentSkills.js";
 import {
@@ -43,25 +43,24 @@ import {
 	TaskRunningElsewhereError,
 	WorkNotActiveError,
 } from "../acp/agents.js";
-import { ChangesError, ManagerChanges } from "../acp/changes.js";
+import { ManagerChanges } from "../acp/changes.js";
 import { claimPause } from "../acp/claimPause.js";
 import { CONTEXT_REASONS, type ContextReason, renderContextBlock } from "../acp/contextBlock.js";
 import { readyCounts, scopedTask } from "../acp/continuation.js";
 import {
 	AcpConversations,
 	BATCH_MAX,
-	ConversationError,
 	type ConversationRow,
 	conversationView,
 	type Recipients,
 } from "../acp/conversations.js";
 import { Digests } from "../acp/digest.js";
 import { ExternalWaits, WaitError } from "../acp/externalWaits.js";
-import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
+import { AcpKnowledge, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
-import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
+import { MAX_MESSAGE_TEMPLATES, MessageTemplates } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
 	cleanSecretName,
@@ -69,9 +68,9 @@ import {
 	RESERVED_SECRETS,
 	redactDeep,
 	redactorFor,
-	SecretError,
 } from "../acp/projectSecrets.js";
-import { ReminderError, type ReminderRow, Reminders, reminderView } from "../acp/reminders.js";
+import { AcpRefusal } from "../acp/refusal.js";
+import { type ReminderRow, Reminders, reminderView } from "../acp/reminders.js";
 import {
 	AcpSearch,
 	GROUPS,
@@ -79,7 +78,6 @@ import {
 	MORE_PAGE_MAX,
 	QUERY_MAX,
 	QUERY_MIN,
-	SearchError,
 } from "../acp/search.js";
 import {
 	LIBRARY_PAGE,
@@ -88,7 +86,6 @@ import {
 	SHARED_BATCH_MAX,
 	SHARED_KINDS,
 	SHARED_UPLOAD_MAX_BYTES,
-	SharedError,
 	type SharedKind,
 	type SharedRow,
 	type SharedStore,
@@ -96,9 +93,9 @@ import {
 	sharedTypeOf,
 	sharedView,
 } from "../acp/shared.js";
-import { AcpTasks, type TaskActor, TaskError, taskView } from "../acp/tasks.js";
+import { AcpTasks, type TaskActor, taskView } from "../acp/tasks.js";
 import { closingWaits, waitView } from "../acp/waitRow.js";
-import { type AcpWorks, WorkError, workDir, workView } from "../acp/works.js";
+import { type AcpWorks, workDir, workView } from "../acp/works.js";
 import { type AuthedRequest, requireAuth } from "../auth.js";
 import type { BrowserManager } from "../browser/manager.js";
 import { registerBrowserRoutes } from "../browser/routes.js";
@@ -351,21 +348,12 @@ export function buildAcpRouter(
 				}
 			: {}),
 	});
-	const refuse = (res: Response, err: unknown) => {
-		if (err instanceof ConversationError)
-			return void res.status(err.status).json({ error: err.code, ...err.detail });
-		if (
-			!(err instanceof WorkError) &&
-			!(err instanceof TaskError) &&
-			!(err instanceof SecretError) &&
-			!(err instanceof WaitError)
-		)
-			throw err;
-		res.status(err.status).json({ error: err.code, ...err.detail });
-	};
 	const wrap =
 		(fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) =>
 			fn(req, res).catch((err) => {
+				// The one mapper of a service's refusal to HTTP (acp/refusal.ts).
+				if (err instanceof AcpRefusal && !res.headersSent)
+					return void res.status(err.status).json({ error: err.code, ...err.detail });
 				logger.error(`[acp] ${req.method} ${req.path}: ${(err as Error).message}`);
 				if (!res.headersSent) res.status(500).json({ error: "internal" });
 			});
@@ -510,12 +498,7 @@ export function buildAcpRouter(
 			if (c.kind !== "agent" || acp.current(c.agent).profile !== "manager")
 				return void res.status(403).json({ error: "manager-only" });
 			res.setHeader("Cache-Control", "no-store");
-			try {
-				res.json(await changes.read(acp.current(c.agent), c.key, req.query));
-			} catch (err) {
-				if (!(err instanceof ChangesError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			res.json(await changes.read(acp.current(c.agent), c.key, req.query));
 		}),
 	);
 
@@ -782,14 +765,8 @@ export function buildAcpRouter(
 			// Checked against the message's final scope, before anything is written.
 			let files: SharedRow[] = [];
 			if (hasAttachments && shared) {
-				try {
-					files = await shared.attachable(owner, attachments, scope);
-					await shared.attach(owner, clientId as string, files);
-				} catch (err) {
-					if (err instanceof SharedError)
-						return void res.status(err.status).json({ error: err.code, ...err.detail });
-					throw err;
-				}
+				files = await shared.attachable(owner, attachments, scope);
+				await shared.attach(owner, clientId as string, files);
 			}
 			const from = c.kind === "owner" ? "owner" : c.agent.name;
 			const sent: Array<{ message: MessageRow; replayed: boolean }> = [];
@@ -913,21 +890,17 @@ export function buildAcpRouter(
 					return void res.status(400).json({ error: "not-in-project", agent: target.name });
 				origin = conv.id;
 			}
-			try {
-				const r = await works.create({
-					conversationId: origin,
-					ownerUserId: owner,
-					createdBy: c.kind === "owner" ? "owner" : c.agent.name,
-					target,
-					id,
-					base: typeof base === "string" ? base : null,
-				});
-				res
-					.status(r.created ? 201 : 200)
-					.json({ ...workView({ ...r.work, agent: target.name }), base: r.base ?? null });
-			} catch (err) {
-				refuse(res, err);
-			}
+			const r = await works.create({
+				conversationId: origin,
+				ownerUserId: owner,
+				createdBy: c.kind === "owner" ? "owner" : c.agent.name,
+				target,
+				id,
+				base: typeof base === "string" ? base : null,
+			});
+			res
+				.status(r.created ? 201 : 200)
+				.json({ ...workView({ ...r.work, agent: target.name }), base: r.base ?? null });
 		}),
 	);
 
@@ -963,18 +936,14 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const found = await ownWork(req, res);
 			if (!found) return;
-			try {
-				// Closing cancels the work's open waits (v44 trigger): say so.
-				const closed = await closingWaits(
-					acp,
-					{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
-					() => works.close(found.w),
-				);
-				acp.workClosed(found.w.agent_id);
-				res.json(workView({ ...closed, agent: found.agent.name }));
-			} catch (err) {
-				refuse(res, err);
-			}
+			// Closing cancels the work's open waits (v44 trigger): say so.
+			const closed = await closingWaits(
+				acp,
+				{ ownerUserId: found.w.owner_user_id, agentId: found.w.agent_id, context: found.w.id },
+				() => works.close(found.w),
+			);
+			acp.workClosed(found.w.agent_id);
+			res.json(workView({ ...closed, agent: found.agent.name }));
 		}),
 	);
 	router.post(
@@ -982,13 +951,7 @@ export function buildAcpRouter(
 		wrap(async (req, res) => {
 			const found = await ownWork(req, res);
 			if (!found) return;
-			try {
-				res.json(
-					workView({ ...(await works.clean(found.w, found.agent)), agent: found.agent.name }),
-				);
-			} catch (err) {
-				refuse(res, err);
-			}
+			res.json(workView({ ...(await works.clean(found.w, found.agent)), agent: found.agent.name }));
 		}),
 	);
 
@@ -1058,13 +1021,7 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
 				return void res.status(409).json({ error: "execution-ended" });
-			try {
-				await fn(ownerOf(c), actorOf(c), req, res);
-			} catch (err) {
-				if (err instanceof KnowledgeError)
-					return void res.status(err.status).json({ error: err.code, ...err.detail });
-				throw err;
-			}
+			await fn(ownerOf(c), actorOf(c), req, res);
 		});
 
 	// GET /knowledge?projectId=&q=&scope=project|global&author=&category=&state=live|current|unverified|stale30|superseded|invalidated|all&before=
@@ -1132,11 +1089,7 @@ export function buildAcpRouter(
 			// `st send`, waits and secrets. Reading the board is not acting.
 			if (c.kind === "agent" && req.method !== "GET" && !(await acp.runningIn(c.agent, c.key)))
 				return void res.status(409).json({ error: "execution-ended" });
-			try {
-				await fn(ownerOf(c), actorOf(c), req, res);
-			} catch (err) {
-				refuse(res, err);
-			}
+			await fn(ownerOf(c), actorOf(c), req, res);
 		});
 
 	// POST /tasks {title, description?, type?, parentId?, goal?, assignee?, reviewer?,
@@ -1485,10 +1438,6 @@ export function buildAcpRouter(
 	// while a message the PERSON wrote runs (rule 3: checked on the message in
 	// course, not its root). 201 with the reminder, 200 `existing` when the
 	// same one is already open; `dueAt`/`quiet` say when it really arrives.
-	const reminderRefusal = (res: Response, err: unknown) => {
-		if (!(err instanceof ReminderError)) throw err;
-		res.status(err.status).json({ error: err.code, ...err.detail });
-	};
 	router.post(
 		"/manager/reminders",
 		wrap(async (req, res) => {
@@ -1498,14 +1447,10 @@ export function buildAcpRouter(
 				return void res.status(403).json({ error: "manager-only" });
 			const running = await acp.runningIn(c.agent, c.key);
 			if (!running) return void res.status(409).json({ error: "execution-ended" });
-			try {
-				const r = await reminders.declare(acp.current(c.agent), running, req.body);
-				res
-					.status(r.existing ? 200 : 201)
-					.json({ ...reminderView(r.row, r.profile), existing: r.existing });
-			} catch (err) {
-				reminderRefusal(res, err);
-			}
+			const r = await reminders.declare(acp.current(c.agent), running, req.body);
+			res
+				.status(r.existing ? 200 : 201)
+				.json({ ...reminderView(r.row, r.profile), existing: r.existing });
 		}),
 	);
 	// GET /manager/reminders — the person's: open ones and the last 30 days'.
@@ -1530,12 +1475,8 @@ export function buildAcpRouter(
 			const id = Number(req.params.id);
 			if (!Number.isSafeInteger(id) || id < 1)
 				return void res.status(404).json({ error: "reminder-not-found" });
-			try {
-				const w = await fn(owner, id, req.body);
-				res.json(reminderView(w, await acp.managerProfile(owner)));
-			} catch (err) {
-				reminderRefusal(res, err);
-			}
+			const w = await fn(owner, id, req.body);
+			res.json(reminderView(w, await acp.managerProfile(owner)));
 		});
 	router.post(
 		"/manager/reminders/:id/done",
@@ -1603,18 +1544,13 @@ export function buildAcpRouter(
 			const owner = ownerOnly(res);
 			if (!owner) return;
 			res.setHeader("Cache-Control", "no-store");
-			try {
-				res.json(
-					await resetManager(
-						{ acp, knowledge, files: MANAGER_NATIVE_MEMORY ? managerFiles : null },
-						owner,
-						req.body,
-					),
-				);
-			} catch (err) {
-				if (!(err instanceof ManagerResetError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			res.json(
+				await resetManager(
+					{ acp, knowledge, files: MANAGER_NATIVE_MEMORY ? managerFiles : null },
+					owner,
+					req.body,
+				),
+			);
 		}),
 	);
 
@@ -1638,15 +1574,7 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			if (!memoryDisk || !MANAGER_NATIVE_MEMORY)
 				return void res.status(503).json({ error: "unavailable" });
-			try {
-				res.json(await deleteManagerMemory({ acp, disk: memoryDisk }, owner, req.params.file));
-			} catch (err) {
-				if (err instanceof ManagerResetError)
-					return void res.status(err.status).json({ error: err.code, ...err.detail });
-				if (err instanceof AgentDiskError)
-					return void res.status(err.status).json({ error: err.code, ...err.detail });
-				throw err;
-			}
+			res.json(await deleteManagerMemory({ acp, disk: memoryDisk }, owner, req.params.file));
 		}),
 	);
 
@@ -1955,12 +1883,7 @@ export function buildAcpRouter(
 			if (!disk) return void res.status(503).json({ error: "unavailable" });
 			const agent = await acp.byName(owner, req.params.name);
 			if (!agent) return void res.status(404).json({ error: "agent-not-found" });
-			try {
-				await fn(agent, disk, req, res);
-			} catch (err) {
-				if (!(err instanceof AgentDiskError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			await fn(agent, disk, req, res);
 		});
 	// Per caller, not per IP (agents share the sessions network's address).
 	const diskLimit = (scope: string, limit: number) =>
@@ -2045,12 +1968,7 @@ export function buildAcpRouter(
 			// none installed, listed or removed through here, by any method (spec-8b1a §2).
 			if (agent.profile === "manager")
 				return void res.status(403).json({ error: "manager-no-skills" });
-			try {
-				await fn(agent, skills, req, res);
-			} catch (err) {
-				if (!(err instanceof AgentDiskError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			await fn(agent, skills, req, res);
 		});
 	// Each call is a docker exec; an install, two fetches from GitHub.
 	const skillsLimit = diskLimit(
@@ -2105,11 +2023,7 @@ export function buildAcpRouter(
 			res.setHeader("Cache-Control", "no-store");
 			if (!(await acp.ownsProject(owner, req.params.pid)))
 				return void res.status(404).json({ error: "project-not-found" });
-			try {
-				await fn(owner, req, res);
-			} catch (err) {
-				refuse(res, err);
-			}
+			await fn(owner, req, res);
 		});
 	// GET /projects/:pid/automation[?before=] — mode, repo, read state, open waits, record page.
 	router.get(
@@ -2184,12 +2098,7 @@ export function buildAcpRouter(
 				if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== req.params.id)
 					return void res.status(404).json({ error: "template-not-found" });
 			}
-			try {
-				await fn(owner, id, req, res);
-			} catch (err) {
-				if (!(err instanceof TemplateError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
+			await fn(owner, id, req, res);
 		});
 	router.get(
 		"/message-templates",
@@ -2298,15 +2207,11 @@ export function buildAcpRouter(
 			}
 			const a = await agentSecrets(res);
 			if (!a) return;
-			try {
-				const values = await secrets.values(a.owner, a.projectId, only);
-				logger.info(
-					`[acp] secrets read by @${a.agent.name} for message #${a.running.id}: ${Object.keys(values).join(", ") || "(none)"}`,
-				);
-				res.json(values);
-			} catch (err) {
-				refuse(res, err);
-			}
+			const values = await secrets.values(a.owner, a.projectId, only);
+			logger.info(
+				`[acp] secrets read by @${a.agent.name} for message #${a.running.id}: ${Object.keys(values).join(", ") || "(none)"}`,
+			);
+			res.json(values);
 		}),
 	);
 
@@ -2317,11 +2222,7 @@ export function buildAcpRouter(
 			const owner = ownerOnly(res);
 			if (!owner) return;
 			res.setHeader("Cache-Control", "no-store");
-			try {
-				await fn(owner, req, res);
-			} catch (err) {
-				refuse(res, err);
-			}
+			await fn(owner, req, res);
 		});
 
 	// POST /conversations {projectId, title, clientRequestId} — idempotent by
@@ -2560,15 +2461,6 @@ export function buildAcpRouter(
 
 	// ── Search, saved messages, pinned topics (#147, owner) ─────────────────
 
-	const searchRoute = (fn: (owner: string, req: Request, res: Response) => Promise<void>) =>
-		conversationRoute(async (owner, req, res) => {
-			try {
-				await fn(owner, req, res);
-			} catch (err) {
-				if (!(err instanceof SearchError)) throw err;
-				res.status(err.status).json({ error: err.code, ...err.detail });
-			}
-		});
 	// Typing searches: the client waits 250 ms, this bounds a runaway one.
 	const searchLimit = rateLimit({
 		windowMs: 60_000,
@@ -2598,7 +2490,7 @@ export function buildAcpRouter(
 	router.get(
 		"/search",
 		searchLimit,
-		searchRoute(async (owner, req, res) => {
+		conversationRoute(async (owner, req, res) => {
 			const q = queryOf(req, res);
 			if (q === null) return;
 			const projectId = req.query.projectId;
@@ -2636,7 +2528,7 @@ export function buildAcpRouter(
 	router.get(
 		"/conversations/:id/search",
 		searchLimit,
-		searchRoute(async (owner, req, res) => {
+		conversationRoute(async (owner, req, res) => {
 			const q = queryOf(req, res);
 			if (q === null) return;
 			const conv = await conversations.get(owner, req.params.id);
@@ -2658,7 +2550,7 @@ export function buildAcpRouter(
 	};
 	router.put(
 		"/messages/:id/saved",
-		searchRoute(async (owner, req, res) => {
+		conversationRoute(async (owner, req, res) => {
 			const id = messageIdOf(req, res);
 			if (id === null) return;
 			const r = await search.save(owner, id);
@@ -2667,7 +2559,7 @@ export function buildAcpRouter(
 	);
 	router.delete(
 		"/messages/:id/saved",
-		searchRoute(async (owner, req, res) => {
+		conversationRoute(async (owner, req, res) => {
 			const id = messageIdOf(req, res);
 			if (id === null) return;
 			await search.unsave(owner, id);
@@ -2679,7 +2571,7 @@ export function buildAcpRouter(
 	// {items: [{messageId, savedAt, …, exists}], next}.
 	router.get(
 		"/saved",
-		searchRoute(async (owner, req, res) => {
+		conversationRoute(async (owner, req, res) => {
 			const b = req.query.before;
 			const p = req.query.projectId;
 			if (
@@ -2829,10 +2721,6 @@ export function buildAcpRouter(
 				fieldNameSize: 16,
 			},
 		}).single("file");
-		const refuseShared = (res: Response, err: unknown) => {
-			if (!(err instanceof SharedError)) throw err;
-			res.status(err.status).json({ error: err.code, ...err.detail });
-		};
 		const sharedId = (req: Request): number | null => {
 			const n = Number(req.params.id);
 			return Number.isSafeInteger(n) && n > 0 && String(n) === req.params.id ? n : null;
@@ -2905,16 +2793,12 @@ export function buildAcpRouter(
 							.json({ error: "too-large", maxBytes: SHARED_UPLOAD_MAX_BYTES });
 					return void res.status(400).json({ error: "bad-upload" });
 				}
-				try {
-					const row = await shared.put({
-						...where,
-						tmpPath: file.path,
-						originalName: file.originalname,
-					});
-					res.status(201).json(sharedView(row));
-				} catch (e) {
-					refuseShared(res, e);
-				}
+				const row = await shared.put({
+					...where,
+					tmpPath: file.path,
+					originalName: file.originalname,
+				});
+				res.status(201).json(sharedView(row));
 			}),
 		);
 

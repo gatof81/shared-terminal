@@ -79,6 +79,7 @@ import { continuationDestination } from "./continuationEngine.js";
 import { Digests } from "./digest.js";
 import { externalText } from "./externalText.js";
 import { ProjectSecrets } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 import { Reminders } from "./reminders.js";
 import { WAIT_STOPPED_SQL, waitDeliverySql } from "./waitDelivery.js";
 import {
@@ -240,15 +241,7 @@ const DEPLOYS_SCANNED = 10;
 /** A project's mode as an agent is told it: its automation, or `stopped` when active but the server-wide stop is on. */
 type ProjectMode = Automation | "stopped";
 
-export class WaitError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class WaitError extends AcpRefusal {}
 
 /** The project's automation, as Ajustes reads it and the `automation` frame carries it. */
 function projectView(p: ProjectRow) {

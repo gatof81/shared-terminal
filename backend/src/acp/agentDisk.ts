@@ -33,6 +33,7 @@ import {
 	writeWorkspaceFile,
 } from "../workspaceWrite.js";
 import type { AgentRow } from "./agents.js";
+import { AcpRefusal } from "./refusal.js";
 
 /** `~/.claude` of every agent, as the entrypoint lays it out. */
 export const CLAUDE_STATE_DIR = `${CONTAINER_WORKSPACE}/.st/claude-state`;
@@ -41,15 +42,7 @@ const READ_TIMEOUT_MS = 15_000;
 
 export type Docker = Pick<DockerManager, "execCapture" | "runningContainerId">;
 
-export class AgentDiskError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class AgentDiskError extends AcpRefusal {}
 
 /**
  * Reads one regular file of `root` (never through a symlink, the root
