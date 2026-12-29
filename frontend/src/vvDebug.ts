@@ -5,9 +5,12 @@
  * mode, so the numbers have to come from the device — the same way #739
  * settled the keyboard). Temporary: it goes away with the fix.
  *
- * `?vvdebug=1` turns it on in this browser, `?vvdebug=0` off (kept in
- * localStorage, so it survives opening the installed app from the home
- * screen). It records, at start and at every viewport resize/scroll, focus
+ * In the installed app it is ON by default until its "Close" button: iOS
+ * gives the home-screen app its own storage and always opens it at the
+ * manifest's start_url, so neither a `?vvdebug=1` typed in Safari nor one
+ * in the address (there is none) can reach it. In a browser tab
+ * `?vvdebug=1` turns it on and `?vvdebug=0` off, kept in localStorage. It
+ * records, at start and at every viewport resize/scroll, focus
  * change and return to the app, the numbers that decide the app's height —
  * display mode, screen, innerHeight, the visual viewport, the layout
  * viewport, 100dvh/100lvh/100svh/100vh and the four safe-area insets
@@ -21,18 +24,31 @@ import { copyText } from "./clipboard.js";
 const KEY = "st-vvdebug";
 const MAX = 300;
 
-/** `?vvdebug=1` on, `?vvdebug=0` off, otherwise what this browser last chose. */
+/**
+ * `?vvdebug=1` on, `?vvdebug=0` off, otherwise what this browser last
+ * chose; with no choice yet, on only in the installed app (`standalone`).
+ */
 export function vvDebugEnabled(
 	search: string,
-	storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null,
+	storage: Pick<Storage, "getItem" | "setItem"> | null,
+	standalone: boolean,
 ): boolean {
 	const v = new URLSearchParams(search).get("vvdebug");
 	try {
-		if (v === "1") storage?.setItem(KEY, "1");
-		else if (v === "0") storage?.removeItem(KEY);
-		return storage?.getItem(KEY) === "1";
+		if (v === "1" || v === "0") storage?.setItem(KEY, v);
+		const stored = storage?.getItem(KEY);
+		return stored === "1" || (stored !== "0" && standalone);
 	} catch {
-		return v === "1";
+		return v === "1" || (v !== "0" && standalone);
+	}
+}
+
+/** The panel's "Close": off for good in this browser (or installed app). */
+export function vvDebugDismiss(storage: Pick<Storage, "setItem"> | null): void {
+	try {
+		storage?.setItem(KEY, "0");
+	} catch {
+		// Private mode: it comes back on the next launch; nothing else to do.
 	}
 }
 
@@ -162,12 +178,14 @@ function header(): string {
 }
 
 export function initVvDebug(): void {
-	let on = false;
+	const standalone = window.matchMedia?.("(display-mode: standalone)").matches ?? false;
+	let storage: Storage | null = null;
 	try {
-		on = vvDebugEnabled(window.location.search, window.localStorage);
+		storage = window.localStorage;
 	} catch {
-		on = vvDebugEnabled(window.location.search, null);
+		// Storage denied: only the address and the display mode decide.
 	}
+	const on = vvDebugEnabled(window.location.search, storage, standalone);
 	if (!on) return;
 	const t0 = performance.now();
 	const log: string[] = [];
@@ -197,9 +215,12 @@ export function initVvDebug(): void {
 	const clear = document.createElement("button");
 	clear.type = "button";
 	clear.textContent = "Clear";
-	for (const b of [copy, clear])
+	const close = document.createElement("button");
+	close.type = "button";
+	close.textContent = "Close";
+	for (const b of [copy, clear, close])
 		Object.assign(b.style, { font: "inherit", marginRight: "4px", minHeight: "28px" });
-	panel.append(text, copy, clear);
+	panel.append(text, copy, clear, close);
 	const record = (ev: string) => {
 		if (!document.body) return;
 		const s = sample(ev, t0, probes.isConnected ? probes : null);
@@ -228,6 +249,11 @@ export function initVvDebug(): void {
 	clear.addEventListener("click", () => {
 		log.length = 0;
 		record("clear");
+	});
+	close.addEventListener("click", () => {
+		vvDebugDismiss(storage);
+		panel.remove();
+		probes.remove();
 	});
 	const attach = () => {
 		if (!probes.isConnected) document.body.appendChild(probes);
