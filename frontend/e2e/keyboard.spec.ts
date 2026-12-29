@@ -100,6 +100,34 @@ test.describe("soft keyboard (simulated visual viewport)", () => {
 		).toBe(`${viewport.height}px`);
 	});
 
+	test("keyboard up the message box grows to 3 lines, then scrolls inside; keyboard down it has its round ends back (#1662)", async ({
+		app,
+		page,
+	}) => {
+		await app.login("alice", TOPIC);
+		const field = page.locator(`${ROOT} .acp-chat-field`);
+		const input = page.locator(`${ROOT} .acp-chat-input`);
+		await expect(input).toBeEnabled();
+		const radius = () => field.evaluate((e) => getComputedStyle(e).borderTopLeftRadius);
+		// Keyboard down, the transition is not waited for: reduced motion has none.
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		expect(await radius()).toBe("22px");
+		await input.fill(Array.from({ length: 6 }, (_, i) => `línea ${i}`).join("\n"));
+		await input.focus();
+		await page.evaluate(() =>
+			Object.defineProperty(window, "innerHeight", {
+				configurable: true,
+				get: () => window.visualViewport!.height,
+			}),
+		);
+		await keyboard(page, page.viewportSize()!.height - 380, 0);
+		await expect(page.locator("html")).toHaveAttribute("data-kb", "open");
+		// 3 lines of 22 px and the 10-px padding above and below.
+		expect(Math.round((await input.boundingBox())!.height)).toBe(3 * 22 + 20);
+		expect(await input.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+		expect(await radius()).toBe("10px");
+	});
+
 	test("installed app (standalone): keyboard down the app takes 100lvh, the whole screen; keyboard up, the visible band as in a tab", async ({
 		app,
 		page,

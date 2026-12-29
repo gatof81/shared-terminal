@@ -607,8 +607,12 @@
 }
 
 /* ── The composer's attachments ───────────────────────────────────── */
+/* A topic without «Para:» (the Manager's) keeps 📎 in the field's first
+   cell (#894), the text right after it. */
 .acp-chat-field.has-clip {
 	grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.acp-chat-field.has-clip .acp-chat-input {
 	padding-left: 0;
 }
 /* «Insertar plantilla» (#938 §3) next to 📎: `[📎] [plantilla] [field] [arrow]`. */

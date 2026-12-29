@@ -427,6 +427,13 @@ export class AcpThread {
 	/** «Para:» — the chips and "+" (a topic's composer only). */
 	private readonly toRow = el("div", "acp-to-row");
 	private readonly chipBox = el("div", "acp-to-chips");
+	/**
+	 * 📎 and «Insertar plantilla» on «Para:»'s row, at its right end (#1662):
+	 * in the field they took two 44-px cells off every line of text, a
+	 * quarter of a phone's width. A topic without «Para:» (the Manager's, one
+	 * fixed recipient) keeps them in the field (renderComposer).
+	 */
+	private readonly toTools = el("div", "acp-to-tools");
 	/** Under the field, once the person changed the recipients: «Llega a …, a cada uno por separado.» */
 	private readonly toNotes = el("div", "acp-to-notes");
 	/**
@@ -601,11 +608,8 @@ export class AcpThread {
 		this.toLine.hidden = true;
 		// The menu opens upward from the surface (positioned on it, out of the grid).
 		// "+" is «Para:»'s (buildToRow): the surface has no "+" column.
-		// 📎 takes the first cell (#894).
-		this.surface.classList.add("has-clip", "has-tpl");
+		// 📎 and «Insertar plantilla» go where renderComposer puts them.
 		this.surface.append(
-			this.tray.clipBtn,
-			this.templates.btn,
 			this.input,
 			this.sendBtn,
 			this.picker.menu,
@@ -625,6 +629,7 @@ export class AcpThread {
 		this.mentionStatus.setAttribute("role", "status");
 		this.mentionStatus.setAttribute("aria-live", "polite");
 		this.buildToRow();
+		this.placeTools(false);
 		this.composerNote.hidden = true;
 		this.composer.append(
 			this.composerNote,
@@ -643,9 +648,13 @@ export class AcpThread {
 		// on a phone that blur closes the keyboard, the layout grows back (the
 		// bottom bar returns) and the button moves away under the finger before
 		// the tap lands. Keyboard activation does not go through these events.
+		// 📎 and «Insertar plantilla» too: on «Para:»'s row they sit above the
+		// field, which grows back past its focused cap on a blur and pushes them up.
 		for (const b of [
 			this.sendBtn,
 			this.picker.btn,
+			this.tray.clipBtn,
+			this.templates.btn,
 			this.picker.menu,
 			this.mentionList,
 			this.templates.list,
@@ -3574,6 +3583,7 @@ export class AcpThread {
 		this.composer.classList.toggle("acp-composer-off", this.composerMode === "off");
 		const topic = this.source?.kind === "conversation";
 		this.toRow.hidden = !topic || this.composerMode === "off" || this.fixedRecipient !== null;
+		this.placeTools(!this.toRow.hidden);
 		if (topic && !this.fixedRecipient) this.renderChips();
 		else if (topic) this.toNotes.hidden = true;
 		else this.toNotes.hidden = true;
@@ -3798,11 +3808,25 @@ export class AcpThread {
 		return [...this.agents.keys()];
 	}
 
+	/**
+	 * 📎 and «Insertar plantilla»: on «Para:»'s row when it shows, else the
+	 * field's first two cells (`has-clip has-tpl`, shared.css). Moved only
+	 * when the place changes: a move takes the focus off a focused button.
+	 */
+	private placeTools(inRow: boolean): void {
+		const clip = this.tray.clipBtn;
+		const tpl = this.templates.btn;
+		if (inRow && clip.parentElement !== this.toTools) this.toTools.append(clip, tpl);
+		else if (!inRow && clip.parentElement !== this.surface) this.surface.prepend(clip, tpl);
+		this.surface.classList.toggle("has-clip", !inRow);
+		this.surface.classList.toggle("has-tpl", !inRow);
+	}
+
 	private buildToRow(): void {
 		this.toRow.hidden = true;
 		const label = el("span", "acp-to-label", "Para");
 		label.setAttribute("aria-hidden", "true");
-		this.toRow.append(label, this.chipBox, this.picker.btn);
+		this.toRow.append(label, this.chipBox, this.picker.btn, this.toTools);
 		this.toNotes.hidden = true;
 		this.toNotes.setAttribute("aria-live", "polite");
 		this.toSum.type = "button";

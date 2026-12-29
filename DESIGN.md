@@ -175,7 +175,7 @@ Los que sobran o faltan no se renombran ahora: van como deuda en §18 (COL-7).
 
 `SPC-3` **Nunca menos de 40 px** de área táctil, aunque lo visible sea más chico: el área se agranda con un pseudo-elemento (`.chat-end::before`), no agrandando el dibujo.
 
-`SPC-4` **Radios.** `--radius-xs` 4 px (piezas dentro de un control), `--radius-s` 6 px (botones, inputs, chips de fila), `--radius-m` 10 px (tarjetas, menús, segmentado), `--radius-l` 14 px (diálogos y hojas). Píldoras y avatares: `999px` / `50%`. Ningún radio literal.
+`SPC-4` **Radios.** `--radius-xs` 4 px (piezas dentro de un control), `--radius-s` 6 px (botones, inputs, chips de fila), `--radius-m` 10 px (tarjetas, menús, segmentado), `--radius-l` 14 px (diálogos y hojas). Píldoras y avatares: `999px` / `50%`. Ningún radio literal, salvo uno: el compositor en táctil con el teclado cerrado lleva 22 px, la mitad de su renglón de 44, para seguir las esquinas de la pantalla junto a las que queda (#1662); con el teclado abierto vuelve a `--radius-m`.
 
 `SPC-5` **Densidad.** El escritorio es denso (listas largas, filas de una línea con estado en gris) pero nunca a costa de `--fs-xs`. El teléfono es menos denso por el área táctil, no por letra más grande que la escala.
 
@@ -648,13 +648,13 @@ Si se ofrece sola o no lo dice el backend (`offeredAutomatically`, `offerReason`
 ## 10. Experiencia móvil
 
 - `MOB-1` **Altura**: `--app-vh` (de `visualViewport`, `main.ts`) con `100dvh` de respaldo. Nunca `100vh`.
-- `MOB-2` **Teclado abierto**: el compositor queda visible con el envío a mano y al menos dos mensajes a la vista; el compositor crece hasta un tope y después hace scroll interno. Validar con un teléfono real antes de decir «funciona en iOS»: la simulación en Chromium no es el `visualViewport` de Safari.
+- `MOB-2` **Teclado abierto**: el compositor queda visible con el envío a mano y al menos dos mensajes a la vista; el compositor crece hasta un tope (3 líneas con el teclado del teléfono abierto, #1662) y después hace scroll interno; adjuntar y plantillas van en la fila «Para», no en el renglón del texto. Validar con un teléfono real antes de decir «funciona en iOS»: la simulación en Chromium no es el `visualViewport` de Safari.
 - `MOB-3` **Una mano**: las acciones frecuentes abajo, en la zona del pulgar (pie del rail, envío, toasts sobre la key bar). Arriba, títulos y navegación.
 - `MOB-4` **Áreas táctiles** ≥ 44 px (nunca < 40); inputs a 16 px para que iOS no haga zoom; sin `maximum-scale`.
 - `MOB-5` **Base nativa** (en `html`/`body` y los controles): `-webkit-tap-highlight-color: transparent`; `overscroll-behavior-y: none` en `html` y `body` (sin «tirar para recargar» ni rebote del documento); `touch-action: manipulation` en botones y filas (sin doble toque para zoom); hover solo con puntero fino y `:active` visible (§7); `user-select: none` solo en controles. La sensación se confirma en un iPhone y un Android reales: la emulación no la valida.
 - `MOB-6` **Scroll estable**: `overscroll-behavior: contain` en los paneles con scroll propio; un elemento que aparece no empuja lo que la persona está leyendo; el anclaje de lectura se conserva entre visitas.
 - `MOB-7` **Gestos**: Atrás del sistema = Atrás de la app (el router). El terminal es dueño de sus arrastres (`touch-action: none` en xterm y la key bar); ningún gesto de la UI compite con él.
-- `MOB-8` **Áreas seguras**: `env(safe-area-inset-*)` en lo que toca un borde (pie del rail, toasts).
+- `MOB-8` **Áreas seguras**: `env(safe-area-inset-*)` en lo que toca un borde (pie del rail, toasts). El compositor de un tema con el teclado cerrado reserva solo lo del indicador de inicio (el área menos 21 px, `base.css`, #1662).
 - `MOB-9` **Menús y diálogos**: hoja a pantalla completa o anclada a lo ancho con 8 px por lado; nunca una tarjeta flotante chica.
 - `MOB-10` **Pistas de escritorio fuera**: nada de «Hold Shift + drag» ni atajos de teclado en táctil.
 
@@ -711,7 +711,7 @@ Principios y tokens confirmados por la auditoría (#118, #907 comentario 7354262
 - El estado por destinatario (en cola → trabajando → respondió) y los mensajes nuevos de los agentes: cambian todo el tiempo; alcanzan el color del punto, el divisor y la píldora.
 - Acciones de teclado: un `Enter` que abre un confirm lo muestra ya (como mucho, el fundido de `--dur-instant`).
 - El terminal, escribir (compositor, inputs, terminal), y las actualizaciones en vivo de listas, contadores y estados.
-- Propiedades de layout (`width`, `height`, `top`, `grid-template-columns` de lo que rodea al terminal). Solo `transform` y `opacity`, y `background`/`box-shadow` para resaltes. Nunca `transition: all`.
+- Propiedades de layout (`width`, `height`, `top`, `grid-template-columns` de lo que rodea al terminal). Solo `transform` y `opacity`, y `background`/`box-shadow` para resaltes. Nunca `transition: all`. Una excepción de pintura: el `border-radius` del compositor en táctil, en `--dur-fast`, al abrirse o cerrarse el teclado (SPC-4; nada en reduced-motion).
 
 `MOT-3` **Tokens** (`--dur-press` y `--ease-out` ya están en `tokens.css`; el resto entra con el lote de motion, #123):
 
