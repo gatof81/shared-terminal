@@ -29,7 +29,8 @@ body {
   /* --app-vh is pinned by main.ts off visualViewport.height so the
      terminal fits between the status/address bar and the soft
      keyboard on mobile — dvh alone doesn't account for iOS's
-     keyboard overlay. Falls back to 100dvh on browsers without
+     keyboard overlay (100lvh in the installed app with the keyboard
+     down, #1615). Falls back to 100dvh on browsers without
      visualViewport. */
   height: var(--app-vh, 100dvh);
   display: flex;
@@ -48,6 +49,15 @@ body {
 /* Keyboard up: the home-indicator inset is under the keyboard. */
 html[data-kb="open"] body {
   padding-bottom: 0;
+}
+/* Installed app, keyboard down: the body is 100lvh, the whole screen, but
+   the layout viewport iOS reports is shorter by the status bar (#1615), so
+   the document could be dragged by that difference. Nothing of the app
+   scrolls at page level (main.ts puts any document scroll back at 0). */
+@media (display-mode: standalone) {
+  html:not([data-kb="open"]) {
+    overflow: hidden;
+  }
 }
 
 /* ── Utilities ──────────────────────────────────────────────── */
