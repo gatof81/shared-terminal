@@ -63,12 +63,24 @@ PROBE=st-restore-test:${TARGET:0:12}
 OLDBOOT=st-restore-test-old-r$REL-$STAMP
 mkdir "$OUT" || stop "mkdir $OUT"
 mkdir -m 0700 "$DEST" "$DEST/db" "$DEST/ws" || stop "mkdir $DEST"
+# What it removes is said one by one, and only once it is gone (remove_container looks for the container after its
+# rm); what it could not remove is said as NOT REMOVED, without changing the step's status: the restore's verdict is
+# the checks', and a leftover is the operator's to remove (verify would fail on that container).
 cleanup() {
-	docker rm -f "$OLDBOOT" >/dev/null 2>&1
-	rm -rf -- "$DEST"
+	# To the end: kit_begin's `exit 143` on a TERM, INT or HUP now would cut it before the container is gone.
+	trap '' TERM INT HUP
+	local gone=() err
+	remove_container "$OLDBOOT" && gone+=("$OLDBOOT")
+	if rm -rf -- "$DEST"; then gone+=("$DEST"); else echo "  NOT REMOVED: $DEST"; fi
 	wait_image_unused "$PROBE" 60 >/dev/null 2>&1
-	docker image rm "$PROBE" >/dev/null 2>&1
-	echo "  removed $DEST, $PROBE and $OLDBOOT"
+	if ! docker image inspect "$PROBE" >/dev/null 2>&1; then
+		gone+=("$PROBE")
+	elif err=$(docker image rm "$PROBE" 2>&1 >/dev/null); then
+		gone+=("$PROBE")
+	else
+		echo "  NOT REMOVED: image $PROBE ($(tr '\n' ' ' <<<"$err"))"
+	fi
+	[ ${#gone[@]} = 0 ] || echo "  removed ${gone[*]}"
 }
 # Keep the step's own status for the result line: cleanup must not replace it.
 # shellcheck disable=SC2154 # _rc is assigned inside the trap string itself

@@ -188,7 +188,7 @@ down)
 		while read -r what k ref; do
 			[ "$what" = own ] && [ "$k" = "$kind" ] || continue
 			case $kind in
-			container) docker rm -f "$ref" >/dev/null && echo "  removed container $ref" || { echo "  FAIL: could not remove container $ref"; FAIL=1; } ;;
+			container) remove_container "$ref" && echo "  removed container $ref" || { echo "  FAIL: could not remove container $ref"; FAIL=1; } ;;
 			image) docker image rm "$ref" >/dev/null && echo "  removed image $ref" || { echo "  FAIL: could not remove image $ref"; FAIL=1; } ;;
 			dir)
 				SIZE=$(du -sh "$ref" 2>/dev/null | cut -f1)

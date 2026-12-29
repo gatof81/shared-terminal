@@ -1114,6 +1114,25 @@ boot_on_copy() {
 	return 0
 }
 
+# remove_container <name> — the container of exactly that name removed, and then looked for: answers 0 only once
+# Docker lists no container of that name (one that never existed included). `docker rm -f` alone proves nothing: a
+# cleanup that sent its error to /dev/null and printed "removed" anyway left a previous image's container running on
+# the host for hours, and the next verify failed on it. A start still in flight when a trap runs can also put the
+# container there after the first rm, so it tries a few rounds. If it is still there, or Docker cannot be listed, it
+# says so on stdout with Docker's own words and answers 1: the caller decides what that means for its step.
+remove_container() {
+	local name=$1 i err left rc
+	for i in 1 2 3 4 5; do
+		err=$(docker rm -f "$name" 2>&1 >/dev/null | tr '\n' ' ')
+		left=$(docker ps -aq --filter "name=^/$name\$" 2>&1)
+		rc=$?
+		[ "$rc" = 0 ] && [ -z "$left" ] && return 0
+		[ "$i" = 5 ] || sleep 2
+	done
+	echo "  NOT REMOVED: container $name is still there or could not be listed (docker rm -f: ${err:-no error}; docker ps: $(tr '\n' ' ' <<<"${left:-rc=$rc}")): remove it by hand"
+	return 1
+}
+
 # pins_summary <json> — "gate protection excepted stale-ids" from images:pins status output.
 pins_summary() {
 	python3 -I -c 'import json,sys; g=json.loads(sys.argv[1]); s=sorted(e.get("containerId","")[:12] for e in g["staleExceptions"]); print(g["gate"], g["protection"], sum(1 for r in g["rows"] if r["result"]=="excepted"), ",".join(s) or "none")' "$1" 2>/dev/null
