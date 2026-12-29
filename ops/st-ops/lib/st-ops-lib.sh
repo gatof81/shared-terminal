@@ -2121,8 +2121,11 @@ verb_status() {
 	echo "kit-head: $(kit_head || echo '?')"
 	echo "st-ops-version: $(st_ops_version)"
 	if [[ -n $COMPOSE_PROJECT ]] && command -v docker >/dev/null; then
+		# oneoff=False is the one label only compose's service container has: compose also writes project/service on
+		# the IMAGE it builds, so any `docker run` of that image (a lab's stlab-<n>-app) inherits those two and would
+		# otherwise be named here as the deployed app.
 		img=$(docker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT" --filter label=com.docker.compose.service=app \
-			--format '{{.Image}} {{.ID}}' 2>/dev/null | head -1) || img=unknown
+			--filter label=com.docker.compose.oneoff=False --format '{{.Image}} {{.ID}}' 2>/dev/null | head -1) || img=unknown
 	fi
 	echo "deployed-app: ${img:-not running}"
 	echo "write-verbs: $WRITE_VERBS"

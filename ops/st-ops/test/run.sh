@@ -2148,6 +2148,38 @@ expect_rc 0 "status without a mirror" st ro status
 expect_out "^st-ops-version: unknown \(no mirror of main yet" "status: no mirror"
 rm -rf "$T/state-none"
 
+# ── status: which container is the deployed app ──
+# A docker whose ps applies its label filters to $T/ps-table (image id labels...), as docker does. A lab's container
+# is a `docker run` of the image compose built, so it carries that image's project/service labels; only compose's own
+# service container has oneoff=False.
+cat >"$T/fakebin/docker" <<EOF
+#!/bin/bash
+[[ \$1 == ps ]] || exit 9
+shift
+want=()
+while ((\$#)); do
+	case \$1 in
+	--filter) [[ \$2 == label=* ]] || exit 9; want+=("\${2#label=}"); shift 2 ;;
+	--format) [[ \$2 == '{{.Image}} {{.ID}}' ]] || exit 9; shift 2 ;;
+	*) exit 9 ;;
+	esac
+done
+while read -r img id labels; do
+	for w in "\${want[@]}"; do [[ " \$labels " == *" \$w "* ]] || continue 2; done
+	echo "\$img \$id"
+done <"$T/ps-table"
+EOF
+chmod +x "$T/fakebin/docker"
+echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
+ps_compose='shared-terminal-app abc123 com.docker.compose.project=shared-terminal com.docker.compose.service=app com.docker.compose.oneoff=False'
+ps_lab='shared-terminal-app lab456 com.docker.compose.project=shared-terminal com.docker.compose.service=app st-ops.lab=1'
+printf '%s\n' "$ps_lab" "$ps_compose" >"$T/ps-table"
+expect_rc 0 "status: a lab's container listed first" st ro status
+expect_line "deployed-app: shared-terminal-app abc123" "status: deployed-app is compose's container, not the lab's"
+printf '%s\n' "$ps_lab" >"$T/ps-table"
+expect_rc 0 "status: only a lab's container" st ro status
+expect_line "deployed-app: not running" "status: a lab's container is not the deployed app"
+
 # ── rollback-check ──
 echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
 for i in "$ID40" "$ID41" "$ID42"; do printf 'st-ops kit request v1\nid: %s\nkit-head: %s\n' "$i" "$(git -C "$KITDIR" rev-parse HEAD)" >"$ROS/requests/$i/request.txt"; done
