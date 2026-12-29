@@ -14,21 +14,31 @@ export const resetContextText = () =>
 	`${managerLabel()} empieza cada conversación sin recordar lo conversado.\n\nSe conserva: tus conversaciones, su memoria y lo que anotó.`;
 
 /**
- * «Reiniciar memoria completa» (ux-8b1a-detalle §3.4): what goes — `n`, the
- * memories on screen — and what stays, where it may still be. Without native
- * memory (spec-8b-ajustes §7) there are no files to delete: the first
- * sentence is left out.
+ * «Reiniciar memoria completa» (ux-8b1a-detalle §3.4, spec-8b1b §6): what
+ * goes — `n`, the memories on screen, and the transcripts and logs of its
+ * session — and what stays, where it may still be. Without native memory
+ * (spec-8b-ajustes §7) nothing in its container is reached: the first
+ * sentence is left out. It names no temporary copy (medicion-purga-8b1b D3):
+ * those are not deleted, and SECURITY.md says so.
  */
 export function resetMemoryText(nativeMemory: boolean, n = 0): string {
 	const memories = n === 1 ? "1 recuerdo" : n > 1 ? `los ${n} recuerdos` : "";
 	const goes = nativeMemory
-		? `Se borra su memoria: ${memories ? `${memories} y su índice` : "su índice"}. `
+		? `Se borra su memoria: ${memories ? `${memories} y su índice` : "su índice"}, y las transcripciones y registros de su sesión. `
 		: "";
-	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas transcripciones y copias.`;
+	return `${goes}Lo que anotó se archiva, con tus ideas y decisiones. Cada conversación empieza de nuevo desde su próximo mensaje.\n\nQuedan tus conversaciones y lo escrito en ellas, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones y copias, y en lo que ya recibió el proveedor del modelo.`;
 }
 
-/** A refused reset, in the dialog's words: what to do, and that nothing broke. */
-export function resetRefusal(code: string | undefined): string {
+/**
+ * A refused reset, in the dialog's words: what to do, and that nothing broke.
+ * `step` "purge": it was refused half-way through, after its memory went —
+ * what was deleted stays so, and repeating completes it.
+ */
+export function resetRefusal(code: string | undefined, step?: unknown): string {
+	if (step === "purge")
+		return code === "busy"
+			? `${managerLabel()} empezó a responder mientras se borraba su sesión. Probá de nuevo cuando termine: se completa lo que falta.`
+			: "No se pudo borrar todo lo de su sesión. Repetirlo es seguro: se completa lo que falta.";
 	switch (code) {
 		case "busy":
 			return `${managerLabel()} está respondiendo. Probá de nuevo cuando termine: no se cambió nada.`;
@@ -55,12 +65,13 @@ export function resetDoneText(r: {
 	scope: "context" | "memory";
 	memoryFilesDeleted: number;
 	knowledgeArchived: number;
+	sessionFilesDeleted: number;
 }): string {
 	if (r.scope === "context")
 		return "Listo: cada conversación empieza de nuevo desde su próximo mensaje.";
 	const files = r.memoryFilesDeleted === 1 ? "1 archivo" : `${r.memoryFilesDeleted} archivos`;
 	const kn = r.knowledgeArchived === 1 ? "1 entrada" : `${r.knowledgeArchived} entradas`;
-	return `Listo: se borraron ${files} de su memoria y se archivaron ${kn} de lo que anotó.`;
+	return `Listo: se borraron ${files} de su memoria y ${r.sessionFilesDeleted} de las transcripciones y registros de su sesión, y se archivaron ${kn} de lo que anotó.`;
 }
 
 // ── Its name and colour (8B.1-a) ────────────────────────────────────────────

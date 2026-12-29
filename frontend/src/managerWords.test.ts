@@ -23,15 +23,20 @@ import {
 describe("managerPages words", () => {
 	it("the memory reset says the files go only when there is native memory (§7)", () => {
 		expect(resetMemoryText(true, 4)).toMatch(
-			/^Se borra su memoria: los 4 recuerdos y su índice\. Lo que anotó se archiva/,
+			/^Se borra su memoria: los 4 recuerdos y su índice, y las transcripciones y registros de su sesión\. Lo que anotó se archiva/,
 		);
-		expect(resetMemoryText(true, 1)).toMatch(/^Se borra su memoria: 1 recuerdo y su índice\./);
+		expect(resetMemoryText(true, 1)).toMatch(/^Se borra su memoria: 1 recuerdo y su índice, y las/);
 		expect(resetMemoryText(false, 4)).toMatch(/^Lo que anotó se archiva/);
-		// What stays, and where what goes may still be (§3.4).
+		// What stays, and where what goes may still be (spec-8b1b §6).
 		for (const t of [resetMemoryText(true, 2), resetMemoryText(false)])
 			expect(t).toContain(
-				"Quedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad.",
+				"\n\nQuedan tus conversaciones y lo escrito en ellas, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones y copias, y en lo que ya recibió el proveedor del modelo.",
 			);
+	});
+
+	it("B11 the memory reset never says it forgets, nor promises anything of a temporary copy (D3)", () => {
+		for (const t of [resetMemoryText(true, 3), resetMemoryText(false)])
+			expect(t).not.toMatch(/olvid|\/tmp|temporal|adjunto|lectura/i);
 	});
 
 	it("taking a project away never says it forgets (RV10)", () => {
@@ -43,11 +48,22 @@ describe("managerPages words", () => {
 		expect(resetRefusal("busy")).toContain("no se cambió nada");
 		expect(resetRefusal("session-stopped")).toContain("No se borró nada");
 		expect(resetRefusal(undefined)).toContain("Repetirlo es seguro");
+		// Half-way through the purge: something went, so never «nothing changed».
+		expect(resetRefusal("busy", "purge")).toContain("se completa lo que falta");
+		expect(resetRefusal("busy", "purge")).not.toContain("no se cambió nada");
+		expect(resetRefusal("purge-failed", "purge")).toContain("Repetirlo es seguro");
 	});
 
 	it("a reset that landed says what it did", () => {
-		expect(resetDoneText({ scope: "memory", memoryFilesDeleted: 1, knowledgeArchived: 0 })).toBe(
-			"Listo: se borraron 1 archivo de su memoria y se archivaron 0 entradas de lo que anotó.",
+		expect(
+			resetDoneText({
+				scope: "memory",
+				memoryFilesDeleted: 1,
+				knowledgeArchived: 0,
+				sessionFilesDeleted: 7,
+			}),
+		).toBe(
+			"Listo: se borraron 1 archivo de su memoria y 7 de las transcripciones y registros de su sesión, y se archivaron 0 entradas de lo que anotó.",
 		);
 	});
 

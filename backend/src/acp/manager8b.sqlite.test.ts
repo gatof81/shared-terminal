@@ -3402,28 +3402,61 @@ describe("8B · account and the two resets [#1083]", () => {
 	/**
 	 * A memory folder in a fake container: the reset deletes from it. A name
 	 * ending in `/` is a directory; `stuck` names one whose delete answers
-	 * «done» and leaves it there.
+	 * «done» and leaves it there. `purge`: what the purge lists, as
+	 * `<root>:<rel>`; `onPurge` runs before each batch of it goes (a turn
+	 * that starts, an exec that fails); `stuckPurge` stays whatever is said.
+	 * `calls` records the order of the steps.
 	 */
 	const fakeFiles = (
 		names: string[],
-		opts: { running?: boolean; failAt?: number; stuck?: string } = {},
+		opts: {
+			running?: boolean;
+			failAt?: number;
+			stuck?: string;
+			purge?: string[];
+			onPurge?: (batch: number, root: string) => void;
+			stuckPurge?: string;
+		} = {},
 	) => {
 		const left = new Set(names);
+		const purgeLeft = new Set(opts.purge ?? []);
 		const removed: Array<{ rel: string; dir: boolean }> = [];
-		let calls = 0;
+		const calls: string[] = [];
+		let n = 0;
+		let batches = 0;
 		return {
 			left,
+			purgeLeft,
 			removed,
+			calls,
 			files: {
 				running: async () => opts.running ?? true,
 				entries: async () =>
-					[...left].map((n) => ({ rel: n.replace(/\/$/, ""), dir: n.endsWith("/") })),
+					[...left].map((x) => ({ rel: x.replace(/\/$/, ""), dir: x.endsWith("/") })),
 				remove: async (_a: unknown, e: { rel: string; dir: boolean }) => {
-					calls++;
-					if (opts.failAt !== undefined && calls === opts.failAt) throw new Error("exec cut");
+					n++;
+					calls.push("memory");
+					if (opts.failAt !== undefined && n === opts.failAt) throw new Error("exec cut");
 					removed.push(e);
 					const name = e.dir ? `${e.rel}/` : e.rel;
 					return name !== opts.stuck && left.delete(name);
+				},
+				purgeEntries: async () => ({
+					entries: [...purgeLeft].map((x) => {
+						const [root, rel] = x.split(":") as [string, string];
+						return { root: root as "claude" | "runner", rel };
+					}),
+					truncated: false,
+				}),
+				purge: async (_a: unknown, root: string, rels: string[]) => {
+					opts.onPurge?.(++batches, root);
+					calls.push(`purge:${root}`);
+					let gone = 0;
+					for (const rel of rels) {
+						const x = `${root}:${rel}`;
+						if (x !== opts.stuckPurge && purgeLeft.delete(x)) gone++;
+					}
+					return gone;
 				},
 			},
 		};
@@ -3497,7 +3530,13 @@ describe("8B · account and the two resets [#1083]", () => {
 		const r = await reset({ scope: "context" });
 		expect(r).toEqual({
 			status: 200,
-			json: { scope: "context", contextEpoch: e0 + 1, memoryFilesDeleted: 0, knowledgeArchived: 0 },
+			json: {
+				scope: "context",
+				contextEpoch: e0 + 1,
+				memoryFilesDeleted: 0,
+				knowledgeArchived: 0,
+				sessionFilesDeleted: 0,
+			},
 		});
 		expect(epoch()).toBe(e0 + 1);
 		expect(dump()).toEqual(before);
@@ -3532,6 +3571,7 @@ describe("8B · account and the two resets [#1083]", () => {
 			contextEpoch: e0 + 1,
 			memoryFilesDeleted: 3,
 			knowledgeArchived: live,
+			sessionFilesDeleted: 0,
 		});
 		expect(left.size).toBe(0);
 		expect(removed).toContainEqual({
@@ -3672,6 +3712,7 @@ describe("8B · account and the two resets [#1083]", () => {
 			contextEpoch: e0 + 1,
 			memoryFilesDeleted: 0,
 			knowledgeArchived: n,
+			sessionFilesDeleted: 0,
 		});
 		expect(live()).toBe(0);
 		expect(dump()).toEqual(before);
@@ -3708,6 +3749,162 @@ describe("8B · account and the two resets [#1083]", () => {
 			.all(OWNER, SPACE) as Array<{ state: "invalidated"; verified_by: string | null }>;
 		expect(rows.length).toBeGreaterThan(0);
 		for (const k of rows) expect(offeredAutomatically(k)).toBe(false);
+	});
+
+	// ── The purge (8B.1-b §6; medicion-purga-8b1b §7.1 B3, B4, B7, B8) ──────
+	const U = "0a1b2c3d-0000-4000-8000-00000000abcd";
+	const LIST = [
+		`claude:projects/p/${U}.jsonl`,
+		`claude:projects/p/${U}`,
+		"runner:log/m-41.ndjson",
+		`runner:conv/${U}.json`,
+		"runner:session.json",
+	];
+	/** The real AcpAgents and knowledge, with each step recorded in `calls`. */
+	const traced = (
+		calls: string[],
+		hooks: { afterEpoch?: () => void; beforeEpoch?: () => void } = {},
+	) => ({
+		acp: {
+			managerOf: (o: string) => acp.managerOf(o),
+			hasRunning: (a: import("./agents.js").AgentRow) => acp.hasRunning(a),
+			raiseContextEpoch: async (a: import("./agents.js").AgentRow) => {
+				hooks.beforeEpoch?.();
+				calls.push("epoch");
+				const r = await acp.raiseContextEpoch(a);
+				hooks.afterEpoch?.();
+				return r;
+			},
+		},
+		knowledge: {
+			archiveSpace: async (o: string, s: string, why: string) => {
+				calls.push("archive");
+				return knowledgeOf.archiveSpace(o, s, why);
+			},
+		},
+	});
+	const MEMORY = { scope: "memory", confirm: "reiniciar" };
+
+	it("B8 order: memory → archive → epoch → purge, every pattern by its root; B4 a repeat with nothing left is 0", async () => {
+		const e0 = epoch();
+		const f = fakeFiles(["projects/p/memory/a.md"], { purge: LIST });
+		const r = await resetManager({ ...traced(f.calls), files: f.files }, OWNER, MEMORY);
+		expect(r).toMatchObject({
+			contextEpoch: e0 + 1,
+			memoryFilesDeleted: 1,
+			sessionFilesDeleted: 5,
+		});
+		expect(f.calls).toEqual(["memory", "archive", "epoch", "purge:claude", "purge:runner"]);
+		expect(f.purgeLeft.size).toBe(0);
+		const again = await resetManager({ ...traced([]), files: f.files }, OWNER, MEMORY);
+		expect(again).toMatchObject({
+			contextEpoch: e0 + 2,
+			memoryFilesDeleted: 0,
+			sessionFilesDeleted: 0,
+		});
+	});
+
+	it("B5 · B8 a turn that starts before the epoch: 409 busy, the epoch stays and nothing of the purge runs", async () => {
+		const e0 = epoch();
+		let run = 0;
+		const f = fakeFiles([], { purge: LIST });
+		await expect(
+			resetManager(
+				{ ...traced(f.calls, { beforeEpoch: () => (run = managerRunning()) }), files: f.files },
+				OWNER,
+				MEMORY,
+			),
+		).rejects.toMatchObject({ status: 409, code: "busy" });
+		endRun(run);
+		expect(epoch()).toBe(e0);
+		expect(f.calls).toEqual(["archive", "epoch"]);
+		expect(f.purgeLeft.size).toBe(LIST.length);
+	});
+
+	it("B7 a turn that starts after the epoch, or between two batches: the purge stops with 409 busy and what it took; its log stays; a repeat completes", async () => {
+		const e0 = epoch();
+		let run = 0;
+		// Right after the epoch: nothing purged.
+		const f = fakeFiles([], { purge: LIST });
+		await expect(
+			resetManager(
+				{ ...traced(f.calls, { afterEpoch: () => (run = managerRunning()) }), files: f.files },
+				OWNER,
+				MEMORY,
+			),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "busy",
+			detail: { step: "purge", contextEpoch: e0 + 1, sessionFilesDeleted: 0 },
+		});
+		endRun(run);
+		expect(f.purgeLeft.size).toBe(LIST.length);
+		// Between the transcripts and the runner's files: its m-<n>.ndjson is not touched.
+		const g = fakeFiles([], {
+			purge: LIST,
+			onPurge: (batch) => {
+				if (batch === 1) run = managerRunning();
+			},
+		});
+		await expect(
+			resetManager({ ...traced(g.calls), files: g.files }, OWNER, MEMORY),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "busy",
+			detail: { step: "purge", contextEpoch: e0 + 2, sessionFilesDeleted: 2 },
+		});
+		expect(g.calls).toEqual(["archive", "epoch", "purge:claude"]);
+		expect([...g.purgeLeft]).toEqual([
+			"runner:log/m-41.ndjson",
+			`runner:conv/${U}.json`,
+			"runner:session.json",
+		]);
+		endRun(run);
+		// The turn ended: repeating takes what was left.
+		const r = await resetManager({ ...traced([]), files: g.files }, OWNER, MEMORY);
+		expect(r).toMatchObject({ contextEpoch: e0 + 3, sessionFilesDeleted: 3 });
+		expect(g.purgeLeft.size).toBe(0);
+	});
+
+	it("B3 · B4 the purge fails closed: an exec cut or a file left is 502 with the step and the count; a repeat completes", async () => {
+		const e0 = epoch();
+		const cut = fakeFiles([], {
+			purge: LIST,
+			onPurge: (batch) => {
+				if (batch === 2) throw new Error("exec cut");
+			},
+		});
+		await expect(
+			resetManager({ ...traced([]), files: cut.files }, OWNER, MEMORY),
+		).rejects.toMatchObject({
+			status: 502,
+			code: "purge-failed",
+			detail: { step: "purge", contextEpoch: e0 + 1, sessionFilesDeleted: 2 },
+		});
+		// The epoch went up first: no conversation resumes a deleted transcript.
+		expect(epoch()).toBe(e0 + 1);
+		const stuck = fakeFiles([], { purge: LIST, stuckPurge: "runner:log/m-41.ndjson" });
+		await expect(
+			resetManager({ ...traced([]), files: stuck.files }, OWNER, MEMORY),
+		).rejects.toMatchObject({
+			status: 502,
+			code: "purge-failed",
+			detail: { step: "purge", sessionFilesDeleted: 4, sessionFilesLeft: 1 },
+		});
+		const r = await resetManager({ ...traced([]), files: cut.files }, OWNER, MEMORY);
+		expect(r).toMatchObject({ sessionFilesDeleted: 3 });
+		expect(cut.purgeLeft.size).toBe(0);
+	});
+
+	it("B6 «Reiniciar contexto» purges nothing", async () => {
+		const f = fakeFiles(["projects/p/memory/a.md"], { purge: LIST });
+		const r = await resetManager({ ...traced(f.calls), files: f.files }, OWNER, {
+			scope: "context",
+		});
+		expect(r).toMatchObject({ scope: "context", sessionFilesDeleted: 0 });
+		expect(f.calls).toEqual(["epoch"]);
+		expect(f.purgeLeft.size).toBe(LIST.length);
+		expect(f.left.size).toBe(1);
 	});
 });
 

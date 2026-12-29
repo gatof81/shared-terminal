@@ -13,6 +13,7 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	symlinkSync,
@@ -24,7 +25,7 @@ import path from "node:path";
 import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
-import { CLAUDE_STATE_DIR } from "./agentDisk.js";
+import { CLAUDE_STATE_DIR, RUNNER_STATE_DIR } from "./agentDisk.js";
 
 const ROOT = vi.hoisted(() => {
 	const fs = require("node:fs") as typeof import("node:fs");
@@ -58,6 +59,9 @@ const DEV_SID = "d1b2c3d4-0000-4000-8000-000000000002";
 const state = path.join(ROOT, SID, ".st", "claude-state");
 const mem = path.join(state, "projects", "-home-developer-workspace", "memory");
 const outside = path.join(ROOT, "fuera.md");
+const runner = path.join(ROOT, SID, ".st", "acp");
+/** Runs before each exec of the fake container (a turn that starts mid-purge). */
+let onExec: ((args: string[]) => void) | null = null;
 let testDb: TestDb;
 let server: http.Server;
 let base = "";
@@ -74,7 +78,10 @@ const docker = {
 	),
 	execCapture: vi.fn(
 		async (_sid: string, argv: string[], opts: { maxBytes: number; stdin?: Buffer }) => {
-			const args = argv.map((a) => (a === CLAUDE_STATE_DIR ? state : a));
+			const args = argv.map((a) =>
+				a === CLAUDE_STATE_DIR ? state : a === RUNNER_STATE_DIR ? runner : a,
+			);
+			onExec?.(args);
 			const r = spawnSync(args[0] as string, args.slice(1), {
 				input: opts.stdin,
 				maxBuffer: 16 * 1024 * 1024,
@@ -150,7 +157,9 @@ const INDEX = [
 
 beforeEach(() => {
 	running = true;
+	onExec = null;
 	rmSync(state, { recursive: true, force: true });
+	rmSync(runner, { recursive: true, force: true });
 	mkdirSync(mem, { recursive: true });
 	writeFileSync(path.join(mem, "MEMORY.md"), INDEX);
 	for (const f of ["trato.md", "a.md", "aa.md"])
@@ -287,5 +296,209 @@ describe("the closes of 8B.1-a (BM8, BM9)", () => {
 		// The fake maps the container's state dir to the Manager's tree: here only
 		// the cap matters, and a common agent passes it.
 		expect((await put("dev", "a".repeat(5000))).status).toBe(200);
+	});
+});
+
+// ── The purge, with the real script (8B.1-b §6; medicion-purga-8b1b §4, §7.1) ──
+
+describe("«Reiniciar memoria completa» purges transcripts and runner files (B1, B2, B5, B7, B9, B10)", () => {
+	const U1 = "0a1b2c3d-0000-4000-8000-000000000001";
+	const U2 = "0a1b2c3d-0000-4000-8000-000000000002";
+	const U3 = "0a1b2c3d-0000-4000-8000-000000000003";
+	const U4 = "0a1b2c3d-0000-4000-8000-000000000004";
+	const U5 = "0a1b2c3d-0000-4000-8000-000000000005";
+	const U6 = "0a1b2c3d-0000-4000-8000-000000000006";
+	const P = "projects/-home-developer-workspace";
+	const outsideDir = path.join(ROOT, "fuera-dir");
+	const devState = path.join(ROOT, DEV_SID, ".st", "claude-state");
+	const put = (dir: string, rel: string, text = `centinela ${rel}\n`) => {
+		mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+		writeFileSync(path.join(dir, rel), text);
+	};
+	/** In the list (§4): T1, T2, R1, R2. */
+	const GOES = {
+		claude: [`${P}/${U1}.jsonl`, `${P}/${U2}.jsonl`, `${P}/${U1}`],
+		runner: [
+			"log/m-6.ndjson",
+			"log/m-7.other-1735480000000.ndjson",
+			`conv/${U3}.json`,
+			"session.json",
+		],
+	};
+	/** Next to it, measured without conversation text or not of the list: every byte stays. */
+	const STAYS = {
+		claude: [
+			`${P}/notas.jsonl`,
+			`${P}/${U1}.txt`,
+			`${P}/${U1.toUpperCase()}.jsonl`,
+			`${P}/${U1}.jsonl.bak`,
+			`projects/otro/${U2}.json`,
+			"sessions/123.json",
+			"sessions/123.abc.key",
+			`session-env/${U1}/x`,
+			"shell-snapshots/snapshot-bash-1-x.sh",
+			"backups/.claude.json.backup.1",
+			"settings.json",
+			"CLAUDE.md",
+			".credentials.json",
+			"skills/coordinar/SKILL.md",
+		],
+		runner: [
+			"keep/1.live.json",
+			"ctx/e8b1b.json",
+			"log/notas.txt",
+			"log/m-6.ndjson.bak",
+			"log/m-x.ndjson",
+			"conv/notas.json",
+			`conv/${U3}.jsonl`,
+		],
+	};
+	const seed = () => {
+		for (const rel of GOES.claude.filter((r) => r.endsWith(".jsonl"))) put(state, rel);
+		put(state, `${P}/${U1}/tool-results/x.txt`);
+		put(state, `${P}/${U1}/subagents/agent-1.jsonl`);
+		for (const rel of GOES.runner) put(runner, rel);
+		for (const rel of STAYS.claude) put(state, rel);
+		for (const rel of STAYS.runner) put(runner, rel);
+		// Another agent's transcript, in its own workspace.
+		put(devState, `${P}/${U1}.jsonl`);
+	};
+	const hashes = () => ({
+		claude: STAYS.claude.map((r) => sha(path.join(state, r))),
+		runner: STAYS.runner.map((r) => sha(path.join(runner, r))),
+		dev: sha(path.join(devState, `${P}/${U1}.jsonl`)),
+	});
+	const reset = () =>
+		call("owner", "POST", "/manager/reset", { scope: "memory", confirm: "reiniciar" });
+	const gone = (dir: string, rel: string) => !existsSync(path.join(dir, rel));
+
+	beforeEach(() => {
+		rmSync(outsideDir, { recursive: true, force: true });
+		rmSync(devState, { recursive: true, force: true });
+	});
+
+	it("B10 the list, by exact pattern: T1, T2, R1, R2 — no more, no less", async () => {
+		const {
+			T1_TRANSCRIPT,
+			T2_SESSION_DIR,
+			R1_MESSAGE_LOG,
+			R2_CONVERSATION,
+			R2_SESSION_FILE,
+			purgeEntries,
+		} = await import("./managerPurge.js");
+		const table: Array<[RegExp, string, boolean]> = [
+			[T1_TRANSCRIPT, `${U1}.jsonl`, true],
+			[T1_TRANSCRIPT, `${U1.toUpperCase()}.jsonl`, false],
+			[T1_TRANSCRIPT, `${U1}.json`, false],
+			[T1_TRANSCRIPT, `${U1}.jsonl.bak`, false],
+			[T1_TRANSCRIPT, "notas.jsonl", false],
+			[T1_TRANSCRIPT, `x${U1}.jsonl`, false],
+			[T2_SESSION_DIR, U1, true],
+			[T2_SESSION_DIR, "memory", false],
+			[T2_SESSION_DIR, `${U1}x`, false],
+			[R1_MESSAGE_LOG, "m-6.ndjson", true],
+			[R1_MESSAGE_LOG, "m-7.other-1735480000000.ndjson", true],
+			[R1_MESSAGE_LOG, "m-x.ndjson", false],
+			[R1_MESSAGE_LOG, "m-6.ndjson.bak", false],
+			[R1_MESSAGE_LOG, "m-6.other-.ndjson", false],
+			[R1_MESSAGE_LOG, "notas.txt", false],
+			[R2_CONVERSATION, `${U3}.json`, true],
+			[R2_CONVERSATION, `${U3}.jsonl`, false],
+			[R2_CONVERSATION, "notas.json", false],
+		];
+		for (const [re, name, hit] of table) expect(re.test(name), `${re} ${name}`).toBe(hit);
+		expect(R2_SESSION_FILE).toBe("session.json");
+		seed();
+		const { entries, truncated } = await purgeEntries(SID);
+		expect(truncated).toBe(false);
+		expect(entries.map((e) => `${e.root}:${e.rel}`).sort()).toEqual(
+			[...GOES.claude.map((r) => `claude:${r}`), ...GOES.runner.map((r) => `runner:${r}`)].sort(),
+		);
+	});
+
+	it("B1 everything of the list goes, inside the container; every other byte stays, another agent's too", async () => {
+		seed();
+		const before = hashes();
+		const r = await reset();
+		expect(r).toMatchObject({
+			status: 200,
+			body: { scope: "memory", memoryFilesDeleted: 4, sessionFilesDeleted: 7 },
+		});
+		for (const rel of GOES.claude) expect(gone(state, rel), rel).toBe(true);
+		for (const rel of GOES.runner) expect(gone(runner, rel), rel).toBe(true);
+		expect(hashes()).toEqual(before);
+		// The folders stay: the runner and Claude Code write in them again.
+		for (const d of [path.join(state, P), path.join(runner, "log"), path.join(runner, "conv")])
+			expect(lstatSync(d).isDirectory()).toBe(true);
+		// A repeat finds nothing: 0, done.
+		expect(await reset()).toMatchObject({ status: 200, body: { sessionFilesDeleted: 0 } });
+	});
+
+	it("B2 a symlink is never followed: the link goes, its target stays; a link inside a session folder too", async () => {
+		put(outsideDir, "keep.txt");
+		symlinkSync(outside, path.join(state, P, `${U4}.jsonl`), "file");
+		mkdirSync(path.join(state, P, U5), { recursive: true });
+		symlinkSync(outsideDir, path.join(state, P, U5, "tool-results"), "dir");
+		// A link where a session folder would be is not a folder: it is not in the list.
+		symlinkSync(outsideDir, path.join(state, P, U6), "dir");
+		mkdirSync(path.join(runner, "log"), { recursive: true });
+		symlinkSync(outside, path.join(runner, "log", "m-9.ndjson"), "file");
+		const before = [sha(outside), sha(path.join(outsideDir, "keep.txt"))];
+		expect(await reset()).toMatchObject({ status: 200, body: { sessionFilesDeleted: 3 } });
+		expect(gone(state, `${P}/${U4}.jsonl`)).toBe(true);
+		expect(gone(state, `${P}/${U5}`)).toBe(true);
+		expect(gone(runner, "log/m-9.ndjson")).toBe(true);
+		expect(lstatSync(path.join(state, P, U6)).isSymbolicLink()).toBe(true);
+		expect([sha(outside), sha(path.join(outsideDir, "keep.txt"))]).toEqual(before);
+	});
+
+	it("B5 busy or a stopped session: refused before anything goes", async () => {
+		seed();
+		const run = db()
+			.prepare(
+				"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot) VALUES (?, 'owner', 'manager', 'request', 'x', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1)",
+			)
+			.run(OWNER).lastInsertRowid;
+		expect(await reset()).toMatchObject({ status: 409, body: { error: "busy" } });
+		db().prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
+		running = false;
+		expect(await reset()).toMatchObject({ status: 409, body: { error: "session-stopped" } });
+		running = true;
+		for (const rel of GOES.runner) expect(gone(runner, rel), rel).toBe(false);
+		for (const rel of GOES.claude) expect(gone(state, rel), rel).toBe(false);
+		expect(existsSync(path.join(mem, "MEMORY.md"))).toBe(true);
+	});
+
+	it("B7 a turn that starts during the purge stops it: 409 busy with what went; its m-<n>.ndjson stays; a repeat completes", async () => {
+		seed();
+		let run = 0;
+		// The turn starts as the transcripts' batch runs, before the runner's.
+		onExec = (args) => {
+			if (run === 0 && args.includes("batch") && args.includes(state))
+				run = Number(
+					db()
+						.prepare(
+							"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot) VALUES (?, 'owner', 'manager', 'request', 'x', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1)",
+						)
+						.run(OWNER).lastInsertRowid,
+				);
+		};
+		const e0 = (await call("owner", "GET", "/manager")).body.contextEpoch as number;
+		expect(await reset()).toMatchObject({
+			status: 409,
+			body: { error: "busy", step: "purge", contextEpoch: e0 + 1, sessionFilesDeleted: 3 },
+		});
+		for (const rel of GOES.claude) expect(gone(state, rel), rel).toBe(true);
+		for (const rel of GOES.runner) expect(gone(runner, rel), rel).toBe(false);
+		db().prepare("DELETE FROM agent_messages WHERE id = ?").run(run);
+		expect(await reset()).toMatchObject({ status: 200, body: { sessionFilesDeleted: 4 } });
+		for (const rel of GOES.runner) expect(gone(runner, rel), rel).toBe(true);
+	});
+
+	it("B9 past one listing (200 a folder): every file goes, in several passes", async () => {
+		for (let i = 1; i <= 450; i++) put(runner, `log/m-${i}.ndjson`, "x\n");
+		put(runner, "log/notas.txt");
+		expect(await reset()).toMatchObject({ status: 200, body: { sessionFilesDeleted: 450 } });
+		expect(readdirSync(path.join(runner, "log"))).toEqual(["notas.txt"]);
 	});
 });

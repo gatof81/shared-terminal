@@ -3594,6 +3594,8 @@ export interface AcpManagerReset {
 	contextEpoch: number;
 	memoryFilesDeleted: number;
 	knowledgeArchived: number;
+	/** Transcripts, runner logs and session files the purge deleted (spec-8b1b §6). */
+	sessionFilesDeleted: number;
 }
 export const acpResetManager = (scope: "context" | "memory") =>
 	acpJson<AcpManagerReset>("/manager/reset", {
