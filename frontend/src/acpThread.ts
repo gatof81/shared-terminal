@@ -49,6 +49,7 @@ import {
 } from "./acpModel.js";
 import { questionCard } from "./acpQuestionCard.js";
 import { ReadMark } from "./acpReadMark.js";
+import { RecipientPicker } from "./acpRecipientPicker.js";
 import { openReview } from "./acpReview.js";
 import { onAcpAgentsRead, requestAcpAgentsRead, watchAcpAgents } from "./acpStatusFeed.js";
 import {
@@ -169,16 +170,17 @@ export class AcpThread {
 	readonly input = el("textarea", "acp-chat-input");
 	/** The arrow, the surface's last cell; a spinner while a send is out and the field is empty. */
 	private readonly sendBtn = el("button", "acp-chat-send acp-cbtn");
-	/** «Para:»'s "+": the recipients menu. */
-	private readonly pickBtn = el("button", "acp-pick-btn acp-cbtn");
+	/**
+	 * «Para:»'s "+": the recipients menu. Built in the constructor where
+	 * buildPicker used to run, so its keydown on the field keeps its place
+	 * among the field's other keydown listeners.
+	 */
+	private readonly picker: RecipientPicker;
 	/**
 	 * One line above the surface, only when it has something to say: the
 	 * notices (sending, the size). Never two rows.
 	 */
 	private readonly toLine = el("div", "acp-chat-hint");
-	/** The menu's box (positioned over the thread): a note, then the menu itself. */
-	private readonly pickMenu = el("div", "acp-pick-menu");
-	private readonly pickList = el("div", "acp-pick-list");
 	/** Read by a screen reader: "Enviando…", then "Enviado a @a, @b" (not the queue line). */
 	private readonly sendStatus = el("div", "visually-hidden");
 	/**
@@ -450,7 +452,7 @@ export class AcpThread {
 		chatKey: () => (this.source ? sourceKey(this.source) : null),
 		projectId: () => (this.source?.kind === "conversation" ? this.source.projectId : null),
 		closeMention: () => this.closeMention(),
-		closePicker: () => this.closePicker(false),
+		closePicker: () => this.picker.close(false),
 		fitInput: () => this.fitInput(),
 	});
 	/** A topic's title by id, for «ocupado en «X»» (the rail knows the project's). */
@@ -543,8 +545,16 @@ export class AcpThread {
 		// Each button is its 44-px cell; what is seen is a 30-px circle inside.
 		this.sendBtn.append(el("span", "acp-cbtn-face"));
 		this.sendBtn.firstElementChild!.append(sendIcon(), el("span", "acp-send-spin"));
-		this.pickBtn.append(el("span", "acp-cbtn-face", "+"));
-		this.buildPicker();
+		this.picker = new RecipientPicker({
+			input: this.input,
+			chips: () => this.currentChips(),
+			setChips: (c) => this.setChips(c),
+			addChip: (name) => this.addChip(name),
+			teamNames: () => this.teamNames(),
+			agent: (name) => this.agents.get(name)!,
+			topicId: () => this.topicId(),
+			titleOf: (id) => this.titleOf(id),
+		});
 		this.recoverBtn.type = "button";
 		this.recoverBtn.hidden = true;
 		this.recoverBtn.addEventListener("click", () => {
@@ -567,7 +577,7 @@ export class AcpThread {
 			this.templates.btn,
 			this.input,
 			this.sendBtn,
-			this.pickMenu,
+			this.picker.menu,
 			this.mentionList,
 			this.templates.list,
 		);
@@ -604,8 +614,8 @@ export class AcpThread {
 		// the tap lands. Keyboard activation does not go through these events.
 		for (const b of [
 			this.sendBtn,
-			this.pickBtn,
-			this.pickMenu,
+			this.picker.btn,
+			this.picker.menu,
 			this.mentionList,
 			this.templates.list,
 			this.ownBtn,
@@ -625,7 +635,7 @@ export class AcpThread {
 			this.renderHint();
 			this.syncSendBtn();
 			// What is written by hand shows in the menu as it is typed.
-			if (this.pickOpen) this.renderPicker();
+			this.picker.refresh();
 		});
 		this.newAnnounce.setAttribute("role", "status");
 		this.newAnnounce.setAttribute("aria-live", "polite");
@@ -981,7 +991,7 @@ export class AcpThread {
 			this.notePlaceAtLeave();
 			this.readMark.flush();
 			this.gen++;
-			this.closePicker(false);
+			this.picker.close(false);
 			this.foldNotes();
 			if (this.source) this.saveDraft(this.source, this.input.value);
 			this.source = source;
@@ -1097,7 +1107,7 @@ export class AcpThread {
 	/** Stops following (the DOM and state stay for a quick return). */
 	close(): void {
 		this.notePlaceAtLeave();
-		this.closePicker(false);
+		this.picker.close(false);
 		this.readMark.flush();
 		this.unsubscribe?.();
 		this.unsubscribe = null;
@@ -3540,12 +3550,12 @@ export class AcpThread {
 		if (topic && writable) this.input.setAttribute("aria-autocomplete", "list");
 		else this.input.removeAttribute("aria-autocomplete");
 		const picks = topic && writable && this.agents.size > 0 && !this.fixedRecipient;
-		this.pickBtn.hidden = !picks;
+		this.picker.btn.hidden = !picks;
 		// The surface's states (acp-chat.css): a refused send, locked.
 		this.surface.classList.toggle("is-error", Boolean(u?.error));
 		this.surface.classList.toggle("is-disabled", !writable);
-		if (!picks) this.closePicker(false);
-		else if (this.pickOpen) this.renderPicker();
+		if (!picks) this.picker.close(false);
+		else this.picker.refresh();
 		this.renderHint();
 		this.setPlaceholder();
 	}
@@ -3590,115 +3600,6 @@ export class AcpThread {
 	private canSend(): boolean {
 		if (this.tray.blocking() !== null) return false;
 		return this.input.value.trim() !== "" || this.tray.has();
-	}
-
-	// ── Recipients menu ("+") ───────────────────────────────────────────
-	//
-	// Edits ONLY the leading @mentions of the text (acpModel.setRecipient):
-	// what it shows checked is always recipientsOf(text).to. A small menu of
-	// its own, not openActionMenu (a modal that takes the focus): opened by a
-	// tap while typing, it must leave the focus — and a phone's keyboard —
-	// in the field.
-
-	private pickOpen = false;
-	/** "+" activated from the keyboard (Enter / Space on it): the focus goes into the menu. */
-	private pickByKey = false;
-
-	private buildPicker(): void {
-		const id = `acp-pick-${++pickerSeq}`;
-		this.pickList.id = id;
-		this.pickList.setAttribute("role", "menu");
-		this.pickList.setAttribute("aria-label", "Destinatarios");
-		this.pickMenu.append(this.pickList);
-		this.pickMenu.hidden = true;
-		// Not from the click's `detail`: a real touch tap arrives with detail 0
-		// too, and moving the focus off the field closes a phone's keyboard.
-		this.pickBtn.addEventListener("keydown", (e) => {
-			if (e.key === "Enter" || e.key === " ") this.pickByKey = true;
-		});
-		this.pickBtn.addEventListener("pointerdown", () => {
-			this.pickByKey = false;
-		});
-		this.pickBtn.type = "button";
-		this.pickBtn.hidden = true;
-		this.pickBtn.setAttribute("aria-label", "Agregar destinatario");
-		this.pickBtn.title = "Agregar destinatario";
-		this.pickBtn.setAttribute("aria-haspopup", "menu");
-		this.pickBtn.setAttribute("aria-expanded", "false");
-		this.pickBtn.setAttribute("aria-controls", id);
-		this.pickBtn.addEventListener("click", () => {
-			const byKey = this.pickByKey;
-			this.pickByKey = false;
-			if (this.pickOpen) {
-				this.closePicker(false);
-				return;
-			}
-			this.pickOpen = true;
-			this.pickMenu.hidden = false;
-			this.pickBtn.setAttribute("aria-expanded", "true");
-			this.renderPicker();
-			// From the keyboard the focus goes into the menu; a tap or a click
-			// leaves it where it was (the field, with its keyboard).
-			if (byKey) this.pickRows()[0]?.focus();
-		});
-		this.pickMenu.addEventListener("keydown", (e) => {
-			const rows = this.pickRows();
-			const i = rows.indexOf(document.activeElement as HTMLElement);
-			let next = -1;
-			if (e.key === "ArrowDown") next = (i + 1) % rows.length;
-			else if (e.key === "ArrowUp") next = (i - 1 + rows.length) % rows.length;
-			else if (e.key === "Home") next = 0;
-			else if (e.key === "End") next = rows.length - 1;
-			else if (e.key === "Escape") {
-				e.preventDefault();
-				e.stopPropagation();
-				this.closePicker(true);
-				return;
-			} else if (e.key === "Tab") {
-				this.closePicker(false);
-				return;
-			}
-			if (next < 0 || rows.length === 0) return;
-			e.preventDefault();
-			rows[next]!.focus();
-		});
-		// Escape while typing with the menu open closes the menu (only).
-		this.input.addEventListener("keydown", (e) => {
-			if (e.key !== "Escape" || !this.pickOpen) return;
-			e.preventDefault();
-			e.stopPropagation();
-			this.closePicker(true);
-		});
-		// A tap or click anywhere else closes it.
-		document.addEventListener(
-			"pointerdown",
-			(e) => {
-				if (!this.pickOpen) return;
-				const t = e.target as Node;
-				if (this.pickMenu.contains(t) || this.pickBtn.contains(t)) return;
-				this.closePicker(false);
-			},
-			true,
-		);
-	}
-
-	private pickRows(): HTMLElement[] {
-		return [...this.pickList.querySelectorAll<HTMLElement>("[role=menuitemcheckbox]")];
-	}
-
-	private closePicker(focusField: boolean): void {
-		if (!this.pickOpen) return;
-		this.pickOpen = false;
-		this.pickMenu.hidden = true;
-		this.pickBtn.setAttribute("aria-expanded", "false");
-		if (focusField) this.input.focus();
-	}
-
-	private renderPicker(): void {
-		const focused = (document.activeElement as HTMLElement | null)?.dataset?.agent;
-		const rows = this.topicPickRows();
-		this.pickList.replaceChildren(...rows);
-		if (focused) rows.find((r) => r.dataset.agent === focused)?.focus();
 	}
 
 	/** One line at rest: what does not fit is cut (CSS ellipsis). */
@@ -3799,7 +3700,7 @@ export class AcpThread {
 		if (!cid) return;
 		this.chips.set(cid, { team: c.team, agents: [...new Set(c.agents)] });
 		this.renderComposer();
-		if (this.pickOpen) this.renderPicker();
+		this.picker.refresh();
 	}
 
 	private addChip(name: string): void {
@@ -3857,7 +3758,7 @@ export class AcpThread {
 		this.toRow.hidden = true;
 		const label = el("span", "acp-to-label", "Para");
 		label.setAttribute("aria-hidden", "true");
-		this.toRow.append(label, this.chipBox, this.pickBtn);
+		this.toRow.append(label, this.chipBox, this.picker.btn);
 		this.toNotes.hidden = true;
 		this.toNotes.setAttribute("aria-live", "polite");
 		this.toSum.type = "button";
@@ -4066,7 +3967,7 @@ export class AcpThread {
 		});
 		this.mentionList.replaceChildren(...rows);
 		this.mentionList.hidden = false;
-		this.closePicker(false);
+		this.picker.close(false);
 		this.input.setAttribute("aria-controls", this.mentionList.id);
 		this.input.setAttribute("aria-activedescendant", rows[active]!.id);
 		this.sayMentions(
@@ -4152,72 +4053,6 @@ export class AcpThread {
 		return false;
 	}
 
-	/** "+" in a topic: Todo el equipo and each agent, checked as the chips say. */
-	private topicPickRows(): HTMLElement[] {
-		const c = this.currentChips();
-		const names = this.teamNames();
-		const here = this.topicId();
-		const row = (
-			key: string,
-			checked: boolean,
-			face: HTMLElement,
-			name: string,
-			sub: string,
-			locked = false,
-		) => {
-			const b = el("button", `acp-pick-row${checked ? " checked" : ""}`);
-			b.type = "button";
-			b.tabIndex = -1;
-			b.dataset.agent = key;
-			b.setAttribute("role", "menuitemcheckbox");
-			b.setAttribute("aria-checked", String(checked));
-			const mark = el("span", "acp-pick-mark", checked ? "✓" : "");
-			mark.setAttribute("aria-hidden", "true");
-			const info = el("span", "acp-pick-info");
-			info.append(face, el("span", "acp-pick-name", name), el("span", "acp-pick-state", sub));
-			if (locked) b.setAttribute("aria-disabled", "true");
-			b.append(mark, info);
-			b.addEventListener("click", () => {
-				if (locked) return;
-				if (key === "*") this.setChips({ team: !c.team, agents: [] });
-				else if (checked) this.setChips({ team: false, agents: c.agents.filter((x) => x !== key) });
-				else this.addChip(key);
-			});
-			return b;
-		};
-		const out: HTMLElement[] = [];
-		if (names.length > 1)
-			out.push(
-				row(
-					"*",
-					c.team,
-					el("span", "acp-avatar acp-avatar-team", "∗"),
-					`Todo el equipo · ${names.length}`,
-					"a cada uno por separado",
-				),
-			);
-		for (const n of names) {
-			const st = teamState(this.agents.get(n)!, {
-				here,
-				titleOf: this.titleOf,
-				interrupted: false,
-			});
-			const face = avatarOf(n);
-			face.style.setProperty("--acp-hue", String(agentHue(n)));
-			out.push(
-				row(
-					n,
-					c.team || c.agents.includes(n),
-					face,
-					`@${n}`,
-					c.team ? "en Todo el equipo" : st.label,
-					c.team,
-				),
-			);
-		}
-		return out;
-	}
-
 	// ── Sending ─────────────────────────────────────────────────────────
 
 	private async send(): Promise<void> {
@@ -4233,7 +4068,7 @@ export class AcpThread {
 			if (r.error) {
 				this.notice = r.error;
 				this.renderComposer();
-				if (!this.pickBtn.hidden) flash(this.toRow, false);
+				if (!this.picker.btn.hidden) flash(this.toRow, false);
 				return;
 			}
 		}
@@ -4259,7 +4094,7 @@ export class AcpThread {
 		this.fitInput();
 		this.syncSendBtn();
 		this.renderChips();
-		this.closePicker(false);
+		this.picker.close(false);
 		this.drafts.delete(sourceKey(src));
 		// A send that did not go out gives its text back to ITS chat: into the
 		// field if that chat is on screen and the field is empty; otherwise it
