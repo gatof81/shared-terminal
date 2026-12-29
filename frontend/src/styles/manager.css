@@ -551,7 +551,8 @@ p.mp-lead {
   font-size: var(--fs-m);
   line-height: var(--lh-read);
 }
-.mp-access-foot {
+p.mp-access-foot {
+  margin-top: 1.5rem;
   padding-left: var(--s-3);
   border-left: 2px solid var(--c-border-control);
 }
