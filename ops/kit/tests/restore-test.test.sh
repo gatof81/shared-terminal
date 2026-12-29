@@ -49,7 +49,35 @@ ok "it is FROM_IMAGE, the image a rollback goes back to" 'grep -qF "[ \"\$OLD\" 
 ok "its container: no network, never pulled, no new privileges, only the copy mounted" 'grep -qF -- "--pull never --network none --security-opt no-new-privileges" <<<"$BOOT" && [ "$(grep -o -- "-v " <<<"$BOOT" | wc -l)" = 2 ] && grep -qF -- "-v \"\$db:/db\" -v \"\$ws:/ws\"" <<<"$BOOT" && sed -n "${OLDRUN}p" "$S" | grep -F "\"\$DEST/db\" \"\$DEST/ws\"" >/dev/null'
 ok "a throwaway JWT_SECRET drawn per start, into its environment only" 'grep -qF "copy_jwt() { echo \"JWT_SECRET=\$(od -An -N32 -tx1 /dev/urandom" "$HERE/lib/common.sh" && [ "$(grep -c "copy_jwt" <<<"$BOOT")" = 1 ] && ! code | grep jwt >/dev/null'
 ok "its /health is asked inside its own container, and a container that stopped ends the wait" 'grep -qF "docker exec \"\$name\" node -e '"'"'fetch(\"http://127.0.0.1:3001/health\")" <<<"$BOOT" && grep -qF "{{.State.Running}}" <<<"$BOOT"'
-ok "the cleanup removes its container before the copy it mounts" '[ "$(line "docker rm -f \"\\\$OLDBOOT\"")" -lt "$(line "rm -rf -- \"\\\$DEST\"")" ] && [ "$(line "^OLDBOOT=")" -lt "$TRAP" ]'
+ok "the cleanup removes its container before the copy it mounts" '[ "$(line "remove_container \"\\\$OLDBOOT\"")" -lt "$(line "rm -rf -- \"\\\$DEST\"")" ] && [ "$(line "^OLDBOOT=")" -lt "$TRAP" ]'
+CLEAN=$(sed -n "$(line "^cleanup\(\) \{"),$((TRAP - 1))p" "$S")
+ok "the cleanup says removed only of what is gone: the container only when remove_container found it gone" 'grep -qxF "	remove_container \"\$OLDBOOT\" && gone+=(\"\$OLDBOOT\") || left=1" <<<"$CLEAN" && [ "$(grep -c "echo \"  removed" <<<"$CLEAN")" = 1 ] && grep -qxF "	[ \${#gone[@]} = 0 ] || echo \"  removed \${gone[*]}\"" <<<"$CLEAN" && ! grep -F ">/dev/null 2>&1" <<<"$CLEAN" | grep -qF "docker rm"'
+ok "the cleanup is not cut by a signal, and what it leaves turns the step into a FAIL" 'grep -qxF "	trap '"'"''"'"' TERM INT HUP" <<<"$CLEAN" && grep -qxF "	return 1" <<<"$CLEAN" && grep -qF "cleanup || { [ \"\$_rc\" != 0 ] || _rc=1; }; (exit \$_rc); _kit_exit" "$S"'
+# The real cleanup and trap of bin/restore-test.sh, on a Docker double: a step whose checks passed (exit 0) whose
+# previous image's container cannot be removed ends in FAIL, never says it removed it, and says what it left.
+T=$(mktemp -d)
+cleanrun() { # $1 = the double's docker body; $2 = the step's own exit status
+	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"
+KIT_STEP=restore-test; KIT_RESULT_FILE=
+OUT=$2; echo "ROLLBACK_EVIDENCE=yes" >"$OUT/rollback-evidence.txt"; DEST=$2/dest; PROBE=st-restore-test:abc; OLDBOOT=st-restore-test-old-r9-X; mkdir -p "$DEST"
+wait_image_unused() { :; }
+eval "docker() { $3; }"
+eval "$(sed -n "/^cleanup() {/,/^}/p" "$1/bin/restore-test.sh")"
+eval "$(grep "^trap '"'"'_rc=" "$1/bin/restore-test.sh")"
+exit "$4"' _ "$HERE" "$T" "$1" "$2"
+}
+STAYS='case $1 in rm) echo "Error response from daemon: cannot kill" >&2; return 1 ;; ps) echo abc123 ;; image) return 1 ;; esac'
+GONE='case $1 in image) return 1 ;; esac'
+out=$(cleanrun "$STAYS" 0); rc=$?
+ok "cleanup on a double whose rm fails: the step is not OK, exits 1" '[ "$rc" = 1 ] && [ "$(tail -1 <<<"$out")" = "RESULT restore-test FAIL rc=1" ]'
+ok "cleanup on a double whose rm fails: never says it removed the container, says what it left" '! grep -E "removed.*st-restore-test-old" <<<"$out" >/dev/null && grep -q "NOT REMOVED: container st-restore-test-old-r9-X" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -q "^  FAIL: the cleanup left .*: root removes it on this host$" <<<"$out"'
+ok "cleanup that leaves something withdraws the rollback evidence file, and says so" '! [ -e "$T/rollback-evidence.txt" ] && grep -q "^  rollback evidence withdrawn: " <<<"$out"'
+out=$(cleanrun "$STAYS" 1); rc=$?
+ok "cleanup that leaves something keeps a failed step's own status" '[ "$(tail -1 <<<"$out")" = "RESULT restore-test FAIL rc=1" ]'
+out=$(cleanrun "$GONE" 0); rc=$?
+ok "cleanup that removes everything: the step keeps its OK and says what it removed" '[ "$rc" = 0 ] && [ "$(tail -1 <<<"$out")" = "RESULT restore-test OK rc=0" ] && grep -q "^  removed st-restore-test-old-r9-X .*/dest st-restore-test:abc$" <<<"$out" && ! grep -q "NOT REMOVED" <<<"$out"'
+ok "cleanup that removes everything keeps the evidence file of a run in OK" '[ -s "$T/rollback-evidence.txt" ] && ! grep -q "withdrawn" <<<"$out"'
+rm -rf "$T"
 EVID=$(line '^if \[ "\$FAIL" = 0 \] && \[ "\$BOOTED" = yes \] && \[ "\$MGR" = not-needed \]; then$')
 ok "the evidence line only when every check passed, the old image answered and the Manager gate does not concern it" '[ -n "$EVID" ] && sed -n "$((EVID + 1))p" "$S" | grep -F "echo \"ROLLBACK_EVIDENCE=yes image=\$OLD ledger=\$(expected_ledger) manager-gate=not-needed\" | tee \"\$OUT/rollback-evidence.txt\"" >/dev/null'
 ok "the Manager gate does not concern it only when the previous image knows the Manager" 'grep -qF "[[ \$OLDMAX =~ ^[0-9]+\$ ]] && [ \"\$OLDMAX\" -ge \"\$MANAGER_SCHEMA\" ]; then" "$S" && [ "$(grep -c "^	MGR=" "$S")" = 2 ]'

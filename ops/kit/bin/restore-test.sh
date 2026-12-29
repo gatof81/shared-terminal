@@ -24,7 +24,8 @@
 # the key that encrypted the backup), as 02b does, straight into the restore's environment: never printed or
 # written; the previous image also gets a throwaway JWT_SECRET (it refuses to start without one), drawn here and
 # never kept. The destination, the image and the previous image's container are removed at the end, whatever
-# happened.
+# happened, and looked for after: one still there ends the step in FAIL, its evidence file withdrawn (a container
+# left over would only fail 05-verify after the deploy).
 #
 # Usage: bash bin/restore-test.sh <LOG>
 # Output: <LOG>/restore-test-<UTC>/ (build, restore and migration logs, the snapshots, the invariants' counts)
@@ -63,16 +64,38 @@ PROBE=st-restore-test:${TARGET:0:12}
 OLDBOOT=st-restore-test-old-r$REL-$STAMP
 mkdir "$OUT" || stop "mkdir $OUT"
 mkdir -m 0700 "$DEST" "$DEST/db" "$DEST/ws" || stop "mkdir $DEST"
+# What it removes is said one by one, and only once it is gone (remove_container looks for the container after its
+# rm); what it could not remove is said as NOT REMOVED and makes it answer 1: the trap then ends the step in FAIL even
+# when every check passed, so a restore-test in OK never leaves anything behind (verify would fail on that container,
+# and st-ops keeps the rollback evidence only of a run in OK).
 cleanup() {
-	docker rm -f "$OLDBOOT" >/dev/null 2>&1
-	rm -rf -- "$DEST"
+	# To the end: kit_begin's `exit 143` on a TERM, INT or HUP now would cut it before the container is gone.
+	trap '' TERM INT HUP
+	local gone=() err left=0
+	remove_container "$OLDBOOT" && gone+=("$OLDBOOT") || left=1
+	if rm -rf -- "$DEST"; then gone+=("$DEST"); else echo "  NOT REMOVED: $DEST" && left=1; fi
 	wait_image_unused "$PROBE" 60 >/dev/null 2>&1
-	docker image rm "$PROBE" >/dev/null 2>&1
-	echo "  removed $DEST, $PROBE and $OLDBOOT"
+	if ! docker image inspect "$PROBE" >/dev/null 2>&1; then
+		gone+=("$PROBE")
+	elif err=$(docker image rm "$PROBE" 2>&1 >/dev/null); then
+		gone+=("$PROBE")
+	else
+		echo "  NOT REMOVED: image $PROBE ($(tr '\n' ' ' <<<"$err"))" && left=1
+	fi
+	[ ${#gone[@]} = 0 ] || echo "  removed ${gone[*]}"
+	[ "$left" = 0 ] && return 0
+	echo "  FAIL: the cleanup left what is NOT REMOVED above on this host, and the step fails whatever its checks said: root removes it on this host"
+	# The evidence of an automatic rollback is only a run in OK's: the file of one that ends in FAIL is withdrawn (st-ops
+	# reads the line only of a run in OK, record_evidence; the file must not say otherwise to whoever reads the LOG).
+	if [ -e "$OUT/rollback-evidence.txt" ]; then
+		rm -f -- "$OUT/rollback-evidence.txt" && echo "  rollback evidence withdrawn: $OUT/rollback-evidence.txt removed, the step fails"
+	fi
+	return 1
 }
-# Keep the step's own status for the result line: cleanup must not replace it.
+# Keep the step's own status for the result line; a cleanup that left something turns an OK into a FAIL (never the
+# other way round).
 # shellcheck disable=SC2154 # _rc is assigned inside the trap string itself
-trap '_rc=$?; cleanup; (exit $_rc); _kit_exit' EXIT
+trap '_rc=$?; cleanup || { [ "$_rc" != 0 ] || _rc=1; }; (exit $_rc); _kit_exit' EXIT
 
 echo "── the target's image ──"
 docker build -q -t "$PROBE" "$LOG/src" >"$OUT/build.log" 2>&1 || stop "the target image did not build (build.log)"
