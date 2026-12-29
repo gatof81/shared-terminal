@@ -114,6 +114,13 @@
 .acp-to-row .acp-pick-btn {
 	flex: none;
 }
+/* 📎 and «Insertar plantilla» at the row's right end, over the field's
+   arrow (#1662); the chips give way before them. */
+.acp-to-tools {
+	flex: none;
+	display: flex;
+	margin-left: auto;
+}
 .acp-avatar-team {
 	background: var(--c-surface-2);
 	border: 1px solid var(--c-border);
