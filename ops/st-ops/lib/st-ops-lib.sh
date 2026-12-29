@@ -2535,6 +2535,23 @@ verb_accept() {
 	echo "with acceptance OK the request closes 'accepted-with-failure verify', never done"
 }
 
+# The chain's note is its last word, not the request's: after a stop, the operator runs verify and acceptance by hand
+# (and so may root), and those never rewrite steps/chain. Read alone, "stopped: verify FAIL rc=1" would then still
+# read as current after a later verify OK. So the line carries when the chain wrote it, and a stop lists the steps
+# whose records are newer than it, with their outcome now. Read only: nothing is written into the request (a closed
+# one included), and the stop itself stays as the chain said it — the FAIL that stopped it is not hidden.
+chain_line() { # $1 = request dir
+	local d=$1 note s later=
+	note=$(<"$d/steps/chain")
+	if [[ $note == stopped* ]]; then
+		# -nt compares nanosecond mtimes: a step run by hand in the same second as the stop still counts.
+		for s in preflight backup offhost rollback-proof deploy verify acceptance; do
+			[[ -f $d/steps/$s && $d/steps/$s -nt $d/steps/chain ]] && later+="${later:+, }$s $(step_outcome "$d" "$s")"
+		done
+	fi
+	echo "$note · at $(date -u -r "$d/steps/chain" +%FT%TZ)${later:+ · later by hand: $later}"
+}
+
 verb_result() {
 	(($# == 1 || $# == 2)) && is_request_id "$1" || die usage "result <id> [<step>|accept|restore-test|rollback]"
 	local d s
@@ -2544,7 +2561,7 @@ verb_result() {
 	echo "approved: $([[ -e $d/approved ]] && echo yes || echo no)"
 	[[ -f $d/log ]] && echo "log: $(<"$d/log")"
 	for s in preflight backup offhost rollback-proof deploy verify acceptance; do echo "step $s: $(step_outcome "$d" "$s")"; done
-	[[ -f $d/steps/chain ]] && echo "chain: $(<"$d/steps/chain")"
+	[[ -f $d/steps/chain ]] && echo "chain: $(chain_line "$d")"
 	[[ -f $d/steps/chain-notify ]] && echo "notify: $(<"$d/steps/chain-notify")"
 	[[ -f $d/steps/restore-test ]] && echo "restore-test: $(<"$d/steps/restore-test")"
 	if [[ -f $d/steps/rollback-evidence ]]; then echo "rollback-evidence: yes · $(cut -d' ' -f2- "$d/steps/rollback-evidence")"

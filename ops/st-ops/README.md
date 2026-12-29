@@ -414,6 +414,8 @@ y el gate da BUSY. En el tablero hay una sola tarea de aprobación por release, 
    de la cadena): `result <id>` muestra deploy, verify, acceptance y las líneas `chain:` y `notify:`; con `chain: done` el pedido queda `closed done`. Si la cadena paró
    (`chain: stopped: …`), el operador informa con la salida (`result <id> verify`, `result <id> acceptance`) y no
    repite nada sin que el owner lo decida; `verify` y `step acceptance` a mano siguen existiendo para ese caso.
+   La línea `chain:` lleva la hora en que la cadena la escribió (`· at …`); tras un stop, los pasos corridos a mano
+   después aparecen con su resultado actual (`· later by hand: verify OK, acceptance OK`), sin reescribir el stop.
 
 **BUSY** no cambió nada: se repite el mismo paso, con a lo sumo **3 intentos por paso** (contando todos los
 mensajes) y 5 minutos entre intentos; después el operador se detiene e informa (por ejemplo durante la ventana

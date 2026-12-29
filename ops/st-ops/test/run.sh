@@ -622,6 +622,7 @@ expect_out "^state: closed done$" "the chain closes the request"
 expect_out "^step verify: OK$" "verify recorded"
 expect_out "^step acceptance: OK$" "acceptance recorded"
 expect_out "^chain: done" "chain done"
+expect_no "later by hand" "a chain that ended adds nothing"
 expect_rc 0 "result F acceptance shows its output" st qa result "$idF" acceptance
 expect_out "^RESULT 06-acp-acceptance OK rc=0$" "acceptance's output"
 expect_rc 2 "chain on a closed request" st qa chain "$idF"
@@ -656,10 +657,14 @@ expect_out "^RESULT 05-verify FAIL rc=1$" "verify's output"
 [[ $(stepsum "$idG") == "$stepsG" ]] && ok || ko "result verify changed the steps' records"
 expect_rc 2 "result G acceptance before it ran" st qa result "$idG" acceptance
 expect_out "no output of acceptance yet" "acceptance has no output yet"
-expect_out "^chain: stopped: verify FAIL rc=1$" "chain says where it stopped"
+expect_out "^chain: stopped: verify FAIL rc=1 · at [0-9T:-]+Z$" "chain says where it stopped, and when"
+expect_no "later by hand" "a stop with nothing run after it adds nothing"
 expect_out "^state: active$" "the request waits for the operator"
 expect_rc 0 "verify G by hand" st qa verify "$idG"
 expect_rc 0 "acceptance G by hand" st qa step "$idG" acceptance
+# #1619: the stop stays as the chain wrote it, and the steps run by hand after it say their outcome now.
+expect_rc 0 "result G after the steps by hand" st qa result "$idG"
+expect_out "^chain: stopped: verify FAIL rc=1 · at [0-9T:-]+Z · later by hand: verify OK, acceptance OK$" "result: what ran after the stop"
 
 # A deploy whose outcome is still unknown: the chain waits CHAIN_WAIT, then stops without touching anything.
 expect_rc 0 "propose H" propose "$base" "$two"
@@ -706,7 +711,7 @@ grep -q "05-verify.sh $logI" "$T/kit.log" && ko "verify ran after a failed deplo
 grep -q "^rollback.sh" "$T/kit.log" && ko "a deploy that restarted nothing was rolled back" || ok
 expect_rc 0 "result I" st qa result "$idI"
 expect_out "^state: closed failed deploy$" "I closed by the deploy"
-expect_out "^chain: stopped: deploy FAIL$" "chain stopped on deploy"
+expect_out "^chain: stopped: deploy FAIL · at [0-9T:-]+Z$" "chain stopped on deploy"
 expect_line "notify: not sent: no notify-url on this host" "no notify-url: nothing sent, and result says so"
 
 # ── Accepting a failed verify (7P·2): the classification of steps/verify.out ──
@@ -984,7 +989,7 @@ expect_out "^state: closed accepted-with-failure verify$" "the new final state"
 expect_out "^step verify: FAIL rc=1$" "verify still FAIL"
 expect_out "^step acceptance: OK$" "acceptance OK"
 expect_out "^accepted: verify FAIL rc=1 · firmado por la persona \(mensaje 6001\) · [0-9T:-]+Z · bug #546$" "result: the accepted line"
-expect_out "^chain: done: deploy OK, verify FAIL rc=1 accepted by the owner \(bug #546\), acceptance OK$" "chain note"
+expect_out "^chain: done: deploy OK, verify FAIL rc=1 accepted by the owner \(bug #546\), acceptance OK · at [0-9T:-]+Z$" "chain note"
 expect_no "done$|verify: OK|step verify: OK|closed done" "result K never says done or verify OK"
 expect_rc 0 "result K accept" st qa result "$idK" accept
 expect_out "^record: accepted" "result accept: the record"
@@ -2303,7 +2308,7 @@ run 1 "chain A: the backend did not come back" st qa chain "$idA"
 [[ $(grep '^rollback.sh' "$T/kit.log") == "rollback.sh --auto $logA" ]] && ok || ko "the chain runs rollback.sh --auto on the LOG: $(cat "$T/kit.log")"
 run 0 "result A" st qa result "$idA"
 expect_out "^rollback: OK · automática \(backend caído\) · firmado por la persona \(mensaje $mA\)" "the automatic rollback is recorded, signed by the enabling OK"
-expect_line "chain: stopped: the backend did not come back; automatically rolled back: OK" "chain note"
+expect_out "^chain: stopped: the backend did not come back; automatically rolled back: OK · at [0-9T:-]+Z$" "chain note"
 expect_out "^notify: sent \(HTTP 200\)" "the notice was sent"
 [[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; vuelta automática hecha" ]] && ok || ko "notice text: $(cat "$T/curl.data")"
 [[ $(cat "$T/curl.k") == "url = \"$NURL\"" ]] && ok || ko "the URL reaches curl as its config: $(cat "$T/curl.k")"
@@ -2323,7 +2328,7 @@ deploy_fails "$idB" "deploy-started.txt backend-down.txt"
 run 1 "chain B: the backend did not come back, automatic rollback not enabled" st qa chain "$idB"
 grep -q '^rollback.sh' "$T/kit.log" && ko "an OK that did not enable it rolled back" || ok
 run 0 "result B" st qa result "$idB"
-expect_line "chain: stopped: the backend did not come back; no automatic rollback (not enabled)" "not enabled"
+expect_out "^chain: stopped: the backend did not come back; no automatic rollback \(not enabled\) · at [0-9T:-]+Z$" "not enabled"
 [[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; sin vuelta automática (no habilitada): decide la persona" ]] && ok || ko "notice B: $(cat "$T/curl.data")"
 # Enabled, then a later restore-test without the evidence: disabled.
 release_ev | st qa propose >"$T/out" 2>&1
@@ -2340,7 +2345,7 @@ deploy_fails "$idC" "deploy-started.txt backend-down.txt"
 run 1 "chain C: enabled on an evidence that is gone" st qa chain "$idC"
 grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back without the evidence" || ok
 run 0 "result C" st qa result "$idC"
-expect_line "chain: stopped: the backend did not come back; no automatic rollback (the evidence it was enabled on is gone)" "evidence gone"
+expect_out "^chain: stopped: the backend did not come back; no automatic rollback \(the evidence it was enabled on is gone\) · at [0-9T:-]+Z$" "evidence gone"
 # Enabled, but 04 restarted nothing, or the backend came back: not the case the automatic rollback is for.
 for files in "" "deploy-started.txt"; do
 	release_ev | st qa propose >"$T/out" 2>&1
@@ -2356,7 +2361,7 @@ for files in "" "deploy-started.txt"; do
 	grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back a backend not reported down [$files]" || ok
 done
 run 0 "result D" st qa result "$idD"
-expect_line "chain: stopped: deploy FAIL after the restart" "the backend came back: the owner decides"
+expect_out "^chain: stopped: deploy FAIL after the restart · at [0-9T:-]+Z$" "the backend came back: the owner decides"
 # A chain that ends: its notice. The notify-url as the host keeps it, or refused without curl (on A: a stopped chain
 # is repeatable).
 release_ev | st qa propose >"$T/out" 2>&1
