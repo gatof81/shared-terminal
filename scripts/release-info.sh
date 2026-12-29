@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # release-info.sh <base> <head>  — qué entra en un release, sin modelo: PRs, qué despliega, migraciones, matriz, autores.
-# Solo lee git (y gh si está, para el título de cada PR). Ej.: release-info.sh origin/main origin/integration/e6
+# Solo lee git. Ej.: release-info.sh origin/main origin/integration/e6
 set -euo pipefail
 B=$1; H=$2; R="$B..$H"
 echo "## Release: $(git rev-parse --short "$B") → $(git rev-parse --short "$H") · $(git rev-list --count "$R") commits"
@@ -22,6 +22,7 @@ echo "- ${v:-ninguna}"
 echo; echo "### Matriz (docs/REGRESSIONS.md)"
 echo "- filas cambiadas: $(git diff "$B" "$H" -- docs/REGRESSIONS.md | grep -cE '^\+\| [0-9]+\.[0-9]+ ' || true)"
 echo; echo "### Autores (para los trailers del squash)"
-# en una rama ya squasheada los autores están en los trailers de cada commit; en una rama de trabajo, en el autor
-{ git log --format='%(trailers:key=Co-authored-by,valueonly)' "$R"; git log --format='%an <%ae>' "$R"; } | grep -v '^$' | sort -u | sed 's/^/Co-authored-by: /' 
+# Solo los trailers: el autor de un squash en main es la cuenta de GitHub del owner, no un agente (CLAUDE.md →
+# Agent identification). Un commit sin trailer no se adivina: va el agente que abrió su PR, a mano.
+git log --format='%(trailers:key=Co-authored-by,valueonly)' "$R" | grep -v '^$' | sort -u | sed 's/^/Co-authored-by: /' || true
 echo "Merged-by: $(git config user.name)"
