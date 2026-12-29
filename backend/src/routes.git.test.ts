@@ -14,6 +14,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { relaxedRateLimits } from "./rateLimit.testutil.js";
 
 const authStubs = vi.hoisted(() => {
 	const requireAuth = (
@@ -188,20 +189,7 @@ async function spinUp() {
 	observeSpy = vi.spyOn(sessions, "assertCanObserve");
 	operateSpy = vi.spyOn(sessions, "assertCanOperate");
 	docker = makeFakeDocker();
-	const router = buildRouter(sessions, docker, {} as BootstrapBroadcaster, {
-		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-		logout: { ipMax: 1000, ipWindowMs: 60_000 },
-		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-		exec: { ipMax: 1000, ipWindowMs: 60_000 },
-		git: { ipMax: 1000, ipWindowMs: 60_000 },
-	});
+	const router = buildRouter(sessions, docker, {} as BootstrapBroadcaster, relaxedRateLimits());
 	const app = express();
 	app.use(express.json());
 	app.use("/api", router);

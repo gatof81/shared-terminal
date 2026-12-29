@@ -459,6 +459,7 @@ let listLoaded = false;
 export function invalidateSessionList(): void {
 	listGen++;
 	listLoaded = false;
+	lastListed = null;
 }
 
 /**
@@ -487,15 +488,34 @@ function agentSessionChanged(before: readonly SessionInfo[], now: readonly Sessi
 	);
 }
 
+/** The last list the server answered, terminated sessions included (see `listedSessions`). */
+let lastListed: SessionInfo[] | null = null;
+
+/**
+ * What `sessions` holds of the server's whole list: a terminated session
+ * only while «Mostrar terminadas» is on — or when it is a project agent's.
+ * A project's agents have no row in the tree (they are reached from its
+ * Equipo), so the toggle could never bring theirs up: without it the agent's
+ * Terminal found no session to open and its «Restaurar» was out of reach
+ * (#1638). Kept here, it reads «sesión terminada» in Equipo and its Terminal
+ * offers «Restaurar»; the tree stays as the toggle says.
+ */
+function listedSessions(all: readonly SessionInfo[]): SessionInfo[] {
+	const withTerminated = showTerminatedToggle.checked;
+	return all.filter(
+		(s) =>
+			withTerminated ||
+			s.status !== "terminated" ||
+			(acpEntry(s.sessionId)?.projectId ?? "") !== "",
+	);
+}
+
 export async function refreshSessions() {
-	// Read the checkbox state fresh every time so there's no stale
-	// module-variable to get out of sync with the DOM.
-	const includeTerminated = showTerminatedToggle.checked;
 	const gen = ++listGen;
 	// Only the request decides the reachability light, not a render error after it.
 	let answered = false;
 	try {
-		const list = await listSessions(includeTerminated);
+		const all = await listSessions(true);
 		answered = true;
 		// Superseded (a newer request, or a logout) or answered for an
 		// account that is no longer the one signed in: not ours to apply.
@@ -506,6 +526,8 @@ export async function refreshSessions() {
 		// read it with the first list.
 		if (firstLoad && !acpAgentsLoaded()) void readAcpAgents();
 		setServerReachable(true);
+		lastListed = all;
+		const list = listedSessions(all);
 		const before = sessions;
 		setSessions(list);
 		// A session that stops or starts sends no frame: why its agent's
@@ -542,8 +564,10 @@ function reattachIfStarted(): void {
 }
 
 // ACP agents joined / left a project: their rows move between groups.
+// Who is a project's agent also decides which terminated sessions the list keeps.
 if (typeof window !== "undefined")
 	window.addEventListener("st:acp-agents", () => {
+		if (lastListed) setSessions(listedSessions(lastListed));
 		if (sessionListLoaded()) renderSessionList();
 		paintBarIdentity();
 	});

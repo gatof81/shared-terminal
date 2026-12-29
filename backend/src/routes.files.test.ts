@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import express from "express";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { relaxedRateLimits } from "./rateLimit.testutil.js";
 
 // No imported helpers inside vi.hoisted — it runs before every import in
 // this file is initialised (same trap backup.test.ts documents).
@@ -164,21 +165,12 @@ let server: http.Server | null = null;
 let baseUrl = "";
 
 async function spinUp() {
-	const router = buildRouter(makeSessions(), makeFakeDocker(), {} as BootstrapBroadcaster, {
-		login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-		register: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-		invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-		logout: { ipMax: 1000, ipWindowMs: 60_000 },
-		authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-		adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-		exec: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileBrowse: { ipMax: 1000, ipWindowMs: 60_000 },
-		fileRaw: { ipMax: 1000, ipWindowMs: 60_000 },
-	});
+	const router = buildRouter(
+		makeSessions(),
+		makeFakeDocker(),
+		{} as BootstrapBroadcaster,
+		relaxedRateLimits(),
+	);
 	const app = express();
 	app.use(express.json());
 	app.use("/api", router);

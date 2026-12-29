@@ -112,8 +112,9 @@ terminar, pase lo que pase. `down`: exactamente lo que tiene el nombre y la etiq
 un `up` o un `run` fallidos; lo que tenga una marca sin la otra queda y da FAIL. Lo que comparte con `restore-test.sh`
 (la clave, el contenedor descartable, la foto de la copia, el arranque sobre la copia) está en `lib/common.sh`.
 
-`cleanup.sh plan | apply <12 hex>` lista los restos con su tamaño (las imágenes descartables del kit sin contenedor, sus
-directorios de `/var/tmp`, `src` y `src.git` de cada LOG menos el más nuevo, y los workspaces con nombre de sesión sin
+`cleanup.sh plan | apply <12 hex>` lista los restos con su tamaño (los contenedores de la imagen anterior que dejó
+`restore-test`, solo con el nombre exacto `st-restore-test-old-r<n>-<UTC>`, con su imagen y estado; las imágenes
+descartables del kit sin contenedor, sus directorios de `/var/tmp`, `src` y `src.git` de cada LOG menos el más nuevo, y los workspaces con nombre de sesión sin
 fila en `sessions`) y su plan (12 hex del sha256 de la lista); `apply` la vuelve a calcular, se niega si no es ese plan,
 borra exactamente esa lista (cada workspace, comprobado otra vez antes) y corre el control «sesiones ⊆ carpetas». Un
 workspace sin fila no está en ningún backup: el plan muestra cuántos tienen fila y cuántos no, y el último cambio de cada

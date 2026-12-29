@@ -35,13 +35,13 @@ import { openTestDb, type TestDb } from "../sqliteDb.testutil.js";
 
 vi.mock("../auth.js", async (orig) => {
 	const real = (await orig()) as Record<string, unknown>;
-	const realVerify = real.verifyJwt as (t: string | undefined) => unknown;
+	const realVerify = real.verifySession as (t: string | undefined) => Promise<unknown>;
 	return {
 		...real,
 		// /auth/status reads the cookie itself: `test:<user>` stands for a signed-in one.
-		verifyJwt: (t: string | undefined) =>
+		verifySession: async (t: string | undefined) =>
 			typeof t === "string" && t.startsWith("test:")
-				? { sub: t.slice(5), username: t.slice(5) }
+				? { sub: t.slice(5), username: t.slice(5), tv: 0 }
 				: realVerify(t),
 		requireAuth: (
 			req: { headers: Record<string, string | undefined>; userId?: string },
@@ -105,6 +105,7 @@ beforeAll(async () => {
 
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents({ ...acpConfigFromEnv("/nonexistent", 3001), maxDepth: 2 }, {} as never);
 	const { AcpWorks } = await import("./works.js");
 	const works = new AcpWorks(acp.config, {
@@ -120,7 +121,9 @@ beforeAll(async () => {
 	// With a file store, so the shared-file routes are registered (and swept) too.
 	sharedRoot = mkdtempSync(path.join(os.tmpdir(), "e8b-shared-"));
 	const { SharedStore } = await import("./shared.js");
-	const acpRouter = buildAcpRouter(acp, works, new SharedStore(sharedRoot, 10 * 1024 * 1024));
+	const acpRouter = buildAcpRouter(
+		acpRouterDeps(acp, works, { shared: new SharedStore(sharedRoot, 10 * 1024 * 1024) }),
+	);
 	app.use("/api/acp", acpRouter);
 	const { ProjectDirectory } = await import("../projects/directory.js");
 	const { registerProjectRoutes } = await import("../routes/projects.js");
@@ -260,6 +263,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 			works: "nope",
 			questions: "999999",
 			"message-templates": "999999",
+			// The isolated browsers (#576): no browser is open in this harness.
+			browsers: "999999",
 			...t.ids,
 		};
 		return byResource[seg];
@@ -1718,7 +1723,7 @@ describe("8B · personal space and profile [#1081]", () => {
 		try {
 			// Positive control: the person's cookie is served by the hub.
 			const owner = await open("/ws/acp", {
-				cookie: `st_token=${jwt.sign({ sub: OWNER }, secret)}`,
+				cookie: `st_token=${jwt.sign({ sub: OWNER, tv: 0 }, secret)}`,
 			});
 			expect(owner.frames).toEqual([{ type: "hello" }]);
 			const manager = agentId.manager;
@@ -2362,6 +2367,18 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		});
 		// Its own space is no project it reads the changes of.
 		expect(await changes(SPACE)).toMatchObject({ status: 404, error: "project-not-found" });
+	});
+
+	it("L1 a /changes refusal carries its detail to the answer (#1513)", async () => {
+		const { ChangesError, ManagerChanges } = await import("./changes.js");
+		const spy = vi
+			.spyOn(ManagerChanges.prototype, "read")
+			.mockRejectedValueOnce(new ChangesError(409, "probe", { limit: 7 }));
+		try {
+			expect((await changes(PA)).json).toEqual({ error: "probe", limit: 7 });
+		} finally {
+			spy.mockRestore();
+		}
 	});
 
 	it("L7 / L9 the person's routes and the ones 8B does not open stay closed with an authorised project", async () => {
@@ -3618,10 +3635,10 @@ describe("8B · account and the two resets [#1083]", () => {
 			status: 403,
 			json: { error: "owner-only" },
 		});
-		// No docker in this harness: «memoria completa» refuses, it never claims done.
+		// No container runs in this harness: «memoria completa» refuses, it never claims done.
 		expect(await reset({ scope: "memory", confirm: "reiniciar" })).toEqual({
-			status: 503,
-			json: { error: "unavailable" },
+			status: 409,
+			json: { error: "session-stopped" },
 		});
 		const run = managerRunning();
 		try {

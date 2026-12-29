@@ -76,11 +76,12 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	const acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	const dev = await acp.create(SID, OWNER, "dev", { projectId: "p-1" });
 	agentToken = acp.tokenFor(dev.agent_id, "c:");
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, new AcpWorks(acp.config, {} as never))));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });
@@ -106,6 +107,20 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 const create = (body: unknown, who = OWNER) => call(who, "POST", "/message-templates", body);
 
 describe("message templates (v42)", () => {
+	it("a refusal carries its detail to the answer (#1513)", async () => {
+		const { MessageTemplates, TemplateError } = await import("./messageTemplates.js");
+		const spy = vi
+			.spyOn(MessageTemplates.prototype, "list")
+			.mockRejectedValueOnce(new TemplateError(409, "probe", { limit: 7 }));
+		try {
+			expect(await call(OWNER, "GET", "/message-templates")).toEqual({
+				status: 409,
+				body: { error: "probe", limit: 7 },
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
 	it("creates global and project ones; a name is unique per scope, not across scopes", async () => {
 		const g = await create({ name: "  Revisión de PR ", body: "Revisá ‹PR›\ncon calma" });
 		expect(g.status).toBe(201);

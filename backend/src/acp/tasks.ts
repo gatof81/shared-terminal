@@ -54,6 +54,7 @@ import {
 import { automationStop, ExternalWaits } from "./externalWaits.js";
 import { sumTokens } from "./metrics.js";
 import { redactorFor } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 import { closingWaits, waitView } from "./waitRow.js";
 import { WORK_ID_RE, type WorkRow } from "./works.js";
 
@@ -171,15 +172,7 @@ interface EventRow {
 export type TaskActor = { kind: "owner" } | { kind: "agent"; agent: AgentRow; key: string };
 
 /** A refusal with its HTTP status, error code and what the caller needs to act on it. */
-export class TaskError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class TaskError extends AcpRefusal {}
 
 interface Activity {
 	kind: "running" | "queued" | "uncertain" | "waitOwner" | "work" | "externalWait";

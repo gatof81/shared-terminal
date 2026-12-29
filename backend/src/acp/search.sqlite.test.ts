@@ -76,6 +76,7 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	for (const [name, sid, owner, projectId] of [
 		["dev", SID.dev, OWNER, "p-1"],
@@ -87,7 +88,7 @@ beforeAll(async () => {
 	}
 	acp.onEvent((owner, ev) => events.push({ owner, ev: ev as never }));
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, new AcpWorks(acp.config, {} as never))));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });
@@ -293,6 +294,20 @@ describe("the index follows agent_messages (v40 triggers)", () => {
 });
 
 describe("GET /search: groups, scope, ranges", () => {
+	it("a refusal carries its detail to the answer (#1513)", async () => {
+		const { AcpSearch, SearchError } = await import("./search.js");
+		const spy = vi
+			.spyOn(AcpSearch.prototype, "searchAll")
+			.mockRejectedValueOnce(new SearchError(409, "probe", { limit: 7 }));
+		try {
+			expect(await call("GET", "/search?q=hola")).toEqual({
+				status: 409,
+				body: { error: "probe", limit: 7 },
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
 	let c1: string;
 	let c2: string;
 	beforeAll(async () => {

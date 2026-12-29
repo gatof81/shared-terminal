@@ -4,7 +4,8 @@ import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DockerManager } from "./dockerManager.js";
-import { UsernameRateLimiter } from "./rateLimit.js";
+import { type RateLimitConfig, UsernameRateLimiter } from "./rateLimit.js";
+import { relaxedRateLimits } from "./rateLimit.testutil.js";
 import type { SessionManager } from "./sessionManager.js";
 
 // Stub the auth module so routing tests don't touch the database. Handles captured
@@ -49,6 +50,7 @@ const authStubs = vi.hoisted(() => ({
 	}),
 	extractTokenFromCookieHeader: vi.fn(() => null),
 	verifyJwt: vi.fn(() => null),
+	verifySession: vi.fn(async () => null),
 	// The route handler checks `err instanceof InvalidCredentialsError` where
 	// `InvalidCredentialsError` is imported from `./auth.js`. Because we
 	// `vi.mock` the whole module, both the handler's import and the stub's
@@ -415,41 +417,10 @@ describe("auth route rate limiting", () => {
 		}
 	});
 
-	async function spinUp(cfg: {
-		login: {
-			ipMax: number;
-			ipWindowMs: number;
-			usernameMax: number;
-			usernameWindowMs: number;
-			accountMax?: number;
-		};
-		register: { ipMax: number; ipWindowMs: number };
-		invitesCreate?: { ipMax: number; ipWindowMs: number };
-		invitesList?: { ipMax: number; ipWindowMs: number };
-		invitesRevoke?: { ipMax: number; ipWindowMs: number };
-		fileUpload?: { ipMax: number; ipWindowMs: number };
-		logout?: { ipMax: number; ipWindowMs: number };
-		authStatus?: { ipMax: number; ipWindowMs: number };
-		adminStats?: { ipMax: number; ipWindowMs: number };
-	}): Promise<void> {
-		// Invite + upload + logout + authStatus + adminStats limiters were
-		// added later; default each to a permissive setting so tests that
-		// only exercise login/register don't trip them.
-		const fullCfg = {
-			invitesCreate: { ipMax: 1000, ipWindowMs: 60_000 },
-			invitesList: { ipMax: 1000, ipWindowMs: 60_000 },
-			invitesRevoke: { ipMax: 1000, ipWindowMs: 60_000 },
-			fileUpload: { ipMax: 1000, ipWindowMs: 60_000 },
-			logout: { ipMax: 1000, ipWindowMs: 60_000 },
-			authStatus: { ipMax: 1000, ipWindowMs: 60_000 },
-			adminStats: { ipMax: 1000, ipWindowMs: 60_000 },
-			adminAction: { ipMax: 1000, ipWindowMs: 60_000 },
-			exec: { ipMax: 1000, ipWindowMs: 60_000 },
-			...cfg,
-		};
+	async function spinUp(over: Partial<RateLimitConfig> = {}): Promise<void> {
 		// rate-limit tests don't touch the bootstrap broadcaster — empty
 		// stub object satisfies the now-required parameter (PR #208).
-		const router = buildRouter(fakeSessions, fakeDocker, {} as never, fullCfg);
+		const router = buildRouter(fakeSessions, fakeDocker, {} as never, relaxedRateLimits(over));
 		const app = express();
 		// Lets a test pick the client address with X-Forwarded-For, as
 		// TRUST_PROXY does behind the tunnel; without the header req.ip is
@@ -494,30 +465,21 @@ describe("auth route rate limiting", () => {
 	// it; trim-then-check rejects it and trimming is what gets stored / looked
 	// up so register and login agree on the identity.
 	it("register rejects a whitespace-only username with 400, never calls registerUser", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		const res = await postRegister({ username: "   ", password: "secret123" });
 		expect(res.status).toBe(400);
 		expect(authStubs.registerUser).not.toHaveBeenCalled();
 	});
 
 	it("register trims surrounding whitespace before persisting the username (#307)", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		const res = await postRegister({ username: "  alice  ", password: "secret123" });
 		expect(res.status).toBe(201);
 		expect(authStubs.registerUser).toHaveBeenCalledWith("alice", "secret123", undefined);
 	});
 
 	it("login trims the username so it matches the stored (trimmed) identity (#307)", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		authStubs.loginUser.mockImplementation(async () => ({
 			userId: "u1",
 			token: "tok",
@@ -529,10 +491,7 @@ describe("auth route rate limiting", () => {
 	});
 
 	it("login rejects a whitespace-only username with 400, never calls loginUser", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		const res = await postLogin({ username: "   ", password: "secret123" });
 		expect(res.status).toBe(400);
 		expect(authStubs.loginUser).not.toHaveBeenCalled();
@@ -540,7 +499,13 @@ describe("auth route rate limiting", () => {
 
 	it("login returns 429 after ipMax from one IP — 4th request is blocked", async () => {
 		await spinUp({
-			login: { ipMax: 3, ipWindowMs: 60_000, usernameMax: 1_000, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 3,
+				ipWindowMs: 60_000,
+				usernameMax: 1_000,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 
@@ -560,7 +525,13 @@ describe("auth route rate limiting", () => {
 		// ipMax=2. Three successes shouldn't move the budget; two subsequent
 		// failures exhaust it and the third is 429.
 		await spinUp({
-			login: { ipMax: 2, ipWindowMs: 60_000, usernameMax: 1_000, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 2,
+				ipWindowMs: 60_000,
+				usernameMax: 1_000,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 
@@ -588,7 +559,13 @@ describe("auth route rate limiting", () => {
 
 	it("register returns 429 after ipMax attempts with Retry-After set", async () => {
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 100, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 100,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 2, ipWindowMs: 60_000 },
 		});
 
@@ -604,7 +581,13 @@ describe("auth route rate limiting", () => {
 
 	it("per-username limit blocks a third bad attempt even when IP limit would allow it", async () => {
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 2, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 
@@ -741,7 +724,13 @@ describe("auth route rate limiting", () => {
 
 	it("a successful login resets the per-username counter", async () => {
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 2, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 
@@ -764,7 +753,13 @@ describe("auth route rate limiting", () => {
 
 	it("rejects usernames over 64 chars with 400 before touching the limiter or auth module", async () => {
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 2, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 		const huge = "a".repeat(65);
@@ -780,7 +775,13 @@ describe("auth route rate limiting", () => {
 
 	it("infra errors from loginUser don't count toward the per-username lockout", async () => {
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 2, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 		authStubs.loginUser.mockImplementation(async () => {
@@ -797,7 +798,13 @@ describe("auth route rate limiting", () => {
 
 	it("429 bodies carry a `scope` field so the UI can tell IP vs username lockout apart", async () => {
 		await spinUp({
-			login: { ipMax: 1, ipWindowMs: 60_000, usernameMax: 100, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 1,
+				ipWindowMs: 60_000,
+				usernameMax: 100,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 		await postLogin({ username: "u1", password: "bad" });
@@ -816,7 +823,13 @@ describe("auth route rate limiting", () => {
 		server = null;
 
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 1, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 1,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 		await postLogin({ username: "alice", password: "bad" });
@@ -831,7 +844,13 @@ describe("auth route rate limiting", () => {
 
 	it("once per-username max is reached, even the correct password 429s until the window resets", async () => {
 		await spinUp({
-			login: { ipMax: 100, ipWindowMs: 60_000, usernameMax: 2, usernameWindowMs: 60_000 },
+			login: {
+				ipMax: 100,
+				ipWindowMs: 60_000,
+				usernameMax: 2,
+				usernameWindowMs: 60_000,
+				accountMax: 1000,
+			},
 			register: { ipMax: 100, ipWindowMs: 60_000 },
 		});
 
@@ -852,11 +871,7 @@ describe("auth route rate limiting", () => {
 		// POST/DELETE so an unbounded polling client can't hammer the database.
 		// If a future refactor drops `invitesListIp` from the route signature
 		// this test will surface it as a 200 on the third call.
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-			invitesList: { ipMax: 2, ipWindowMs: 60_000 },
-		});
+		await spinUp({ invitesList: { ipMax: 2, ipWindowMs: 60_000 } });
 
 		const r1 = await fetch(`${baseUrl}/api/invites`);
 		const r2 = await fetch(`${baseUrl}/api/invites`);
@@ -886,10 +901,7 @@ describe("auth route rate limiting", () => {
 	}
 
 	it("POST /invites returns 403 (and never reaches the handler) when requireAdmin denies", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		denyAdmin();
 
 		const r = await fetch(`${baseUrl}/api/invites`, { method: "POST" });
@@ -900,10 +912,7 @@ describe("auth route rate limiting", () => {
 	});
 
 	it("GET /invites returns 403 when requireAdmin denies", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		denyAdmin();
 
 		const r = await fetch(`${baseUrl}/api/invites`);
@@ -914,10 +923,7 @@ describe("auth route rate limiting", () => {
 	});
 
 	it("DELETE /invites/:hash returns 403 when requireAdmin denies", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 		denyAdmin();
 
 		// Valid hash shape so the request makes it past the route's
@@ -935,11 +941,7 @@ describe("auth route rate limiting", () => {
 	// but every call hits the database — without an IP limiter an attacker can
 	// load it at will.
 	it("GET /auth/status returns 429 after authStatus.ipMax from one IP", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-			authStatus: { ipMax: 3, ipWindowMs: 60_000 },
-		});
+		await spinUp({ authStatus: { ipMax: 3, ipWindowMs: 60_000 } });
 
 		const r1 = await fetch(`${baseUrl}/api/auth/status`);
 		const r2 = await fetch(`${baseUrl}/api/auth/status`);
@@ -978,10 +980,7 @@ describe("auth route rate limiting", () => {
 	}
 
 	it("POST /sessions rejects a name longer than 64 chars with 400", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 
 		const r = await postSession({ name: "a".repeat(65) });
 
@@ -990,10 +989,7 @@ describe("auth route rate limiting", () => {
 	});
 
 	it("POST /sessions rejects negative cols with 400", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 
 		const r = await postSession({ name: "ok", cols: -1 });
 
@@ -1002,10 +998,7 @@ describe("auth route rate limiting", () => {
 	});
 
 	it("POST /sessions rejects non-integer rows with 400", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 
 		const r = await postSession({ name: "ok", rows: 24.5 });
 
@@ -1014,10 +1007,7 @@ describe("auth route rate limiting", () => {
 	});
 
 	it("POST /sessions rejects rows above the 1024 cap with 400", async () => {
-		await spinUp({
-			login: { ipMax: 1000, ipWindowMs: 60_000, usernameMax: 1000, usernameWindowMs: 60_000 },
-			register: { ipMax: 1000, ipWindowMs: 60_000 },
-		});
+		await spinUp();
 
 		const r = await postSession({ name: "ok", rows: 100_000 });
 

@@ -1,8 +1,14 @@
 // rateLimit.ts — per-IP and per-username limiters for the /auth routes.
 
-import rateLimit, { type RateLimitRequestHandler } from "express-rate-limit";
+import rateLimit, { type Options } from "express-rate-limit";
 
 // ── Config ──────────────────────────────────────────────────────────────────
+
+/** One per-IP budget: `ipMax` requests per `ipWindowMs`. */
+interface IpLimit {
+	ipMax: number;
+	ipWindowMs: number;
+}
 
 export interface RateLimitConfig {
 	login: {
@@ -14,22 +20,15 @@ export interface RateLimitConfig {
 		// Failed attempts per username from every IP together, in the same window.
 		// Every client shares it, so it sits far above usernameMax: it is there for
 		// guesses spread over many IPs.
-		// Optional so test fixtures that predate it keep type-checking.
-		accountMax?: number;
+		accountMax: number;
 	};
-	register: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	register: IpLimit;
 	// Caps how often a single IP can mint invite codes. The atomic per-user
 	// quota (20 outstanding) bounds the steady-state surface, but a stolen
 	// JWT could otherwise burst all 20 mints in milliseconds before anyone
 	// notices. Slower than registerIp because legitimate use is "invite a
 	// few friends, then idle for weeks".
-	invitesCreate: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	invitesCreate: IpLimit;
 	// Caps how often a single IP can list invites. Kept separate from
 	// invitesCreate because reads are cheap (one database SELECT, capped at
 	// INVITE_LIST_LIMIT = 100 rows the caller already owns) and the UI
@@ -39,10 +38,7 @@ export interface RateLimitConfig {
 	// and DELETE rate-limited, GET wide open" reads as accidental.
 	// Also bounds runaway client behaviour and database read load if a
 	// logged-in client tab gets stuck in a tight refresh loop.
-	invitesList: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	invitesList: IpLimit;
 	// Caps how often a single IP can revoke invites. Kept separate from
 	// invitesCreate because:
 	//   1. Revoke is a cleanup action the legitimate user may need to do in
@@ -54,20 +50,14 @@ export interface RateLimitConfig {
 	//      codes — revoke is precisely the action we want available during
 	//      an incident.
 	// Separate budget, more generous window, distinct 429 message.
-	invitesRevoke: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	invitesRevoke: IpLimit;
 	// Caps how often a single IP can POST file uploads. Each request can
 	// carry up to 8 × 25 MB = 200 MB; without a limiter a valid JWT could
 	// loop the route and fill the host disk (workspace files survive
 	// soft-delete). Sized for the legitimate "drop a few screenshots in a
 	// row" pattern — well above human cadence, well below sustained
 	// abuse rates.
-	fileUpload: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	fileUpload: IpLimit;
 	// Caps how often a single IP can POST /auth/logout. Logout is
 	// unauthenticated by design (a stale cookie has to be clearable), so
 	// post-#18 with SameSite=None a malicious page could fire a simple
@@ -76,10 +66,7 @@ export interface RateLimitConfig {
 	// preventable. Dedicated bucket so the abuse path can't drain the
 	// login budget too: sharing with `loginIp` would let an attacker
 	// who hammers logout starve the victim's ability to log back in.
-	logout: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	logout: IpLimit;
 	// Caps how often a single IP can hit GET /auth/status. The route
 	// is public (the frontend uses it to decide between login and app
 	// on first load, since the auth cookie is httpOnly), but every
@@ -88,10 +75,7 @@ export interface RateLimitConfig {
 	// spam database reads from a single IP. Sized permissively so legit UI
 	// polling never trips, but bounded enough that abuse is capped.
 	// See #148.
-	authStatus: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	authStatus: IpLimit;
 	// Caps how often a single IP can hit the admin read endpoints
 	// (`GET /api/admin/stats` and `GET /api/admin/sessions`). SHARED
 	// across both — a polling dashboard typically fetches them in
@@ -104,10 +88,7 @@ export interface RateLimitConfig {
 	// endpoints concurrently — 240/h ≈ 4/min sustained, plenty for
 	// a 15-second refresh cadence (the smallest UI cadence we think
 	// makes sense) and well below sustained abuse rates.
-	adminStats: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	adminStats: IpLimit;
 	// Caps how often a single IP can hit destructive admin actions
 	// (force-stop, hard-delete on any session via /api/admin/sessions).
 	// Sized like `invitesRevoke` — admin operations the legitimate
@@ -115,10 +96,7 @@ export interface RateLimitConfig {
 	// after spotting abuse), but well below sustained-loop budget.
 	// Separate from `adminStats` so a polling dashboard can't starve
 	// out the operator's ability to actually act in an incident.
-	adminAction: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	adminAction: IpLimit;
 	// Caps exec-API starts + kills per IP (#381). The per-session
 	// concurrency cap (MAX_CONCURRENT_EXECS_PER_SESSION) bounds the
 	// container-side load; this bounds the docker-exec churn a single
@@ -126,86 +104,46 @@ export interface RateLimitConfig {
 	// deliberately NOT behind it — they're an in-memory map lookup, and
 	// throttling recovery polling would punish exactly the reconnecting
 	// consumer the endpoint exists for.
-	exec: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	exec: IpLimit;
 	// Caps Workspace Explorer reads per IP (directory listings, previews,
 	// inline images). Separate from `fileUpload` (which also gates the
 	// full-file download): browsing a tree fires a request per expand /
 	// click, so it needs a much higher ceiling than bulk transfer, while
-	// still bounding how fast one JWT can walk a workspace. Optional so
-	// existing configs (and test fixtures) that predate the Explorer keep
-	// type-checking; absent → DEFAULT_RATE_LIMIT_CONFIG's value.
-	fileBrowse?: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	// still bounding how fast one JWT can walk a workspace.
+	fileBrowse: IpLimit;
 	// Inline image previews (`/fs/raw`), budgeted separately from
 	// browsing so an image-heavy folder can't starve tree navigation (and
 	// vice versa). Concurrency is capped independently in routes/files.ts;
-	// this only paces the request rate. Optional for the same reason as
-	// `fileBrowse`.
-	fileRaw?: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	// this only paces the request rate.
+	fileRaw: IpLimit;
 	// Git Changes view (`/sessions/:id/git/*`). Every hit is a bounded
 	// `docker exec` of git inside the session container — heavier than a
 	// host-side file read, so a lower ceiling than `fileBrowse`; the
 	// concurrent-exec count is capped separately in routes/git.ts.
-	// Optional for the same reason as `fileBrowse`.
-	git?: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	git: IpLimit;
 	// Files writes (`PUT /sessions/:id/fs/file`, #895): each is two docker
-	// execs plus a body up to 1 MiB. Optional like the other file keys.
-	fileWrite?: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
-	/** P3a — the project directory (`/projects/*`, docs/PROJECTS.md); optional likewise. */
-	project?: {
-		ipMax: number;
-		ipWindowMs: number;
-	};
+	// execs plus a body up to 1 MiB.
+	fileWrite: IpLimit;
+	/** P3a — the project directory (`/projects/*`, docs/PROJECTS.md). */
+	project: IpLimit;
 }
 
 // Defaults match issue #10: login 10/15min, register 5/1h, per-username|IP 10/15min;
-// per-username across all IPs 200/15min (DEFAULT_LOGIN_ACCOUNT_MAX).
+// per-username across all IPs 200/15min (`login.accountMax`).
 // Invites: create 10/h, list 120/h, revoke 60/h. List is cheapest (a single
 // SELECT, capped at INVITE_LIST_LIMIT = 100 owned rows) so it has the most
 // generous default — 120/h ≈ 2/min sustained, plenty for a UI that
 // polls when the modal is open. Revoke is 6x mint to cover incident-response
 // bursts (panic-rotate after suspecting JWT theft).
-// 300/min ≈ 5/sec sustained: a user rapidly expanding folders and
-// arrowing through files stays well under it; every hit is an owner-
-// checked, size-bounded host read, so the ceiling is about abuse pacing,
-// not cost. Named so createAuthRateLimiters can fall back to it for
-// configs that omit the optional `fileBrowse` key.
-const DEFAULT_FILE_BROWSE_LIMIT = { ipMax: 300, ipWindowMs: 60 * 1000 };
-// 120/min: one per image opened, well above clicking through a folder of
-// screenshots. Peak memory is bounded by the concurrency cap, not this.
-const DEFAULT_FILE_RAW_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
-// 120/min: a status refresh is one request (four parallel git execs),
-// a file click is one more; nobody reviews two files a second for long.
-const DEFAULT_GIT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
-// 60/min: a person saves by hand (Ctrl+S), one write per request.
-const DEFAULT_FILE_WRITE_LIMIT = { ipMax: 60, ipWindowMs: 60 * 1000 };
-// A directory page polls one list every few seconds; each hit is ≤ 2 database reads.
-const DEFAULT_PROJECT_LIMIT = { ipMax: 120, ipWindowMs: 60 * 1000 };
-// 20× the per-client budget: a single IP already stops at ipMax failures,
-// so reaching this takes twenty addresses inside one window.
-export const DEFAULT_LOGIN_ACCOUNT_MAX = 200;
-
 export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 	login: {
 		ipMax: 10,
 		ipWindowMs: 15 * 60 * 1000,
 		usernameMax: 10,
 		usernameWindowMs: 15 * 60 * 1000,
-		accountMax: DEFAULT_LOGIN_ACCOUNT_MAX,
+		// 20× the per-client budget: a single IP already stops at ipMax failures,
+		// so reaching this takes twenty addresses inside one window.
+		accountMax: 200,
 	},
 	register: {
 		ipMax: 5,
@@ -269,185 +207,63 @@ export const DEFAULT_RATE_LIMIT_CONFIG: RateLimitConfig = {
 		ipMax: 120,
 		ipWindowMs: 60 * 1000,
 	},
-	fileBrowse: DEFAULT_FILE_BROWSE_LIMIT,
-	fileRaw: DEFAULT_FILE_RAW_LIMIT,
-	git: DEFAULT_GIT_LIMIT,
-	fileWrite: DEFAULT_FILE_WRITE_LIMIT,
-	project: DEFAULT_PROJECT_LIMIT,
+	// 300/min ≈ 5/sec sustained: a user rapidly expanding folders and
+	// arrowing through files stays well under it; every hit is an owner-
+	// checked, size-bounded host read, so the ceiling is about abuse pacing,
+	// not cost.
+	fileBrowse: { ipMax: 300, ipWindowMs: 60 * 1000 },
+	// 120/min: one per image opened, well above clicking through a folder of
+	// screenshots. Peak memory is bounded by the concurrency cap, not this.
+	fileRaw: { ipMax: 120, ipWindowMs: 60 * 1000 },
+	// 120/min: a status refresh is one request (four parallel git execs),
+	// a file click is one more; nobody reviews two files a second for long.
+	git: { ipMax: 120, ipWindowMs: 60 * 1000 },
+	// 60/min: a person saves by hand (Ctrl+S), one write per request.
+	fileWrite: { ipMax: 60, ipWindowMs: 60 * 1000 },
+	// A directory page polls one list every few seconds; each hit is ≤ 2 database reads.
+	project: { ipMax: 120, ipWindowMs: 60 * 1000 },
 };
 
 // ── IP-based limiters (express-rate-limit) ─────────────────────────────────
 
-interface AuthRateLimiters {
-	loginIp: RateLimitRequestHandler;
-	registerIp: RateLimitRequestHandler;
-	invitesCreateIp: RateLimitRequestHandler;
-	invitesListIp: RateLimitRequestHandler;
-	invitesRevokeIp: RateLimitRequestHandler;
-	fileUploadIp: RateLimitRequestHandler;
-	logoutIp: RateLimitRequestHandler;
-	authStatusIp: RateLimitRequestHandler;
-	adminStatsIp: RateLimitRequestHandler;
-	adminActionIp: RateLimitRequestHandler;
-	execIp: RateLimitRequestHandler;
-	fileBrowseIp: RateLimitRequestHandler;
-	fileRawIp: RateLimitRequestHandler;
-	gitIp: RateLimitRequestHandler;
-	fileWriteIp: RateLimitRequestHandler;
-	projectIp: RateLimitRequestHandler;
-}
+// draft-7 gives us RateLimit-* and Retry-After; legacyHeaders off.
+// `scope` lets the frontend tell an IP block apart from a per-account
+// lockout and surface a useful message. A distinct `what` per limiter, so
+// a 429 is never mis-attributed to another endpoint when troubleshooting.
+const ipLimiter = (c: IpLimit, what: string, extra: Partial<Options> = {}) =>
+	rateLimit({
+		windowMs: c.ipWindowMs,
+		limit: c.ipMax,
+		standardHeaders: "draft-7",
+		legacyHeaders: false,
+		message: { error: `Too many ${what} from this IP, try again later`, scope: "ip" },
+		...extra,
+	});
 
-export function createAuthRateLimiters(cfg: RateLimitConfig): AuthRateLimiters {
-	// draft-7 gives us RateLimit-* and Retry-After; legacyHeaders off.
-	// `scope` lets the frontend tell an IP block apart from a per-account
-	// lockout and surface a useful message.
-	const loginIp = rateLimit({
-		windowMs: cfg.login.ipWindowMs,
-		limit: cfg.login.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		// Only failed logins count toward the IP budget. Brings the IP layer
-		// in line with the per-username layer (which also only counts failures)
-		// and means a legitimate user re-logging in ten times in 15 min
-		// doesn't self-block. Attackers burn the budget on failures anyway.
-		skipSuccessfulRequests: true,
-		message: { error: "Too many login attempts from this IP, try again later", scope: "ip" },
-	});
-	const registerIp = rateLimit({
-		windowMs: cfg.register.ipWindowMs,
-		limit: cfg.register.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many registration attempts from this IP, try again later", scope: "ip" },
-	});
-	const invitesCreateIp = rateLimit({
-		windowMs: cfg.invitesCreate.ipWindowMs,
-		limit: cfg.invitesCreate.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many invite-mint requests from this IP, try again later", scope: "ip" },
-	});
-	const invitesListIp = rateLimit({
-		windowMs: cfg.invitesList.ipWindowMs,
-		limit: cfg.invitesList.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		// Distinct 429 message so a 429 on the list endpoint isn't mis-
-		// attributed to the mint or revoke endpoint when troubleshooting.
-		message: { error: "Too many invite-list requests from this IP, try again later", scope: "ip" },
-	});
-	const invitesRevokeIp = rateLimit({
-		windowMs: cfg.invitesRevoke.ipWindowMs,
-		limit: cfg.invitesRevoke.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: {
-			error: "Too many invite-revoke requests from this IP, try again later",
-			scope: "ip",
-		},
-	});
-	const fileUploadIp = rateLimit({
-		windowMs: cfg.fileUpload.ipWindowMs,
-		limit: cfg.fileUpload.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many file uploads from this IP, try again later", scope: "ip" },
-	});
-	const logoutIp = rateLimit({
-		windowMs: cfg.logout.ipWindowMs,
-		limit: cfg.logout.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many logout attempts from this IP, try again later", scope: "ip" },
-	});
-	const authStatusIp = rateLimit({
-		windowMs: cfg.authStatus.ipWindowMs,
-		limit: cfg.authStatus.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many auth-status requests from this IP, try again later", scope: "ip" },
-	});
-	const adminStatsIp = rateLimit({
-		windowMs: cfg.adminStats.ipWindowMs,
-		limit: cfg.adminStats.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many admin-stats requests from this IP, try again later", scope: "ip" },
-	});
-	const adminActionIp = rateLimit({
-		windowMs: cfg.adminAction.ipWindowMs,
-		limit: cfg.adminAction.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: {
-			error: "Too many admin-action requests from this IP, try again later",
-			scope: "ip",
-		},
-	});
-	const execIp = rateLimit({
-		windowMs: cfg.exec.ipWindowMs,
-		limit: cfg.exec.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many exec requests from this IP, try again later", scope: "ip" },
-	});
-	const fileBrowseCfg = cfg.fileBrowse ?? DEFAULT_FILE_BROWSE_LIMIT;
-	const fileBrowseIp = rateLimit({
-		windowMs: fileBrowseCfg.ipWindowMs,
-		limit: fileBrowseCfg.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many file-browse requests from this IP, try again later", scope: "ip" },
-	});
-	const fileRawCfg = cfg.fileRaw ?? DEFAULT_FILE_RAW_LIMIT;
-	const fileRawIp = rateLimit({
-		windowMs: fileRawCfg.ipWindowMs,
-		limit: fileRawCfg.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many image previews from this IP, try again later", scope: "ip" },
-	});
-	const projectCfg = cfg.project ?? DEFAULT_PROJECT_LIMIT;
-	const projectIp = rateLimit({
-		windowMs: projectCfg.ipWindowMs,
-		limit: projectCfg.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many project requests from this IP, try again later", scope: "ip" },
-	});
-	const gitCfg = cfg.git ?? DEFAULT_GIT_LIMIT;
-	const gitIp = rateLimit({
-		windowMs: gitCfg.ipWindowMs,
-		limit: gitCfg.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many git requests from this IP, try again later", scope: "ip" },
-	});
-	const fileWriteCfg = cfg.fileWrite ?? DEFAULT_FILE_WRITE_LIMIT;
-	const fileWriteIp = rateLimit({
-		windowMs: fileWriteCfg.ipWindowMs,
-		limit: fileWriteCfg.ipMax,
-		standardHeaders: "draft-7",
-		legacyHeaders: false,
-		message: { error: "Too many file writes from this IP, try again later", scope: "ip" },
-	});
+export function createAuthRateLimiters(cfg: RateLimitConfig) {
 	return {
-		loginIp,
-		registerIp,
-		invitesCreateIp,
-		invitesListIp,
-		invitesRevokeIp,
-		fileUploadIp,
-		logoutIp,
-		authStatusIp,
-		adminStatsIp,
-		adminActionIp,
-		execIp,
-		fileBrowseIp,
-		fileRawIp,
-		gitIp,
-		fileWriteIp,
-		projectIp,
+		loginIp: ipLimiter(cfg.login, "login attempts", {
+			// Only failed logins count toward the IP budget. Brings the IP layer
+			// in line with the per-username layer (which also only counts failures)
+			// and means a legitimate user re-logging in ten times in 15 min
+			// doesn't self-block. Attackers burn the budget on failures anyway.
+			skipSuccessfulRequests: true,
+		}),
+		registerIp: ipLimiter(cfg.register, "registration attempts"),
+		invitesCreateIp: ipLimiter(cfg.invitesCreate, "invite-mint requests"),
+		invitesListIp: ipLimiter(cfg.invitesList, "invite-list requests"),
+		invitesRevokeIp: ipLimiter(cfg.invitesRevoke, "invite-revoke requests"),
+		fileUploadIp: ipLimiter(cfg.fileUpload, "file uploads"),
+		logoutIp: ipLimiter(cfg.logout, "logout attempts"),
+		authStatusIp: ipLimiter(cfg.authStatus, "auth-status requests"),
+		adminStatsIp: ipLimiter(cfg.adminStats, "admin-stats requests"),
+		adminActionIp: ipLimiter(cfg.adminAction, "admin-action requests"),
+		execIp: ipLimiter(cfg.exec, "exec requests"),
+		fileBrowseIp: ipLimiter(cfg.fileBrowse, "file-browse requests"),
+		fileRawIp: ipLimiter(cfg.fileRaw, "image previews"),
+		gitIp: ipLimiter(cfg.git, "git requests"),
+		fileWriteIp: ipLimiter(cfg.fileWrite, "file writes"),
+		projectIp: ipLimiter(cfg.project, "project requests"),
 	};
 }
 

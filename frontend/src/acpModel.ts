@@ -444,10 +444,13 @@ export function teamState(
 		interrupted: boolean;
 		/** The agent's session is known not to be running. */
 		stopped?: boolean;
+		/** Its session is terminated: nothing runs until it is restored (#1638). */
+		terminated?: boolean;
 	},
 ): TeamState {
 	if (a.questions?.length || a.waitingInput) return { label: "espera tu decisión", tone: "warn" };
 	if (ctx.interrupted) return { label: "ejecución interrumpida", tone: "err" };
+	if (ctx.terminated) return { label: "sesión terminada", tone: "idle" };
 	const queued = a.queue?.length ?? 0;
 	const inQueue = queued ? ` · ${queued} en cola` : "";
 	const running: Place[] = a.runningIn ?? [];

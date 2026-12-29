@@ -23,6 +23,7 @@ import { logger } from "../logger.js";
 import type { AcpAgents, AgentRow, MessageRow } from "./agents.js";
 import type { ManagerProfile } from "./managerProfile.js";
 import { redactSecrets } from "./projectSecrets.js";
+import { AcpRefusal } from "./refusal.js";
 import { inQuietWindow, localTime, nextWallTime, wallToInstant } from "./wallTime.js";
 
 /** Per message in course and open per person (spec-8d rule 3). */
@@ -37,15 +38,7 @@ const EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 const LATE_AFTER_MS = 15 * 60 * 1000;
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
-export class ReminderError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		readonly detail: Record<string, unknown> = {},
-	) {
-		super(code);
-	}
-}
+export class ReminderError extends AcpRefusal {}
 
 /** The columns of `external_waits` a reminder uses. */
 export interface ReminderRow {
