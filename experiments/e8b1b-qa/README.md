@@ -32,6 +32,26 @@ node --no-warnings medicion.mjs after          # un turno después del reinicio
 home del contenedor, su `/tmp`) y por patrón, cantidad, bytes, cuántos archivos tienen texto y qué centinelas. Los
 sondeos de la purga del informe (§6) se hicieron con `turn` y borrando a mano los archivos de la lista.
 
+**La validación de la candidata (#1628, informe en
+[`validacion-8b1b.md`](../../docs/design/etapa-8/8b1/validacion-8b1b.md)).** Después de `ctxreset`, con el
+frontend del mismo commit en vite (`VITE_API_URL=http://localhost:<base+10> npx vite --port <base+20>`):
+
+```bash
+node --no-warnings medicion.mjs plant          # una entrada anotada en el espacio (V5)
+PLAYWRIGHT_MJS=<frontend>/node_modules/playwright/index.mjs OUT=/tmp/st-tmp/<trabajo>/ui node ui.mjs
+node --no-warnings medicion.mjs hashes v1a && node --no-warnings medicion.mjs state v5a
+node --no-warnings medicion.mjs memreset
+node --no-warnings medicion.mjs hashes v1b && node --no-warnings medicion.mjs state v5b
+node --no-warnings medicion.mjs cmp v1a v1b    # V1: la lista en 0, fuera de ella igual, mismo login
+node --no-warnings medicion.mjs turn a "…"     # V2 (y b, c): sesión nueva, sin «cannot open»
+node --no-warnings medicion.mjs busyreset      # V3: reinicio con un turno en curso → 409, nada borrado
+```
+
+`ui.mjs` (escritorio y teléfono, contra el backend real): las cinco páginas y la tira a 288 y 360 px con
+texto normal y «Muy grande», el teclado, un borrador abandonado y uno enviado (contados en la base),
+«Preguntarle a Ada…» en un proyecto marcado y en uno sin marcar, y el diálogo de «Reiniciar memoria
+completa» (cancelado).
+
 **El parche de `/tmp` (solo laboratorio).** El contenedor falso reescribe `/tmp/` en los argumentos y el entorno de un
 exec, no dentro del código: sin el parche, el runner baja los adjuntos y `st` guarda las lecturas largas en el `/tmp`
 de este contenedor, mezclados con lo que haya ahí. `patch` le pone al runner `TMPDIR=<contenedor>/tmp` (lo heredan el
