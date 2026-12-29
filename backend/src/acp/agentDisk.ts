@@ -24,6 +24,8 @@ import { createHash } from "node:crypto";
 import type { DockerManager } from "../dockerManager.js";
 import { isDockerNotRunning } from "../routes/git.js";
 import {
+	BATCH_MAX_ITEMS,
+	batchWorkspace,
 	CONTAINER_WORKSPACE,
 	createWorkspaceEntry,
 	deleteWorkspaceEntry,
@@ -36,6 +38,11 @@ import type { AgentRow } from "./agents.js";
 
 /** `~/.claude` of every agent, as the entrypoint lays it out. */
 export const CLAUDE_STATE_DIR = `${CONTAINER_WORKSPACE}/.st/claude-state`;
+/** The runner's own state (`RUNNER_STATE`, acp/agents.ts): its logs and session files. */
+export const RUNNER_STATE_DIR = `${CONTAINER_WORKSPACE}/.st/acp`;
+/** The roots a backend-side delete may take: fixed here, never a client's. */
+const STATE_ROOTS = { claude: CLAUDE_STATE_DIR, runner: RUNNER_STATE_DIR } as const;
+export type StateRoot = keyof typeof STATE_ROOTS;
 const INSTRUCTIONS_FILE = "CLAUDE.md";
 const READ_TIMEOUT_MS = 15_000;
 
@@ -117,13 +124,13 @@ export async function runningContainer(docker: Docker, agent: AgentRow): Promise
 export class AgentDisk {
 	constructor(private readonly docker: Docker) {}
 
-	private async target(agent: AgentRow): Promise<WriteTarget> {
+	private async target(agent: AgentRow, root: string = CLAUDE_STATE_DIR): Promise<WriteTarget> {
 		const containerId = await runningContainer(this.docker, agent);
 		return {
 			docker: this.docker,
 			sessionId: agent.session_id,
 			containerId,
-			root: CLAUDE_STATE_DIR,
+			root,
 		};
 	}
 
@@ -261,6 +268,33 @@ export class AgentDisk {
 			if (isDockerNotRunning(err)) throw new AgentDiskError(409, "session-not-running");
 			throw err;
 		}
+	}
+
+	/**
+	 * Deletes entries of one state root — files, symlinks themselves, whole
+	 * directories walked without following links — inside the container, in
+	 * Files' batch (one run of the script per 200). `rels` are the backend's
+	 * own (acp/managerPurge.ts), never a client's. Answers how many went; one
+	 * already gone or refused is not counted, and the caller's next listing
+	 * is what says whether anything is left.
+	 */
+	async deleteStateEntries(agent: AgentRow, root: StateRoot, rels: string[]): Promise<number> {
+		const t = await this.target(agent, STATE_ROOTS[root]);
+		let deleted = 0;
+		try {
+			for (let i = 0; i < rels.length; i += BATCH_MAX_ITEMS) {
+				const r = await batchWorkspace(t, {
+					op: "delete",
+					paths: rels.slice(i, i + BATCH_MAX_ITEMS),
+				});
+				deleted += r.done.length;
+			}
+		} catch (err) {
+			if (err instanceof WorkspaceWriteError) throw writeRefusal(err);
+			if (isDockerNotRunning(err)) throw new AgentDiskError(409, "session-not-running");
+			throw err;
+		}
+		return deleted;
 	}
 }
 

@@ -60,6 +60,7 @@ import { ExternalWaits, WaitError } from "../acp/externalWaits.js";
 import { AcpKnowledge, KnowledgeError, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
+import { purgeEntries } from "../acp/managerPurge.js";
 import { type ManagerMemoryFiles, ManagerResetError, resetManager } from "../acp/managerReset.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates, TemplateError } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
@@ -1589,6 +1590,8 @@ export function buildAcpRouter(
 				running: (a) => disk.isRunning(a),
 				entries: (a) => memoryEntries(a.session_id),
 				remove: (a, e) => disk.deleteStateEntry(a, e.rel, e.dir),
+				purgeEntries: (a) => purgeEntries(a.session_id),
+				purge: (a, root, rels) => disk.deleteStateEntries(a, root, rels),
 			}
 		: {
 				running: async () => {
@@ -1596,6 +1599,8 @@ export function buildAcpRouter(
 				},
 				entries: async () => [],
 				remove: async () => false,
+				purgeEntries: async () => ({ entries: [], truncated: false }),
+				purge: async () => 0,
 			};
 	router.post(
 		"/manager/reset",

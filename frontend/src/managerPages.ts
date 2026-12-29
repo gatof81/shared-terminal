@@ -970,7 +970,8 @@ async function reset(
 					done = await acpResetManager(scope);
 					return null;
 				} catch (err) {
-					return resetRefusal((err as { code?: string }).code);
+					const e = err as { code?: string; body?: Record<string, unknown> };
+					return resetRefusal(e.code, e.body?.step);
 				}
 			},
 		});

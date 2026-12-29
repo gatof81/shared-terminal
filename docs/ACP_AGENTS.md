@@ -2050,19 +2050,46 @@ like the column's default: the deploy resets nobody.
 |---|---|---|
 | ACP sessions of all its conversations | New from the next message | Same |
 | Native memory (files) | Kept | **Deleted**, inside the container |
+| Transcripts of its sessions and the runner's logs and session files (the list below) | Kept | **Deleted**, inside the container, after the epoch |
 | Knowledge of the space | Kept | **Archived**: `invalidated` with reason «reinicio de memoria». The rows stay |
 | Conversations and messages | Kept | Kept |
 | Authorised projects, markers, model, effort, instructions | Kept | Kept |
+| Temporary copies in the container's `/tmp` (see below) | Kept | Kept |
 | Needs | No turn in course | Same, and the session running |
 
-Order of «memoria completa»: check → delete files → archive knowledge → raise the epoch. No transaction
-spans a `docker exec` and the database, so the order is what makes a cut safe: a failure stops there,
-says the step, and leaves the epoch where it was; each step is idempotent, so repeating completes it.
-The answer is `{scope, contextEpoch, memoryFilesDeleted, knowledgeArchived}`. Errors: 400 `bad-scope`,
-400 `confirm-required`, 404 `no-manager`, 409 `busy` (a turn in course — also when one started while the
-files went: what was deleted and archived stays so, retry), 409 `session-stopped` (memory only), 502
+**What the purge deletes** (spec-8b1b §6) is a fixed list, by exact pattern, from the lab's measurement
+([medicion-purga-8b1b.md §4](./design/etapa-8/8b1/medicion-purga-8b1b.md)) and pinned by its test
+(`acp/managerPurge.ts`; `UUID` = lowercase `8-4-4-4-12` hex): under `~/.claude` (`.st/claude-state`),
+inside each `projects/<p>/` only `UUID.jsonl` (a transcript) and `UUID/` (its `tool-results/` and
+`subagents/`, whole); under the runner's `.st/acp`, `log/m-<n>.ndjson` and `log/m-<n>.other-<ts>.ndjson`
+(a message's log), `conv/UUID.json` and `session.json` (session files: no text, but one left pointing at a
+deleted transcript breaks its conversation at every message). Anything else — `sessions/`, `session-env/`,
+`shell-snapshots/`, `backups/`, settings, skills, the credential, `keep/`, `ctx/`, any other name — stays.
+Listed on the host bind mount (names only, never following a link), deleted inside the container by
+Files' batch delete with each root fixed by the backend: a symlink goes itself, never its target, and a
+folder is walked without following links.
+
+Order of «memoria completa»: check → delete memory files → archive knowledge → raise the epoch → purge.
+No transaction spans a `docker exec` and the database, so the order is what makes a cut safe: a failure
+stops there and says the step; each step is idempotent, so repeating completes it. A failure before the
+epoch leaves it where it was. The epoch goes up before the purge so that no old session is resumed while
+its transcript goes, and a cut half-way leaves no conversation pointing at a deleted one. With the epoch
+raised, the turn check runs again before each batch of the purge: a message that started meanwhile stops
+it (its `m-<n>.ndjson` is not deleted), 409 `busy` with what went. The window between that check and the
+batch is accepted; there is no lock on the queue.
+The answer is `{scope, contextEpoch, memoryFilesDeleted, knowledgeArchived, sessionFilesDeleted}`. Errors:
+400 `bad-scope`, 400 `confirm-required`, 404 `no-manager`, 409 `busy` (a turn in course — also when one
+started while the files went: what was deleted and archived stays so, retry; past the epoch it carries
+`{step: "purge", contextEpoch, …, sessionFilesDeleted}`), 409 `session-stopped` (memory only), 502
 `memory-delete-failed` `{step, memoryFilesDeleted, memoryFilesLeft?}` (a file left over is a failure,
-never «se borra»), 500 `knowledge-archive-failed` `{step, memoryFilesDeleted}`.
+never «se borra»), 500 `knowledge-archive-failed` `{step, memoryFilesDeleted}`, 502 `purge-failed`
+`{step: "purge", contextEpoch, …, sessionFilesDeleted, sessionFilesLeft?}` (likewise: a file of the list
+left, or a folder too big to list whole, is a failure).
+
+**Temporary copies are not purged** (medicion D3): an attachment the runner downloaded
+(`/tmp/st-attach/<msg>/`, pruned after 7 days) and the parts of a long read `st` keeps
+(`/tmp/st-pages-<uid>/`, until the next long read or until the container is re-created) stay. Both are
+copies of what stays anyway in the conversation or the project, and a new session cannot open either.
 
 **Archived is not deleted.** The knowledge rows stay `invalidated` in the database and its backups;
 deleting one is the person's purge (`DELETE /knowledge/:id`). What keeps them from coming back: the

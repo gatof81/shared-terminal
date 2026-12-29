@@ -210,10 +210,10 @@ test.describe("Manager · Memoria", () => {
 		const dialog = page.getByRole("alertdialog", { name: "Reiniciar memoria completa" });
 		// What goes, with the number on screen, and what stays (ux-8b1a-detalle §3.4).
 		await expect(dialog).toContainText(
-			"Se borra su memoria: los 2 recuerdos y su índice. Lo que anotó se archiva, con tus ideas y decisiones.",
+			"Se borra su memoria: los 2 recuerdos y su índice, y las transcripciones y registros de su sesión. Lo que anotó se archiva, con tus ideas y decisiones.",
 		);
 		await expect(dialog).toContainText(
-			"Quedan tus conversaciones y lo escrito en ellas, las transcripciones que guarda su sesión, los proyectos que puede leer, su perfil y las copias de seguridad.",
+			"Quedan tus conversaciones y lo escrito en ellas, lo archivado, los proyectos que puede leer, su perfil y las copias de seguridad. Lo que se borra acá puede seguir en esas conversaciones y copias, y en lo que ya recibió el proveedor del modelo.",
 		);
 		const go = dialog.getByRole("button", { name: "Reiniciar memoria" });
 		await expect(go).toBeDisabled();
@@ -224,7 +224,7 @@ test.describe("Manager · Memoria", () => {
 		await expect(dialog).toHaveCount(0);
 		expect(backend.managerResets).toEqual(["memory"]);
 		await expect(page.locator(".mp-reset-said")).toHaveText(
-			"Listo: se borraron 3 archivos de su memoria y se archivaron 2 entradas de lo que anotó.",
+			"Listo: se borraron 3 archivos de su memoria y 5 de las transcripciones y registros de su sesión, y se archivaron 2 entradas de lo que anotó.",
 		);
 		await expect(page.locator(PAGE)).toContainText("Todavía no guardó nada en su memoria.");
 		await expect(page.locator(PAGE)).toContainText("Todavía no anotó nada.");
