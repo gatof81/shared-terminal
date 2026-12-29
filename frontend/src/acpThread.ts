@@ -128,11 +128,14 @@ import {
 /**
  * What a thread shows: a topic, or an Archive chat of project `projectId` —
  * its previous Project Chat (`agent` null) or the previous direct messages
- * of `agent`, one of its agents.
+ * of `agent`, one of its agents — or the Manager's draft (8B.1-b §3): a
+ * topic of space `projectId` not created yet, with nothing to read; its
+ * first send creates it (`createTopic`) and goes on as that topic's.
  */
 export type ThreadSource =
 	| { kind: "conversation"; conversationId: string; projectId: string }
-	| { kind: "archive"; projectId: string; agent: string | null };
+	| { kind: "archive"; projectId: string; agent: string | null }
+	| { kind: "draft"; projectId: string };
 
 const PAGE = 100;
 const FALLBACK_POLL_MS = 10_000;
@@ -515,6 +518,34 @@ export class AcpThread {
 
 	/** The page says a failed first read itself (a topic's status line): the composer does not repeat it. */
 	readErrorShown = false;
+
+	/**
+	 * A draft's first send (8B.1-b §3): creates its topic from the text and
+	 * moves the page onto it — the thread then shows that topic and sends
+	 * the text there as any send. Throws with the words to show under the
+	 * field when it is not created. Null: a draft cannot send.
+	 */
+	createTopic: ((text: string) => Promise<AcpConversation>) | null = null;
+	/** The page's part of a draft's creation (its address and header): set with `createTopic`. */
+	onTopicCreated: (c: AcpConversation) => void = () => {};
+	/** A draft's topic being created: a second Enter or click waits for it. */
+	private creating = false;
+
+	/** The unsent text of `src`: the field if it is on screen, else what was left in it. */
+	draftOf(src: ThreadSource): string {
+		return sameChat(this.source, src) ? this.input.value : (this.drafts.get(sourceKey(src)) ?? "");
+	}
+
+	/** `text` as the unsent text of `src` (on screen: into its field, the caret at the end). */
+	setDraft(src: ThreadSource, text: string): void {
+		if (!sameChat(this.source, src)) {
+			this.saveDraft(src, text);
+			return;
+		}
+		this.input.value = text;
+		this.input.setSelectionRange(text.length, text.length);
+		this.input.dispatchEvent(new Event("input", { bubbles: true }));
+	}
 
 	/** A suggestion into the field, not sent (ux-manager §8: «completan el campo»). */
 	fillDraft(text: string): void {
@@ -1143,6 +1174,14 @@ export class AcpThread {
 		const gen = this.gen;
 		if (!src) return;
 		this.loadedSinceSub = true;
+		if (src.kind === "draft") {
+			// Nothing on the server to read: the empty thread at once.
+			this.feed = "ok";
+			this.readOnce = true;
+			this.placePending = false;
+			this.changed();
+			return;
+		}
 		const mark = this.liveTick;
 		// A page around a message is read again where it is (from its first row).
 		const from = this.hasLater && src.kind === "conversation" ? this.messages[0]?.id : undefined;
@@ -1342,7 +1381,7 @@ export class AcpThread {
 		const src = this.source;
 		const gen = this.gen;
 		const first = this.cursor;
-		if (!src || !first) return;
+		if (!src || src.kind === "draft" || !first) return;
 		const mark = this.liveTick;
 		try {
 			const feed = await feedOf(src, first);
@@ -1406,6 +1445,7 @@ export class AcpThread {
 		const src = this.source;
 		if (!src) return false;
 		if (src.kind === "conversation") return m.conversation_id === src.conversationId;
+		if (src.kind === "draft") return false;
 		// The Archive is what has no topic (docs/ACP_AGENTS.md §4b).
 		if (m.conversation_id) return false;
 		return src.agent
@@ -1467,7 +1507,7 @@ export class AcpThread {
 				return;
 			case "deleted": {
 				const src = this.source;
-				if (!src) return;
+				if (!src || src.kind === "draft") return;
 				const mine =
 					src.kind === "conversation"
 						? ev.conversationId === src.conversationId
@@ -3541,8 +3581,12 @@ export class AcpThread {
 			this.closeMention();
 			this.templates.close();
 		}
+		// Not in a topic (the Manager's draft has none to upload to yet): the
+		// field and its arrow only, the grid without their cells.
 		this.tray.clipBtn.hidden = !topic;
 		this.templates.btn.hidden = !topic;
+		this.surface.classList.toggle("has-clip", topic);
+		this.surface.classList.toggle("has-tpl", topic);
 		this.templates.btn.disabled = !(topic && writable);
 		this.tray.setEnabled(topic && writable);
 		// The field stays a multi-line textbox that offers a list (DEC-27): no
@@ -4055,7 +4099,62 @@ export class AcpThread {
 
 	// ── Sending ─────────────────────────────────────────────────────────
 
+	/**
+	 * A draft's send: its topic first, then the text is sent there as any
+	 * topic's (its reservation and client id, its retry). Until the topic
+	 * exists the text stays in the field, read-only: a failure leaves it as
+	 * it was, with why under it; a retry is the page's same creation
+	 * (`createTopic` keeps its client request id), never a second topic.
+	 */
+	private async sendDraft(src: Extract<ThreadSource, { kind: "draft" }>): Promise<void> {
+		const text = this.input.value;
+		if (this.creating || !this.createTopic || this.composerMode !== "on" || !this.canSend()) return;
+		this.creating = true;
+		this.notice = "";
+		this.input.readOnly = true;
+		this.sending++;
+		this.renderHint();
+		this.sendStatus.textContent = "Enviando…";
+		let created: AcpConversation | null = null;
+		try {
+			created = await this.createTopic(text);
+		} catch (err) {
+			this.notice = (err as Error).message;
+			this.sendStatus.textContent = "";
+		} finally {
+			this.creating = false;
+			this.input.readOnly = false;
+			this.sending--;
+			this.renderHint();
+			this.changed();
+		}
+		if (!created) return;
+		const topic: ThreadSource = {
+			kind: "conversation",
+			conversationId: created.id,
+			projectId: src.projectId,
+		};
+		// Left the draft meanwhile: the text waits in its topic, not sent.
+		if (!sameChat(this.source, src)) {
+			this.saveDraft(topic, text);
+			this.drafts.delete(sourceKey(src));
+			return;
+		}
+		// The page moves onto the topic (its address, its header); opening it
+		// here too covers a page that did not. The draft is spent either way.
+		this.onTopicCreated(created);
+		this.open(topic);
+		this.drafts.delete(sourceKey(src));
+		this.input.value = text;
+		this.fitInput();
+		await this.send();
+	}
+
 	private async send(): Promise<void> {
+		if (this.source?.kind === "draft") {
+			await this.sendDraft(this.source);
+			return;
+		}
 		const src = this.source;
 		const text = this.input.value;
 		// Checked before the reservation below: a locked box keeps its draft.
@@ -4443,12 +4542,14 @@ function newText(n: number): string {
 function sourceKey(src: ThreadSource): string {
 	return src.kind === "conversation"
 		? `c:${src.conversationId}`
-		: src.agent
-			? `a:${src.projectId}:${src.agent}`
-			: `p:${src.projectId}`;
+		: src.kind === "draft"
+			? `d:${src.projectId}`
+			: src.agent
+				? `a:${src.projectId}:${src.agent}`
+				: `p:${src.projectId}`;
 }
 
-function feedOf(src: ThreadSource, before?: number) {
+function feedOf(src: Exclude<ThreadSource, { kind: "draft" }>, before?: number) {
 	// (A page around a message: acpConversationFeedAt, read by the thread itself.)
 	return src.kind === "conversation"
 		? acpConversationFeed(src.conversationId, before)
