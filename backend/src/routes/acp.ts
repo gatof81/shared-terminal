@@ -514,7 +514,7 @@ export function buildAcpRouter(
 				res.json(await changes.read(acp.current(c.agent), c.key, req.query));
 			} catch (err) {
 				if (!(err instanceof ChangesError)) throw err;
-				res.status(err.status).json({ error: err.code });
+				res.status(err.status).json({ error: err.code, ...err.detail });
 			}
 		}),
 	);
@@ -2188,7 +2188,7 @@ export function buildAcpRouter(
 				await fn(owner, id, req, res);
 			} catch (err) {
 				if (!(err instanceof TemplateError)) throw err;
-				res.status(err.status).json({ error: err.code });
+				res.status(err.status).json({ error: err.code, ...err.detail });
 			}
 		});
 	router.get(
@@ -2566,7 +2566,7 @@ export function buildAcpRouter(
 				await fn(owner, req, res);
 			} catch (err) {
 				if (!(err instanceof SearchError)) throw err;
-				res.status(err.status).json({ error: err.code });
+				res.status(err.status).json({ error: err.code, ...err.detail });
 			}
 		});
 	// Typing searches: the client waits 250 ms, this bounds a runaway one.

@@ -29,6 +29,7 @@ export class TemplateError extends Error {
 	constructor(
 		readonly status: number,
 		readonly code: string,
+		readonly detail: Record<string, unknown> = {},
 	) {
 		super(code);
 	}

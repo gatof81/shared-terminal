@@ -106,6 +106,20 @@ async function call(who: string, method: string, path: string, body?: unknown) {
 const create = (body: unknown, who = OWNER) => call(who, "POST", "/message-templates", body);
 
 describe("message templates (v42)", () => {
+	it("a refusal carries its detail to the answer (#1513)", async () => {
+		const { MessageTemplates, TemplateError } = await import("./messageTemplates.js");
+		const spy = vi
+			.spyOn(MessageTemplates.prototype, "list")
+			.mockRejectedValueOnce(new TemplateError(409, "probe", { limit: 7 }));
+		try {
+			expect(await call(OWNER, "GET", "/message-templates")).toEqual({
+				status: 409,
+				body: { error: "probe", limit: 7 },
+			});
+		} finally {
+			spy.mockRestore();
+		}
+	});
 	it("creates global and project ones; a name is unique per scope, not across scopes", async () => {
 		const g = await create({ name: "  Revisión de PR ", body: "Revisá ‹PR›\ncon calma" });
 		expect(g.status).toBe(201);

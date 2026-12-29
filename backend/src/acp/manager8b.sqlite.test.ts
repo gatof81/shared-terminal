@@ -2364,6 +2364,18 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		expect(await changes(SPACE)).toMatchObject({ status: 404, error: "project-not-found" });
 	});
 
+	it("L1 a /changes refusal carries its detail to the answer (#1513)", async () => {
+		const { ChangesError, ManagerChanges } = await import("./changes.js");
+		const spy = vi
+			.spyOn(ManagerChanges.prototype, "read")
+			.mockRejectedValueOnce(new ChangesError(409, "probe", { limit: 7 }));
+		try {
+			expect((await changes(PA)).json).toEqual({ error: "probe", limit: 7 });
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it("L7 / L9 the person's routes and the ones 8B does not open stay closed with an authorised project", async () => {
 		for (const path of [
 			`/api/acp/search?q=${SA}`,
