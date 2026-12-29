@@ -76,11 +76,12 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	const acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	const dev = await acp.create(SID, OWNER, "dev", { projectId: "p-1" });
 	agentToken = acp.tokenFor(dev.agent_id, "c:");
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, new AcpWorks(acp.config, {} as never))));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/acp`;
 });

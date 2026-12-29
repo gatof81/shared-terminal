@@ -174,6 +174,7 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	const { AcpWorks } = await import("./works.js");
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	tmp = mkdtempSync(path.join(tmpdir(), "st-runner-conv-"));
 	writeFileSync(
@@ -197,7 +198,7 @@ beforeAll(async () => {
 		held.push(res);
 		activityMaxHeld = Math.max(activityMaxHeld, held.filter((r) => !r.writableEnded).length);
 	});
-	app.use("/api/acp", buildAcpRouter(acp, new AcpWorks(acp.config, {} as never)));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, new AcpWorks(acp.config, {} as never))));
 	server = app.listen(0, "127.0.0.1");
 	startDrain = prepareDrain(server);
 	await new Promise((ok) => server.once("listening", ok));

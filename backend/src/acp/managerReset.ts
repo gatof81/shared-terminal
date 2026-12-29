@@ -62,8 +62,7 @@ export async function resetManager(
 	deps: {
 		acp: Pick<AcpAgents, "managerOf" | "hasRunning" | "raiseContextEpoch">;
 		knowledge: ManagerKnowledge;
-		/** Null: no native memory (no docker here, or N′ failed: ajustes §7) — nothing to delete, no session needed. */
-		files: ManagerMemoryFiles | null;
+		files: ManagerMemoryFiles;
 	},
 	ownerUserId: string,
 	body: unknown,
@@ -81,36 +80,34 @@ export async function resetManager(
 	let knowledgeArchived = 0;
 	if (scope === "memory") {
 		const files = deps.files;
-		if (files && !(await files.running(m))) throw new ManagerResetError(409, "session-stopped");
-		if (files) {
-			let left: number;
-			try {
-				for (let pass = 0; pass < MAX_PASSES; pass++) {
-					const found = await files.entries(m);
-					if (found.length === 0) break;
-					const before = memoryFilesDeleted;
-					for (const e of found) if (await files.remove(m, e)) memoryFilesDeleted++;
-					// Nothing left that this pass could remove: stop rather than spin.
-					if (memoryFilesDeleted === before) break;
-				}
-				// The end is a check, not an assumption: whatever the loop could not
-				// take (an entry it failed on silently, more than MAX_PASSES pages)
-				// must not be answered as «se borra».
-				left = (await files.entries(m)).length;
-			} catch (err) {
-				logger.error(`[acp] manager reset: memory files: ${(err as Error).message}`);
-				throw new ManagerResetError(502, "memory-delete-failed", {
-					step: "memory",
-					memoryFilesDeleted,
-				});
+		if (!(await files.running(m))) throw new ManagerResetError(409, "session-stopped");
+		let left: number;
+		try {
+			for (let pass = 0; pass < MAX_PASSES; pass++) {
+				const found = await files.entries(m);
+				if (found.length === 0) break;
+				const before = memoryFilesDeleted;
+				for (const e of found) if (await files.remove(m, e)) memoryFilesDeleted++;
+				// Nothing left that this pass could remove: stop rather than spin.
+				if (memoryFilesDeleted === before) break;
 			}
-			if (left > 0)
-				throw new ManagerResetError(502, "memory-delete-failed", {
-					step: "memory",
-					memoryFilesDeleted,
-					memoryFilesLeft: left,
-				});
+			// The end is a check, not an assumption: whatever the loop could not
+			// take (an entry it failed on silently, more than MAX_PASSES pages)
+			// must not be answered as «se borra».
+			left = (await files.entries(m)).length;
+		} catch (err) {
+			logger.error(`[acp] manager reset: memory files: ${(err as Error).message}`);
+			throw new ManagerResetError(502, "memory-delete-failed", {
+				step: "memory",
+				memoryFilesDeleted,
+			});
 		}
+		if (left > 0)
+			throw new ManagerResetError(502, "memory-delete-failed", {
+				step: "memory",
+				memoryFilesDeleted,
+				memoryFilesLeft: left,
+			});
 		try {
 			knowledgeArchived = await deps.knowledge.archiveSpace(
 				ownerUserId,

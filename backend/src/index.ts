@@ -420,14 +420,14 @@ app.use(requireAllowedOrigin(CORS_ORIGINS, process.env.NODE_ENV));
 // postCreate hook (PR #208 round 1 review).
 app.use(
 	"/api/acp",
-	buildAcpRouter(
-		acpAgents,
-		acpWorks,
-		SharedStore.fromEnv(WORKSPACE_ROOT),
-		new AgentDisk(docker),
-		new AgentSkills(docker),
+	buildAcpRouter({
+		acp: acpAgents,
+		works: acpWorks,
+		shared: SharedStore.fromEnv(WORKSPACE_ROOT),
+		disk: new AgentDisk(docker),
+		skills: new AgentSkills(docker),
 		browsers,
-	),
+	}),
 );
 app.use(
 	"/api",

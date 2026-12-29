@@ -152,9 +152,10 @@ beforeAll(async () => {
 	const { AcpAgents, acpConfigFromEnv } = await import("./agents.js");
 	({ Digests } = await import("./digest.js"));
 	const { buildAcpRouter } = await import("../routes/acp.js");
+	const { acpRouterDeps } = await import("../routes/acpRouter.testutil.js");
 	acp = new AcpAgents(acpConfigFromEnv("/nonexistent", 3001), {} as never);
 	const app = express();
-	app.use("/api/acp", buildAcpRouter(acp, {} as never));
+	app.use("/api/acp", buildAcpRouter(acpRouterDeps(acp, {} as never)));
 	server = app.listen(0);
 	base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
