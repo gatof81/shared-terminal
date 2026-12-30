@@ -116,31 +116,33 @@ agente ajeno a esta tarea.
 | ¿La respuesta vuelve? | Sí, como respuesta directa a la sesión sin tema de A. Si A pidió desde un trabajo, vuelve a ese trabajo (`from_context`) |
 | ¿Quién lo ve? | La persona en el Archivo, y A y M. Nadie más de los dos equipos |
 
-## 3. Matriz de capacidades deseadas
-
-> **Pendiente:** no pude leer el pedido original (#14253 da `not-found` con mi credencial) y se lo pedí a
-> `@architect`. Las filas de abajo salen del brief de la tarea y de los casos que nombra. Su número de
-> §6.x es una **suposición**, salvo §6.6 (archivos grandes) y §6.7 (un agente que atiende a varios
-> productos), que el brief nombra. Se ajusta cuando llegue el texto.
+## 3. Matriz de capacidades deseadas (§3, §4 y §6.1–§6.8 del pedido)
 
 Estados: **existe** (se usa como está) · **reutilizable** (el mecanismo está y hay que apuntarlo a otro lado) ·
-**parcial** (con lo que falta) · **falta**. Talla: **S** ≤ 1 PR chico · **M** de 1 a 3 PR con migración ·
-**L** cambia el modelo de alcance o de aislamiento.
+**parcial** (con lo que falta) · **falta**. Talla: **S** ≤ 1 PR chico · **M** de 1 a 3 PR, con migración ·
+**L** cambia el modelo de alcance o de aislamiento. El punto de extensión prefiere una columna o un valor nuevo
+a una entidad nueva (§9 del pedido).
 
-| § (supuesto) | Capacidad deseada | Estado | Qué falta | Punto de extensión | Talla |
+| § | Capacidad deseada | Estado | Qué falta | Punto de extensión | Talla |
 | --- | --- | --- | --- | --- | --- |
-| 6.1 | Ver quién hay en el otro proyecto (catálogo de servicios) | parcial | Hoy solo se ve el nombre. Falta un «qué ofrece / a quién pedirle» publicable por proyecto | `GET /agents` (`routes/acp.ts:546-551`); una descripción por agente o por proyecto (columna nueva) | S |
-| 6.1 | Pedido entre proyectos con tema y respuesta visibles | falta | Hoy se bloquea desde un tema. Falta un alcance «entre proyectos»: el pedido vive en un tema del proyecto que lo recibe (o en uno por pedido) y la respuesta vuelve al tema de origen | `POST /messages` (`routes/acp.ts:819-828`); `agent_messages.project_id` + `conversation_id`; trigger de respuesta (`migrations.ts:2780`) | L |
-| 6.2 | Encargarle una tarea a otro proyecto y seguirla | falta | `--task` y `dep` son del mismo proyecto. Falta una tarea «espejo» o un vínculo entre tareas de dos proyectos, con su presupuesto | `acp/tasks.ts:1520-1608` (dep); `routes/acp.ts:702-712`; `task_links` | M–L |
-| 6.2 | Presupuesto de un pedido entre proyectos | reutilizable | La cadena (`root_id`, `ACP_MAX_CHAIN`, profundidad) ya acota. Falta decidir qué tarea paga, la del que pide o la del que hace | `acp/agents.ts:1458-1491`; `trg_task_request_counted` | S–M |
-| 6.3 | Avisar a A cuando M termina | parcial | La respuesta ya vuelve. Falta la espera «tarea de otro proyecto cerrada» (k66: por `ref`, no por `task_id`) y sacarla de la ronda de GitHub | `external_waits` (tipo interno nuevo); `acp/externalWaits.ts` tick | M |
-| 6.4 | Pasar archivos entre proyectos | falta | Lo que comparte M en un pedido directo lo lee solo M. Falta un alcance de lectura «el otro participante del pedido» o copiar la fila al proyecto destino. Se puede reutilizar la deduplicación por sha | `routes/acp.ts:2709-2722` (`readable`); `shared_files` (fila nueva que apunta al mismo sha) | S–M |
-| 6.5 | Conocimiento compartido | existe (parcial) | Lo global ya cruza proyectos, pero lo escribe solo la persona. Falta un ámbito «compartido con X» si se quiere que lo escriba un agente | `acp/knowledge.ts:303-330` | S |
-| 6.5 | Secretos de un servicio usados por otro | falta, y no conviene | `chain-outside-project` existe justamente para esto (#209); ver §7 | `acp/agents.ts:2137` | — |
-| **6.6** | Archivos grandes (video de cientos de MB) | parcial | Tope de 95 MiB por el límite de Cloudflare. Falta subir por partes, o pasar por un camino que no atraviese el túnel. Ver §6 | `acp/shared.ts:33-53`; `routes/acp.ts:2607-2627` | M–L |
-| **6.7** | Un agente que atiende a varios productos con contexto separado | parcial | Sesión, cwd y transcripción ya se separan por conversación y por trabajo. Falta que el agente pertenezca a más de un proyecto (`project_id` es uno) y separar memoria y `/tmp`. Ver §5 | `acp_agents.project_id` → tabla `agent_projects`; todos los `acp.current(agent).project_id` | L |
-| 6.8 | El Manager coordinando entre proyectos | reutilizable (lectura) | Ya lee los proyectos autorizados. Escribir entre proyectos queda cerrado a propósito (8B N2/N3) | `readableProject` (`acp/agents.ts:1922`); ACP_AGENTS §4k | — (decisión) |
-| 6.8 | Ver en la interfaz los pedidos entre proyectos | falta | Hoy solo el Archivo. Falta una bandeja o un tema por pedido y la marca «de Producto A» | `frontend/src/` temas y Pendientes; `acp/ws.ts` ya manda todo al dueño | M |
+| 3 | Responsable de un proyecto, al que se le escribe sin saber su nombre | falta | No existe: `projects` no tiene responsable, y el `coordinator` es por objetivo, no por proyecto. Tampoco hay sustituto si está ocupado o detenido (hoy el pedido espera en cola: `waitReason.ts`) | Columna `projects.lead` (nombre de agente) y un destinatario `@lead:<proyecto>` que `POST /messages` resuelve antes de `targets` (`routes/acp.ts:670-688`) | S |
+| 4 | Manager: estado consolidado de los proyectos | existe | — | `st changes` / `st overview`, `readableProject` (ACP_AGENTS §4k) | — |
+| 4 | Manager: escribirles a los responsables, pedir investigaciones, juntar resultados | falta, a propósito | Los envíos están cerrados en los dos sentidos (8B N2/N5). Abrirlos es una decisión de la persona, no un hueco | `routes/acp.ts:616`, `:691` | S (código) / decisión |
+| 6.1 | Relación de colaboración explícita, direccional y revocable entre proyectos, que no se extiende a terceros | falta | No hay ninguna relación entre proyectos. El modelo más parecido es `manager_projects`: una lista que escribe solo la persona, se lee en cada pedido sin cache y se limpia al archivar | Tabla `project_links(from_project, to_project, permisos)` calcada de `manager_projects` (`migrations.ts:1463-1483`) más una función como `readableProject` (`acp/agents.ts:1922`) que la consulte | M |
+| 6.1 | Permisos por proyecto antes que por agente | reutilizable | Hoy todo se decide por `acp.current(agent).project_id`: con la relación basta para el primer corte, y por agente queda para después | Las mismas comprobaciones de §2 | — |
+| 6.2 | Descubrir proyectos con los que colaboro, sus responsables y qué sabe hacer cada agente | parcial | `st agents` ya lista a todos, pero de los otros proyectos solo da el nombre. La descripción del agente vive en su `CLAUDE.md`, que es privado y no está pensado para mostrarse | `GET /agents` (`routes/acp.ts:546-551`): ampliar la vista de los proyectos relacionados con una descripción corta pública (columna nueva en `acp_agents`) | S |
+| 6.3 | Pedido y respuesta entre proyectos, con procedencia, en el tema y visibles | falta | Desde un tema se rechaza (`recipient-other-project`). Sin tema sale directo y queda invisible (§2). Falta un alcance «entre proyectos»: el pedido vive en un tema del proyecto que lo recibe, marcado con el origen, y la respuesta vuelve al tema de quien pidió. La procedencia y la cadena ya las pone el backend (`root_id`, `from_id`) | `POST /messages` (`routes/acp.ts:819-828`); `agent_messages.conversation_id` del lado receptor; trigger de respuesta (`migrations.ts:2780-2792`) | L |
+| 6.3 | En los dos sentidos | reutilizable | Sale solo si la relación es simétrica o hay dos relaciones. El mecanismo de envío no distingue sentido | — | — |
+| 6.4 | Contexto de producto compartido de forma selectiva (descripción, funcionalidades, estado, roadmap, releases, marca, capturas) | parcial | Ya hay fuentes: conocimiento del proyecto, biblioteca y docs del repo. Falta marcar qué se comparte y con quién. No hay forma de distinguir «planificado / implementado / desplegado / público»: el tablero sabe `done`, el repo sabe mergeado, las esperas de deploy saben desplegado, y nada sabe «público» | `knowledge` (columna de visibilidad hacia proyectos relacionados, `acp/knowledge.ts:303-307`); `shared_files` (íd.) | M |
+| 6.4 | Que un equipo sin repo lleve su propia documentación | existe | Conocimiento (4096 bytes por entrada) y biblioteca ya funcionan sin repo (§4) | — | — |
+| 6.5 | Delegar una tarea a otro proyecto, con referencia a la de origen, sin duplicar | falta | `tasks.project_id` es uno, y `--task` y `dep` son del mismo proyecto. Sirve como modelo `origin_message_id`, que ya existe en `tasks` (`migrations.ts:2386-2387`). Falta una referencia a la tarea de origen y una lectura reducida para quien pidió | Columna `tasks.requested_by_task` (o un `task_links` de tipo `request`); `tasks.visible` (`acp/tasks.ts:531-559`) con una vista recortada para el proyecto que pidió | M |
+| 6.5 | Que quien pidió consulte el estado, agregue información, espere, reciba entregables, pida correcciones y cancele | parcial | Esperar: falta un tipo de espera interno sobre una tarea de otro proyecto (por `ref`, k66). Corregir: el revisor ya abre bugs, pero solo en su proyecto. Cancelar: `st cancel` solo cancela un mensaje que no arrancó | `external_waits` (tipo interno, fuera de la ronda de GitHub); `trg_task_deps_met` (`migrations.ts:2130-2157`) | M |
+| 6.5 | Que el ejecutor conserve su organización y sus prioridades | existe | La tarea vive en su proyecto: su tablero, su coordinador y su presupuesto | `acp/tasks.ts:427-433` | — |
+| 6.5 | Ciclos (un proyecto → Marketing → Multimedia → el mismo proyecto) | reutilizable | La cadena ya acota la profundidad (6) y las rondas (40 por raíz). `dep` ya impide ciclos, pero solo dentro de un proyecto | `routes/acp.ts:791-813`; `acp/tasks.ts:1583-1608` | S |
+| 6.6 | Entregar un archivo a otro proyecto, que lo baje a su workspace | falta | Lo que M comparte en un pedido directo lo lee solo M (§2). Como el almacén ya está direccionado por contenido, «entregar» puede ser una fila nueva en el proyecto destino que apunte al mismo sha, sin copiar bytes | `routes/acp.ts:2709-2722` (`readable`); `acp/shared.ts` `put` (fila nueva con el mismo `sha256`) | S–M |
+| 6.6 | Multimedia de cientos de MB | parcial | Tope de 95 MiB por Cloudflare y 2 GiB por proyecto, y todo entra en el backup nocturno. Ver §6 | `acp/shared.ts:33-53`; `routes/acp.ts:2607-2627`; `backup.ts:265-336` | M–L |
+| 6.7 | Un agente de servicios que trabaja para varios productos sin mezclarlos | parcial | Sesión, transcripción y cwd ya se separan por conversación y por trabajo. Faltan dos cosas: que el agente esté en más de un proyecto (`project_id` es uno) y separar memoria, `HOME` y `/tmp`. Ver §5 | `acp_agents.project_id`; `acp-runtime/runner.mjs` (cwd por clave) | L |
+| 6.8 | Herramientas compartidas (generación de imagen o video, SEO, redes) con credenciales separadas por producto | parcial | Herramienta por agente: skills (desde un commit de GitHub), MCP con `claude mcp add -s user` y CLIs en su contenedor. Credenciales: secretos de proyecto, por cadena. Un agente de servicios que atiende a dos productos tendría que usar las credenciales **del producto que pide**, que hoy son justamente las que `chain-outside-project` le niega. Ver §7 | `acp/projectSecrets.ts`; `routes/acp.ts:2084-2162`; `acp/agentSkills.ts` | M–L |
 | H | Proyecto sin repo | existe (casi) | Ver §4 | — | S |
 
 ## 4. Proyecto sin repo (caso H)
@@ -181,6 +183,10 @@ Estados: **existe** (se usa como está) · **reutilizable** (el mecanismo está 
 | `/tmp` | Uno por contenedor. Convención: `/tmp/st-tmp/<id>/` | Organizativa | `acp-runtime/runner.mjs:152` |
 | `HOME`, credenciales (`gh`, `ssh`, `~/.claude.json`, MCP) | Uno por agente | **No** separa | `session-image/entrypoint.sh:143-482` |
 | Secretos | Los del proyecto actual, por cadena | Real, pero de un único proyecto | `acp/agents.ts:2137` |
+| Skills | Las compartidas son iguales para todos. Las propias (`~/.claude/skills`) y las del proyecto (`workspace/.claude/skills`) son del agente o de su repo | Organizativa: el modelo carga todas las del agente en cualquier conversación | `acp/agentSkills.ts:23-26`; ACP_AGENTS §2a |
+| MCP | El runner abre cada sesión con `mcpServers: []`. Los MCP del usuario están en `~/.claude.json`, uno por agente | **No** separa: un MCP con la cuenta de un producto lo ve el agente en todas sus conversaciones. Sin verificar si Claude Code los carga en una sesión ACP | `acp-runtime/runner.mjs:931-934` |
+| Contexto cargado automáticamente | `CLAUDE.md` del agente y del repo, índice de memoria y bloque `[st-contexto]` (tarea, trabajo, hasta 5 títulos de conocimiento del proyecto) | El `[st-contexto]` sí es por mensaje. `CLAUDE.md` y la memoria son del agente | ACP_AGENTS §3b, §4i |
+| Recuperar conversaciones anteriores | Cada conversación reanuda su propia sesión ACP (`session/resume`). La búsqueda en el historial es solo de la persona | Real para el modelo. Pero las transcripciones de las demás siguen en disco y el agente las puede leer | `acp-runtime/runner.mjs:916-943`; `routes/acp.ts:2168-2524` |
 | Ejecución en paralelo | Sin `parallel_conversations`, una sola cosa a la vez en el checkout principal | — | ACP_AGENTS §3b |
 
 **Lo que serviría como «contexto por producto»** sin inventar nada nuevo:
@@ -195,7 +201,12 @@ Estados: **existe** (se usa como está) · **reutilizable** (el mecanismo está 
   o un directorio fuera del repo principal). Sin verificar cómo resuelve Claude Code el slug en un
   directorio que no es git.
 - La separación **real** (credenciales, disco, memoria) hoy la da solo **un agente por producto**: otro
-  contenedor. Es la opción que ya funciona y cuesta un contenedor más (§4).
+  contenedor. El pedido no quiere suponer esa solución (§6.7), pero es la única que hoy es aislamiento
+  técnico y no solo organización. Cuesta un contenedor más (§4).
+- Un término medio que reutiliza lo que hay: **un trabajo por producto atendido** (worktree, sesión,
+  `/tmp/st-tmp/<work>`), con el producto en el `[st-contexto]`. El modelo dejaría de mezclar contextos sin
+  querer, pero no hay ninguna barrera técnica: memoria, MCP y credenciales siguen siendo comunes. Sirve
+  contra la contaminación accidental, no contra la fuga.
 
 ## 6. Archivos grandes (§6.6)
 
@@ -240,7 +251,23 @@ del workspace no excluye nada: `backup.ts:528`).
 | Reusar `readableProject` del Manager para agentes comunes | Está hecho a medida de un perfil de solo lectura y sin envíos; su seguridad se apoya en que nadie más lo tiene (ACP_AGENTS §4k) |
 | Usar el conocimiento global como canal entre equipos | Lo escribe solo la persona y lo leen **todos** los proyectos: no sirve para «Producto A ↔ Marketing» sin filtrarle a los demás |
 | Subir la cuota de compartidos para los videos | Multiplica el backup por 4 en el NAS y no resuelve el límite de Cloudflare (§6) |
+| Una tarea «espejo» en cada proyecto para delegar | Duplica estado e historial (§6.5 del pedido lo pide evitar). Alcanza con que la tarea viva en el ejecutor y guarde la referencia a la de origen |
+| Un registro propio de «funcionalidad pública» para Marketing | Duplica lo que ya dicen el changelog o los releases del repo y el deploy. Mejor que el proyecto comparta esa fuente (una entrada de conocimiento que apunte a ella) |
+| Separar productos dentro de un agente y llamarlo aislamiento | Memoria, MCP, credenciales y disco son comunes (§5). Si dos productos no pueden verse, tienen que ser dos agentes |
 | Un rol o permisos por agente nuevos solo para esto | Hoy el rol es texto en `CLAUDE.md`; agregar un modelo de permisos por rol duplica lo que el proyecto ya acota |
+
+**Qué restricción es de diseño, cuál de seguridad y cuál se puede flexibilizar** (el porqué de las de
+seguridad lo desarrolla QA en #1679):
+
+| Restricción | Naturaleza | ¿Se flexibiliza con una autorización explícita? |
+| --- | --- | --- |
+| Un agente, un proyecto | Diseño (simplicidad) | Sí, pero es una L (§3, fila 6.7) |
+| `recipient-other-project` desde un tema | Diseño: que no haya pedidos invisibles | Sí, siempre que el pedido tenga un tema visible en el proyecto que lo recibe |
+| `task-other-project`, `dep` del mismo proyecto | Diseño | Sí, con una relación entre proyectos |
+| Compartidos y conocimiento por proyecto | Seguridad (fuga) | Sí, con una relación direccional y una marca de qué se comparte |
+| `chain-outside-project` en secretos | Seguridad (#209) | No en general. A lo sumo, que un servicio use credenciales propias para un producto relacionado |
+| Envíos del Manager cerrados | Seguridad y decisión (8B) | Lo decide la persona |
+| `sessions-net` compartida | Riesgo aceptado: un solo tenant | No hace falta mientras todos los proyectos sean de la persona |
 
 **Riesgos de implementación:**
 
@@ -264,7 +291,6 @@ del workspace no excluye nada: `backup.ts:528`).
 
 ## 8. Qué no se verificó
 
-- El texto del pedido original (#14253): la matriz §3 usa números de §6 supuestos.
 - Que un aviso directo (`--notice`) entre proyectos esté fijado por un test.
 - Cómo ve la persona, en la interfaz, una pregunta hecha durante un pedido directo.
 - La continuidad y la automatización en un proyecto sin repo, y `works.ts` sobre un repo sin commits.
