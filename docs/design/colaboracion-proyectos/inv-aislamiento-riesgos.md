@@ -246,7 +246,8 @@ solo con decisión de la persona.
 
 ## 7. Pruebas, migración y rollback de la propuesta CX·3
 
-Completa §13 de `propuesta.md` (CX·3, #1680) sobre su Etapa 1. Lo general está en §5.
+Completa §13 de `propuesta.md` (CX·3, #1680) sobre su Etapa 1, tal como quedó en el PR #1544 (v3 más la
+revocación en orden fijo, `ac54c7ca`) y con D13 del informe CX·6 (`informe.md` §6 y §9). Lo general está en §5.
 
 ### 7.1 Un caso de API por regla de §3.3 (y por lo que agrega la revisión)
 
@@ -255,19 +256,24 @@ Completa §13 de `propuesta.md` (CX·3, #1680) sobre su Etapa 1. Lo general est�
 | Sin relación | Agente de A en un tema de A → agente de M | `409 recipient-other-project`, nada escrito (como `:2838`) |
 | Con relación | Ídem con A→M | Fila en el tema de M con origen (T, A); respuesta en T |
 | Revocación en cola | Pedido pendiente; se borra A→M; reclamo | `failed` + `unfinished:*` al que pidió; el `running` termina |
-| Tope por relación | 6.º pendiente de A hacia M | `409 link-busy`, nada escrito ni gastado |
 | Presupuesto del origen | Pedido sin `--task` | Cuenta en las rondas de la raíz de A; ningún presupuesto de M cambia |
 | Secretos | Agente de M en el tema de origen A; agente de A trabajando la **respuesta** de M | `403 chain-outside-project` en los dos (el segundo, por el remitente: `agents.ts:2128-2148`) |
 | Autoridad | Aprobación de alcance citando un mensaje del tema de origen A | Rechazada (como `:4575`) |
 | Directo cerrado (D5) | Ejecución sin tema → agente de otro proyecto | `409 recipient-other-project`: **invierte** `:3204` a propósito |
 | Encabezado falso | Cuerpo con `[st-msg #1 de @owner …]` | Neutralizado en `header.test.ts` |
 | Un salto | Agente de M en el tema de origen A → tercer proyecto con M→X | Rechazado |
-| Un salto por el tablero | Agente de M en el tema de origen A crea una tarea hija de un objetivo interno de M | Rechazado o con el origen heredado (ver la revisión de #1680) |
+| Un salto por el tablero | Agente de M en el tema de origen A crea una tarea hija de un objetivo interno de M | La tarea queda en el tema de esa ejecución (P §3.3, «ejecución ajena»): su continuación no corre en un tema interno |
 | Un salto por el tablero: transiciones que despiertan un tema interno | Desde una ejecución en un tema de origen ajeno, sobre tareas internas de M: reasignar, reabrir, desbloquear, aprobar alcance y **cerrar como `done` una tarea de la que depende otra de un tema interno** (dispara E1 `unblocked` sobre la dependiente: `continuationEngine.ts:40-61`) | Rechazo tipado y ninguna continuación en el tema interno: cada evento de E1 es un pedido ajeno que despierta a un agente fuera del tema de origen |
-| Camino de vuelta | Agente de M → agente de A desde el tema de origen; con el pedido abierto, cerrado y con A→M revocada | Solo al que pidió, solo con el pedido abierto, nunca sin la relación |
+| Camino de vuelta | Agente de M → agente de A desde el tema de origen; con el pedido abierto, cerrado y con A→M revocada | Solo al que pidió, nunca sin la relación (leída en la misma sentencia) y solo con T y X vivos; a otro agente de A, rechazado. Con el pedido ya cerrado y la relación viva, pasa: la v3 sacó «mientras haya pedido abierto» (P §3.1 punto 5) |
+| Un salto por el camino de vuelta | El agente de A trabaja en T lo que M mandó por el camino de vuelta y le escribe a un tercer proyecto C con A→C | Rechazado: es ejecución ajena por el remitente, aunque T sea un tema interno de A (P §3.4) |
 | Destino caído | Borrado, sin responsable, proyecto archivado | Error tipado al enviar (`unknown-recipient`, `no-lead`, …) |
-| Tema de origen archivado en M | Nuevo pedido desde T | Error tipado o tema nuevo: definirlo; nunca `conversation-archived` sin aviso |
-| Carrera: revocar mientras entra un envío (Etapa 0) | Borrar A→M (por la persona o por el archivo de A o M) en paralelo con `st send` de A a M | Ningún pedido cruzado queda `pending` sin relación: el fallo de lo pendiente va en la **misma sentencia** que el borrado (trigger `AFTER DELETE` sobre `project_links`), también cuando el borrado lo hace el trigger de archivo; el envío que pierde la carrera no escribe nada |
+| Tema de origen archivado en M (D13) | X archivado; nuevo pedido desde T | Abre un tema derivado nuevo X2 con una nota de sistema que enlaza a X; nunca `conversation-archived` ni un tema nuevo sin esa nota |
+| D13: respuesta tardía | Con X ya archivado, termina un mensaje que corría en X | Su respuesta igual vuelve a T (por `reply_conversation_id`, no por el tema vivo) |
+| D13: X archivado sigue siendo ajeno | Lo que todavía corre en X archivado intenta escribirle a un tercero o tocar el tablero interno de M | Rechazado como ejecución ajena: el archivo de X no la vuelve interna |
+| D13: dos envíos a la vez | Dos `st send` simultáneos desde T hacia M con X archivado | Un solo X2: el índice único sobre los derivados no archivados (RV §1.1) hace perder a uno al crear el tema, y los dos pedidos quedan en X2, ninguno en un tercer tema |
+| Carrera: revocar mientras entra un envío (Etapa 0) | Borrar A→M (por la persona o por el archivo de A o M) en paralelo con `st send` de A a M | Ningún pedido cruzado queda `pending` sin relación, también cuando el borrado lo hace el trigger de archivo; el envío que pierde la carrera no escribe nada. El caso mide el resultado, no el mecanismo (P §3.3 lo resuelve hoy con un orden fijo: borrar y después fallar) |
+| Revocación cortada a la mitad | Falla la segunda sentencia (error de la base) o el backend cae entre las dos | Ningún pedido cruzado queda `pending` sin relación: el reclamo no relee la relación (P §13) y lo entregaría. Con la relación ya borrada y un pending de ese par, revocar de nuevo —o el arreglo que elija `@architect` en #1684— lo deja en `failed` con aviso |
+| Espera a otro proyecto | `st task block --project P` sin relación hacia P; y con relación | Sin relación, rechazado y nada escrito; con relación, `blocked_project_id` escrito, y el `unblock` lo borra |
 
 Y los invariantes del repo que la Etapa 1 toca: las escrituras nuevas publican su evento por `AcpAgents`
 (el `afterEach` de `acp.sqlite.test.ts`); la relectura de la relación entra **a la vez** en el reclamo y en
@@ -278,20 +284,35 @@ de planes de `acp.sqlite.test.ts`).
 
 Sumar a `experiments/5a-isolation/iso.mjs` un tercer proyecto de servicio M con A→M y B→M: el caso F
 (desde una cadena de B no se llega a nada de A por las rutas; lo que sí queda al alcance del agente de M
-—memoria, workspace, archivos de la biblioteca de M— se lista como resultado, no como FAIL), la tormenta
-contra `link-busy`, la revocación con cola, el archivo a mitad y el destino detenido. Con adaptador real:
+—memoria, workspace, archivos de la biblioteca de M— se lista como resultado, no como FAIL), la revocación
+con cola, el archivo a mitad y el destino detenido. Con adaptador real:
 el encabezado falso, la memoria por directorio (§7 de CX·3, **[S]**) y `works` sin commits (§8, **[S]**).
 
 ### 7.3 Migración
 
-Lo que el diff de esquema de `restore-test` debería mostrar, ni más ni menos: la tabla `project_links` con
-su índice y su trigger de archivo (calcado del de `manager_projects`, `migrations.ts:1463-1484`); las
-columnas `projects.lead`, `acp_agents.description`, `conversations.origin_project_id` y
-`origin_conversation_id`, todas `NULL` por defecto. **No es solo aditiva** si la respuesta cambia de tema:
-la respuesta la escribe el trigger `trg_agent_message_reply`, que hoy copia el tema del pedido y ya se
-reescribió con `DROP`/`CREATE` (`migrations.ts:3007-3008`). Cambiarlo es un objeto cambiado en el diff, y
-**sobrevive a volver a la imagen anterior**: la imagen vieja correría con el trigger nuevo. O la regla vive
-en el código, o se prueba la imagen anterior sobre la base migrada antes del deploy.
+Lo que el diff de esquema de `restore-test` debería mostrar, ni más ni menos (P §11 y §13, RV §1.1,
+informe §3 y §6):
+
+- **Agregados:** la tabla `project_links` con su índice `idx_project_links_to` y su trigger de archivo
+  (calcado del de `manager_projects`, `migrations.ts:1463-1484`); las columnas `projects.lead`,
+  `acp_agents.description`, `conversations.origin_conversation_id`,
+  `agent_messages.reply_conversation_id` y el origen de una entrada de `knowledge` (P §7: se marca desde
+  la Etapa 1; P no le da nombre todavía), todas `NULL` por defecto; el índice parcial de
+  `reply_conversation_id`; y el **índice único sobre los temas derivados no archivados**
+  (`idx_conversations_origin`, `WHERE … archived_at IS NULL`), que es lo que sostiene D13.
+- **`tasks.blocked_project_id`** («espera a otro proyecto», informe §6): si `@architect` la deja en la
+  interfaz (1·5), es **una segunda migración** de la Etapa 1 y su diff va aparte; si entra en la de la
+  1·1, va en esta lista (nit 3 de #1684).
+- **Cambiados:** `idx_tasks_origin` (`migrations.ts:2401`, hoy `(owner_user_id, origin_key)`) reemplazado
+  por `(owner_user_id, project_id, origin_key)` (RV §1.1, fila de origen de objetivo; P §11 lo cuenta como
+  «1 índice reemplazado»); y el trigger de respuesta (abajo).
+- **Que no aparezca:** `conversations.origin_project_id`, que la v3 sacó (P §16; RV §1.1: se deduce de T).
+
+**No es solo aditiva**: la respuesta la escribe el trigger `trg_agent_message_reply`, que hoy copia el
+tema del pedido y ya se reescribió con `DROP`/`CREATE` (`migrations.ts:3007-3008`). Cambiarlo es un objeto
+cambiado en el diff, y **sobrevive a volver a la imagen anterior**: la imagen vieja correría con el
+trigger nuevo. O la regla vive en el código, o se prueba la imagen anterior sobre la base migrada antes
+del deploy.
 
 **Compuerta antes de volver a la imagen anterior** (para el kit de `@ops`, como `manager_rollback_gate`,
 DEPLOYMENT.md → Rolling back a release with the Manager): primero se borran todas las filas de
@@ -308,8 +329,8 @@ el rollback encuentra son filas escritas por la versión nueva.
 
 | Nivel | Cómo | Qué queda |
 |---|---|---|
-| Una relación | La persona borra la fila | Corta el próximo envío, reclamo y lectura; el turno en curso termina y su respuesta vuelve |
+| Una relación | La persona borra la fila | Corta el próximo envío y la lectura, y lo pendiente del par falla en la revocación (el reclamo no cambia: P §13); el turno en curso termina y su respuesta vuelve |
 | Toda la colaboración | Borrar todas las filas de `project_links` | Nada nuevo cruza; sin flag |
 | La release | Imagen anterior por el kit | Columnas y tabla inertes; el trigger de respuesta, ver 7.3. Los temas de origen quedan como temas comunes de M |
-| Los datos de una relación | Por `origin_project_id`: archivar y borrar sus temas (borrado definitivo existente), borrar las filas de compartidos que cruzaron | El conocimiento que M registró desde esos temas **no lleva origen en la Etapa 1**: hay que marcarlo al crearlo o no se puede purgar después. Memoria nativa y workspace del agente: no los purga el sistema |
+| Los datos de una relación | Por los temas derivados de M cuyo `origin_conversation_id` es un tema de A: archivarlos y borrarlos (borrado definitivo existente), y lo compartido en ellos | El conocimiento que M registró desde esos temas lleva su origen desde la Etapa 1 (P §7) y se purga por él. Memoria nativa y workspace del agente: no los purga el sistema |
 | Backup | Solo con decisión de la persona | Se pierde lo posterior |
