@@ -239,6 +239,8 @@ export interface AgentRow {
 	max_concurrency: number;
 	/** 1 = conversations may run at once in the main checkout (v31); 0 = one at a time there. */
 	parallel_conversations: number;
+	/** 1 = its sessions load the Claude account's connectors (v64, #1705); 0 = off. Never for a Manager. */
+	account_connectors: number;
 	/** `developer`, or `manager`: the person's Manager, in their personal space (v60, 8B). */
 	profile: AgentProfile;
 	/** Raised by «Reiniciar contexto» (v60, ajustes §6): the runner opens new sessions past it. */
@@ -2311,6 +2313,31 @@ export class AcpAgents {
 			this.wakeAgent(row);
 			this.publish(ownerUserId, { type: "agents" });
 			logger.info(`[acp] @${name} parallel_conversations → ${on}`);
+		}
+		return row;
+	}
+
+	/**
+	 * Whether the agent's sessions load the Claude account's connectors (#1705).
+	 * The runner reads it with every claim (X-ST-Connectors) and reopens the
+	 * session on its next message, like a protocol change. Never for a Manager:
+	 * the statement itself refuses it (null, and the route says why).
+	 */
+	async setAccountConnectors(
+		ownerUserId: string,
+		name: string,
+		on: boolean,
+	): Promise<AgentRow | null> {
+		const r = await dbQuery<AgentRow>(
+			"UPDATE acp_agents SET account_connectors = ? WHERE owner_user_id = ? AND name = ? AND profile != 'manager' RETURNING *",
+			[on ? 1 : 0, ownerUserId, name],
+		);
+		const row = r.results[0] ?? null;
+		if (row) {
+			this.byId.set(row.agent_id, row);
+			this.wakeAgent(row);
+			this.publish(ownerUserId, { type: "agents" });
+			logger.info(`[acp] @${name} account_connectors → ${on} (applied when its session reopens)`);
 		}
 		return row;
 	}

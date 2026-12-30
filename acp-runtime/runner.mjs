@@ -332,6 +332,9 @@ async function api(method, path, body, once = false) {
 				effort: res.headers.get("x-st-effort"),
 				release: res.headers.get("x-st-release"),
 				profile: res.headers.get("x-st-profile"),
+				// Only an explicit "1" turns the account's connectors on (#1705): a
+				// backend that sends no header leaves them off.
+				connectors: res.headers.get("x-st-connectors") === "1",
 				waited: res.headers.get("x-st-waited") === "1",
 			};
 		} catch (err) {
@@ -868,8 +871,9 @@ async function dropSkillsFor(profile) {
 
 // Opens (new or resumed) the ACP session of a message, closing the one this slot
 // had open — never one with an open task: the claim keeps such a slot on its
-// key (see the header). `profile`: the X-ST-Profile of the answer that brought it.
-async function openSession(msg, profile) {
+// key (see the header). `profile`: the X-ST-Profile of the answer that brought it;
+// `connectors`: its X-ST-Connectors (#1705).
+async function openSession(msg, profile, connectors) {
 	if (!initialized) await initialize();
 	const epoch = msg.contextEpoch;
 	const { protocol, options } = profileOf(profile, epoch, msg.managerProfile);
@@ -877,6 +881,12 @@ async function openSession(msg, profile) {
 	const { ctx, conv } = sessionOf(msg);
 	const key = keyOf(ctx, conv);
 	const instructions = instructionsHash();
+	// The Claude account's connectors (claude.ai) are off unless the agent's
+	// setting turns them on, and never for a Manager (#1705). Said in the
+	// session's env, which the agent cannot rewrite — a settings.json it can
+	// write would be no boundary (k69). A change reopens the session like a
+	// protocol change: on its next message, never with an open task.
+	const accountConnectors = connectors === true && profile !== "manager";
 	// Another profile or context epoch («Reiniciar contexto», ajustes §6.2) closes
 	// the session ALWAYS, an open task included — unlike an instructions change,
 	// which waits: the reset is the person's explicit act.
@@ -887,8 +897,14 @@ async function openSession(msg, profile) {
 		// A Manager's protocol changes with the person's profile (8B.1-a): the
 		// session is resumed like for its instructions, so the resume gives the new
 		// text once (protocolStale) and its env the new ST_TZ.
-		if (holding() || (open.instructions === instructions && open.protocol === protocol)) return;
-		await closeSession(open.instructions === instructions ? "protocol changed: reopened" : "instructions changed: reopened");
+		if (holding() || (open.instructions === instructions && open.protocol === protocol && open.accountConnectors === accountConnectors)) return;
+		await closeSession(
+			open.instructions !== instructions
+				? "instructions changed: reopened"
+				: open.protocol !== protocol
+					? "protocol changed: reopened"
+					: "account connectors changed: reopened",
+		);
 	} else if (open) await closeSession("closed");
 	else forgetSession();
 	if (conv !== null && !CONV_RE.test(conv)) throw new Error(`conversación inválida: ${conv}`);
@@ -902,6 +918,7 @@ async function openSession(msg, profile) {
 		ST_TOKEN: msg.sessionToken,
 		ST_KEEP: KEEP_FILE,
 		...(msg.work ? { ST_WORK: msg.work.id, ST_PORT_BASE: String(msg.work.portBase) } : {}),
+		...(accountConnectors ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: "false" }),
 		...options.env,
 	};
 	// promptSuggestions off (#1171): the adapter turns it on by default, and each
@@ -926,18 +943,18 @@ async function openSession(msg, profile) {
 		saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, instructions, contextDue: "resume", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, instructions, accountConnectors, contextDue: "resume", contextSeq: 0 };
 		saveSession(file, { ...saved, slot: SLOT, instructions, profile, epoch });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
-		log(`resumed session ${sessionId} (${key})`);
+		log(`resumed session ${sessionId} (${key})${accountConnectors ? ", account connectors on" : ""}`);
 	} else {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, instructions, contextDue: "new", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, instructions, accountConnectors, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
 		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, instructions, profile, epoch, slot: SLOT });
-		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}`);
+		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}${accountConnectors ? ", account connectors on" : ""}`);
 	}
 	// The ACP equivalent of --dangerously-skip-permissions, for this session only.
 	await request("session/set_mode", { sessionId, modeId: "bypassPermissions" });
@@ -1424,7 +1441,7 @@ async function recover(msg, questionsOrphaned) {
 		return;
 	}
 	try {
-		await openSession(sys.body, sys.profile);
+		await openSession(sys.body, sys.profile, sys.connectors);
 	} catch (err) {
 		log(`report #${sys.body.id}: cannot open the session: ${err.message}`);
 		await api("POST", `/runner/messages/${sys.body.id}/result`, {
@@ -1534,7 +1551,7 @@ async function main() {
 		}
 		if (want) {
 			try {
-				await openSession(r.body, r.profile);
+				await openSession(r.body, r.profile, r.connectors);
 			} catch (err) {
 				// Nothing was sent to the agent: the message failed, it did not run.
 				const what = want.ctx !== null ? `del trabajo ${want.ctx}` : `de la conversación ${want.conv ?? "(ninguna)"}`;

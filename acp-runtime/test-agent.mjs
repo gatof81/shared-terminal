@@ -44,7 +44,8 @@
 //   ocupá <p>                → tries to listen on p: EADDRINUSE / bound (freed)
 //   commit <archivo>: <t>    → writes it, git add + commit + push origin HEAD
 // The st ones answer with the output and `exit <code>`. Every answer ends with
-// the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->` and,
+// the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->`, whether
+// the account's connectors are on (ENABLE_CLAUDEAI_MCP_SERVERS of its env, #1705) and,
 // when the header says so, `desde el trabajo <id>` and `checkout compartido con <ids>`.
 //   compartí <nombre>: <t>   → writes <t> to /tmp/st-test-share/<nombre> and runs
 //                              `st share` on it (the answer carries the reference)
@@ -313,7 +314,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""}${loaded.get(sessionId)?.env?.ENABLE_CLAUDEAI_MCP_SERVERS === "false" ? " · conectores de la cuenta apagados" : " · conectores de la cuenta encendidos"}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;

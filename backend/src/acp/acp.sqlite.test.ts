@@ -6930,6 +6930,42 @@ describe("ACP idle runners: the claim waits for work (R21)", () => {
 		expect(acp.waitingClaims).toBe(0);
 	});
 
+	it("v64 the account's connectors (#1705): off by default, a boolean only the person sets, sent with every claim", async () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 64").get()).toBeTruthy();
+		expect(
+			db.prepare("SELECT account_connectors FROM acp_agents WHERE name = 'espera'").get(),
+		).toEqual({ account_connectors: 0 });
+		const connectors = async () =>
+			(
+				await realFetch(`${base}/runner/claim`, {
+					method: "POST",
+					headers: { authorization: `Bearer ${tokens.espera}`, "content-type": "application/json" },
+					body: JSON.stringify({ contract: 4 }),
+				})
+			).headers.get("x-st-connectors");
+		const seen = async () =>
+			(await call(owner, "GET", "/agents")).body.find((a: { name: string }) => a.name === "espera")
+				.accountConnectors;
+		expect(await seen()).toBe(false);
+		expect(await connectors()).toBe("0");
+		for (const bad of [1, "true", null])
+			expect(
+				(await call(owner, "PATCH", "/agents/espera", { accountConnectors: bad })).status,
+			).toBe(400);
+		expect(
+			(await call(as("espera"), "PATCH", "/agents/espera", { accountConnectors: true })).status,
+		).toBe(403);
+		const on = await call(owner, "PATCH", "/agents/espera", { accountConnectors: true });
+		expect(on.body.accountConnectors).toBe(true);
+		expect(await seen()).toBe(true);
+		expect(await connectors()).toBe("1");
+		expect(
+			(await call(owner, "PATCH", "/agents/espera", { accountConnectors: false })).body
+				.accountConnectors,
+		).toBe(false);
+		expect(await connectors()).toBe("0");
+	});
+
 	it("a model/effort change while the claim waits comes back in that claim's answer", async () => {
 		const pending = claimWait();
 		await until(() => acp.waitingClaims === 1);
