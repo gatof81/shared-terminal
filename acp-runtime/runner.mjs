@@ -47,7 +47,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { AUTH_NOTE, authReleases, authRetryMs } from "./authWait.mjs";
-import { check as checkCheckout, headerNote, hold, readState as readCheckoutState, summary as checkoutSummary, TURN_LOCK } from "./checkout.mjs";
+import { check as checkCheckout, headerNote, headOf, hold, legacyNote, moved, movedNote, readState as readCheckoutState, summary as checkoutSummary, TURN_LOCK } from "./checkout.mjs";
 import { marker as headerOf } from "./header.mjs";
 import { MANAGER_ADAPTERS, managerOptions, managerPrompt, memoryDirOf, PROFILES, profileFrom } from "./manager.mjs";
 import { pruneOld } from "./prune.mjs";
@@ -289,6 +289,34 @@ function checkoutSeen(file, seen) {
 		saveSession(file, { ...readSession(file), checkoutSeen: seen });
 	} catch (err) {
 		log(`checkout mark ${file}: ${err.message}`);
+	}
+}
+// What moved under the session since its last turn (#1721, checkout.mjs
+// moved): its file keeps the HEAD that turn ended on (`lastHead`), written once
+// the prompt is answered — the agent's own commits are not news to it, and a
+// note never answered is said again. A new session's file is born with
+// `lastHead: null`: its first turn only records. A file with no `lastHead` key
+// at all is of a session opened before #1721 and now resumed: what moved since
+// its last turn is unknown (with #1706's first sync, hundreds of commits), so
+// it is told once, generically, where the checkout is now.
+async function headMoved(file, cwd) {
+	try {
+		const saved = readSession(file);
+		if (!("lastHead" in saved)) return legacyNote(headOf(cwd));
+		const from = saved.lastHead;
+		return from ? movedNote(await moved(cwd, from, headOf(cwd))) : null;
+	} catch (err) {
+		log(`checkout head ${file}: ${err.message}`);
+		return null;
+	}
+}
+// Synchronous, inside the answer: the next message's turn cannot read the file before it.
+function headSeen(file, cwd) {
+	try {
+		const head = headOf(cwd);
+		if (head) saveSession(file, { ...readSession(file), lastHead: head });
+	} catch (err) {
+		log(`checkout head mark ${file}: ${err.message}`);
 	}
 }
 
@@ -1085,7 +1113,7 @@ async function openSession(msg, profile, connectors) {
 		sessionId = created.sessionId;
 		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, born: hash, bornProject: project, project, projectGiven: project, instructions, accountConnectors, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, born: hash, bornProject: project, project, instructions, profile, epoch, slot: SLOT });
+		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, born: hash, bornProject: project, project, instructions, profile, epoch, slot: SLOT, lastHead: null });
 		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}${accountConnectors ? ", account connectors on" : ""}`);
 	}
 	// The ACP equivalent of --dangerously-skip-permissions, for this session only.
@@ -1314,6 +1342,9 @@ async function run(sessionId, msg) {
 	setForeignLogAside(msg);
 	if (msg.attachments?.length) msg.files = await fetchAttachments(msg);
 	const context = await contextBlock(sessionId, msg);
+	const turnFile = open?.sessionId === sessionId ? open.file : null;
+	const turnCwd = cwdOf(sessionOf(msg).ctx);
+	const movedText = turnFile ? await headMoved(turnFile, turnCwd) : null;
 	return new Promise((resolve) => {
 		current = {
 			msg,
@@ -1395,11 +1426,12 @@ async function run(sessionId, msg) {
 		log(`message #${msg.id} from @${msg.from_id}`);
 		const protocol = protocolBlock(sessionId);
 		const update = [...protocol.blocks, ...context.blocks];
-		const sessionFileOf = open?.sessionId === sessionId ? open.file : null;
-		const checkout = msg.context || !sessionFileOf ? null : checkoutChange(sessionFileOf);
+		const checkout = msg.context || !turnFile ? null : checkoutChange(turnFile);
+		const checkoutNote = [checkout?.note, movedText].filter(Boolean).join(" · ") || null;
 		const answered = (r) => {
 			protocol.given();
-			if (checkout) checkoutSeen(sessionFileOf, checkout.seen);
+			if (checkout) checkoutSeen(turnFile, checkout.seen);
+			if (turnFile) headSeen(turnFile, turnCwd);
 			context.given();
 			if (current?.msg !== msg) return;
 			current.stopReason = r.stopReason;
@@ -1410,7 +1442,7 @@ async function run(sessionId, msg) {
 			if (!current.checked) current.bgTimer = setTimeout(() => bgCheck(sessionId), BG_CHECK_MS);
 			checkIdle();
 		};
-		request("session/prompt", { sessionId, prompt: [{ type: "text", text: `${headerOf(checkout?.note ? { ...msg, checkoutNote: checkout.note } : msg, cwdOf)}\n${msg.body}` }, ...update] })
+		request("session/prompt", { sessionId, prompt: [{ type: "text", text: `${headerOf(checkoutNote ? { ...msg, checkoutNote } : msg, cwdOf)}\n${msg.body}` }, ...update] })
 			.then(answered)
 			.catch((err) => {
 				if (current?.msg !== msg) return;

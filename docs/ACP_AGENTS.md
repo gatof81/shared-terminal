@@ -452,6 +452,23 @@ was **left behind** and why (a failed fetch with it behind included), once per c
 session (its file's `checkoutSeen`). Merge events are not used: the 10-minute bound is the only
 trigger besides opening a session.
 
+**What moved under a session between its turns (#1721).** Every session — the main checkout's and a
+work's — keeps in its file the HEAD its last turn ended on (`lastHead`, written once the prompt is
+answered, so the agent's own commits are not news to it and a note never answered is said again).
+The next turn compares it with HEAD now (`checkout.mjs` `moved`, read-only git, no fetch) and the
+header says it once, in generic words: from what to what, the commits (an advance:
+`desde tu último turno tu checkout avanzó de <a> a <b> (N commits)`), the number of files changed,
+the first five and `y N más`, and the dependency lockfiles among them (`package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`, `Cargo.lock`, `poetry.lock`,
+`uv.lock`, `Pipfile.lock`, `go.sum`, `Gemfile.lock`, `composer.lock`, at any depth: `lo instalado
+puede no corresponder`). A change that is no advance (a rebase, a reset, another branch) says
+`cambió … sin avanzar`; a previous commit no longer in the repo, that it is gone. The runner sees no
+reads, so the line never says which of those files the agent had read. A file name with a control
+character is counted, never shown. A new session's file is born with `lastHead: null` and its first
+turn only records; a resumed session from before #1721 (no `lastHead` key) is told once, without a
+diff, `esta sesión es anterior al registro de su commit: tu checkout está ahora en <sha> y pudo haber
+cambiado desde tu último turno`.
+
 **What the other sessions run (inv-sesiones-slots §1.7).** Each session sees only its own transcript;
 what its siblings run is in the backend, and reaches it two ways, both read-only:
 
