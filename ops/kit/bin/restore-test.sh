@@ -141,8 +141,10 @@ snap >"$OUT/snap-migrated.txt" && test -s "$OUT/snap-migrated.txt" || stop "coul
 chk "ledger at the target's version" "$(snap_field ledger "$OUT/snap-migrated.txt")" "$(expected_ledger) $(expected_ledger)"
 chk "integrity_check after the migration" "$(snap_field integrity "$OUT/snap-migrated.txt")" ok
 chk "no foreign key violation after the migration" "$(snap_field fk "$OUT/snap-migrated.txt")" 0
-# Rows are never lost by a migration: every table keeps its count, but one the release declares dropped.
-snap_field rows "$OUT/snap-restored.txt" | while read -r t n; do grep -qxF -- "$t" <<<"$(drops_tables)" || echo "$t $n"; done >"$OUT/rows-kept.txt"
+# Rows are never lost by a migration: every table keeps its count, but one the release declares dropped and the
+# ledger. schema_migrations gains one row per version applied, so its count changes by design whenever the release
+# migrates; "ledger at the target's version" above already checks it exactly (its max and its count).
+snap_field rows "$OUT/snap-restored.txt" | while read -r t n; do [ "$t" = schema_migrations ] || grep -qxF -- "$t" <<<"$(drops_tables)" || echo "$t $n"; done >"$OUT/rows-kept.txt"
 chk "every table keeps its rows (but the declared drops)" "$(rows_lost "$OUT/rows-kept.txt" <(snap_field rows "$OUT/snap-migrated.txt"))" ""
 
 echo "── the schema: what the migration changed (read only, not a check) ──"
