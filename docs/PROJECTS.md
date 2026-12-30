@@ -4,8 +4,8 @@ Status: always on. Code: `backend/src/projects/directory.ts`,
 `backend/src/routes/projects.ts`. Everything that happens inside a project is part of the ACP API
 (`/api/acp`): its topics (conversations) and the Archive of its old Project Chat
 ([ACP_AGENTS.md §4–§4b](./ACP_AGENTS.md#4-scope-direct-or-project)), tasks (§4c), project
-secrets (§4d), shared files and the library (§4e), search (§4f) and message templates scoped to it
-(§4g).
+secrets (§4d), shared files and the library (§4e), search (§4f), message templates scoped to it
+(§4g) and how its shared instructions reach its agents (§4l).
 
 A project **groups ACP agents** and gives them topics to work in. Each agent keeps its own session,
 workspace, context and history, and takes part in at most one project (`acp_agents.project_id`).
@@ -15,8 +15,8 @@ workspace, context and history, and takes part in at most one project (`acp_agen
 | Method | Path | |
 | --- | --- | --- |
 | POST | `/api/projects` | `{name, clientRequestId}` → 201 `{projectId, …, replayed}`. Idempotent by `(owner, clientRequestId)`. At most 50 live projects per owner (409 `project-limit`); the same `clientRequestId` with another body is 409 `idempotency-conflict`. |
-| GET | `/api/projects` | The owner's live projects with `agentCount`. |
-| PATCH | `/api/projects/:pid` | `{name}` (the only editable field) — rename a live project: one `UPDATE … RETURNING`, same name rules as create (trimmed, 1–80 characters, no control or bidi-override characters); archived or foreign ⇒ 404. Returns the project with `agentCount`. Agents and messages reference the id, so nothing else changes. |
+| GET | `/api/projects` | The owner's live projects with `agentCount` and `instructions`. |
+| PATCH | `/api/projects/:pid` | `{name?, instructions?}` (the editable fields, at least one) — one `UPDATE … RETURNING`; archived or foreign ⇒ 404. `name`: same rules as create (trimmed, 1–80 characters, no control or bidi-override characters). `instructions`: see below. Returns the project with `agentCount` and `instructions`. Agents and messages reference the id, so nothing else changes. |
 | DELETE | `/api/projects/:pid` | Archive: the project's agents leave it, the row stays (`archived_at`). No unarchive. |
 
 Archiving also, in the same statement (triggers): archives the project's topics (v36) and deletes its
@@ -24,6 +24,15 @@ secrets (v34). An archived project is out of reach of every `/api/acp` route tha
 messages, tasks and shared files stay in the database (and in backups).
 
 A foreign or missing project is the same 404.
+
+**Shared instructions (#1709, v64).** `projects.instructions`: one optional text the person writes in
+Ajustes del proyecto › Instrucciones para los agentes, that every agent of the project receives in its
+protocol from its next message — without depending on the repo or a checkout. Markdown as plain
+text, up to 4 000 characters (code points); CRLF becomes LF, trailing blanks are dropped, control and
+bidi-override characters are refused except a line break and a tab (400 `invalid-instructions`); `''`
+removes them. Only the person's cookie writes them. Agents read the ones of their own project only
+(`st instructions`); how they enter the protocol, are replaced and withdrawn:
+[ACP_AGENTS.md §4l](./ACP_AGENTS.md#4l-project-instructions-1709-v64).
 
 Agents join or leave a project with `PATCH /api/acp/agents/:name {projectId | null}`, or at creation
 with `acpAgent.projectId` on `POST /api/sessions`.

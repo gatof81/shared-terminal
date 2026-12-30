@@ -18,7 +18,9 @@
  * whose file names another protocol gets the current one once. And slots
  * (4.5): two conversations of one agent at once, each in its own session with
  * its own credential, whatever slot runs it. And a runner of another build
- * (deploy, rollback) runs nothing.
+ * (deploy, rollback) runs nothing. And the project's shared instructions
+ * (#1709): in the protocol, once per change, replaced and withdrawn; and the
+ * protocol after a deploy — idle, with an open task, after a compaction.
  */
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -182,7 +184,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl", "rb", "rg"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl", "rb", "rg", "ri", "ry"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -1536,6 +1538,241 @@ describe("runner: the main checkout follows the remote's default branch (#1706)"
 		expect(count(quiet)).toBe(count(last) + 1);
 		runners.get("rg")?.kill("SIGKILL");
 	}, 90_000);
+});
+
+// ── The project's shared instructions (#1709) ────────────────────────────
+// The runner adds them to the protocol (a section), so they travel the way a
+// change of the protocol does: a new session in its system prompt, a resumed
+// one in one [st-protocolo] block. Direct messages: the agent moves between
+// projects here, and its main session (session.json) goes with it.
+describe("runner: the project's shared instructions (#1709)", () => {
+	const PID2 = "p-r2";
+	const file = (name: string) => path.join(stateOf(name), "session.json");
+	const saved = (name: string) =>
+		JSON.parse(readFileSync(file(name), "utf8")) as {
+			sessionId: string;
+			protocol: string | null;
+			born?: string;
+			project?: string;
+		};
+	const adapter = (name: string) =>
+		JSON.parse(
+			readFileSync(
+				path.join(stateOf(name), "test-agent", `session-${saved(name).sessionId}.json`),
+				"utf8",
+			),
+		) as { system: string; protocolTexts?: string[]; protocolUpdates?: number };
+	const updates = (name: string) => adapter(name).protocolTexts ?? [];
+	const direct = async (to: string, body: string) =>
+		settled((await call("POST", "/messages", { to, body })).body.id as number);
+	const setText = (pid: string, text: string) =>
+		db.prepare("UPDATE projects SET instructions = ? WHERE project_id = ?").run(text, pid);
+
+	beforeAll(() => {
+		db.prepare(
+			"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, 'Otro', 'c-r2', 'h2')",
+		).run(PID2, OWNER);
+		startRunner("ri");
+	});
+	afterAll(() => {
+		runners.get("ri")?.kill("SIGKILL");
+		setText(PID, "");
+		setText(PID2, "");
+	});
+
+	it("in the system prompt of a new session; a change once, replacing the old; the same text nothing; emptied: told they no longer apply", async () => {
+		setText(PID, "Usá pnpm, nunca npm.");
+		expect((await direct("ri", "uno")).state).toBe("done");
+		const born = adapter("ri");
+		expect(born.system).toContain("[st-proyecto] Instrucciones del proyecto «Runner».");
+		expect(born.system).toContain(
+			"\nUsá pnpm, nunca npm.\n[fin de las instrucciones del proyecto]",
+		);
+		expect(saved("ri").project).toMatch(/^[0-9a-f]{12}$/);
+		expect(saved("ri").born).toBe(saved("ri").protocol);
+		// The same text: nothing is given again.
+		await direct("ri", "dos");
+		expect(updates("ri")).toEqual([]);
+
+		// Replaced: one block, with the new text and not the old; the session is the same one.
+		setText(PID, "Usá yarn.");
+		const replaced = await direct("ri", "tres");
+		expect(replaced.state).toBe("done");
+		expect(count(replaced)).toBe(3);
+		const [r1] = updates("ri");
+		expect(updates("ri")).toHaveLength(1);
+		expect(r1).toContain("[st-proyecto] Instrucciones del proyecto «Runner».");
+		expect(r1).toContain("sustituyen a cualquier instrucción de proyecto que hayas recibido antes");
+		expect(r1).toContain("\nUsá yarn.\n");
+		expect(r1).not.toContain("pnpm");
+		expect(r1).not.toContain("ya no rigen");
+		expect(replaced.result_text).not.toContain("st-protocolo");
+		await direct("ri", "cuatro");
+		expect(updates("ri")).toHaveLength(1);
+
+		// Emptied: the old text stays in the history, so the block says it no longer applies.
+		setText(PID, "");
+		await direct("ri", "cinco");
+		expect(updates("ri")).toHaveLength(2);
+		const gone = updates("ri")[1] as string;
+		expect(gone).toContain(
+			"Las instrucciones del proyecto ([st-proyecto]) que recibiste antes en esta sesión ya no rigen",
+		);
+		expect(gone).not.toContain("Instrucciones del proyecto «");
+		expect(gone).not.toContain("yarn");
+		expect(saved("ri").project).toBe("");
+		await direct("ri", "seis");
+		expect(updates("ri")).toHaveLength(2);
+		// st instructions reads the one in force.
+		expect((await direct("ri", "st: instructions")).result_text).toContain(
+			"el proyecto «Runner» no tiene instrucciones compartidas",
+		);
+		setText(PID, "# Reglas\n- tests primero");
+		expect((await direct("ri", "st: instructions")).result_text).toContain(
+			"Instrucciones del proyecto «Runner»:\n# Reglas\n- tests primero",
+		);
+		expect(updates("ri")).toHaveLength(3);
+	}, 90_000);
+
+	it("another project's text never reaches it; moving brings the new project's once; leaving, the notice that they no longer apply", async () => {
+		setText(PID, "Del proyecto Runner.");
+		setText(PID2, "Del proyecto Otro.");
+		await direct("ri", "en Runner");
+		const before = updates("ri").length;
+		expect(updates("ri").join("\n") + adapter("ri").system).not.toContain("Del proyecto Otro.");
+
+		await acp.setProject(OWNER, "ri", PID2);
+		await direct("ri", "en Otro");
+		const moved = updates("ri").slice(before);
+		expect(moved).toHaveLength(1);
+		expect(moved[0]).toContain("Instrucciones del proyecto «Otro».");
+		expect(moved[0]).toContain("Del proyecto Otro.");
+		expect(moved[0]).not.toContain("Del proyecto Runner.");
+		expect((await direct("ri", "st: instructions")).result_text).toContain("Del proyecto Otro.");
+
+		await acp.setProject(OWNER, "ri", null);
+		await direct("ri", "sin proyecto");
+		const left = updates("ri").slice(before);
+		expect(left).toHaveLength(2);
+		expect(left[1]).toContain("ya no rigen");
+		expect(left[1]).not.toContain("Del proyecto");
+		expect((await direct("ri", "st: instructions")).result_text).toContain(
+			"no estás en un proyecto vivo",
+		);
+		await direct("ri", "otra vez");
+		expect(updates("ri").slice(before)).toHaveLength(2);
+		await acp.setProject(OWNER, "ri", PID);
+	}, 90_000);
+
+	it("a secret's value in the text reaches the agent as its placeholder", async () => {
+		const value = "s3cr3t-valor-largo";
+		expect(
+			(await call("POST", `/projects/${PID}/secrets`, { name: "INSTR_PASS", value })).status,
+		).toBe(201);
+		try {
+			setText(PID, `La clave de prueba es ${value}.`);
+			await direct("ri", "con secreto");
+			const all = updates("ri").join("\n");
+			expect(all).toContain("La clave de prueba es [secreto:INSTR_PASS].");
+			expect(all).not.toContain(value);
+			expect((await direct("ri", "st: instructions")).result_text).not.toContain(value);
+		} finally {
+			await call("DELETE", `/projects/${PID}/secrets/INSTR_PASS`);
+		}
+	}, 60_000);
+});
+
+// ── The protocol after a deploy (#1709, «a verificar») ──────────────────────
+// A deploy rewrites the runner: one idle restarts into the new build, one
+// with an open task keeps the old one until the task ends. Either way the
+// session it resumes was born with the old protocol, so it gets the new one
+// once — and again after a compaction, which may summarize that block away
+// (the system prompt stays the old one).
+describe("runner: the protocol of a resumed session after a deploy", () => {
+	const file = () => path.join(stateOf("ry"), "session.json");
+	const saved = () =>
+		JSON.parse(readFileSync(file(), "utf8")) as { sessionId: string; born?: string };
+	const texts = () =>
+		(
+			JSON.parse(
+				readFileSync(
+					path.join(stateOf("ry"), "test-agent", `session-${saved().sessionId}.json`),
+					"utf8",
+				),
+			) as { protocolTexts?: string[] }
+		).protocolTexts ?? [];
+	const direct = async (body: string) =>
+		settled((await call("POST", "/messages", { to: "ry", body })).body.id as number);
+	const OLD = "(versión anterior)";
+	// The build of before: the same runner, another protocol.
+	const build = () => {
+		const dir = path.join(tmp, "ry-st");
+		mkdirSync(dir, { recursive: true });
+		for (const f of ["authWait.mjs", "checkout.mjs", "header.mjs", "manager.mjs", "prune.mjs"])
+			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
+		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
+		const before = now.replace("de Shared Terminal.`,", `de Shared Terminal ${OLD}.\`,`);
+		expect(before).not.toBe(now);
+		const runner = path.join(dir, "runner.mjs");
+		writeFileSync(runner, before);
+		return { runner, deploy: () => writeFileSync(runner, now) };
+	};
+	const start = (runner: string) => {
+		const p = startRunner("ry", 1, path.join(tmp, "ry", "home"), runner);
+		return new Promise<number | null>((ok) => p.once("exit", ok));
+	};
+	afterAll(() => {
+		runners.get("ry")?.kill("SIGKILL");
+	});
+
+	it("idle: the new build's protocol once; an open task: the old session goes on untouched until it ends, then once; a compaction: once more", async () => {
+		// Idle during the deploy.
+		let b = build();
+		let exited = start(b.runner);
+		await direct("antes");
+		expect(saved().born).toMatch(/^[0-9a-f]{12}$/);
+		b.deploy();
+		expect(await exited).toBe(0);
+		start(b.runner);
+		const after = await direct("después");
+		expect(count(after)).toBe(2); // the same session, resumed
+		expect(texts()).toHaveLength(1);
+		expect(texts()[0]).toContain("Sos el agente @ry de Shared Terminal.");
+		expect(texts()[0]).not.toContain(OLD);
+		await direct("otra");
+		expect(texts()).toHaveLength(1);
+		// A compaction: the system prompt is still the old build's, the block may be gone.
+		await direct("compactá en 1");
+		await until("the compaction seen", () =>
+			(logs.get("ry") ?? "").includes("compacted: the next prompt gets [st-protocolo] again"),
+		);
+		await direct("tras compactar");
+		expect(texts()).toHaveLength(2);
+		expect(texts()[1]).not.toContain(OLD);
+		await direct("y otra");
+		expect(texts()).toHaveLength(2);
+
+		// With an open task during the deploy: a new session of the old build.
+		runners.get("ry")?.kill("SIGKILL");
+		rmSync(file(), { force: true });
+		b = build();
+		exited = start(b.runner);
+		await direct("nueva");
+		expect(texts()).toEqual([]);
+		expect((await direct("persistente 6: consultá a @rd: tarde")).state).toBe("done");
+		b.deploy();
+		// Same key while the task holds the session: the old build runs it, as it is.
+		const held = await direct("con la tarea abierta");
+		expect(held.state).toBe("done");
+		expect(texts()).toEqual([]);
+		expect(await exited).toBe(0);
+		start(b.runner);
+		await direct("ya sin tarea");
+		expect(texts()).toHaveLength(1);
+		expect(texts()[0]).not.toContain(OLD);
+		await direct("la última");
+		expect(texts()).toHaveLength(1);
+	}, 120_000);
 });
 
 describe("backend shutdown with runners connected", () => {

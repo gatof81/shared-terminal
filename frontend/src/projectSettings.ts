@@ -1,6 +1,7 @@
 // projectSettings.ts — «Ajustes del proyecto» (#892 R-B,
 // `#/projects/<pid>/settings`): a page of the project, the rail beside it
-// (a phone: a screen of its own with ‹). Automatización (5B,
+// (a phone: a screen of its own with ‹). Instrucciones para los agentes
+// (#1709, projectInstructions.ts), Automatización (5B,
 // projectAutomation.ts), Secretos, Biblioteca, Notificaciones. Each section loads
 // on its own, so one that fails leaves the others readable; Notificaciones
 // is a bridge to the account's dialog (the notices are per device).
@@ -29,6 +30,12 @@ import {
 	suspendAutomation,
 } from "./projectAutomation.js";
 import { projectName, projectState } from "./projectDirectory.js";
+import {
+	instructionsSection,
+	renderInstructions,
+	showInstructions,
+	suspendInstructions,
+} from "./projectInstructions.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { meterEl } from "./sharedMeter.js";
 import { button, el, stateBox, syncChildren } from "./ui.js";
@@ -238,6 +245,7 @@ export function settingsPage(projectId: string): HTMLElement {
 		adding = false;
 		replacing = null;
 		void loadMeter(projectId);
+		showInstructions(projectId);
 		showAutomation(projectId);
 		if (readFor !== projectId) {
 			secrets = [];
@@ -257,6 +265,7 @@ export function suspendSettings(): void {
 	adding = false;
 	replacing = null;
 	clearForms();
+	suspendInstructions();
 	suspendAutomation();
 }
 
@@ -319,8 +328,15 @@ function render(): void {
 		syncChildren(column, [goneBox]);
 	} else {
 		renderSecrets();
+		renderInstructions();
 		renderAutomation();
-		syncChildren(column, [automationSection, secSection, libSection, notifSection]);
+		syncChildren(column, [
+			instructionsSection,
+			automationSection,
+			secSection,
+			libSection,
+			notifSection,
+		]);
 	}
 	syncChildren(root, [...(headerInPage ? [settingsHeader] : []), scroller]);
 }

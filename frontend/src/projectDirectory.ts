@@ -38,6 +38,18 @@ export function setProjects(list: ProjectSummary[]): boolean {
 	return changed;
 }
 
+/** One project's new summary (a write answered it): the list keeps its order. */
+export function replaceProject(p: ProjectSummary): void {
+	if (!byId.has(p.projectId)) return;
+	byId.set(p.projectId, p);
+	order = order.map((x) => (x.projectId === p.projectId ? p : x));
+}
+
+/** A project's shared instructions as last read ('' when none or unknown). */
+export function projectInstructions(projectId: string): string {
+	return byId.get(projectId)?.instructions ?? "";
+}
+
 export function projects(): readonly ProjectSummary[] {
 	return order;
 }

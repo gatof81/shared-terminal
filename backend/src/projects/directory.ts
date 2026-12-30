@@ -23,6 +23,15 @@ const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 // C0/C1 controls and the bidi overrides: a name is shown verbatim.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching controls is the point
 const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/;
+/**
+ * The project's shared instructions (#1709): Markdown as plain text, in
+ * characters (code points) — what the editor counts. They go verbatim into
+ * every agent's protocol, so the same controls as a name are refused, except
+ * a line break and a tab.
+ */
+export const PROJECT_INSTRUCTIONS_MAX = 4000;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching controls is the point
+const UNSAFE_INSTRUCTIONS_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029‪-‮⁦-⁩]/;
 
 /** Every refusal: an HTTP status and a stable code. */
 export class ProjectError extends Error {
@@ -42,6 +51,8 @@ interface ProjectSummary {
 	createdAt: string;
 	/** ACP agents taking part in it. */
 	agentCount: number;
+	/** Its shared instructions for its agents (#1709); '' = none. */
+	instructions: string;
 }
 
 type Allowed = { allowed: true } | { allowed: false; reason: string };
@@ -81,6 +92,21 @@ function cleanName(v: unknown): string {
 			`name must be 1–${PROJECT_NAME_MAX} characters without control characters`,
 		);
 	}
+	return t;
+}
+
+function cleanInstructions(v: unknown): string {
+	const bad = () =>
+		new ProjectError(
+			400,
+			"invalid-instructions",
+			`instructions must be text of up to ${PROJECT_INSTRUCTIONS_MAX} characters without control characters`,
+		);
+	if (typeof v !== "string" || !(v as string & { isWellFormed(): boolean }).isWellFormed())
+		throw bad();
+	// Trailing blanks only: the person's indentation and blank lines are Markdown.
+	const t = v.replace(/\r\n?/g, "\n").normalize("NFC").trimEnd();
+	if ([...t].length > PROJECT_INSTRUCTIONS_MAX || UNSAFE_INSTRUCTIONS_RE.test(t)) throw bad();
 	return t;
 }
 
@@ -176,6 +202,7 @@ export class ProjectDirectory {
 					name,
 					createdAt: iso(createdAtDb, "projects.created_at"),
 					agentCount: 0,
+					instructions: "",
 				},
 			};
 		}
@@ -196,8 +223,9 @@ export class ProjectDirectory {
 			created_at: string;
 			request_hash: string;
 			agent_count: number;
+			instructions: string;
 		}>(
-			`SELECT p.project_id, p.name, p.created_at, p.request_hash, ${AGENT_COUNT}
+			`SELECT p.project_id, p.name, p.created_at, p.request_hash, p.instructions, ${AGENT_COUNT}
 			 FROM projects p WHERE p.owner_user_id = ? AND p.client_request_id = ? AND p.kind = 'project'`,
 			[ownerId, clientRequestId],
 		);
@@ -211,6 +239,7 @@ export class ProjectDirectory {
 				name: row.name,
 				createdAt: iso(row.created_at, "projects.created_at"),
 				agentCount: row.agent_count,
+				instructions: row.instructions,
 			},
 		};
 	}
@@ -223,8 +252,9 @@ export class ProjectDirectory {
 			name: string;
 			created_at: string;
 			agent_count: number;
+			instructions: string;
 		}>(
-			`SELECT p.project_id, p.name, p.created_at, ${AGENT_COUNT}
+			`SELECT p.project_id, p.name, p.created_at, p.instructions, ${AGENT_COUNT}
 			 FROM projects p
 			 WHERE p.owner_user_id = ? AND p.archived_at IS NULL AND p.kind = 'project'
 			 ORDER BY p.created_at, p.project_id`,
@@ -235,6 +265,7 @@ export class ProjectDirectory {
 			name: row.name,
 			createdAt: iso(row.created_at, "projects.created_at"),
 			agentCount: row.agent_count,
+			instructions: row.instructions,
 		}));
 		return {
 			projects,
@@ -248,33 +279,39 @@ export class ProjectDirectory {
 	}
 
 	/**
-	 * Rename a live project: ONE statement, owner-only, archived or foreign ⇒
-	 * the same 404. The id is what agents (`acp_agents.project_id`) and
-	 * messages (their scope) reference, so nothing else moves. Setting a name
-	 * is idempotent: after a lost answer the client simply repeats it.
+	 * Change a live project's name and/or its shared instructions (#1709): ONE
+	 * statement, owner-only, archived or foreign ⇒ the same 404. The id is what
+	 * agents (`acp_agents.project_id`) and messages (their scope) reference, so
+	 * nothing else moves. Setting a value is idempotent: after a lost answer the
+	 * client simply repeats it. Nothing is published: the runner reads the
+	 * instructions on every claim (routes/acp.ts `runnerMessage`).
 	 */
-	async renameProject(
+	async updateProject(
 		ownerId: string,
 		projectId: string,
 		rawBody: unknown,
 	): Promise<ProjectSummary> {
 		const b = requireObject(rawBody);
-		const extra = Object.keys(b).find((k) => k !== "name");
+		const extra = Object.keys(b).find((k) => k !== "name" && k !== "instructions");
 		if (extra !== undefined)
 			throw new ProjectError(400, "invalid-body", `${extra} is not an editable field`);
-		const name = cleanName(b.name);
+		if (!("name" in b) && !("instructions" in b))
+			throw new ProjectError(400, "invalid-body", "name or instructions is required");
+		const name = "name" in b ? cleanName(b.name) : null;
+		const instructions = "instructions" in b ? cleanInstructions(b.instructions) : null;
 		if (!isDirectoryId(projectId)) throw new ProjectError(404, "project-not-found");
 		const r = await dbQuery<{
 			project_id: string;
 			name: string;
 			created_at: string;
 			agent_count: number;
+			instructions: string;
 		}>(
-			`UPDATE projects SET name = ?
+			`UPDATE projects SET name = COALESCE(?, name), instructions = COALESCE(?, instructions)
 			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'
-			 RETURNING project_id, name, created_at,
+			 RETURNING project_id, name, created_at, instructions,
 			   (SELECT COUNT(*) FROM acp_agents a WHERE a.project_id = projects.project_id) AS agent_count`,
-			[name, projectId, ownerId],
+			[name, instructions, projectId, ownerId],
 		);
 		const row = r.results[0];
 		if (!row) throw new ProjectError(404, "project-not-found");
@@ -283,6 +320,7 @@ export class ProjectDirectory {
 			name: row.name,
 			createdAt: iso(row.created_at, "projects.created_at"),
 			agentCount: row.agent_count,
+			instructions: row.instructions,
 		};
 	}
 

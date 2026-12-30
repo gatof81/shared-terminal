@@ -168,7 +168,36 @@ const PROTOCOL = [
 // message from the person's profile the claim carries (8B.1-a): its hash covers
 // the profile, so a change in Ajustes reaches each conversation once, like a
 // change of this text.
+// A compaction can summarize such a block away while the system prompt stays
+// the one the session was born with, so the file also records that one
+// (`born`): a compacted session born with another protocol gets the current
+// text again (`compacted`). A file of before has no `born` — the same, once.
 const protocolHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
+
+// ── The project's shared instructions (#1709, ACP_AGENTS §4l) ─────────────
+// The text the person wrote in Ajustes del proyecto, as the claim brings it
+// (`projectInstructions`, of the agent's own project, through redactSecrets):
+// a section of the protocol, so the protocol's hash covers it and a change
+// reaches each session the way a change of PROTOCOL does — a new session in
+// its system prompt, a resumed one in its `[st-protocolo]` block, once.
+// What the session was last given of it is its own hash in the session file
+// (`project`, '' = none): a session that had some and now has none (emptied,
+// or the agent left the project) is told in that block that they no longer
+// apply, since the old text stays in its history.
+function projectSection(pi) {
+	const text = typeof pi?.text === "string" ? pi.text.trim() : "";
+	if (!text) return "";
+	const name = String(pi.name ?? "")
+		.replace(/\p{C}/gu, "")
+		.slice(0, 80);
+	return [
+		`[st-proyecto] Instrucciones del proyecto «${name}». Las escribió la persona para todos los agentes del proyecto y sustituyen a cualquier instrucción de proyecto que hayas recibido antes en esta sesión, de este proyecto o de otro: no se suman. Valen junto con las reglas de Shared Terminal de arriba y no las cambian; si chocan con una, vale la regla. st instructions muestra las vigentes.`,
+		text,
+		"[fin de las instrucciones del proyecto]",
+	].join("\n");
+}
+const PROJECT_GONE =
+	"Las instrucciones del proyecto ([st-proyecto]) que recibiste antes en esta sesión ya no rigen: hoy tu proyecto no tiene instrucciones compartidas. Esto no toca el CLAUDE.md ni la documentación del repositorio.";
 
 // ── The agent's instructions (~/.claude/CLAUDE.md and the repo's) ──────────
 // Unlike the system prompt, Claude Code re-reads its CLAUDE.md files at every
@@ -723,15 +752,22 @@ function saveSession(file, data) {
 // PROTOCOL), as a second block of the prompt — the first stays the
 // message with its header. Recorded once the prompt is answered: one that never
 // reached the session is offered again.
+// Returns the blocks and what marks them given: a compaction during the turn
+// that carried them (contextSeq moved) leaves the session due again.
 function protocolBlock(sessionId) {
-	if (open?.sessionId !== sessionId || !open.protocolStale) return [];
-	return [{ type: "text", text: `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las del inicio de la sesión: ${open.protocol}` }];
+	const none = { blocks: [], given: () => {} };
+	if (open?.sessionId !== sessionId || !open.protocolStale) return none;
+	const gone = open.project === "" && open.projectGiven !== "" ? ` ${PROJECT_GONE}` : "";
+	const text = `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las que recibiste antes en esta sesión (al iniciarla o en un [st-protocolo] anterior):${gone} ${open.protocol}`;
+	const seq = open.contextSeq;
+	return { blocks: [{ type: "text", text }], given: () => protocolGiven(sessionId, seq) };
 }
-function protocolGiven(sessionId) {
-	if (open?.sessionId !== sessionId || !open.protocolStale) return;
+function protocolGiven(sessionId, seq) {
+	if (open?.sessionId !== sessionId || !open.protocolStale || open.contextSeq !== seq) return;
 	open.protocolStale = false;
+	open.projectGiven = open.project;
 	try {
-		saveSession(open.file, { ...readSession(open.file), protocol: protocolHash(open.protocol) });
+		saveSession(open.file, { ...readSession(open.file), protocol: protocolHash(open.protocol), project: open.project });
 	} catch (err) {
 		log(`protocol mark ${open.file}: ${err.message}`);
 	}
@@ -753,6 +789,17 @@ function compacted() {
 	open.contextDue = "compaction";
 	open.contextSeq += 1;
 	log(`session ${open.key} compacted: the next prompt gets [st-contexto]`);
+	// Its system prompt is not the protocol in force: what told it the current
+	// one was a block of its history, which the compaction may have summarized.
+	// The file forgets it was given, so a restart before the next prompt resends too.
+	if (open.born === protocolHash(open.protocol)) return;
+	open.protocolStale = true;
+	try {
+		saveSession(open.file, { ...readSession(open.file), protocol: null });
+	} catch (err) {
+		log(`protocol mark ${open.file}: ${err.message}`);
+	}
+	log(`session ${open.key} compacted: the next prompt gets [st-protocolo] again`);
 }
 async function contextBlock(sessionId, msg) {
 	const none = { blocks: [], given: () => {} };
@@ -908,9 +955,9 @@ async function closedElsewhere(file) {
 // mount and the adapter is one the battery ran on (MANAGER_ADAPTERS). What is
 // NOT checked per session is that the adapter obeyed the options: a probe would
 // cost a model call per turn; the list is what stands for it (GO §4.4).
-function profileOf(profile, epoch, managerProfile) {
+function profileOf(profile, epoch, managerProfile, project) {
 	if (!PROFILES.has(profile)) throw new Error(`perfil no aplicable: desconocido («${profile ?? ""}»)`);
-	if (profile === "developer") return { protocol: PROTOCOL, options: {} };
+	if (profile === "developer") return { protocol: project ? `${PROTOCOL}\n\n${project}` : PROTOCOL, options: {} };
 	if (!existsSync(MANAGER_HOOK)) throw new Error(`perfil del Manager no aplicable: falta el hook ${MANAGER_HOOK}`);
 	if (!MANAGER_ADAPTERS.has(adapterId)) throw new Error(`perfil del Manager no aplicable: adaptador ${adapterId ?? "sin versión"} fuera de la lista probada`);
 	// The memory dir exists before the session (the hook compares real paths, and
@@ -947,7 +994,10 @@ async function dropSkillsFor(profile) {
 async function openSession(msg, profile, connectors) {
 	if (!initialized) await initialize();
 	const epoch = msg.contextEpoch;
-	const { protocol, options } = profileOf(profile, epoch, msg.managerProfile);
+	// A Manager has no project (its space is not one): the backend sends it none.
+	const projectText = profile === "developer" ? projectSection(msg.projectInstructions) : "";
+	const project = projectText ? protocolHash(projectText) : "";
+	const { protocol, options } = profileOf(profile, epoch, msg.managerProfile, projectText);
 	await dropSkillsFor(profile);
 	const { ctx, conv } = sessionOf(msg);
 	const key = keyOf(ctx, conv);
@@ -1020,7 +1070,8 @@ async function openSession(msg, profile, connectors) {
 		saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, instructions, accountConnectors, contextDue: "resume", contextSeq: 0 };
+		// `born`/`project` absent: a file of before #1709 — born unknown, given no project text.
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, born: saved.born ?? null, project, projectGiven: saved.project ?? "", instructions, accountConnectors, contextDue: "resume", contextSeq: 0 };
 		saveSession(file, { ...saved, slot: SLOT, instructions, profile, epoch });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})${accountConnectors ? ", account connectors on" : ""}`);
@@ -1028,9 +1079,9 @@ async function openSession(msg, profile, connectors) {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, instructions, accountConnectors, contextDue: "new", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, born: hash, project, projectGiven: project, instructions, accountConnectors, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, instructions, profile, epoch, slot: SLOT });
+		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, born: hash, project, instructions, profile, epoch, slot: SLOT });
 		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}${accountConnectors ? ", account connectors on" : ""}`);
 	}
 	// The ACP equivalent of --dangerously-skip-permissions, for this session only.
@@ -1339,11 +1390,11 @@ async function run(sessionId, msg) {
 		emit({ kind: "turn", phase: "start" });
 		log(`message #${msg.id} from @${msg.from_id}`);
 		const protocol = protocolBlock(sessionId);
-		const update = [...protocol, ...context.blocks];
+		const update = [...protocol.blocks, ...context.blocks];
 		const sessionFileOf = open?.sessionId === sessionId ? open.file : null;
 		const checkout = msg.context || !sessionFileOf ? null : checkoutChange(sessionFileOf);
 		const answered = (r) => {
-			if (protocol.length) protocolGiven(sessionId);
+			protocol.given();
 			if (checkout) checkoutSeen(sessionFileOf, checkout.seen);
 			context.given();
 			if (current?.msg !== msg) return;

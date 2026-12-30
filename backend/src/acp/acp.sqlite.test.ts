@@ -9019,6 +9019,62 @@ describe("project secrets (#892)", () => {
 	});
 });
 
+// #1709: the project's shared instructions reach only that project's agents —
+// the read the claim makes (`projectInstructions`) and `st instructions`'s route.
+describe("project instructions (#1709): only the agent's own project", () => {
+	const P1 = "p-instr-1";
+	const P2 = "p-instr-2";
+	const SIDS: Record<string, string> = {
+		instr1: "f2100000-0000-4000-8000-000000000001",
+		instr2: "f2100000-0000-4000-8000-000000000002",
+		instr0: "f2100000-0000-4000-8000-000000000003",
+	};
+	beforeAll(async () => {
+		for (const [pid, n, text] of [
+			[P1, "Uno", "Del proyecto Uno."],
+			[P2, "Dos", ""],
+		])
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash, instructions) VALUES (?, ?, ?, ?, 'h', ?)",
+			).run(pid, OWNER, n, `c-${pid}`, text);
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const projectId = name === "instr1" ? P1 : name === "instr2" ? P2 : null;
+			const a = await acp.create(sid, OWNER, name, projectId ? { projectId } : {});
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+	});
+
+	it("each agent reads its own project's text, never another's; none outside a project; agents only", async () => {
+		const read = (agent: string) => call(as(agent), "GET", "/project/instructions");
+		expect((await read("instr1")).body).toEqual({
+			project: { id: P1, name: "Uno" },
+			text: "Del proyecto Uno.",
+		});
+		const two = await read("instr2");
+		expect(two.body).toEqual({ project: { id: P2, name: "Dos" }, text: "" });
+		expect(JSON.stringify(two.body)).not.toContain("Uno");
+		expect(await read("instr0")).toMatchObject({ status: 404, body: { error: "no-project" } });
+		expect((await call(owner, "GET", "/project/instructions")).status).toBe(403);
+		// What the claim carries: the same read, by the agent's project.
+		expect(await acp.projectInstructions(OWNER, P1)).toEqual({
+			projectId: P1,
+			name: "Uno",
+			text: "Del proyecto Uno.",
+		});
+		expect(await acp.projectInstructions(OWNER, null)).toBeNull();
+		// Another person's project is nobody's here; an archived one, no longer.
+		expect(await acp.projectInstructions("u-otro", P1)).toBeNull();
+		await acp.setProject(OWNER, "instr2", P1);
+		expect((await read("instr2")).body.text).toBe("Del proyecto Uno.");
+		db.prepare("UPDATE projects SET archived_at = datetime('now') WHERE project_id = ?").run(P1);
+		await acp.list(OWNER);
+		expect(await read("instr1")).toMatchObject({ status: 404, body: { error: "no-project" } });
+	});
+});
+
 describe("agent metrics (#148): finished messages in a window, by index", () => {
 	// An owner of its own: the other cases' messages do not mix in.
 	const MO = "u-metrics";

@@ -78,7 +78,21 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   (`session.json`, `conv/<id>.json`, `ctx/<id>.json`) records `protocol` (the hash of the runner's
   `PROTOCOL`), and a resumed session whose file names another one (or none: a session from before
   4A) gets the current text once, as a second `[st-protocolo]` block of its next prompt; the mark is
-  written when that prompt is answered.
+  written when that prompt is answered. The block replaces what the session got before (at its
+  start or in an earlier block); it does not add to it.
+- **After a compaction (#1709)**: the system prompt survives a compaction, a block of the history
+  may not. So the file also records `born` (the hash of the protocol the session was created with):
+  when the adapter compacts a session whose `born` is not the protocol in force (or unknown: a file
+  of before #1709), the runner clears `protocol` and the next prompt gets the block again, once. A
+  compaction during the turn that carried the block leaves it due. A session born with the current
+  protocol gets nothing after a compaction.
+- **After a deploy (#1709, verified in `runner.conversations.test.ts`)**: an idle runner restarts
+  into the new build and its next message resumes the session and gets the new protocol once; a
+  runner whose session holds an open task keeps the old build — and the old session, untouched —
+  until the task ends, then restarts and gives it once. It is the same mechanism for every adapter
+  the runner accepts; today that is claude-agent-acp (and the test adapter). The protocol reaches a
+  NEW session through `systemPrompt` of `session/new`, a field claude-agent-acp reads: an adapter
+  added later must be checked for it in its battery (§2).
 - **No prompt suggestions (#1171)**: every `session/new` and `session/resume` sends
   `_meta.claudeCode.options.promptSuggestions: false`. The adapter has them on by default, and each
   turn then ends with one more model call that rereads the whole context to guess the next prompt —
@@ -2159,6 +2173,42 @@ created. A `projectId` is 400 `manager-no-project`; a name another agent has is 
 «Pantalla inicial» (Cuenta) is stored per account: `homeScreen` in `GET /api/auth/status`, written by
 `PUT /api/auth/home-screen` (`manager` needs a Manager: 409 `no-manager`).
 
+## 4l. Project instructions (#1709, v64)
+
+One optional text per project, written by the person in **Ajustes del proyecto › Instrucciones
+para los agentes**, that reaches every agent of that project without depending on the repo, a
+checkout or a work: a main conversation, an existing or new work, an agent with no repo alike.
+
+- **Storage and limits**: `projects.instructions` (v64, `''` = none). Markdown as plain text, up to
+  4 000 characters (code points); line ends normalized to LF, trailing blanks dropped, control
+  characters refused except line break and tab (`projects/directory.ts`). Written only through
+  `PATCH /api/projects/:pid {instructions}` with the person's cookie (API.md); an agent's token
+  cannot reach that route. No templates, inheritance, profiles or versions: one field.
+- **Who reads it**: only the agents whose `acp_agents.project_id` is that project, and only while it
+  is a live common project (not archived, not the Manager's personal space — so a Manager has none).
+  Read on every claim from the agent's row, never from the message's scope: the claim's answer
+  carries `projectInstructions: {name, text} | null` of the agent's own project. The text passes
+  through `redactSecrets` before it leaves the backend, so a project secret's value reaches no model
+  (`[secreto:NOMBRE]`). `st instructions` (`GET /api/acp/project/instructions`) prints the text in
+  force; outside a project it answers `no-project`.
+- **In the protocol**: the runner appends, for the developer profile, a labelled section to its
+  `PROTOCOL` — `[st-proyecto] Instrucciones del proyecto «<name>».` + the text + `[fin de las
+  instrucciones del proyecto]`. The section says they were written by the person, that they replace
+  any project instructions received before in the session (of this or another project), and that
+  Shared Terminal's rules above prevail when they clash. The protocol's hash covers the section, so a
+  change travels like a change of the protocol (§2a): a new session gets it in its system prompt; a
+  resumed one with another hash gets the whole protocol once, as its `[st-protocolo]` block, at the
+  next safe point — the slot reopens the session only idle, never with an open task, and never cuts a
+  message in progress. The same text sends nothing again.
+- **Withdrawn**: a resumed session keeps the old text in its history. The session file records the
+  hash of the section it was last given (`project`, `''` = none); when the protocol in force has no
+  section and the session had one (the person emptied the field, the agent left the project or moved
+  to one without instructions), its `[st-protocolo]` block says explicitly that the project
+  instructions it received before no longer apply (and that this does not touch the repo's
+  CLAUDE.md). Moving to another project with instructions: the new section replaces the old one.
+- The Manager's own preferences (§4k, «Instrucciones» of its profile) are a different text, of the
+  person for their Manager; nothing here changes them.
+
 ## 5. Agent ↔ agent: the `st` CLI
 
 Inside an agent session, `st` is on the runner's `PATH` and calls the same API with the agent's token
@@ -2172,6 +2222,7 @@ st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff …   (§4c)
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
 st know search|show|add|verify|supersede|invalidate …                            (§4i)
+st instructions            (the shared instructions of its project, in force now)  (§4l)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 st browser open [--ports P,Q] [--ttl 30m] | list | close <id> | pull <id> [dir]  (§4j)
 ```

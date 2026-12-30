@@ -1,6 +1,6 @@
 /**
  * routes/projects.ts — projects (projects/directory.ts): create, list,
- * rename, archive. Owner-only; a foreign or missing project is the same 404.
+ * rename or set its instructions, archive. Owner-only; a foreign or missing project is the same 404.
  */
 
 import type { Request, Response, Router } from "express";
@@ -51,9 +51,9 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 		const { userId } = req as AuthedRequest;
 		res.setHeader("Cache-Control", "no-store");
 		try {
-			res.json(await projects.renameProject(userId, req.params.pid, req.body));
+			res.json(await projects.updateProject(userId, req.params.pid, req.body));
 		} catch (err) {
-			sendError(res, err, "rename project");
+			sendError(res, err, "update project");
 		}
 	});
 
