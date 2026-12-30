@@ -39,6 +39,19 @@ for c in "integrity_check" "ledger at the backup's version" "every table of the 
 	"no foreign key violation" "every table keeps its rows" "acp:invariants: no violation"; do
 	ok "checks: $c" 'grep -qF "chk \"$c" "$S"'
 done
+# The real "every table keeps its rows" lines of bin/restore-test.sh on two snapshots: $1 = the migrated copy's rows
+# (the restored one is fixed: ledger 62, users 3, sessions 5), $2 = MIGRATION_DROPS. Prints the chk's line.
+rowsrun() {
+	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/common.sh"
+OUT=$(mktemp -d); R[MIGRATION_DROPS]=$3
+printf "rows schema_migrations 62\nrows users 3\nrows sessions 5\n" >"$OUT/snap-restored.txt"
+printf "%b" "$2" >"$OUT/snap-migrated.txt"
+eval "$(grep -E "^(snap_field rows \"\\\$OUT/snap-restored.txt\" \| while|chk \"every table keeps its rows)" "$1/bin/restore-test.sh")"
+rm -rf "$OUT"' _ "$HERE" "$1" "$2"
+}
+ok "rows kept: a migration that adds one ledger row and keeps every other table passes (#1672)" '[ "$(rowsrun "rows schema_migrations 63\nrows users 3\nrows sessions 5\n" "")" = "  ok: every table keeps its rows (but the declared drops) ()" ]'
+ok "rows kept: a table that loses rows is still a FAIL" 'rowsrun "rows schema_migrations 63\nrows users 2\nrows sessions 5\n" "" | grep -qF "FAIL: every table keeps its rows (but the declared drops) (got '"'"'users 3;'"'"'"'
+ok "rows kept: a declared drop may go" 'rowsrun "rows schema_migrations 63\nrows users 3\n" "sessions" | grep -q "ok: every table keeps its rows"'
 ok "the invariants report counts only (--counts)" 'grep -qF "acp:invariants -- /db/db.sqlite --counts" "$S"'
 ok "the snapshot prints numbers and hashes, never a row" 'sed -n "/^COPY_SNAP_JS=/,/^copy_snapshot()/p" "$HERE/lib/common.sh" | grep -F "readOnly: true" >/dev/null && ! sed -n "/^COPY_SNAP_JS=/,/^copy_snapshot()/p" "$HERE/lib/common.sh" | grep -E "SELECT \* |\.get\(" >/dev/null'
 # ── the previous image on the migrated copy: the evidence for an automatic rollback ──
