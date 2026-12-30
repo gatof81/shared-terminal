@@ -2,7 +2,7 @@
  * projects/directory.sqlite.test.ts — projects on the real
  * database module (a throwaway SQLite file), through the real migrations and router: create (idempotent by
  * clientRequestId, per-owner limit), list (ACP agent counts, archived hidden),
- * rename, archive (its agents leave it), owner-only.
+ * rename, shared instructions (#1709), archive (its agents leave it), owner-only.
  */
 
 import type http from "node:http";
@@ -138,6 +138,7 @@ describe("projects (ACP)", () => {
 			name: "Nuevo",
 			createdAt: p.createdAt,
 			agentCount: 1,
+			instructions: "",
 		});
 		expect(
 			(await call(OWNER, "GET", "/projects")).body.projects.find(
@@ -184,5 +185,56 @@ describe("projects (ACP)", () => {
 		expect(
 			(await call(OWNER, "PATCH", `/projects/${p.projectId}`, { name: "Archivado" })).status,
 		).toBe(404);
+	});
+
+	it("instructions (#1709): set, replaced and emptied by the owner only, up to 4 000 characters; the name stays", async () => {
+		const p = (await call(OWNER, "POST", "/projects", { name: "Guía", clientRequestId: id(30) }))
+			.body;
+		expect(p.instructions).toBe("");
+		const set = (instructions: unknown, user: string | null = OWNER) =>
+			call(user, "PATCH", `/projects/${p.projectId}`, { instructions });
+		const stored = () =>
+			(db
+				.prepare("SELECT name, instructions FROM projects WHERE project_id = ?")
+				.get(p.projectId) as { name: string; instructions: string }) ?? null;
+
+		// Markdown as written: CRLF to LF, trailing blanks gone, indentation and tabs kept.
+		const r = await set("# Reglas\r\n\n- Usá pnpm\n\t- siempre  \n\n");
+		expect(r.status).toBe(200);
+		expect(r.body).toMatchObject({
+			name: "Guía",
+			instructions: "# Reglas\n\n- Usá pnpm\n\t- siempre",
+		});
+		expect(stored()).toEqual({ name: "Guía", instructions: "# Reglas\n\n- Usá pnpm\n\t- siempre" });
+		expect(
+			(await call(OWNER, "GET", "/projects")).body.projects.find(
+				(x: { projectId: string }) => x.projectId === p.projectId,
+			).instructions,
+		).toBe("# Reglas\n\n- Usá pnpm\n\t- siempre");
+		// The limit is in characters, not bytes: 4 000 «ñ» fit, one more does not.
+		expect((await set("ñ".repeat(4000))).status).toBe(200);
+		const over = await set("ñ".repeat(4001));
+		expect(over.status).toBe(400);
+		expect(over.body.error).toBe("invalid-instructions");
+		for (const bad of [7, null, ["x"], "a\u0007b", "a\u202eb", "a\u2028b", "\ud800"])
+			expect((await set(bad)).status, JSON.stringify(bad)).toBe(400);
+		expect(stored()?.instructions).toBe("ñ".repeat(4000));
+		// Name and instructions in one write; an empty body is refused.
+		expect(
+			(
+				await call(OWNER, "PATCH", `/projects/${p.projectId}`, {
+					name: "Guía 2",
+					instructions: "otra",
+				})
+			).body,
+		).toMatchObject({ name: "Guía 2", instructions: "otra" });
+		expect((await call(OWNER, "PATCH", `/projects/${p.projectId}`, {})).status).toBe(400);
+		// Only the owner's cookie: another person gets the same 404, no cookie a 401.
+		expect((await set("ajeno", OTHER)).status).toBe(404);
+		expect((await set("sin cookie", null)).status).toBe(401);
+		expect(stored()?.instructions).toBe("otra");
+		// Emptied: «none» again.
+		expect((await set("   \n")).body.instructions).toBe("");
+		expect(stored()).toEqual({ name: "Guía 2", instructions: "" });
 	});
 });

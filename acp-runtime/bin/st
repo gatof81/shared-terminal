@@ -6,6 +6,7 @@
 //   st port check <port>   st keep [<id> "what" | --drop <id>]   st agents   st status   st list   st get <id>   st cancel <id>
 //   st task goal|epic|new|list|tree|show|next|move|assign|prio|block|unblock|link|unlink|parent|type|done|note|handoff|archive …   st send --task <id>
 //   st secret list   st secret run [--only A,B] -- <comando> [args…]
+//   st instructions   (las instrucciones compartidas de tu proyecto)
 //   st know search|show|add|verify|supersede|invalidate …
 //   st share <archivo> [--alt "texto"]   st shared get <id> [directorio]
 //   st browser open [--ports P,Q] [--ttl 30m]   st browser list   st browser close <id>   st browser pull <id> [dir]
@@ -58,7 +59,7 @@ const BROWSER_STATE = "/tmp/st-browser";
 const KNOW_STATE = { current: "vigente", unverified: "por verificar", superseded: "reemplazada", invalidated: "invalidada" };
 const KNOW_CATEGORY = { decision: "decisión", procedure: "procedimiento", fact: "hecho", constraint: "restricción", "known-issue": "problema conocido", preference: "preferencia" };
 // What a refusal for «no project» means, by the command that got it.
-const NO_PROJECT = { task: "no hay tareas", secret: "no hay secretos", wait: "no hay esperas", share: "no hay dónde compartir", know: "no hay conocimiento" };
+const NO_PROJECT = { task: "no hay tareas", secret: "no hay secretos", wait: "no hay esperas", share: "no hay dónde compartir", know: "no hay conocimiento", instructions: "no hay instrucciones del proyecto" };
 // Long reads, in parts (#1350): what is cut and where the whole stays (pageOutput).
 const PAGED = new Set(["changes", "overview", "agents", "status", "get", "list", "task show", "task tree", "task list", "know search", "know show"]);
 const PAGE_BYTES = 20_000;
@@ -286,7 +287,8 @@ function usage(asked = false) {
   st share <archivo> [--alt "texto"] | st shared get <id> [directorio]
   st browser open [--ports P,Q] [--ttl 30m] | st browser list | st browser close <id> | st browser pull <id> [dir]
                                                   un Chromium aislado que ve solo tu app (st browser --help para el detalle)
-  st secret list | st secret run [--only A,B] -- <comando> [args…]`);
+  st secret list | st secret run [--only A,B] -- <comando> [args…]
+  st instructions                                 las instrucciones compartidas de tu proyecto, como rigen ahora`);
 	process.exit(asked ? 0 : 2);
 }
 // `--help` / `-h` before a `--` asks for the usage and is never a value:
@@ -409,6 +411,11 @@ if (cmd === "send") {
 } else if (cmd === "secret" && args[0] === "list") {
 	const names = await call("GET", "/secrets");
 	console.log(names.length ? names.join("\n") : "el proyecto no tiene secretos");
+} else if (cmd === "instructions" && !args.length) {
+	// The text in force now (#1709): the protocol carries it too, from the
+	// next message on, so this is what to read after the person changed it.
+	const r = await call("GET", "/project/instructions");
+	console.log(r.text ? `Instrucciones del proyecto «${r.project.name}»:\n${r.text}` : `el proyecto «${r.project.name}» no tiene instrucciones compartidas`);
 } else if (cmd === "secret" && args[0] === "run") {
 	await secretRun(args.slice(1));
 } else if (cmd === "task") {

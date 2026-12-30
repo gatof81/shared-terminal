@@ -153,6 +153,33 @@ p.pset-help {
   display: flex;
   gap: 0.5rem;
 }
+/* ── Instrucciones para los agentes (projectInstructions.ts, #1709): the
+   Markdown source as plain text, six lines, resizable up to 40 % of the
+   visible height (then it scrolls: «Guardar» stays above the keyboard); the
+   count and «Guardar» under it. */
+.pset-instr {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: calc(6 * 1.45em + 1rem);
+  max-height: calc(var(--app-vh, 1vh) * 40);
+  line-height: 1.45;
+  resize: vertical;
+}
+.pset-instr-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  min-height: 2rem;
+}
+.pset-count {
+  font-size: var(--fs-s, 0.875rem);
+  color: var(--c-muted);
+}
+.pset-count.is-over {
+  color: var(--c-err-text);
+}
 /* ── Automatización (projectAutomation.ts, 5B): the repo and its read line,
    the mode as full-row radios (never a segmented control), the waits. */
 .pset-auto-repo {
@@ -417,6 +444,7 @@ p.pset-help {
   .pset-go,
   .pset-auto-repo .btn,
   .pset-form-actions .btn,
+  .pset-instr-foot .btn,
   .pset-add-row .btn {
     min-height: 44px;
   }

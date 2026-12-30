@@ -83,6 +83,7 @@ Each subsystem's detail is in [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 | Database: queries, migrations, caches | [ARCHITECTURE → Notes on the database](./docs/ARCHITECTURE.md#notes-on-the-database) |
 | Projects | [ARCHITECTURE → Projects](./docs/ARCHITECTURE.md#projects), [PROJECTS.md](./docs/PROJECTS.md) |
 | ACP agents: messages, slots, works, topics, tasks, waits, shared files, secrets, search, questions | [ACP_AGENTS.md](./docs/ACP_AGENTS.md) (the contract, by section) and [ARCHITECTURE → ACP agents: implementation](./docs/ARCHITECTURE.md#acp-agents-implementation) |
+| Agent instructions: protocol, project, agent, repo, skills, memory — where a rule belongs | [ACP_AGENTS → Instruction layers](./docs/ACP_AGENTS.md#4m-instruction-layers-what-belongs-where-1712), [§4l Project instructions](./docs/ACP_AGENTS.md#4l-project-instructions-1709-v65) |
 | Frontend: shell, router, views, ACP screens | [ARCHITECTURE → Frontend shell](./docs/ARCHITECTURE.md#frontend-shell), [ACP agents: implementation](./docs/ARCHITECTURE.md#acp-agents-implementation), [DESIGN.md](./DESIGN.md) |
 | REST routes | [API.md](./docs/API.md) |
 | Deploy, operations | [DEPLOYMENT.md](./docs/DEPLOYMENT.md), [ops/README.md](./ops/README.md) |

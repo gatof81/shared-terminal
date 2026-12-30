@@ -349,6 +349,8 @@ export interface ProjectSummary {
 	createdAt: string;
 	/** ACP agents in the project. */
 	agentCount: number;
+	/** Its shared instructions for its agents (#1709); '' = none. */
+	instructions: string;
 }
 
 export interface ProjectsResponse {
@@ -428,6 +430,19 @@ export function renameProject(
 		{ method: "PATCH", body: JSON.stringify({ name }) },
 		(b): b is ProjectSummary =>
 			isObj(b) && typeof b.projectId === "string" && typeof b.name === "string",
+	);
+}
+
+/** Its shared instructions (`PATCH /projects/:pid {instructions}`, #1709): the updated summary. */
+export function setProjectInstructions(
+	projectId: string,
+	instructions: string,
+): Promise<ProjectAnswer<ProjectSummary>> {
+	return projectRequest(
+		`/projects/${encodeURIComponent(projectId)}`,
+		{ method: "PATCH", body: JSON.stringify({ instructions }) },
+		(b): b is ProjectSummary =>
+			isObj(b) && typeof b.projectId === "string" && typeof b.instructions === "string",
 	);
 }
 

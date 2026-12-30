@@ -88,8 +88,10 @@
 // read it counts one delivery in the session's file (`instructionsDelivered`);
 // an open session reads nothing.
 // A prompt block starting with "[st-protocolo]" (the runner's protocol update
-// for a resumed session) is counted in the session's file (`protocolUpdates`)
-// and left out of the message.
+// for a resumed session) is counted in the session's file (`protocolUpdates`),
+// its text kept (`protocolTexts`), and left out of the message. The system
+// prompt a session was created with is kept too (`system`): like Claude Code,
+// a resume keeps that one.
 // A reply from another agent ("Respuesta de @x a tu mensaje #n: …") is
 // acknowledged. Every answer carries how many prompts this ACP session has
 // seen and the session's model and effort — the session (count, model, effort)
@@ -606,7 +608,7 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 		else if (method === "session/new") {
 			const sessionId = randomUUID();
 			load(params, sessionId);
-			sessions[sessionId] = { prompts: 0, instructions: instructionsHash(params.cwd) };
+			sessions[sessionId] = { prompts: 0, instructions: instructionsHash(params.cwd), system: String(params.systemPrompt?.content?.[0]?.text ?? "") };
 			save();
 			result = { sessionId, configOptions: configOptions(sessions[sessionId]) };
 		} else if (method === "session/resume") {
@@ -661,7 +663,11 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 			// The runner's protocol update for a resumed session: counted (the
 			// tests read it from the session's file), never part of the message.
 			const update = params.prompt.filter((b) => b.text?.startsWith("[st-protocolo]"));
-			if (update.length) sessions[params.sessionId].protocolUpdates = (sessions[params.sessionId].protocolUpdates ?? 0) + update.length;
+			if (update.length) {
+				const s = sessions[params.sessionId];
+				s.protocolUpdates = (s.protocolUpdates ?? 0) + update.length;
+				s.protocolTexts = [...(s.protocolTexts ?? []), ...update.map((b) => b.text)];
+			}
 			// The runner's [st-contexto] blocks: kept in the session's file, in order, never part of the message.
 			const context = params.prompt.filter((b) => b.text?.startsWith("[st-contexto]"));
 			if (context.length) sessions[params.sessionId].contextBlocks = [...(sessions[params.sessionId].contextBlocks ?? []), ...context.map((b) => b.text)];

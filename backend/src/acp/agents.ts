@@ -1917,6 +1917,29 @@ export class AcpAgents {
 	}
 
 	/**
+	 * The shared instructions (#1709) of a project as they enter an agent's
+	 * context: only a live common project's — never the personal space's, so a
+	 * Manager has none — and through `redactSecrets` like any text an agent
+	 * reads (a value the person pasted reaches no model). `text` '' = the
+	 * project has none; null = no such project for this agent.
+	 */
+	async projectInstructions(
+		ownerUserId: string,
+		projectId: string | null,
+	): Promise<{ projectId: string; name: string; text: string } | null> {
+		if (projectId === null) return null;
+		const r = await dbQuery<{ name: string; instructions: string }>(
+			`SELECT name, instructions FROM projects
+			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'`,
+			[projectId, ownerUserId],
+		);
+		const row = r.results[0];
+		if (!row) return null;
+		const text = row.instructions ? await redactSecrets(ownerUserId, row.instructions) : "";
+		return { projectId, name: row.name, text };
+	}
+
+	/**
 	 * Live (not archived) COMMON project of this owner. Deny by default (8B,
 	 * AD §2.3): the personal space is not a project here, so every route that
 	 * checks with this answers it the same 404 as a project that does not exist.
