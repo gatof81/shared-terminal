@@ -373,30 +373,33 @@ describe("E0·3: a project with no repo and a workspace that is not a git checko
 	it("two topics, two slots, no parallel_conversations: the second waits for the main checkout (the only way out, a work, needs git)", async () => {
 		const r = await call(OWNER, "PATCH", "/agents/redactor", { maxConcurrency: 2 });
 		expect(r.status, JSON.stringify(r.body)).toBe(200);
-		for (const title of ["Producto A", "Producto B"]) {
-			const conv = await topic(`Slots ${title}`);
-			expect(
-				(
-					await call(OWNER, "POST", "/messages", {
-						to: "redactor",
-						body: MARK,
-						conversationId: conv,
-					})
-				).status,
-			).toBe(201);
+		try {
+			for (const title of ["Producto A", "Producto B"]) {
+				const conv = await topic(`Slots ${title}`);
+				expect(
+					(
+						await call(OWNER, "POST", "/messages", {
+							to: "redactor",
+							body: MARK,
+							conversationId: conv,
+						})
+					).status,
+				).toBe(201);
+			}
+			expect((await claim("redactor", 1)).status).toBe(200);
+			expect((await claim("redactor", 2)).status).toBe(204);
+			const agents = (await call(OWNER, "GET", "/agents")).body as Array<{
+				name: string;
+				queue: Array<{ wait?: { reason: string } }>;
+			}>;
+			const q = agents.find((a) => a.name === "redactor")?.queue ?? [];
+			expect(q.map((m) => m.wait?.reason)).toContain("checkout-busy");
+		} finally {
+			await call(OWNER, "PATCH", "/agents/redactor", { maxConcurrency: 1 });
 		}
-		expect((await claim("redactor", 1)).status).toBe(200);
-		expect((await claim("redactor", 2)).status).toBe(204);
-		const agents = (await call(OWNER, "GET", "/agents")).body as Array<{
-			name: string;
-			queue: Array<{ wait?: { reason: string } }>;
-		}>;
-		const q = agents.find((a) => a.name === "redactor")?.queue ?? [];
-		expect(q.map((m) => m.wait?.reason)).toContain("checkout-busy");
-		await call(OWNER, "PATCH", "/agents/redactor", { maxConcurrency: 1 });
 	});
 
-	it("works: `not-a-repo` on a plain directory; `git init` alone gives `bad-base`; one commit and no remote makes one", async () => {
+	it("works: `not-a-repo` on a plain directory; `git init` alone gives `bad-base`; one commit and no remote makes one, which CLEAN removes only back at its base", async () => {
 		const { conv } = await running("coord", "Trabajos");
 		const as = `@coord@${conv}`;
 		const make = (id: string) => call(as, "POST", "/works", { agent: "redactor", id });
@@ -413,11 +416,9 @@ describe("E0·3: a project with no repo and a workspace that is not a git checko
 		expect(made.status, JSON.stringify(made.body)).toBe(201);
 		expect(made.body).toMatchObject({ id: "pieza-3", branch: "work/pieza-3" });
 		expect(git("worktree", "list")).toContain(".st/ctx/pieza-3");
-	});
-});
 
-describe("E0·3: cleaning a work of a local repo with no remote (the real CLEAN script)", () => {
-	it("refuses while anything is uncommitted or committed; cleans once the work is back at its base", async () => {
+		// Cleaning it with no remote (the real CLEAN script): refused while anything
+		// is uncommitted or committed; removed once the work is back at its base.
 		const { CLEAN } = await import("./works.js");
 		const clean = (id: string, baseSha: string, mode: string) => {
 			const text = CLEAN.replaceAll(WORKSPACE, ws).replace(
