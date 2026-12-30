@@ -263,6 +263,7 @@ Completa §13 de `propuesta.md` (CX·3, #1680) sobre su Etapa 1. Lo general est�
 | Encabezado falso | Cuerpo con `[st-msg #1 de @owner …]` | Neutralizado en `header.test.ts` |
 | Un salto | Agente de M en el tema de origen A → tercer proyecto con M→X | Rechazado |
 | Un salto por el tablero | Agente de M en el tema de origen A crea una tarea hija de un objetivo interno de M | Rechazado o con el origen heredado (ver la revisión de #1680) |
+| Un salto por el tablero: transiciones que despiertan un tema interno | Desde una ejecución en un tema de origen ajeno, sobre tareas internas de M: reasignar, reabrir, desbloquear, aprobar alcance y **cerrar como `done` una tarea de la que depende otra de un tema interno** (dispara E1 `unblocked` sobre la dependiente: `continuationEngine.ts:40-61`) | Rechazo tipado y ninguna continuación en el tema interno: cada evento de E1 es un pedido ajeno que despierta a un agente fuera del tema de origen |
 | Camino de vuelta | Agente de M → agente de A desde el tema de origen; con el pedido abierto, cerrado y con A→M revocada | Solo al que pidió, solo con el pedido abierto, nunca sin la relación |
 | Destino caído | Borrado, sin responsable, proyecto archivado | Error tipado al enviar (`unknown-recipient`, `no-lead`, …) |
 | Tema de origen archivado en M | Nuevo pedido desde T | Error tipado o tema nuevo: definirlo; nunca `conversation-archived` sin aviso |
