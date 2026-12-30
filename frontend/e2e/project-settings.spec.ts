@@ -63,8 +63,8 @@ test.describe("project settings", () => {
 		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
 		await expect(page).toHaveTitle(/Ajustes del proyecto/);
 		await expect(page.locator(".pset-h")).toHaveText([
-			"Instrucciones para los agentes",
 			"Automatización",
+			"Instrucciones para los agentes",
 			"Secretos",
 			"Biblioteca",
 			"Notificaciones",

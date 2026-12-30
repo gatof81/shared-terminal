@@ -1,8 +1,8 @@
 // projectSettings.ts — «Ajustes del proyecto» (#892 R-B,
 // `#/projects/<pid>/settings`): a page of the project, the rail beside it
-// (a phone: a screen of its own with ‹). Instrucciones para los agentes
-// (#1709, projectInstructions.ts), Automatización (5B,
-// projectAutomation.ts), Secretos, Biblioteca, Notificaciones. Each section loads
+// (a phone: a screen of its own with ‹). Automatización (5B,
+// projectAutomation.ts), Instrucciones para los agentes (#1709,
+// projectInstructions.ts), Secretos, Biblioteca, Notificaciones. Each section loads
 // on its own, so one that fails leaves the others readable; Notificaciones
 // is a bridge to the account's dialog (the notices are per device).
 //
@@ -331,8 +331,8 @@ function render(): void {
 		renderInstructions();
 		renderAutomation();
 		syncChildren(column, [
-			instructionsSection,
 			automationSection,
+			instructionsSection,
 			secSection,
 			libSection,
 			notifSection,
