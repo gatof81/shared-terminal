@@ -49,19 +49,36 @@ esac; }
 eval "$(sed -n "/^plan_containers() {/,/^}/p; /^apply_container() {/,/^}/p" "$1/bin/cleanup.sh")"
 eval "$3"' _ "$HERE" "$T" "$1"
 }
-printf '%s\n' "st-restore-test-old-r51-20261229T010917Z sha256:aaa running" "st-restore-test-old-x sha256:bbb running" "st-restore-test-old-r51-20261229T010917Z-copy sha256:ccc exited" "st-0fc38090-58f sha256:ddd running" >"$T/ps"
-ok "cleanup: the plan lists restore-test's previous image containers, by that exact name, with image and state" '[ "$(cct plan_containers)" = "container st-restore-test-old-r51-20261229T010917Z 0 sha256:aaa running" ]'
-ok "cleanup: the pattern is exactly st-restore-test-old-r<n>-<UTC>" 'grep -qx "OLDBOOT_RE='"'"'^st-restore-test-old-r\[0-9\]+-\[0-9TZ\]+\$'"'"'" "$S"'
+printf '%s\n' "st-restore-test-prev-r51-20261229T010917Z sha256:aaa running" "st-restore-test-prev-x sha256:bbb running" "st-restore-test-prev-r51-20261229T010917Z-copy sha256:ccc exited" "st-0fc38090-58f sha256:ddd running" >"$T/ps"
+ok "cleanup: the plan lists restore-test's previous image containers, by that exact name, with image and state" '[ "$(cct plan_containers)" = "container st-restore-test-prev-r51-20261229T010917Z 0 sha256:aaa running" ]'
+ok "cleanup: the pattern is exactly st-restore-test-prev-r<n>-<UTC>" 'grep -qx "OLDBOOT_RE='"'"'^st-restore-test-prev-r\[0-9\]+-\[0-9TZ\]+\$'"'"'" "$S"'
+# Every container name the kit creates and then removes (docker rm through remove_container): restore-test's previous
+# image boot, as restore-test.sh builds it and as cleanup.sh's pattern accepts it, and the lab's. None may look like
+# st-*-old-* or st-*-new-*: the host keeps containers with those names and refuses their rm.
+kit_rm_names() {
+	local REL=52 STAMP=20261230T010000Z OLDBOOT LAB_BASE=/x LAB_APP LAB_TOOL n re
+	eval "$(grep -x "OLDBOOT=[^ ;]*" "$HERE/bin/restore-test.sh")"
+	re=$(grep "^OLDBOOT_RE=" "$HERE/bin/cleanup.sh" | cut -d= -f2- | tr -d "'")
+	[[ $OLDBOOT =~ $re ]] || { echo "restore-test's name does not fit cleanup's pattern: $OLDBOOT"; return 1; }
+	eval "$(sed -n "/^lab_names() {/,/^}/p" "$HERE/lib/lab.sh")"
+	lab_names demo
+	for n in "$OLDBOOT" "$LAB_APP" "$LAB_TOOL"; do
+		[ -n "$n" ] || return 1
+		[[ $n == st-*-old-* || $n == st-*-new-* ]] && { echo "reserved name: $n"; return 1; }
+	done
+	return 0
+}
+ok "the containers the kit removes never have a name the host reserves (st-*-old-*, st-*-new-*)" 'kit_rm_names'
 ok "cleanup: Docker that cannot be listed fails the plan" 'touch "$T/ps-fails"; cct plan_containers >/dev/null; rc=$?; rm -f "$T/ps-fails"; [ "$rc" = 1 ]'
 ok "cleanup: plan() lists the containers and fails with them" 'code | sed -n "/^plan() {/,/^}/p" | grep -qxF "	plan_containers || return 1"'
-out=$(cct 'apply_container st-restore-test-old-r51-20261229T010917Z; echo rc=$?')
-ok "cleanup: apply removes it, says so, and the other names stay" '[ "$(tail -1 <<<"$out")" = rc=0 ] && grep -qx "  removed container st-restore-test-old-r51-20261229T010917Z" <<<"$out" && [ "$(cut -d" " -f1 "$T/ps" | paste -sd,)" = "st-restore-test-old-x,st-restore-test-old-r51-20261229T010917Z-copy,st-0fc38090-58f" ]'
+out=$(cct 'apply_container st-restore-test-prev-r51-20261229T010917Z; echo rc=$?')
+ok "cleanup: apply removes it, says so, and the other names stay" '[ "$(tail -1 <<<"$out")" = rc=0 ] && grep -qx "  removed container st-restore-test-prev-r51-20261229T010917Z" <<<"$out" && [ "$(cut -d" " -f1 "$T/ps" | paste -sd,)" = "st-restore-test-prev-x,st-restore-test-prev-r51-20261229T010917Z-copy,st-0fc38090-58f" ]'
 rm -f "$T/docker.log"
-out=$(cct 'apply_container st-0fc38090-58f; echo rc=$?; apply_container st-restore-test-old-x; echo rc=$?')
+out=$(cct 'apply_container st-0fc38090-58f; echo rc=$?; apply_container st-restore-test-prev-x; echo rc=$?')
 ok "cleanup: apply never touches another name (a session, a near miss)" '[ "$(grep -c "^rc=1$" <<<"$out")" = 2 ] && ! grep -q "^rm " "$T/docker.log" 2>/dev/null && grep -q "^st-0fc38090-58f " "$T/ps"'
-printf '%s\n' "st-restore-test-old-r52-20261230T010000Z sha256:aaa running" >"$T/ps"; touch "$T/rm-keeps"; rm -f "$T/docker.log"
-out=$(cct 'apply_container st-restore-test-old-r52-20261230T010000Z; echo rc=$?')
-ok "cleanup: a container that is not removed is a FAIL, with the error, never removed" '[ "$(tail -1 <<<"$out")" = rc=1 ] && grep -q "NOT REMOVED: container st-restore-test-old-r52-20261230T010000Z" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -qx "  FAIL: could not remove container st-restore-test-old-r52-20261230T010000Z" <<<"$out" && ! grep -q "^  removed" <<<"$out"'
+printf '%s\n' "st-restore-test-prev-r52-20261230T010000Z sha256:aaa running" >"$T/ps"; touch "$T/rm-keeps"; rm -f "$T/docker.log"
+out=$(cct 'apply_container st-restore-test-prev-r52-20261230T010000Z; echo rc=$?')
+ok "cleanup: a container that is not removed is a FAIL, with the error, never removed" '[ "$(tail -1 <<<"$out")" = rc=1 ] && grep -q "NOT REMOVED: container st-restore-test-prev-r52-20261230T010000Z" <<<"$out" && grep -q "cannot kill" <<<"$out" && grep -qx "  FAIL: could not remove container st-restore-test-prev-r52-20261230T010000Z" <<<"$out" && ! grep -q "^  removed" <<<"$out"'
 ok "cleanup: apply sends a container line to apply_container, and its failure fails the step" 'code | grep -qxF "	container) apply_container \"\$target\" || FAIL=1 ;;"'
 rm -rf "$T"
 ok "cleanup: after removing, sessions ⊆ folders, as a check that fails the step" '[ -n "$CTL" ] && [ "$CTL" -gt "$(line "^done <<<")" ] && sed -n "${CTL}p" "$S" | grep "^chk " >/dev/null && [ "$(tail -1 "$S")" = "[ \"\$FAIL\" = 0 ]" ]'
