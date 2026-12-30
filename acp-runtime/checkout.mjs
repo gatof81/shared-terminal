@@ -123,7 +123,7 @@ export function parse(stdout) {
 // The fetch's bound (#1735): a big delta on a slow link took 51 s in #1707's lab;
 // the whole script gets a minute more (its checks), and a slot waiting on
 // another's sync waits longer than that (check's waitS).
-export const FETCH_S = 60;
+export const FETCH_S = 120;
 
 /** Runs the script in `cwd` (the caller holds SYNC_LOCK); resolves the parsed lines, never rejects. */
 export function runScript(cwd, stateDir, fetch, fetchS = FETCH_S) {
@@ -201,7 +201,7 @@ function writeState(stateDir, c) {
  * the state now, and whether THIS call checked — one that found another sync
  * running waited for it and takes its outcome.
  */
-export async function check(cwd, stateDir, { opening, everyMs, waitS = 150, fetchS = FETCH_S }) {
+export async function check(cwd, stateDir, { opening, everyMs, waitS = 240, fetchS = FETCH_S }) {
 	const lock = await hold(stateDir, SYNC_LOCK);
 	if (!lock.held) {
 		if (!lock.busy)
@@ -265,7 +265,7 @@ export function reasonText(c) {
 		case "no-head":
 			return "el repo no tiene commits";
 		case "fetch-timeout":
-			return `el fetch no terminó en ${FETCH_S} s`;
+			return `el fetch superó el tope (${FETCH_S} s)`;
 		case "check-failed":
 			return `la comprobación falló: ${c.detail ?? "?"}`;
 		case "other-branch":

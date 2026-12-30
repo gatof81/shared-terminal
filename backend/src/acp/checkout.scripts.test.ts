@@ -329,7 +329,7 @@ describe("the main checkout's sync", () => {
 		const c = (await m.check(r.ws, r.state, { opening: true, everyMs: 0, fetchS: 1 })).c;
 		expect(Date.now() - t0).toBeLessThan(15_000);
 		expect(c).toMatchObject({ state: "fetch-error", reason: "fetch-timeout", fetchedAt: null });
-		expect(m.summary({ ...c })).toContain("el fetch no terminó en 60 s");
+		expect(m.summary({ ...c })).toContain("el fetch superó el tope (120 s)");
 		expect(readdirSync(packs).filter((f) => f.startsWith("tmp_pack_"))).toEqual([
 			"tmp_pack_before",
 		]);

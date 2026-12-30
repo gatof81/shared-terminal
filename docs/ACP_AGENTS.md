@@ -422,9 +422,9 @@ isolation.
 `refs/remotes/origin/HEAD` (the same base a work is made from), for a message in the main checkout
 only (a conversation's session, never a work's), before its session is opened: always when the slot is
 about to open or resume that session, else once the last check (any slot's) is older than
-`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 60 git fetch --quiet origin`) runs at those points
+`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 120 git fetch --quiet origin`) runs at those points
 only, when its last attempt is older than that bound; a fetch cut by it is `fetch-error` with its own
-reason (`fetch-timeout`, «el fetch no terminó en 60 s») and the `objects/pack/tmp_pack_*` that were
+reason (`fetch-timeout`, «el fetch superó el tope (120 s)») and the `objects/pack/tmp_pack_*` that were
 not there before it are removed (its half-received pack; never `gc` or `prune`) (#1735). Within the
 bound after a failed fetch the state stays `fetch-error` (behind counted against the refs fetched
 last) until a fetch succeeds, never «al día» (#1734). It advances only if ALL hold: the workspace is a
