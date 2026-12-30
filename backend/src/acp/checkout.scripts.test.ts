@@ -36,8 +36,21 @@ interface Checkout {
 	hold: (stateDir: string, file: string, o?: { shared?: boolean; waitS?: number }) => Promise<Lock>;
 	summary: (c: Record<string, unknown> | null) => string;
 	headerNote: (c: Record<string, unknown>) => string | null;
+	headOf: (cwd: string) => string | null;
+	moved: (cwd: string, from: string | null, to: string | null) => Promise<Moved | null>;
+	movedNote: (mv: Moved | null) => string | null;
+	legacyNote: (head: string | null) => string | null;
 	SYNC_LOCK: string;
 	TURN_LOCK: string;
+}
+interface Moved {
+	advanced: boolean;
+	gone: boolean;
+	from: string;
+	to: string;
+	commits: number | null;
+	files: string[];
+	lockfiles: string[];
 }
 // A path in a variable: the module is the runner's plain JS, with no types.
 const MODULE = path.resolve(__dirname, "../../../acp-runtime/checkout.mjs");
@@ -381,5 +394,67 @@ describe("the main checkout's sync", () => {
 		expect(m.headerNote({ state: "fetch-error", behind: 2, default: "main" })).toMatch(
 			/porque el fetch falló/,
 		);
+	});
+});
+
+describe("what moved under a session between its turns (#1721)", () => {
+	it("an advance: from what to what, its commits, a few files and how many more, the lockfiles among them", async () => {
+		const r = fresh();
+		const from = r.head();
+		r.push("x\n", "backend/package-lock.json");
+		for (const f of ["a", "b", "c", "d", "e", "f"]) r.push(`${f}\n`, `docs/${f}.md`);
+		const tip = r.push("y\n", "go.sum");
+		git(r.ws, "pull", "-q", "--ff-only");
+		expect(m.headOf(r.ws)).toBe(tip);
+		const mv = await m.moved(r.ws, from, tip);
+		expect(mv).toMatchObject({ advanced: true, gone: false, commits: 8 });
+		expect(mv?.files).toHaveLength(8);
+		expect(mv?.lockfiles).toEqual(["backend/package-lock.json", "go.sum"]);
+		expect(m.movedNote(mv)).toBe(
+			`desde tu último turno tu checkout avanzó de ${from.slice(0, 8)} a ${tip.slice(0, 8)} (8 commits); ` +
+				"cambiaron 8 archivos: backend/package-lock.json, docs/a.md, docs/b.md, docs/c.md, docs/d.md y 3 más; " +
+				"entre ellos archivos de dependencias (backend/package-lock.json, go.sum): lo instalado puede no corresponder",
+		);
+		expect(await m.moved(r.ws, tip, tip)).toBeNull();
+		expect(await m.moved(r.ws, null, tip)).toBeNull();
+		expect(m.movedNote(null)).toBeNull();
+	});
+
+	it("no advance (a reset back, another branch) and a commit that is gone: said in other words", async () => {
+		const r = fresh();
+		const from = r.head();
+		const tip = r.push("v2\n");
+		git(r.ws, "pull", "-q", "--ff-only");
+		const back = await m.moved(r.ws, tip, from);
+		expect(back).toMatchObject({
+			advanced: false,
+			gone: false,
+			commits: null,
+			files: ["CLAUDE.md"],
+		});
+		expect(m.movedNote(back)).toBe(
+			`desde tu último turno tu checkout cambió de ${tip.slice(0, 8)} a ${from.slice(0, 8)} sin avanzar (un rebase, un reset u otra rama); cambiaron 1 archivo: CLAUDE.md`,
+		);
+		const gone = await m.moved(r.ws, "0".repeat(40), tip);
+		expect(gone).toMatchObject({ advanced: false, gone: true, files: [] });
+		expect(m.movedNote(gone)).toBe(
+			`desde tu último turno tu checkout cambió de 00000000 a ${tip.slice(0, 8)}, y el commit anterior ya no está en el repo`,
+		);
+		expect(m.headOf(path.join(r.dir))).toBeNull(); // not a repo
+		expect(m.legacyNote(tip)).toBe(
+			`esta sesión es anterior al registro de su commit: tu checkout está ahora en ${tip.slice(0, 8)} y pudo haber cambiado desde tu último turno`,
+		);
+		expect(m.legacyNote(null)).toBeNull();
+	});
+
+	it("file names: non-ASCII as they are; one with a control character never shown, only counted", async () => {
+		const r = fresh();
+		const from = r.head();
+		r.push("a\n", "docs/año.md");
+		const tip = r.push("b\n", "x\ny.txt");
+		git(r.ws, "pull", "-q", "--ff-only");
+		const mv = await m.moved(r.ws, from, tip);
+		expect(mv?.files).toEqual(["docs/año.md", "(un nombre con caracteres de control)"]);
+		expect(m.movedNote(mv)).not.toMatch(/\n/);
 	});
 });

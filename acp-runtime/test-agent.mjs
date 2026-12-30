@@ -47,8 +47,8 @@
 // The st ones answer with the output and `exit <code>`. Every answer ends with
 // the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->`, whether
 // the account's connectors are on (ENABLE_CLAUDEAI_MCP_SERVERS of its env, #1705) and,
-// when the header says so, `desde el trabajo <id>`, `checkout compartido con <ids>` and
-// `checkout atrasado <n>: <motivo>`.
+// when the header says so, `desde el trabajo <id>`, `checkout compartido con <ids>`,
+// `checkout atrasado <n>: <motivo>` and `checkout movido: <the header's words>`.
 //   compartí <nombre>: <t>   → writes <t> to /tmp/st-test-share/<nombre> and runs
 //                              `st share` on it (the answer carries the reference)
 //   preguntá: <q> | a | b    → asks the person (ACP elicitation/create, the form
@@ -328,6 +328,7 @@ async function prompt(sessionId, text) {
 	const fromWork = /desde el trabajo «([^»]+)»/.exec(header)?.[1];
 	const shared = /está usando este checkout \(([^)]+)\)/.exec(header)?.[1];
 	const behind = /el checkout principal quedó atrasado \([^)]*\): (\d+) commits[^;]*; no avanzó solo porque ([^.]+)\./.exec(header);
+	const movedNote = / · ((?:desde tu último turno tu checkout|esta sesión es anterior al registro de su commit)[^·\]]+?)(?= · |\])/.exec(header)?.[1];
 	// The runner's downloaded attachments: each path and its size on disk (or «falta»).
 	const attached = / · adjuntos: (.+)\]$/.exec(header)?.[1]?.split(", ").map((p) => {
 		try {
@@ -336,7 +337,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${behind ? ` · checkout atrasado ${behind[1]}: ${behind[2]}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${behind ? ` · checkout atrasado ${behind[1]}: ${behind[2]}` : ""}${movedNote ? ` · checkout movido: ${movedNote}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;

@@ -1480,6 +1480,7 @@ describe("runner: the main checkout follows the remote's default branch (#1706)"
 		startRunner("rg", 1, undefined, undefined, { CHECKOUT_EVERY_MS: "0" });
 		const first = await settled((await post("rg", "hola", A)).id);
 		expect(first.state).toBe("done");
+		expect(first.result_text).not.toContain("checkout movido"); // a new session's first turn only records
 		expect(git(ws(), "rev-parse", "HEAD")).toBe(v2);
 		expect((await checkout())?.state).toBe("updated");
 		expect(sessionOfA().instructionsDelivered ?? 0).toBe(0); // a new session read v2 at its start
@@ -1489,10 +1490,15 @@ describe("runner: the main checkout follows the remote's default branch (#1706)"
 		const v3 = push("v3\n");
 		const next = await settled((await post("rg", "después del cambio", A)).id);
 		expect(git(ws(), "rev-parse", "HEAD")).toBe(v3);
+		// #1721: what the sync brought between the two turns, said once.
+		expect(next.result_text).toContain(
+			`checkout movido: desde tu último turno tu checkout avanzó de ${v2.slice(0, 8)} a ${v3.slice(0, 8)} (1 commit); cambiaron 1 archivo: CLAUDE.md · `,
+		);
 		expect(count(next)).toBe(count(first) + 1);
 		expect(sessionOfA().instructionsDelivered).toBe(1);
 		expect(logs.get("rg")).toMatch(/instructions changed: reopened/);
 		const same = await settled((await post("rg", "sin cambios", A)).id);
+		expect(same.result_text).not.toContain("checkout movido");
 		expect(count(same)).toBe(count(next) + 1);
 		expect(sessionOfA().instructionsDelivered).toBe(1);
 
@@ -1536,6 +1542,62 @@ describe("runner: the main checkout follows the remote's default branch (#1706)"
 		const quiet = await settled((await post("rg", "sin escribir otra vez", A)).id);
 		expect(reopened()).toBe(r0 + 1);
 		expect(count(quiet)).toBe(count(last) + 1);
+		runners.get("rg")?.kill("SIGKILL");
+	}, 90_000);
+
+	it("a work's checkout too (#1721): what moved between turns, lockfiles named; a change that is no advance in other words; the agent's own commits are not news", async () => {
+		startRunner("rg", 1, undefined, undefined, { CHECKOUT_EVERY_MS: "0" });
+		const agent = (await acp.byName(OWNER, "rg")) as { agent_id: string };
+		const wd = path.join(ws(), ".st", "ctx", "w-mov");
+		execFileSync("git", ["clone", "-q", path.join(tmp, "rg", "remote.git"), wd], {
+			stdio: "ignore",
+		});
+		db.prepare(
+			"INSERT INTO agent_works (owner_user_id, id, agent_id, project_id, branch, port_base, state, created_by) VALUES (?, 'w-mov', ?, ?, 'work/w-mov', 20000, 'active', 'owner')",
+		).run(OWNER, agent.agent_id, PID);
+		const inWork = async (body: string) =>
+			settled(
+				(
+					(await call("POST", "/messages", { to: "rg", body, conversationId: A, work: "w-mov" }))
+						.body as Msg
+				).id,
+			);
+		expect((await inWork("primero")).result_text).not.toContain("checkout movido");
+		const before = git(wd, "rev-parse", "HEAD");
+		mkdirSync(path.join(seed(), "frontend"), { recursive: true });
+		writeFileSync(path.join(seed(), "frontend", "package-lock.json"), "{}\n");
+		writeFileSync(path.join(seed(), "a.txt"), "a\n");
+		git(seed(), "add", ".");
+		git(seed(), "commit", "-qm", "deps");
+		git(seed(), "push", "-q", "origin", "HEAD:main");
+		git(wd, "pull", "-q", "--ff-only");
+		const after = git(wd, "rev-parse", "HEAD");
+		expect((await inWork("después del pull")).result_text).toContain(
+			`checkout movido: desde tu último turno tu checkout avanzó de ${before.slice(0, 8)} a ${after.slice(0, 8)} (1 commit); cambiaron 2 archivos: a.txt, frontend/package-lock.json; entre ellos archivos de dependencias (frontend/package-lock.json): lo instalado puede no corresponder · `,
+		);
+		git(wd, "reset", "-q", "--hard", before);
+		expect((await inWork("después del reset")).result_text).toContain(
+			`checkout movido: desde tu último turno tu checkout cambió de ${after.slice(0, 8)} a ${before.slice(0, 8)} sin avanzar (un rebase, un reset u otra rama); cambiaron 2 archivos`,
+		);
+		// Its own commit, inside the turn: the next turn says nothing.
+		expect((await inWork("commit b.txt: propio")).state).toBe("done");
+		expect(git(wd, "rev-parse", "HEAD")).not.toBe(before);
+		expect((await inWork("sin cambios")).result_text).not.toContain("checkout movido");
+		// A session resumed from before #1721 (its file has no `lastHead` at all):
+		// told once, generically, where the checkout is now; then as any other.
+		const file = path.join(stateOf("rg"), "ctx", "w-mov.json");
+		const { lastHead: _, ...legacy } = JSON.parse(readFileSync(file, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		writeFileSync(file, JSON.stringify(legacy));
+		const now = git(wd, "rev-parse", "HEAD");
+		const old = await inWork("sesión vieja");
+		expect(old.result_text).toContain(
+			`checkout movido: esta sesión es anterior al registro de su commit: tu checkout está ahora en ${now.slice(0, 8)} y pudo haber cambiado desde tu último turno · `,
+		);
+		expect(count(old)).toBeGreaterThan(1); // the same session, resumed — not a new one
+		expect((await inWork("y después")).result_text).not.toContain("checkout movido");
 		runners.get("rg")?.kill("SIGKILL");
 	}, 90_000);
 });

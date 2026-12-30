@@ -16,7 +16,7 @@
 //   moves under a turn, nor under a session's resume, of another conversation.
 // flock(1) (util-linux, in the session image): a lock held by a process that
 // dies is released by the kernel, so a killed runner leaves nothing stuck.
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 export const SYNC_LOCK = "checkout.sync.lock";
@@ -287,4 +287,88 @@ export function headerNote(c) {
 		`el checkout principal quedó atrasado (comprobado con git ${hhmm(c.checkedAt)}): ${c.behind ?? "?"} commits detrás de origin/${c.default ?? "?"}; ` +
 		`no avanzó solo porque ${why ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama por defecto`
 	);
+}
+
+// ── What moved under a session between its turns (#1721) ─────────────────
+// Every session (the main checkout's and a work's) records in its file the
+// HEAD its last turn ended on; the next turn compares it with HEAD now and the
+// header says once what changed: from what to what, how many commits, a few of
+// the files and how many more, and the dependency lockfiles among them (what is
+// installed may no longer match). Generic on purpose: the runner sees no reads,
+// so it never claims to know which of those files the agent had read. The first
+// turn of a session only records. Read-only git, no fetch.
+export const LOCKFILES = new Set([
+	"package-lock.json",
+	"npm-shrinkwrap.json",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+	"bun.lockb",
+	"Cargo.lock",
+	"poetry.lock",
+	"uv.lock",
+	"Pipfile.lock",
+	"go.sum",
+	"Gemfile.lock",
+	"composer.lock",
+]);
+const FILES_SHOWN = 5;
+// A path in the header: a long one is cut.
+const PATH_MAX = 80;
+
+function gitOut(cwd, args) {
+	return new Promise((resolve) => {
+		execFile("git", ["--no-optional-locks", ...args], { cwd, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout) => resolve(err ? null : String(stdout)));
+	});
+}
+
+/** HEAD's commit in `cwd`, or null (not a repo, no commits, git failed). Synchronous: see the runner's headSeen. */
+export function headOf(cwd) {
+	try {
+		return execFileSync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd, timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] }).toString().trim() || null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * What changed from `from` (the HEAD a session's last turn ended on) to `to`
+ * (HEAD now), or null when nothing did. `{advanced, commits, files, lockfiles, gone}`:
+ * advanced — `from` is an ancestor of `to` (a fast-forward, a pull, commits);
+ * otherwise a rebase, a reset or another branch, or (`gone`) `from` no longer exists.
+ */
+export async function moved(cwd, from, to) {
+	if (!from || !to || from === to) return null;
+	if ((await gitOut(cwd, ["cat-file", "-e", `${from}^{commit}`])) === null) return { advanced: false, gone: true, from, to, commits: null, files: [], lockfiles: [] };
+	const advanced = (await gitOut(cwd, ["merge-base", "--is-ancestor", from, to])) !== null;
+	const commits = advanced ? Number((await gitOut(cwd, ["rev-list", "--count", `${from}..${to}`]))?.trim()) || null : null;
+	// -z and quotePath off: names as they are (a non-ASCII one readable); one with
+	// a control character is counted but never shown, so none can break the line.
+	const all = ((await gitOut(cwd, ["-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", from, to])) ?? "").split("\0").filter(Boolean);
+	const files = all.map((f) => (/[\u0000-\u001f\u007f]/.test(f) ? "(un nombre con caracteres de control)" : f));
+	const lockfiles = files.filter((f) => LOCKFILES.has(f.slice(f.lastIndexOf("/") + 1)));
+	return { advanced, gone: false, from, to, commits, files, lockfiles };
+}
+
+const cut = (p) => (p.length > PATH_MAX ? `${p.slice(0, PATH_MAX - 1)}…` : p);
+const list = (fs, max) => `${fs.slice(0, max).map(cut).join(", ")}${fs.length > max ? ` y ${fs.length - max} más` : ""}`;
+
+/** For a resumed session of before #1721 (no HEAD recorded): where the checkout is now; null outside a repo. */
+export function legacyNote(head) {
+	return head ? `esta sesión es anterior al registro de su commit: tu checkout está ahora en ${sha(head)} y pudo haber cambiado desde tu último turno` : null;
+}
+
+/** The header's words for `moved`'s outcome; null when nothing moved. */
+export function movedNote(mv) {
+	if (!mv) return null;
+	const span = `de ${sha(mv.from)} a ${sha(mv.to)}`;
+	const what = mv.advanced
+		? `desde tu último turno tu checkout avanzó ${span} (${mv.commits ?? "?"} commit${mv.commits === 1 ? "" : "s"})`
+		: mv.gone
+			? `desde tu último turno tu checkout cambió ${span}, y el commit anterior ya no está en el repo`
+			: `desde tu último turno tu checkout cambió ${span} sin avanzar (un rebase, un reset u otra rama)`;
+	const files = mv.files.length ? `; cambiaron ${mv.files.length === 1 ? "1 archivo" : `${mv.files.length} archivos`}: ${list(mv.files, FILES_SHOWN)}` : "";
+	const deps = mv.lockfiles.length
+		? `; entre ellos archivos de dependencias (${list(mv.lockfiles, FILES_SHOWN)}): lo instalado puede no corresponder`
+		: "";
+	return `${what}${files}${deps}`;
 }
