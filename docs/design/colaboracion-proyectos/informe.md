@@ -9,7 +9,7 @@
 > | --- | --- | --- |
 > | IT | [`inv-tecnica.md`](./inv-tecnica.md) — auditoría técnica de lo existente | `@developer` |
 > | AR | [`inv-aislamiento-riesgos.md`](./inv-aislamiento-riesgos.md) — frontera, amenazas, pruebas y rollback | `@qa` |
-> | P | [`propuesta.md`](./propuesta.md) — propuesta arquitectónica, versión 3 | `@architect` |
+> | P | [`propuesta.md`](./propuesta.md) — propuesta arquitectónica, versión 3.1 | `@architect` |
 > | RV | [`revision-viabilidad.md`](./revision-viabilidad.md) — costo y viabilidad de la propuesta | `@developer` |
 > | UX | [`ux.md`](./ux.md) — experiencia de usuario | `@designer` |
 >
@@ -57,9 +57,9 @@ La matriz completa, capacidad por capacidad, está en IT §3.
 
 | Capa | Cambio (Etapa 1) |
 | --- | --- |
-| Persistencia | 1 tabla (relaciones), 5 columnas (responsable del proyecto, descripción del agente, tema de origen, tema al que vuelve la respuesta, origen de una entrada de conocimiento), 3 índices, y **el trigger de respuesta reescrito** |
-| Backend | El envío comprueba la relación y crea el tema derivado; los dos escritores de respuestas respetan el tema de vuelta; regla de «ejecución ajena» (un salto); revocar y archivar hacen fallar lo pendiente; lectura de compartidos a través de la relación; cierre del directo |
-| CLI | `st send --project`, `st agents` con proyecto, responsable y descripción. En la Etapa 2, `st know search --project` |
+| Persistencia | 1 tabla (relaciones), 6 columnas (responsable del proyecto, descripción del agente, tema de origen, tema al que vuelve la respuesta, origen de una entrada de conocimiento, proyecto al que espera una tarea bloqueada), 3 índices, y **el trigger de respuesta reescrito** |
+| Backend | El envío comprueba la relación y crea el tema derivado; los dos escritores de respuestas respetan el tema de vuelta; regla de «ejecución ajena» (un salto); revocar y archivar hacen fallar lo pendiente, en una sola transacción; lectura de compartidos a través de la relación; cierre del directo |
+| CLI | `st send --project`, `st task block --project`, `st agents` con proyecto, responsable y descripción. En la Etapa 2, `st know search --project` |
 | Frontend | Sección «Colaboración» y responsable en Ajustes del proyecto; origen en el tema derivado; píldora de pedidos en el tema de origen; descripción en Ajustes del agente; origen en la tarjeta de archivo |
 | Agentes | Un párrafo del protocolo para proyectos sin repo y para la convención de carpetas por producto |
 
@@ -106,8 +106,9 @@ Las alternativas completas y sus motivos: P §10, AR §6, IT §7 y RV §5.
    respuesta vuelve al tema de origen. Quien ejecuta puede escribirle después **solo a quien pidió** (P §3.1).
 3. **Un salto.** Mientras un agente ejecuta algo que vino de otro proyecto, solo le escribe a su equipo y a
    quien pidió, y no puede usar el tablero para abrir otra cadena (P §3.3–§3.4).
-4. **Revocar** borra la relación y hace fallar lo pendiente en ese acto, con aviso. Archivar un proyecto
-   hace lo mismo.
+4. **Revocar** borra la relación y hace fallar lo pendiente, con aviso, **en una sola transacción**; el
+   paso de fallar lo pendiente es idempotente y corre igual si la relación ya no está. Archivar un
+   proyecto hace lo mismo.
 5. **Archivos por lectura.** Quien pidió lee lo compartido en el tema derivado; quien ejecuta lee solo los
    archivos nombrados en el pedido. Nadie copia ni monta nada (P §5).
 6. **Contexto publicado** (Etapa 2): una marca por entrada de conocimiento; nunca el tablero ni el
@@ -121,22 +122,24 @@ Las alternativas completas y sus motivos: P §10, AR §6, IT §7 y RV §5.
 10. **Autoridad:** aprobar alcance, responder preguntas, GO, deploy, publicar o gastar nunca salen de un
     pedido de otro proyecto.
 
-**Ajustes sobre la versión 3 que salieron de la revisión de UX** (aceptados por `@architect`, pendientes
-de la revisión de `@qa` de este informe):
+**Ajustes de la versión 3.1 de la propuesta**, salidos de la revisión de UX y de la revisión de `@qa` de
+este informe (#1684); ya están en P §16:
 
-- **Tema derivado archivado** (UX §12 punto 6). La v3 hace fallar para siempre los pedidos desde ese tema
-  de origen. Se cambia: el próximo pedido abre un tema derivado nuevo, con una nota de sistema que enlaza
-  al anterior. El índice único queda sobre los derivados no archivados. Es D13.
+- **Tema derivado archivado** (UX §12 punto 6). La v3 hacía fallar para siempre los pedidos desde ese tema
+  de origen. Ahora el próximo pedido abre un tema derivado nuevo, con una nota de sistema que enlaza al
+  anterior. El índice único queda sobre los derivados no archivados. Es D13.
 - **Espera a otro proyecto sin rojo** (UX §4). La tarea de quien pide se bloquea, como pide la
-  continuidad, pero guardando a qué proyecto espera, y el tablero dice «espera a Multimedia» en gris. Es
-  una columna más y entra en el PR de interfaz (1·5).
+  continuidad, pero guardando a qué proyecto espera, y el tablero dice «espera a Multimedia» en gris. La
+  columna va en la migración de la 1·1 (la Etapa 1 sigue teniendo una sola); la interfaz, en la 1·5.
+- **Revocación en una transacción** (P §3.3). En dos sentencias sueltas, un error entre ellas dejaba
+  pedidos pendientes sin relación, que se entregarían igual.
 
 ## 7. Plan incremental
 
 | Etapa | Contenido | Talla | Impacto | Depende de |
 | --- | --- | --- | --- | --- |
 | **0** | Pruebas que fijan la frontera actual (AR §5 y §7.1, más el caso de cerrar una tarea que desbloquea a otra de un tema interno) y laboratorio de memoria por directorio | S | Ninguno visible; baja el riesgo de la 1 | — |
-| **1·1** | Migración, relación con su ruta de la persona, origen de objetivo por mensaje y proyecto | S–M | — | 0 |
+| **1·1** | Migración (la única de la etapa), relación con su ruta de la persona, origen de objetivo por mensaje y proyecto | S–M | — | 0 |
 | **1·2** | Pedido en el tema del destino, respuesta que vuelve, un salto, encabezado con origen | **M–L** | El delicado | 1·1 |
 | **1·3** | Revocación y archivo; lectura de archivos; origen en conocimiento | S–M | Casos B, D y G funcionan | 1·2 |
 | **1·4** | Camino de vuelta a quien pidió | S–M | Servicios que reparten el trabajo | 1·3 |
@@ -145,6 +148,10 @@ de la revisión de `@qa` de este informe):
 | **2** | Contexto publicado y conocimiento por origen | M | Completa A y C | 1 |
 | **3** | Tarea de quien pide asociada al pedido; segundo salto condicionado | S–M | Según medición | 1 y dos semanas de uso |
 | **8C** | Encargos del Manager | S–M | Caso E completo | 1 y autorización de 8C |
+
+**1·1 a 1·3 salen en una misma release**, o la persona no crea relaciones en producción hasta que esté
+la 1·3: antes de ella, revocar o archivar no hace fallar lo pendiente y los pedidos en cola se entregarían
+igual.
 
 **Mínimo, intermedio y completo** (P §11): el mínimo son las Etapas 0 y 1; el intermedio suma la 2 y la
 3; el completo agrega agentes en varios proyectos, permisos por agente y almacén de medios, y es el único
@@ -170,14 +177,14 @@ antes de autorizar la Etapa 1.
 | Un servicio mezcla datos de dos productos | Tema y sesión por origen; agente por producto donde importe | Memoria nativa, credenciales y disco comunes |
 | Un pedido de otro proyecto pide algo indebido | Origen en el encabezado; autoridad solo de la persona | Se trabaja como pedido de un agente, dentro de lo que ese agente ya puede hacer |
 | Publicar o gastar a pedido de otro proyecto | No cargar esas credenciales hasta decidir D10 | Lo sostiene la instrucción del agente, no el backend |
-| Revocar con trabajo en curso | Lo pendiente falla al revocar, con aviso | El turno que ya corre termina y responde |
+| Revocar con trabajo en curso | Lo pendiente falla al revocar, en la misma transacción, con aviso | El turno que ya corre termina y responde |
 | Un servicio con un solo slot se satura | Presupuesto de quien pide; métricas por agente | El tope propio se decide con datos |
 
 - **Pruebas** (AR §5 y §7): caracterización de la frontera antes de tocarla; por cada regla nueva, el caso
   que la niega; los planes de consulta, como hoy.
 - **Migración:** aditiva salvo el trigger de respuesta. Se prueba antes del deploy con la imagen anterior
   corriendo sobre la base migrada.
-- **Rollback:** de una relación, borrar la fila. De la release, con compuerta: borrar todas las
+- **Rollback:** de una relación, revocarla (borra la fila y falla lo pendiente). De la release, con compuerta: borrar todas las
   relaciones, comprobar que no queden pedidos cruzados en vuelo y recién entonces volver a la imagen
   anterior (P §13).
 - **Sin verificar:** si la memoria nativa se puede separar por directorio (laboratorio de la Etapa 0); el

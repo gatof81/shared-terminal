@@ -1,6 +1,6 @@
 # Colaboración entre proyectos · CX·3 — Propuesta arquitectónica
 
-> **Estado:** propuesta, **versión 3** (Fase 0, tarea #1680 de la épica #1675). Incorpora la revisión de
+> **Estado:** propuesta, **versión 3.1** (Fase 0, tarea #1680 de la épica #1675). Incorpora la revisión de
 > viabilidad de `@developer` ([`revision-viabilidad.md`](./revision-viabilidad.md): «RV») y la revisión de
 > seguridad de `@qa` (mensajes #14289 y #14299, y AR §7) y la de experiencia de usuario de `@designer`
 > ([`ux.md`](./ux.md)); los cambios respecto de las versiones anteriores están en §16. Nada de esto está autorizado para
@@ -22,9 +22,9 @@
    proyecto que lo recibe**, permitido por una **relación dirigida** que escribe solo la persona. Es el
    mismo mecanismo que 8C ya diseñó para los encargos del Manager, generalizado a cualquier proyecto.
 3. **Pocos datos nuevos y ninguna entidad de trabajo nueva:** una tabla de relaciones (calcada de
-   `manager_projects`) y cinco columnas: el responsable del proyecto, una descripción corta por agente, el
-   tema de origen de un tema, el tema al que vuelve la respuesta de un pedido y el origen de una entrada
-   de conocimiento. El costo real no está en los datos sino en que, por primera vez, **la respuesta de un
+   `manager_projects`) y seis columnas: el responsable del proyecto, una descripción corta por agente, el
+   tema de origen de un tema, el tema al que vuelve la respuesta de un pedido, el origen de una entrada
+   de conocimiento y el proyecto al que espera una tarea bloqueada. El costo real no está en los datos sino en que, por primera vez, **la respuesta de un
    pedido se escribe en otro tema y otro proyecto que el pedido** (RV §0). No hay segundo tablero, ni solicitudes de servicio, ni
    catálogo, ni tipos de proyecto, ni agentes en varios proyectos.
 4. **La separación de contexto sale de lo que ya hay:** cada tema tiene su propia sesión del modelo (IT
@@ -118,7 +118,8 @@ Un agente de A, trabajando en un tema T de A, hace `st send @ilustrador "…"` (
 2. El mensaje se escribe **en un tema del proyecto Multimedia** («tema derivado», X), que el backend crea
    por un camino propio —no por la creación idempotente de temas, cuya clave depende del título (RV
    §2.2)— y que guarda de qué tema nació (`conversations.origin_conversation_id`). Hay a lo sumo un tema
-   derivado vivo por (T, proyecto destino): un segundo pedido desde T cae en el mismo X. Su título es la
+   derivado vivo por (T, proyecto destino): un segundo pedido desde T cae en el mismo X. Si X se archivó,
+   el próximo pedido abre un derivado nuevo (§3.3). Su título es la
    primera línea del primer pedido, no el título de T, que es texto interno que nadie mandó (`ux.md` §12).
 3. El destinatario lo trabaja como cualquier mensaje de un tema: sesión propia de ese tema, su proyecto,
    su tablero, su equipo.
@@ -158,14 +159,15 @@ de la lista del Manager. La deduplicación es distinta: acá por tema, en 8C por
 | Regla | Para qué | Origen |
 | --- | --- | --- |
 | Sin relación, `recipient-other-project` como hoy | Negar por defecto | AR R2 |
-| Revocar o archivar hace fallar lo pendiente del par y avisa a quien pidió. **El orden es fijo: primero se borra la relación y después se falla lo pendiente**, desde un método de `AcpAgents` que usan la ruta y el archivo de proyecto. Así no hay hueco: un envío posterior al borrado lo rechaza su propio `INSERT`, y uno anterior lo alcanza la segunda sentencia. Un trigger sobre el borrado daría lo mismo, pero duplicaría en SQL el aviso de «no terminó» y obligaría a releer las filas para publicarlas (RV, #14307). El que ya corre termina y su respuesta vuelve | Revocación efectiva sin tocar el reclamo | AR A9, R7; RV §1.2 |
+| Revocar o archivar hace fallar lo pendiente del par y avisa a quien pidió. **El orden es fijo: primero se borra la relación y después se falla lo pendiente**, desde un método de `AcpAgents` que usan la ruta y el archivo de proyecto. Así no hay hueco: un envío posterior al borrado lo rechaza su propio `INSERT`, y uno anterior lo alcanza la segunda sentencia. **Las dos sentencias van en una sola transacción**, y el paso de fallar lo pendiente es idempotente: revocar una relación que ya no existe falla igual lo pendiente del par y responde bien. Así, un error entre las dos no deja pedidos cruzados pendientes sin relación, que el reclamo —que no relee la relación— entregaría (revisión de `@qa`, #1684). Un trigger sobre el borrado daría lo mismo, pero duplicaría en SQL el aviso de «no terminó» y obligaría a releer las filas para publicarlas (RV, #14307). El que ya corre termina y su respuesta vuelve | Revocación efectiva sin tocar el reclamo | AR A9, R7; RV §1.2 |
 | Un pedido entre proyectos gasta el presupuesto de quien pide (las rondas de su raíz). El equipo que ejecuta trabaja bajo **su propia** tarea, para no gastarle las rondas a quien pidió | Que el consumo sea del origen | AR R6; RV §6 fila 8 |
 | Secretos: `chain-outside-project` no cambia, en los dos sentidos: el servicio no usa los suyos en un pedido ajeno, y quien pidió tampoco los suyos mientras trabaja la respuesta (lo que necesite secretos va en otro turno) | Un mensaje de otro proyecto no hace correr comandos con secretos | AR R5 y nit 7; ver D4 |
 | Ningún acto de autoridad sale de un pedido ajeno: aprobar alcance, responder preguntas, GO y deploy siguen exigiendo a la persona en el proyecto que ejecuta | Un pedido de otro proyecto es un pedido de un agente | 8C §3.4 **[C]** |
 | **Ejecución ajena**: es la de un mensaje cuyo remitente es un agente de otro proyecto, o que corre en un tema derivado (el mismo dato que ya usa `chainOfProject`). Desde una ejecución ajena: solo se le escribe al propio equipo y a quien pidió; una tarea nueva queda en el tema de esa ejecución; y se rechaza toda escritura que dispare una continuación sobre una tarea de **otro** tema (reasignar, reabrir, desbloquear, aprobar alcance) | Que el «un salto» no se esquive por el camino de vuelta ni por el tablero (§3.4) | AR hallazgos 1, A y B |
 | El camino directo sin tema hacia otro proyecto se cierra, también para un agente sin proyecto | Deja de existir el canal invisible | AR §6; D5 |
 | Una línea del cuerpo que imite un encabezado se neutraliza | Inyección | AR A4, R3 |
-| Destinatario borrado, proyecto archivado o tema derivado archivado: error tipado al enviar, con aviso; nunca un tema nuevo en silencio | Nunca pendiente sin plazo | AR R7 y nit 8 |
+| Destinatario borrado o proyecto archivado: error tipado al enviar, con aviso | Nunca pendiente sin plazo | AR R7 y nit 8 |
+| Tema derivado archivado: el próximo pedido desde T abre un derivado nuevo, cuya nota de sistema enlaza al anterior; el índice único cubre solo los derivados no archivados. Una respuesta tardía desde el X archivado igual vuelve a T, y lo que corre en X sigue siendo ejecución ajena | Archivar X es una limpieza normal en el destino y no debe cerrar para siempre el camino de T; con la nota, el tema nuevo no es «en silencio» | `ux.md` §12 punto 6; D13 |
 
 **Lo que se sacó de la v1:** el tope de pedidos pendientes por relación. Con un solo dueño ya acotan la
 profundidad, las rondas por raíz y el presupuesto de tarea (RV §5); se mide en las métricas por agente y
@@ -201,7 +203,7 @@ No se agrega «proyecto ejecutor» a una tarea ni dependencias entre proyectos.
 
 | Lado | Qué tiene |
 | --- | --- |
-| Quien pide | **Su** tarea, en su tablero, con su responsable, bloqueada con el motivo «espera a Multimedia». Asociarle el pedido (`--task`, hoy `task-other-project`) es la Etapa 3: ningún trigger de presupuesto cambia, pero la tarea pasa a mostrar los mensajes, las preguntas y los tokens del otro equipo (RV §4), y eso hay que decidirlo viéndolo |
+| Quien pide | **Su** tarea, en su tablero, con su responsable, bloqueada con el motivo «espera a Multimedia». El bloqueo guarda a qué proyecto espera (`tasks.blocked_project_id`, `st task block --project`), para que el tablero lo muestre como una espera y no como una falla (`ux.md` §4); para la continuidad es un bloqueo común. Asociarle el pedido (`--task`, hoy `task-other-project`) es la Etapa 3: ningún trigger de presupuesto cambia, pero la tarea pasa a mostrar los mensajes, las preguntas y los tokens del otro equipo (RV §4), y eso hay que decidirlo viéndolo |
 | Quien ejecuta | Si el trabajo lo amerita, **su** objetivo en su tablero, nacido de ese mensaje. Hoy eso falla con `origin-other-project` cuando quien pidió ya abrió el suyo **[C]**; la corrección que 8C §3.5 dejó diseñada (origen por mensaje **y proyecto**) hace falta desde la **Etapa 1** (RV §5). Lo organiza como quiera; nadie de afuera ve su tablero |
 | El vínculo | El mensaje. No hay una tercera cosa que mantener en sincronía |
 
@@ -360,7 +362,7 @@ cuentas con capacidad de publicar o gastar no se cargan hasta decidir D10.
 | | **Mínimo** (Etapas 0–1) | **Intermedio** (+ Etapas 2–3) | **Completo** |
 | --- | --- | --- | --- |
 | Qué agrega | Relación, pedido y respuesta en temas, camino de vuelta a quien pidió, lectura de archivos del pedido, origen visible y marcado, origen de objetivo por proyecto, cierre del directo, responsable y descripción | Contexto publicado y conocimiento por origen; `--task` de quien pide, objetivo del ejecutor, segundo salto condicionado | Agente en varios proyectos, permisos por agente, secretos por relación, almacén de medios grandes, Manager que encarga |
-| Datos nuevos | 1 tabla, 5 columnas, 3 índices, 1 índice reemplazado y el trigger de respuesta reescrito | + 1 o 2 columnas | Cambia `acp_agents.project_id`, almacén nuevo |
+| Datos nuevos | 1 tabla, 6 columnas, 3 índices, 1 índice reemplazado y el trigger de respuesta reescrito | + 1 o 2 columnas | Cambia `acp_agents.project_id`, almacén nuevo |
 | Casos | B, D, F, G, H; A y C a medias | A–H salvo E | A–H |
 | Diferencia de arquitectura | Una, acotada: la respuesta de un pedido puede escribirse en otro tema y otro proyecto que el pedido (RV §0). «Un agente, un proyecto» no cambia | Ninguna: columnas sobre lo mismo | **Sí**: rompe «un agente, un proyecto», que sostiene toda la frontera (AR B1) |
 | Riesgo | Medio en un PR (el envío y la respuesta), bajo en el resto: se apaga borrando filas | Bajo a medio | Alto |
@@ -392,7 +394,7 @@ El detalle por archivo, la migración exacta y los invariantes en riesgo están 
 | --- | --- | --- | --- |
 | **0** Preparación | Tests de caracterización de la frontera actual (AR §5 y §7.1); laboratorio de memoria por directorio (§7) | S | — |
 | **1** Pedir y responder | Seis PR, en este orden: | **L** en total | 0 |
-| 1·1 | Migración (aditiva salvo el trigger, ver abajo), relación con su ruta de la persona y su trigger de archivo, origen de objetivo por mensaje y proyecto | S–M | |
+| 1·1 | Migración única de la etapa (aditiva salvo el trigger, ver abajo; incluye `tasks.blocked_project_id`, cuya interfaz llega en la 1·5), relación con su ruta de la persona y su trigger de archivo, origen de objetivo por mensaje y proyecto | S–M | |
 | 1·2 | Pedido en el tema del destino: tema derivado, relación en el `INSERT`, `reply_conversation_id`, trigger de respuesta y aviso de «no terminó», T no se archiva con un pedido afuera, un salto (también por el tablero), encabezado con origen y neutralización de encabezados falsos | **M–L**, el delicado | |
 | 1·3 | Revocación y archivo hacen fallar lo pendiente con aviso; regla de lectura de compartidos con el vínculo mensaje→archivo; origen en conocimiento | S–M | |
 | 1·4 | Camino de vuelta restringido a quien pidió | S–M | |
@@ -404,6 +406,10 @@ El detalle por archivo, la migración exacta y los invariantes en riesgo están 
 | Postergado | Secretos del servicio por relación (D4: la política se decide ahora, se construye con la primera herramienta que la necesite), medios grandes, biblioteca publicada, tope por relación | — | Una necesidad concreta |
 
 Los casos B, D y G funcionan al terminar 1·3; 1·4 a 1·6 los completan.
+
+**1·1 a 1·3 salen en una misma release**, o la persona no crea relaciones en producción hasta que esté
+la 1·3: antes de ella, revocar o archivar no hace fallar lo pendiente y los pedidos en cola se entregarían
+igual (revisión de `@qa`, #1684).
 
 **Invariantes del repo que la Etapa 1 toca** (IT §7, RV §1.2): toda escritura de mensajes por
 `AcpAgents`, también la del tema derivado; lecturas frecuentes por índice sin `OR` entre columnas;
@@ -454,8 +460,18 @@ ese acto.
 | D10 | Política para publicar, gastar y actuar hacia afuera cuando existan esas integraciones | Siempre con una pregunta a la persona; definirla antes de cargar la primera credencial de ese tipo |
 | D11 | ¿Autorizar la Etapa 0 (solo tests y laboratorio) como primer paso? | Sí |
 | D12 | ¿El responsable, la descripción y `--project` entran en la Etapa 1 o después? No hacen falta para que B, D y G funcionen | En la Etapa 1, como últimos PR: son chicos y son lo que permite pedir sin conocer el nombre del agente |
+| D13 | Con el tema derivado archivado, ¿el próximo pedido abre uno nuevo o falla? | Abre uno nuevo, con una nota que enlaza al anterior (§3.3) |
 
 ## 16. Cambios respecto de las versiones anteriores
+
+**De la v3 a la v3.1** (cierre de la Fase 0, con el informe):
+
+| Cambio | Por qué | De quién |
+| --- | --- | --- |
+| Con el tema derivado archivado, el próximo pedido abre uno nuevo con nota (D13) | Archivar X cerraba para siempre el camino de T sin que la persona lo supiera | `ux.md` §12 punto 6 |
+| El bloqueo de quien pide guarda a qué proyecto espera; sexta columna, en la migración de la 1·1 | Que la espera no se lea como una falla, sin una segunda migración | `ux.md` §4; `@qa` (#1684) |
+| Revocar: las dos sentencias en una transacción, y fallar lo pendiente es idempotente | Un error entre las dos dejaba pedidos entregables sin relación | `@qa` (#1684) |
+| 1·1 a 1·3 en una misma release | Antes de la 1·3 revocar no hace fallar lo pendiente | `@qa` (#1684) |
 
 **De la v2 a la v3:**
 
