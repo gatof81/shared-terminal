@@ -33,8 +33,11 @@ No cambia código, configuración ni producción. Scripts y pasos para repetirlo
 5. **Dentro de un agente no hay ninguna separación técnica.** Mientras corría una sesión de A, una de B
    leyó el transcript de A, el `/tmp` de A, un archivo de credencial ficticia en `HOME`, los archivos de
    trabajo de A y **el entorno de los procesos vivos de A**: su `ST_TOKEN` y una variable secreta ficticia
-   (R1). La causa es que todos corren con el mismo usuario y `/proc` no tiene `hidepid`. En el entorno
-   propio de B no estaba el token de A: la separación del entorno vale por proceso, no por agente.
+   (R1). La causa es que todos corren con el mismo usuario: `hidepid` no cambiaría nada, porque solo
+   oculta los procesos de otros usuarios. En el entorno propio de B no estaba el token de A: la separación
+   del entorno vale por proceso, no por agente. **Ese token no es solo un dato:** con él, B actúa ante el
+   backend como el mensaje que esté corriendo en la sesión de A, y eso hoy alcanza para esquivar
+   `chain-outside-project` (R2, §5 punto 4).
 6. **El conocimiento automático del proyecto ya está acotado, pero no por origen.** El `[st-contexto]`
    ofrece solo títulos, solo de entradas que **verificó la persona** y solo con una tarea (K1). Una entrada
    que un agente registró trabajando para A no se ofrece sola mientras la persona no la verifique. Una que
@@ -43,6 +46,7 @@ No cambia código, configuración ni producción. Scripts y pasos para repetirlo
    - Hoy existe la identidad común y el contexto del modelo por tema.
    - Con configuración se logra apagar la memoria nativa (P6, P7), y nada más por producto.
    - Con un cambio chico en el runner, sin cambiar la arquitectura, se logra memoria cargada por producto.
+     Separa lo que se carga, no lo que se escribe (P6, P7).
    - Credenciales, herramientas e aislamiento de archivos y de ejecución por producto piden otro
      contenedor. Hoy eso es un agente por producto.
 
@@ -158,6 +162,30 @@ Los MCP que lanza una sesión heredan su entorno, `ST_TOKEN` incluido. `st secre
 en el entorno de su proceso mientras corre, así que cae en la misma fila: R1 lo probó con una variable
 ficticia, no con un secreto real.
 
+### R2 — qué vale el `ST_TOKEN` de otra sesión (lectura de código)
+
+Sale de leer el código de `main` (`e59a5077`), sin tokens reales. Cada eslabón está comprobado en el
+código; la cadena entera no se corrió **[S]**.
+
+1. **Qué identifica.** El token es `acp1.<agente>.c.<conversación>` o `acp1.<agente>.w.<trabajo>`, con un
+   HMAC. Nombra **un agente y una clave de sesión**, no un mensaje ni un slot
+   (`backend/src/acp/agents.ts:1351-1364`, `tokenFor` `:1367`, `verifyToken` `:1373-1390`). Los mensajes
+   sin tema tienen la clave `c:`, y su token es `….c.-`.
+2. **Hasta cuándo vale.** Nunca vence. No se guarda: se recalcula, y relanzar el runner no lo invalida
+   (`agents.ts:1348-1350`). Deja de valer solo si cambia la clave de cifrado del backend. Para escribir no
+   alcanza con eso: hace falta que en esa clave de sesión haya un mensaje corriendo.
+3. **Con qué mensaje actúa.** Cada ruta que escribe resuelve el mensaje en curso por la clave del token
+   (`runningIn`, `agents.ts:2018`; `acting`, `backend/src/routes/acp.ts:383-387`). Sin mensaje en curso, la
+   respuesta es `409 execution-ended`. Con uno en curso, la ruta usa **ese** mensaje: su raíz, su tema, su
+   proyecto y su tarea (`POST /messages`, `:778`).
+4. **Secretos.** `agentSecrets` (`routes/acp.ts:2102-2125`) pregunta `chainOfProject` por el mensaje en
+   curso **de la clave del token** (`:2117`). Un proceso de B que use el token de A recibe los secretos si
+   la cadena que corre en A es del proyecto, aunque la que corre en B venga de otro proyecto.
+
+Consecuencia: la regla «ejecución ajena» que va a usar la Etapa 1 (un salto, tablero, marca «publicada»)
+y `chain-outside-project` de hoy valen **por credencial, no por proceso**. Cuando el agente tiene otra
+sesión viva con un mensaje interno en curso, las esquiva la ejecución ajena que lea ese token por `/proc`.
+
 ### K — conocimiento automático del proyecto (backend)
 
 Este punto no depende del adaptador. Sale de leer el backend y de correr sus tests en este trabajo.
@@ -195,7 +223,7 @@ prueba» nunca cuenta como G.
 | Memoria apagada | Pierde también la memoria profesional | **No carga ninguna**, G (`autoMemoryEnabled: false` o variable de entorno) | No hay memoria nativa; queda el conocimiento del proyecto | — | — | P8 |
 | Skills propias y del repo | Comunes a propósito | **Compartidas, G** (se cargan en todo cwd). Las de `clientes/<p>/.claude/skills` cargan solo con el cwd ahí, y el runner no lo pone ahí | Persisten con el HOME o el repo | — | ✗ | D1–D7 |
 | MCP (usuario y local) y conectores de la cuenta | — | **Compartidos, G** (el de usuario en todo cwd; el local por raíz de repo, no por subdirectorio) | Su configuración persiste en `~/.claude.json` | **✗**: un MCP con la cuenta de un producto lo tiene cualquier sesión del agente. Los procesos MCP heredan el `ST_TOKEN` de la sesión que los lanzó | ✗ | D0–D7, R1 |
-| Entorno de la sesión (`ST_TOKEN`, `ST_WORK`, `ST_PORT_BASE`) | — | — | — | Separa **por proceso**, G (el runner pasa el entorno por sesión). **No por agente**: `/proc/<pid>/environ` de otra sesión viva se lee | ✗ | R1; `runner.mjs:901` |
+| Entorno de la sesión (`ST_TOKEN`, `ST_WORK`, `ST_PORT_BASE`) | — | — | — | Separa **por proceso**, G (el runner pasa el entorno por sesión). **No por agente**: `/proc/<pid>/environ` de otra sesión viva se lee, y el `ST_TOKEN` leído actúa como el mensaje en curso de esa sesión: esquiva `chain-outside-project` y, en la Etapa 1, la regla de ejecución ajena | ✗ | R1, R2; `runner.mjs:901` |
 | Entorno del contenedor | — | — | — | **Compartido** por todas las sesiones | ✗ | `env` del contenedor (solo nombres) |
 | Secretos de proyecto (`st secret run`) | — | — | — | **Separa en el backend, G** (solo con una cadena del proyecto). Una vez en el entorno del comando, los demás procesos del agente lo leen mientras corre | ✗ | R1 (variable ficticia); CX·1 §1 |
 | `HOME` (`~/.config`, `gh`, `ssh`, `~/.claude.json`) | — | — | Persiste, por enlace al workspace | **Compartido** | ✗ | R1; `entrypoint.sh:341`, `:342`, `:474` |
@@ -250,12 +278,36 @@ Insumo para `@architect` (entregables 6 y 8 de la Etapa 0). No son decisiones:
    toca, porque registra el origen. Lo dejo como opción barata frente a adelantar el filtro completo.
 3. **Mensajes sin tema:** comparten una sola sesión del modelo entre todos los productos (S, `session.json`).
    Es un argumento más para D5 (#1689).
-4. **`ST_TOKEN` entre sesiones de un agente:** una sesión lee el token de otra sesión viva del mismo agente
-   por `/proc` (R1). Hoy es el mismo agente y el mismo proyecto. Con temas derivados de otros proyectos, un
-   pedido para B podría actuar con el token del tema derivado de A. Es organizativo, como el resto de la
-   fila 4, y conviene que figure entre los riesgos residuales de la Etapa 1. No propongo `hidepid` ni
-   otro usuario por sesión: es infraestructura de contenedor que no hace falta mientras todo sea de la
-   persona.
+4. **El `ST_TOKEN` de otra sesión viva esquiva la regla de ejecución ajena.** No es mezcla de datos entre
+   productos: es un camino para que una ejecución ajena actúe como interna (R2). Una sesión que atiende un
+   pedido de otro proyecto lee por `/proc` el token de una sesión del mismo agente que corre un mensaje
+   interno (R1). Con ese token, el backend la ve como ese mensaje interno: puede pedir los secretos del
+   proyecto, escribir con su raíz y su tema y, desde la Etapa 1, saltar a un tercer proyecto o marcar
+   conocimiento como publicado.
+   - **Cuándo aplica.** Cuando el agente tiene más de un slot y dos mensajes corren a la vez: un trabajo
+     junto a una conversación, o dos conversaciones con `parallel_conversations` (la exclusión del claim,
+     `agents.ts:2176-2190`). El slot mantiene abierta la sesión después del mensaje, así que el token sigue
+     a la vista mientras el slot no tome otra clave.
+   - **Cuándo no aplica.** Con un solo slot no hay otra sesión viva mientras corre la ejecución ajena: el
+     runner cierra la anterior y mata su grupo de procesos. Queda un borde **[S]**: un proceso que la
+     ejecución ajena deje separado del grupo sobrevive (el runner no toca lo que ya no cuelga del
+     adaptador, `runner.mjs:732-737`), y podría esperar a que corra un mensaje interno y leer el token de
+     su sesión.
+   - **Mitigaciones posibles, con su costo.** Ninguna se propone construir; son para el informe #1691.
+     - No reclamar una ejecución ajena mientras el agente tenga otra sesión viva, ni una interna mientras
+       corre una ajena. Toca el claim y `waitReason`, que lo acompaña (invariante del repo). Serializa el
+       trabajo entre proyectos en ese agente. No cubre el proceso separado del grupo.
+     - Un usuario por sesión (con `hidepid`, que solo así sirve). Es infraestructura del contenedor:
+       permisos del workspace compartido, HOME por usuario, el runner como otro usuario. Costo alto.
+     - Atar la credencial al mensaje. Hoy el runner no puede: cambiar el entorno de una sesión exige
+       reiniciar su proceso de Claude, y eso mata lo que el agente dejó corriendo
+       (`agents.ts:1361-1364`). Es un cambio de diseño del runtime.
+     - Aceptarlo como residual mientras todos los proyectos sean de la persona y el proyecto de servicios
+       no tenga secretos propios. Con D4 vacío por defecto, no hay secretos que obtener por este camino;
+       el resto (escribir como interna) sigue abierto. Costo cero.
+   - **Hoy ya existe, fuera de esta iniciativa.** Hoy una cadena de otro proyecto llega a un agente solo por
+     el mensaje directo sin tema: desde un tema, el pedido entre proyectos da 409. Cerrar el directo (D5,
+     #1689) le quita a este defecto su único camino actual.
 5. **Los MCP propios no se apagan con `mcpServers: []`:** el perfil developer carga los de usuario,
    locales y los conectores de la cuenta. Para D4 (secretos por relación) esto es una vía de credenciales
    fuera del mecanismo de Shared Terminal, que la persona pidió evaluar. El Manager ya los apaga
@@ -274,6 +326,8 @@ Insumo para `@architect` (entregables 6 y 8 de la Etapa 0). No son decisiones:
 - **Otra versión del adaptador.** D y P describen Claude Code 2.1.326 dentro de `claude-agent-acp`
   0.108.0. La regla del slug y la precedencia de settings no son un contrato: hay que volver a medir
   cuando cambie el adaptador (`experiments/cx-e0-mem/README.md`).
+- **La cadena de R2 de punta a punta** (leer el token de A desde B y usarlo contra el backend): no se
+  corrió. Cada eslabón está en el código; probarla pide un backend de laboratorio con dos slots.
 - **El runner real** no corrió en este laboratorio. Las claves de sesión y el cwd salen de leer
   `acp-runtime/runner.mjs`. El laboratorio manda al adaptador los mismos parámetros que el runner. Que
   los temas usen una sesión cada uno en el runner real ya lo mide `runner-lab.mjs` R2
