@@ -1,8 +1,9 @@
 # Colaboración entre proyectos · CX·3 — Propuesta arquitectónica
 
-> **Estado:** propuesta, **versión 2** (Fase 0, tarea #1680 de la épica #1675). Incorpora la revisión de
+> **Estado:** propuesta, **versión 3** (Fase 0, tarea #1680 de la épica #1675). Incorpora la revisión de
 > viabilidad de `@developer` ([`revision-viabilidad.md`](./revision-viabilidad.md): «RV») y la revisión de
-> seguridad de `@qa` (mensaje #14289 y AR §7); los cambios respecto de la v1 están en §16. Nada de esto está autorizado para
+> seguridad de `@qa` (mensajes #14289 y #14299, y AR §7) y la de experiencia de usuario de `@designer`
+> ([`ux.md`](./ux.md)); los cambios respecto de las versiones anteriores están en §16. Nada de esto está autorizado para
 > implementarse. **Base:** `main` en `77422325`.
 > **Se apoya en:** [`inv-tecnica.md`](./inv-tecnica.md) (CX·1, `@developer`: «IT») y
 > [`inv-aislamiento-riesgos.md`](./inv-aislamiento-riesgos.md) (CX·2, `@qa`: «AR»), y en el diseño ya
@@ -87,14 +88,15 @@ destinatario de los encargos del Manager (8C).
   (`waitReason`) **[C]**. No hay suplente automático: elegir otro destinatario es una decisión que el
   backend no puede tomar bien, y quien pide puede escribirle a un especialista. Lo que sí cambia: el envío
   responde de entrada si el destinatario está detenido, para que quien pide lo sepa en ese turno.
-- **Sin responsable o responsable borrado:** el envío al proyecto falla con un error tipado (`no-lead`) y
-  la persona lo ve en Pendientes. No se adivina.
+- **Sin responsable o responsable borrado:** el envío al proyecto falla con un error tipado (`no-lead`) que
+  el agente recibe en ese turno; el estado se ve en los Ajustes de los dos proyectos. No va a Pendientes:
+  no es una decisión de la persona (`ux.md` §12). No se adivina.
 
 ### 2.3 Descubrimiento
 
 `st agents` ya lista todos los agentes **[C]**. Para los de un proyecto con el que hay relación muestra
 además el nombre del proyecto, quién es el responsable y una **descripción de una línea**
-(`acp_agents.description`, hasta 200 caracteres, que escribe la persona al crear o editar el agente). El
+(`acp_agents.description`, hasta 120 caracteres, que escribe la persona al crear o editar el agente). El
 `CLAUDE.md` del agente no se expone: es privado y largo (IT §3 fila 6.2).
 
 No hay catálogo ni contratos de entrada y salida: «@ilustrador — ilustraciones y edición de imagen para
@@ -116,7 +118,8 @@ Un agente de A, trabajando en un tema T de A, hace `st send @ilustrador "…"` (
 2. El mensaje se escribe **en un tema del proyecto Multimedia** («tema derivado», X), que el backend crea
    por un camino propio —no por la creación idempotente de temas, cuya clave depende del título (RV
    §2.2)— y que guarda de qué tema nació (`conversations.origin_conversation_id`). Hay a lo sumo un tema
-   derivado vivo por (T, proyecto destino): un segundo pedido desde T cae en el mismo X.
+   derivado vivo por (T, proyecto destino): un segundo pedido desde T cae en el mismo X. Su título es la
+   primera línea del primer pedido, no el título de T, que es texto interno que nadie mandó (`ux.md` §12).
 3. El destinatario lo trabaja como cualquier mensaje de un tema: sesión propia de ese tema, su proyecto,
    su tablero, su equipo.
 4. La respuesta vuelve sola **al tema T**. Para eso el pedido guarda adónde vuelve
@@ -155,12 +158,12 @@ de la lista del Manager. La deduplicación es distinta: acá por tema, en 8C por
 | Regla | Para qué | Origen |
 | --- | --- | --- |
 | Sin relación, `recipient-other-project` como hoy | Negar por defecto | AR R2 |
-| Revocar o archivar hace fallar lo pendiente del par y avisa a quien pidió. El que ya corre termina y su respuesta vuelve | Revocación efectiva sin tocar el reclamo | AR A9, R7; RV §1.2 |
+| Revocar o archivar hace fallar lo pendiente del par y avisa a quien pidió, **en la misma sentencia que borra la relación** (un trigger sobre el borrado, que también corre cuando lo dispara el archivo): con dos sentencias, un envío que entra en el medio quedaría pendiente sin relación. El que ya corre termina y su respuesta vuelve | Revocación efectiva sin tocar el reclamo | AR A9, R7; RV §1.2 |
 | Un pedido entre proyectos gasta el presupuesto de quien pide (las rondas de su raíz). El equipo que ejecuta trabaja bajo **su propia** tarea, para no gastarle las rondas a quien pidió | Que el consumo sea del origen | AR R6; RV §6 fila 8 |
 | Secretos: `chain-outside-project` no cambia, en los dos sentidos: el servicio no usa los suyos en un pedido ajeno, y quien pidió tampoco los suyos mientras trabaja la respuesta (lo que necesite secretos va en otro turno) | Un mensaje de otro proyecto no hace correr comandos con secretos | AR R5 y nit 7; ver D4 |
 | Ningún acto de autoridad sale de un pedido ajeno: aprobar alcance, responder preguntas, GO y deploy siguen exigiendo a la persona en el proyecto que ejecuta | Un pedido de otro proyecto es un pedido de un agente | 8C §3.4 **[C]** |
-| Una tarea creada desde una ejecución en un tema derivado queda en **ese** tema, no en el de su padre | Que el «un salto» no se esquive por el tablero (§3.4) | AR hallazgo 1 |
-| El camino directo sin tema hacia otro proyecto se cierra | Deja de existir el canal invisible | AR §6; D5 |
+| **Ejecución ajena**: es la de un mensaje cuyo remitente es un agente de otro proyecto, o que corre en un tema derivado (el mismo dato que ya usa `chainOfProject`). Desde una ejecución ajena: solo se le escribe al propio equipo y a quien pidió; una tarea nueva queda en el tema de esa ejecución; y se rechaza toda escritura que dispare una continuación sobre una tarea de **otro** tema (reasignar, reabrir, desbloquear, aprobar alcance) | Que el «un salto» no se esquive por el camino de vuelta ni por el tablero (§3.4) | AR hallazgos 1, A y B |
+| El camino directo sin tema hacia otro proyecto se cierra, también para un agente sin proyecto | Deja de existir el canal invisible | AR §6; D5 |
 | Una línea del cuerpo que imite un encabezado se neutraliza | Inyección | AR A4, R3 |
 | Destinatario borrado, proyecto archivado o tema derivado archivado: error tipado al enviar, con aviso; nunca un tema nuevo en silencio | Nunca pendiente sin plazo | AR R7 y nit 8 |
 
@@ -173,14 +176,20 @@ del agente que ejecuta y lo ocupa como cualquier tema.
 
 Producto A → Marketing → Multimedia → Producto A:
 
-- **Primera versión: un salto.** Desde un tema derivado solo se le escribe al propio equipo y a quien
-  pidió. Marketing, atendiendo a A, no puede encargarle a Multimedia: lo dice en su respuesta y A (que
+- **Primera versión: un salto.** Desde una ejecución ajena (§3.3) solo se le escribe al propio equipo y a
+  quien pidió. Marketing, atendiendo a A, no puede encargarle a Multimedia: lo dice en su respuesta y A (que
   tiene o no su propia relación con Multimedia) decide. Es la regla más simple que no deja lavar un
   permiso por un intermediario (AR A1, R1).
 - **El tablero no es un atajo.** Sin la regla de §3.3, un agente de Marketing podía crear, desde el tema
   derivado, una tarea hija de un objetivo interno: su continuación corría en un tema interno, como una
   cadena nueva, y desde ahí sí se le escribía a Multimedia con el contenido de A (AR hallazgo 1; mecanismo
-  comprobado en el código, no probado de punta a punta).
+  comprobado en el código, no probado de punta a punta). Lo mismo valía para una tarea interna que ya
+  existía: reasignarla o desbloquearla desde el tema derivado despertaba a su responsable en un tema
+  interno (AR hallazgo B).
+- **El camino de vuelta tampoco.** Lo que Multimedia manda por el camino de vuelta cae en T, que es un
+  tema interno de A. Si la regla mirara solo el tema, el agente de A que lo trabaja podría escribirle a un
+  tercer proyecto C: Multimedia llegaría a C sin relación (AR hallazgo A). Por eso la regla mira **el
+  mensaje que se está ejecutando**: viene de otro proyecto, así que esa ejecución no sale de A.
 - **Si la medición muestra que estorba** (Etapa 3): permitir el segundo salto solo cuando existen las dos
   relaciones, la del intermediario y la del **proyecto de origen** hacia el tercero. A no gana nada que no
   pudiera pedir por su cuenta.
@@ -209,10 +218,13 @@ Un agente no adjunta archivos a un mensaje: comparte con `st share` y escribe la
 (RV §3) **[C]**. Por eso la entrega no es «una fila nueva al cruzar», como decía la v1, sino **una regla de
 lectura**:
 
-- **Entrega = compartir en el tema del pedido.** Un agente lee un archivo compartido de otro proyecto si
-  su mensaje en curso está en T y el archivo se compartió en el tema derivado de T (o al revés), y la
-  relación sigue en pie. Vale en los dos sentidos: las referencias que manda quien pide y los entregables
-  que vuelven.
+- **Entrega = compartir en el tema del pedido.** Mientras la relación siga en pie:
+  - *Del servicio hacia quien pidió:* un agente cuyo mensaje en curso está en T lee lo compartido en el
+    tema derivado de T, que es un tema dedicado a ese pedido.
+  - *De quien pide hacia el servicio:* el servicio lee **solo los archivos nombrados en un mensaje que
+    cruzó** (las referencias del cuerpo del pedido, que el backend registra al insertarlo). No lee el resto
+    de lo compartido en T, que es un tema interno y puede tener años de capturas y registros (AR hallazgo
+    C).
 - **Quedárselo es un acto de quien recibe:** lo baja con `st shared get` y, si lo incorpora, lo vuelve a
   compartir o lo commitea en su repo. Ahí pasa a ser suyo, en su biblioteca y en su cuota. El contenido se
   guarda una sola vez (direccionado por sha256) **[C]**.
@@ -246,7 +258,9 @@ Quién publica: los agentes del proyecto (normalmente el responsable) y la perso
 de la entrada y la persona lo ve en Conocimiento. Dos defensas (AR hallazgo 5): **la marca se rechaza en
 una ejecución que viene de otro proyecto** —nadie de afuera decide qué ve de A—, y **al crear una
 relación los Ajustes muestran qué entradas quedan legibles**, porque la marca vale para todas las
-relaciones del proyecto. Lo publicado se lee solo a pedido; no entra en el contexto automático del que
+relaciones del proyecto; además, cada entrada publicada dice en Conocimiento quién la puede leer, porque
+una entrada publicada después de crear la relación no pasa por los Ajustes. Lo publicado se lee solo a
+pedido; no entra en el contexto automático del que
 lee (AR nit 9). La relación la autorizó la persona; qué se publica dentro de ella es trabajo del equipo
 (D8).
 
@@ -380,14 +394,14 @@ El detalle por archivo, la migración exacta y los invariantes en riesgo están 
 | **1** Pedir y responder | Seis PR, en este orden: | **L** en total | 0 |
 | 1·1 | Migración (aditiva salvo el trigger, ver abajo), relación con su ruta de la persona y su trigger de archivo, origen de objetivo por mensaje y proyecto | S–M | |
 | 1·2 | Pedido en el tema del destino: tema derivado, relación en el `INSERT`, `reply_conversation_id`, trigger de respuesta y aviso de «no terminó», T no se archiva con un pedido afuera, un salto (también por el tablero), encabezado con origen y neutralización de encabezados falsos | **M–L**, el delicado | |
-| 1·3 | Revocación y archivo hacen fallar lo pendiente con aviso; regla de lectura de compartidos; origen en conocimiento | S | |
+| 1·3 | Revocación y archivo hacen fallar lo pendiente con aviso; regla de lectura de compartidos con el vínculo mensaje→archivo; origen en conocimiento | S–M | |
 | 1·4 | Camino de vuelta restringido a quien pidió | S–M | |
 | 1·5 | Interfaz: relaciones y responsable en Ajustes, origen en el tema derivado, temas derivados en T, descripción del agente; `st agents` y `st send --project` | M (CX·4) | |
-| 1·6 | Cierre del directo hacia otro proyecto (D5) | S | |
+| 1·6 | Cierre del directo hacia otro proyecto, incluido el de un agente sin proyecto (D5) | S | |
 | **2** Contexto publicado | §6; filtro de conocimiento por origen (§7). El contexto automático «generales o de este origen» son dos consultas, no un `OR` (RV §1.2) | M | 1 |
 | **3** Tareas y segundo salto | `--task` de quien pide a través de una relación; segundo salto condicionado | S–M | 1, medición |
 | **8C** Manager encarga | §9 | S–M sobre la 1 | 1, autorización de 8C |
-| Postergado | Secretos por relación (D4), medios grandes, biblioteca publicada, tope por relación | — | Una necesidad concreta |
+| Postergado | Secretos del servicio por relación (D4: la política se decide ahora, se construye con la primera herramienta que la necesite), medios grandes, biblioteca publicada, tope por relación | — | Una necesidad concreta |
 
 Los casos B, D y G funcionan al terminar 1·3; 1·4 a 1·6 los completan.
 
@@ -399,8 +413,15 @@ migraciones que no se renumeran. `waitReason` y el reclamo **no cambian**.
 migración **no es solo aditiva**, porque reescribe el trigger de respuesta. El rollback a la imagen
 anterior es válido solo si el trigger nuevo se comporta igual que el actual cuando
 `reply_conversation_id` está vacío (RV §6 fila 10), y eso se prueba **antes del deploy**: la imagen
-anterior corriendo sobre la base migrada. Rollback de una relación: borrar la fila corta envíos y
-lecturas y hace fallar lo pendiente en ese acto.
+anterior corriendo sobre la base migrada, también con un pedido cruzado ya respondido en T, para ver que
+los feeds y las comprobaciones de la versión anterior lo toleran.
+
+Con pedidos cruzados en vuelo la columna no está vacía y la imagen anterior no sabe nada de relaciones
+(AR hallazgo D). Por eso **el rollback de la release tiene una compuerta**, como la del Manager: primero
+se borran todas las relaciones (lo que hace fallar lo pendiente), se comprueba que no quede ningún
+pedido cruzado pendiente ni corriendo, y recién entonces se vuelve a la imagen anterior. Va al kit de
+operación. Rollback de una relación: borrar la fila corta envíos y lecturas y hace fallar lo pendiente en
+ese acto.
 
 ## 14. Riesgos
 
@@ -425,7 +446,7 @@ lecturas y hace fallar lo pendiente en ese acto.
 | D2 | ¿Primera versión de un solo salto (un pedido ajeno no se subdelega a un tercer proyecto)? | Sí; revisar con datos |
 | D3 | ¿Un agente de servicios para varios productos con separación organizativa, y un agente por producto solo donde la mezcla sea inaceptable? | Sí; decir qué productos caen en el segundo grupo |
 | D4 | ¿Un servicio puede usar **sus propios** secretos al atender un pedido de un proyecto con relación? Hoy se le niegan | Sí, como lista de nombres por relación, vacía por defecto. Sin esto, las herramientas del servicio usan credenciales guardadas en su contenedor, que no tienen ninguna protección. A saber: quien pide podría hacer que el valor vuelva transformado en la respuesta; entre proyectos propios es aceptable, con otra persona no |
-| D5 | ¿Cerrar el mensaje directo sin tema hacia otro proyecto cuando exista el camino nuevo? | Sí |
+| D5 | ¿Cerrar el mensaje directo sin tema hacia otro proyecto cuando exista el camino nuevo, también para agentes sin proyecto? | Sí |
 | D6 | ¿El Manager sigue solo leyendo hasta autorizar 8C, que se construye sobre la Etapa 1? | Sí |
 | D7 | ¿Postergar los medios de más de 95 MiB hasta que exista un equipo que los produzca? | Sí |
 | D8 | ¿Los agentes de un proyecto pueden marcar entradas como publicadas, o solo la persona? | Los agentes; la persona lo ve y lo revierte |
@@ -434,7 +455,20 @@ lecturas y hace fallar lo pendiente en ese acto.
 | D11 | ¿Autorizar la Etapa 0 (solo tests y laboratorio) como primer paso? | Sí |
 | D12 | ¿El responsable, la descripción y `--project` entran en la Etapa 1 o después? No hacen falta para que B, D y G funcionen | En la Etapa 1, como últimos PR: son chicos y son lo que permite pedir sin conocer el nombre del agente |
 
-## 16. Cambios respecto de la versión 1
+## 16. Cambios respecto de las versiones anteriores
+
+**De la v2 a la v3:**
+
+| Cambio | Por qué | De quién |
+| --- | --- | --- |
+| El «un salto» se define por la ejecución (remitente de otro proyecto o tema derivado), no solo por el tema; cubre el camino de vuelta y las tareas que ya existen | Multimedia llegaba a un tercer proyecto a través de quien pidió; reasignar o desbloquear una tarea interna abría una cadena nueva | AR hallazgos A y B (#14299) |
+| De quien pide hacia el servicio se leen solo los archivos nombrados en el pedido | La regla simétrica le abría al servicio todo lo compartido en el tema de origen | AR hallazgo C |
+| Compuerta de rollback: borrar relaciones y comprobar que no queden pedidos cruzados en vuelo | La imagen anterior no entiende un pedido cruzado | AR hallazgo D |
+| Revocar y fallar lo pendiente en una sola sentencia; D5 cubre a los agentes sin proyecto; cada entrada publicada dice quién la lee; D4 es política ahora y construcción después | Nits | #14299 |
+| Título del tema derivado = primera línea del pedido; `no-lead` fuera de Pendientes; descripción de 120 caracteres | El título de T es texto interno; un envío fallido no es una decisión; que sea una línea | `ux.md` §12 |
+| La tarea de quien pide sigue **bloqueada** mientras espera (§4) | Un vínculo externo no la saca de «lista» y la continuidad despertaría a su responsable en bucle; cómo se muestra sin rojo lo define `ux.md` | Revisión de `ux.md` |
+
+**De la v1 a la v2:**
 
 | Cambio | Por qué | De quién |
 | --- | --- | --- |
