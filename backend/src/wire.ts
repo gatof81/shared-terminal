@@ -127,6 +127,19 @@ export interface AcpAgentInfo {
 	externalWaits: ExternalWait[];
 	/** Login methods its adapter advertises (terminal-auth), for "Conectar cuenta". */
 	loginMethods: Array<{ id: string; name: string; description: string }>;
+	/** The main checkout's last sync check, as its runner reported it (#1706; memory only). */
+	checkout: {
+		state: "current" | "updated" | "behind" | "fetch-error" | "unknown" | "not-repo";
+		reason: string | null;
+		head: string | null;
+		target: string | null;
+		default: string | null;
+		behind: number | null;
+		/** One line: what git said, then what is inferred. */
+		summary: string;
+		checkedAt: string;
+		fetchedAt: string | null;
+	} | null;
 	/** The shared skills its runner installed at its last start (memory only). */
 	skills: { hash: string | null; names: string[]; error: string | null } | null;
 }

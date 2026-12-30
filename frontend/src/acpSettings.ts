@@ -316,6 +316,16 @@ function render(): void {
 	const parts: HTMLElement[] = [
 		settingRow("acp-chat-runtime", "Runtime", el("span", "acp-chat-meta", a.runtime)),
 	];
+	// The main checkout's last sync check (#1706), as its runner wrote it: a
+	// fact to read here, never a notice. Not reported yet is «desconocido»,
+	// never «al día».
+	parts.push(
+		settingRow(
+			"acp-chat-checkout",
+			"Checkout principal",
+			el("span", "acp-chat-meta", a.checkout?.summary ?? "desconocido · todavía no se comprobó"),
+		),
+	);
 	parts.push(
 		modelRow(a),
 		effortRow(a),

@@ -474,6 +474,7 @@ export function buildAcpRouter({
 		skills: acp.skillsAppliedOf(a.agent_id),
 		effort: a.effort ?? null,
 		effortApplied: acp.effortAppliedOf(a.agent_id),
+		checkout: acp.checkoutOf(a.agent_id),
 		maxConcurrency: a.max_concurrency,
 		parallelConversations: a.parallel_conversations === 1,
 		accountConnectors: a.account_connectors === 1,
@@ -3186,6 +3187,17 @@ export function buildAcpRouter({
 			const agent = runnerOnly(res);
 			if (!agent) return;
 			await acp.setSkillsApplied(agent, req.body);
+			res.status(204).end();
+		}),
+	);
+
+	// The main checkout's last sync check (#1706): what its runner reported.
+	router.post(
+		"/runner/checkout",
+		wrap(async (req, res) => {
+			const agent = runnerOnly(res);
+			if (!agent) return;
+			await acp.setCheckout(agent, req.body);
 			res.status(204).end();
 		}),
 	);

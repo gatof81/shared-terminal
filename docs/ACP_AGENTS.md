@@ -89,11 +89,16 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   `reason: "session_start"`); an OPEN session re-reads nothing (verified 2026-12-05 against
   claude-agent-acp 0.108.0 / Claude Code 2.1.326, for the user file and a project one: the new text
   arrives once, the context is kept, a later resume with nothing changed adds nothing). So the
-  runner sends no text of its own: each session file records `instructions` (the hash of
-  `~/.claude/CLAUDE.md` the session was opened with), and a slot about to run the next message of
-  the session it has open closes and resumes it when the file changed since — idle, never with an
-  open task (the change then waits for a later message) — in a conversation or a work alike. A
-  failed resume is the usual "cannot open the session" path; the session file stays.
+  runner sends no text of its own: each session file records `instructions` (the hash the session
+  was opened with, by its cwd: `~/.claude/CLAUDE.md` and the repo's `CLAUDE.md`,
+  `.claude/CLAUDE.md` and `.claude/rules/*.md` — the main checkout's, or the work's worktree's, #1706),
+  and a slot about to run the next message of the session it has open closes and resumes it when one
+  of them changed since — idle, never with an open task (the change then waits for a later
+  message) — in a conversation or a work alike (a rebase of a work changes its files too). Verified
+  again 2026-12-30 against claude-agent-acp 0.108.0 for the cwd repo's `CLAUDE.md`: after a resume
+  the attachment carries only that file (`changed: true`, `session_start`), once; a second resume
+  with nothing changed adds nothing. A failed resume is the usual "cannot open the session" path; the
+  session file stays.
 - `GET`/`PUT /api/acp/agents/:name/instructions` (owner only): read and written INSIDE the agent's
   container by fixed scripts (`acp/agentDisk.ts`; the write is Files' own script, #895, with
   `workspace/.st/claude-state` as its root). `GET` → `{exists, content, sha256, size, truncated,
@@ -388,6 +393,41 @@ installs, builds or tests goes in a work) and a warning in the prompt's header w
 starts, the agent has another message running there (`sharedCheckout` in the claim's answer: «otra
 conversación tuya está usando este checkout (#N): no cambies rama ni archivos»). Works keep their own
 isolation.
+
+**The main checkout follows the remote's default branch (#1706).** The runner
+(`acp-runtime/checkout.mjs`) moves the main checkout by `git merge --ff-only` to
+`refs/remotes/origin/HEAD` (the same base a work is made from), for a message in the main checkout
+only (a conversation's session, never a work's), before its session is opened: always when the slot is
+about to open or resume that session, else once the last check (any slot's) is older than
+`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 20 git fetch --quiet origin`) runs at those points
+only, when its last attempt is older than that bound. It advances only if ALL hold: the workspace is a
+repo's root; no operation in progress (`index.lock`, `MERGE_HEAD`, `rebase-merge`, `rebase-apply`,
+`CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`); nothing changed in tracked files or the index; no
+untracked **or ignored** path on disk that the target adds (or a parent of one that is not a
+directory) — checked before the merge, since git overwrites an ignored file without a word; HEAD
+detached or on the default branch; HEAD an ancestor of the target; the fetch did not fail; and no
+other conversation of the agent has a turn in progress there. Nothing else: no reset, stash, rebase,
+forced checkout, clean or pull, the merge's hooks off; no branch moves but the default one when the
+checkout is on it, and works' worktrees and branches are never touched; when git still refuses,
+everything stays and its words are the reason.
+
+Two `flock` locks under `.st/acp`, shared by the slots: `checkout.sync.lock` covers the **whole**
+sync (state read, fetch, checks, advance, state written); a slot that finds it taken waits for it and
+takes that sync's outcome, so two sessions opened at once both start on the synced checkout.
+`checkout.turn.lock` is held shared by every message in the main checkout from before its session is
+opened (or resumed) until it ends, and exclusive, without waiting, by the checks and the merge: the
+checkout never moves under another conversation's turn or resume. The session's instructions are
+hashed after the sync, so what it brings reaches that very session.
+
+The outcome (`<state>/checkout.json`) is reported to the backend — `GET /agents` → `checkout`
+(Agents' state), a line in the agent's settings and in `st status`, no notice or push. States, each
+its own name: `current` (al día: HEAD at the target or ahead), `updated` (actualizado), `behind`
+(atrasado, with the reason that blocks it), `fetch-error` (error de fetch: nothing touched, never
+«al día»), `unknown` (desconocido: never checked — `checkout: null` — or the check failed, or no
+`origin`/`origin/HEAD`) and `not-repo` (no es repo). The header tells a session only that the checkout
+was **left behind** and why (a failed fetch with it behind included), once per change of state per
+session (its file's `checkoutSeen`). Merge events are not used: the 10-minute bound is the only
+trigger besides opening a session.
 
 **What the other sessions run (inv-sesiones-slots §1.7).** Each session sees only its own transcript;
 what its siblings run is in the backend, and reaches it two ways, both read-only:
@@ -812,6 +852,14 @@ PROPUESTA §4 (never slots):
 
 `skills`: `{hash, names, error, at} | null` — the shared skills the runner installed at its last start
 (§2a); null until a runner of this backend reported.
+
+`checkout`: `{state, reason, head, target, default, behind, summary, checkedAt, fetchedAt} | null` — the
+main checkout's last sync check (§3b, #1706), as the runner reported it (memory only; slot 1 reports
+its last one again when it starts). `state`: `current`, `updated`, `behind` (with `reason`:
+`other-branch`, `diverged`, `turn`, `operation`, `index`, `dirty`, `untracked`, `refused`),
+`fetch-error`, `unknown` (`reason`: `no-origin`, `no-origin-head`, `no-head`, `check-failed`) or
+`not-repo`; null = never reported, shown as «desconocido», never as «al día». `summary` is the runner's
+line (what git said, then what is inferred, marked), redacted.
 
 `heldBy`: `[{conversationId, work, since}]` — a slot kept in a conversation (or work) by a process the
 agent left running there, so it cannot switch to another topic («ocupado en «X» · proceso en curso»).

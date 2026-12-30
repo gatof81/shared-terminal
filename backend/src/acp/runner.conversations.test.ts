@@ -21,7 +21,7 @@
  * (deploy, rollback) runs nothing.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import {
 	closeSync,
 	existsSync,
@@ -182,7 +182,7 @@ beforeAll(async () => {
 		`#!/bin/sh\nexec "${process.execPath}" "${path.join(RUNTIME, "test-agent.mjs")}" "$@"\n`,
 		{ mode: 0o755 },
 	);
-	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl", "rb"].entries()) {
+	for (const [i, name] of ["rc", "rd", "rp", "rv", "rw", "rl", "rb", "rg"].entries()) {
 		const sid = `b0000000-0000-4000-8000-00000000000${i}`;
 		db.prepare(
 			"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
@@ -1003,7 +1003,7 @@ describe("runner: one of another build never runs a message", () => {
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
 		// What the runner imports goes beside it, as the package installs it.
-		for (const f of ["authWait.mjs", "header.mjs", "manager.mjs", "prune.mjs"])
+		for (const f of ["authWait.mjs", "checkout.mjs", "header.mjs", "manager.mjs", "prune.mjs"])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.
@@ -1215,7 +1215,14 @@ describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", ()
 	it("its hook missing from the runtime (B10c): failed with its note", async () => {
 		const dir = path.join(tmp, "rh-st");
 		mkdirSync(dir, { recursive: true });
-		for (const f of ["authWait.mjs", "header.mjs", "manager.mjs", "prune.mjs", "runner.mjs"])
+		for (const f of [
+			"authWait.mjs",
+			"checkout.mjs",
+			"header.mjs",
+			"manager.mjs",
+			"prune.mjs",
+			"runner.mjs",
+		])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const p = startRunner("rm", 1, homeOf("rm"), path.join(dir, "runner.mjs"), {
 			TEST_AGENT_INFO: LISTED,
@@ -1418,6 +1425,117 @@ describe("runner: [st-contexto] when a session opens, and after a compaction (#5
 		await settled((await send("seis")).id);
 		expect(blocksOf(C)).toHaveLength(3);
 	}, 60_000);
+});
+
+describe("runner: the main checkout follows the remote's default branch (#1706)", () => {
+	const gitEnv = {
+		...process.env,
+		GIT_AUTHOR_NAME: "t",
+		GIT_AUTHOR_EMAIL: "t@t",
+		GIT_COMMITTER_NAME: "t",
+		GIT_COMMITTER_EMAIL: "t@t",
+	};
+	const git = (cwd: string, ...a: string[]) =>
+		execFileSync("git", ["-C", cwd, ...a], { env: gitEnv, stdio: ["ignore", "pipe", "pipe"] })
+			.toString()
+			.trim();
+	const ws = () => path.join(tmp, "rg", "workspace");
+	const seed = () => path.join(tmp, "rg", "seed");
+	const push = (text: string) => {
+		writeFileSync(path.join(seed(), "CLAUDE.md"), text);
+		git(seed(), "commit", "-qam", text.trim());
+		git(seed(), "push", "-q", "origin", "HEAD:main");
+		return git(seed(), "rev-parse", "HEAD");
+	};
+	const sessionOfA = () => {
+		const { sessionId } = JSON.parse(
+			readFileSync(path.join(stateOf("rg"), "conv", `${A}.json`), "utf8"),
+		) as { sessionId: string };
+		return JSON.parse(
+			readFileSync(path.join(stateOf("rg"), "test-agent", `session-${sessionId}.json`), "utf8"),
+		) as { instructionsDelivered?: number };
+	};
+	const checkout = async () =>
+		(
+			(await call("GET", "/agents")).body as Array<{
+				name: string;
+				checkout: { state: string; reason: string | null; summary: string } | null;
+			}>
+		).find((a) => a.name === "rg")?.checkout;
+
+	it("advances when clean (the resume reads the repo's new CLAUDE.md once), and says once why when it cannot", async () => {
+		const remote = path.join(tmp, "rg", "remote.git");
+		mkdirSync(path.join(tmp, "rg"), { recursive: true });
+		execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+		execFileSync("git", ["clone", "-q", remote, seed()], { stdio: "ignore" });
+		writeFileSync(path.join(seed(), "CLAUDE.md"), "v1\n");
+		git(seed(), "add", ".");
+		git(seed(), "commit", "-qm", "v1");
+		git(seed(), "push", "-q", "origin", "HEAD:main");
+		execFileSync("git", ["clone", "-q", remote, ws()], { stdio: "ignore" });
+		// A stale checkout before the first message: opening the session brings it up to date.
+		const v2 = push("v2\n");
+		startRunner("rg", 1, undefined, undefined, { CHECKOUT_EVERY_MS: "0" });
+		const first = await settled((await post("rg", "hola", A)).id);
+		expect(first.state).toBe("done");
+		expect(git(ws(), "rev-parse", "HEAD")).toBe(v2);
+		expect((await checkout())?.state).toBe("updated");
+		expect(sessionOfA().instructionsDelivered ?? 0).toBe(0); // a new session read v2 at its start
+
+		// The repo's CLAUDE.md moves while the session is open: the next turn
+		// syncs, and the session is resumed (history kept) and reads it once.
+		const v3 = push("v3\n");
+		const next = await settled((await post("rg", "después del cambio", A)).id);
+		expect(git(ws(), "rev-parse", "HEAD")).toBe(v3);
+		expect(count(next)).toBe(count(first) + 1);
+		expect(sessionOfA().instructionsDelivered).toBe(1);
+		expect(logs.get("rg")).toMatch(/instructions changed: reopened/);
+		const same = await settled((await post("rg", "sin cambios", A)).id);
+		expect(count(same)).toBe(count(next) + 1);
+		expect(sessionOfA().instructionsDelivered).toBe(1);
+
+		// A local change in a tracked file: nothing moves; the header says it once.
+		writeFileSync(path.join(ws(), "CLAUDE.md"), "local\n");
+		push("v4\n");
+		const behind = await settled((await post("rg", "con cambios locales", A)).id);
+		expect(git(ws(), "rev-parse", "HEAD")).toBe(v3);
+		expect(readFileSync(path.join(ws(), "CLAUDE.md"), "utf8")).toBe("local\n");
+		expect(behind.result_text).toContain(
+			"checkout atrasado 1: hay cambios sin commitear en archivos versionados",
+		);
+		expect(await checkout()).toMatchObject({ state: "behind", reason: "dirty" });
+		expect((await checkout())?.summary).toMatch(/^atrasado · 1 commit detrás de origin\/main/);
+		const again = await settled((await post("rg", "otra vez", A)).id);
+		expect(again.result_text).not.toContain("checkout atrasado");
+	}, 60_000);
+
+	it("an instructions file that changes on every turn: at most one reopen per message, none repeated, history kept, no loop", async () => {
+		const reopened = () =>
+			((logs.get("rg") ?? "").match(/instructions changed: reopened/g) ?? []).length;
+		// Back to clean: the next message syncs (v4) and reopens once for it.
+		execFileSync("git", ["-C", ws(), "checkout", "--", "CLAUDE.md"]);
+		let last = await settled((await post("rg", "limpio", A)).id);
+		for (let k = 1; k <= 3; k++) {
+			const [r0, d0] = [reopened(), sessionOfA().instructionsDelivered ?? 0];
+			// The turn writes a rule: the NEXT message reopens, once.
+			const m = await settled((await post("rg", `escribí .claude/rules/r.md: turno ${k}`, A)).id);
+			expect(m.state).toBe("done");
+			expect(m.attempts).toBe(1);
+			expect(count(m)).toBe(count(last) + 1); // one prompt per message: none repeated, history kept
+			expect(reopened() - r0).toBeLessThanOrEqual(1);
+			expect((sessionOfA().instructionsDelivered ?? 0) - d0).toBe(reopened() - r0);
+			if (k > 1) expect(reopened() - r0).toBe(1);
+			last = m;
+		}
+		// The last write reopens the next message once; after it, nothing more.
+		const r0 = reopened();
+		last = await settled((await post("rg", "sin escribir", A)).id);
+		expect(reopened()).toBe(r0 + 1);
+		const quiet = await settled((await post("rg", "sin escribir otra vez", A)).id);
+		expect(reopened()).toBe(r0 + 1);
+		expect(count(quiet)).toBe(count(last) + 1);
+		runners.get("rg")?.kill("SIGKILL");
+	}, 90_000);
 });
 
 describe("backend shutdown with runners connected", () => {
