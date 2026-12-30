@@ -44,6 +44,18 @@ L=$L node lab.mjs              # c10 c10h c1 c2 c2b c3danger c3 c4 c5 c7 c8 (y c
 | `c9` | Remoto lento detrás de `slowproxy.mjs`. |
 | `c10` y `c10h` | Textos y el encabezado «atrasado» una sola vez. |
 
+## Revalidación de #1734 y #1735 (main e5a8e460)
+
+`c8` y `c9` verifican el arreglo de #1560:
+
+- `c8`: el `fetch-error` se mantiene dentro del umbral, el encabezado lo dice una vez y un fetch correcto lo limpia.
+- `c9`: el corte borra solo los `tmp_pack_*` de ese intento (con un señuelo ajeno que no se toca), no corre gc ni prune, y converge con 120 s.
+
+Dos parches más, solo de laboratorio, aplicados en `$LAB/src/acp-runtime` antes de `lab.sh reset`:
+
+- `FETCH_S = 20` en `checkout.mjs`, para el corte (`C9=a node lab.mjs c9`). Después se vuelve a 120 en `$LAB/ws/.acp-runtime/st/checkout.mjs`; el runner se reinicia solo. Luego se corre `C9=b node lab.mjs c9`.
+- En `test-agent.mjs`, un eco del encabezado «el fetch del checkout principal falló …» (` · checkout fetch-error: …`).
+
 ## Cómo se prepara `c9`
 
 `c9` necesita:

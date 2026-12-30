@@ -19,6 +19,8 @@ import {
 	G,
 	git,
 	L,
+	LAB,
+	procs,
 	logMark,
 	logSince,
 	msgDone,
@@ -44,7 +46,8 @@ import {
 const WAIT = Number(process.env.WAIT_MS ?? 31_000);
 const STATE = `${OUT}/lab-state.json`;
 const S0 = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {};
-const save = () => writeFileSync(STATE, JSON.stringify(S0, null, 1));
+// Merged with what is on disk: two runs (c9 next to the rest) each add their own agents.
+const save = () => writeFileSync(STATE, JSON.stringify({ ...(existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : {}), ...S0 }, null, 1));
 const ONLY = process.argv.slice(2);
 
 async function newAgent(name, runtime, { model, login = false, slots = 1 } = {}) {
@@ -434,46 +437,60 @@ C.c7 = async () => {
 	await trigger(a);
 };
 C.c8 = async () => {
+	// #1734 (main e5a8e460): a failed fetch keeps «error de fetch» inside the threshold, says it once in
+	// the header even with nothing behind, and only a correct fetch clears it.
 	const a = T();
 	const { ws } = a;
 	const { bare, mg } = S0.TR;
-	// (a) remote down while the checkout is at the level of the last fetch
+	const FNOTE = /checkout fetch-error: el fetch del checkout principal falló \(comprobado con git [^)]*\): no se sabe si está al nivel de origin\/main/;
 	await sleep(WAIT);
 	renameSync(bare, `${bare}.off`);
-	const r1 = await trigger(a);
+	const X = await newConv("c8 X");
+	const r1 = await trigger(a, "hola 1", X);
 	const s1 = await snap(a.name, ws);
-	check("remote gone, nothing new known → fetch-error, never «al día»", ok3(s1, "fetch-error") && !/al día/.test(s1.api.summary), { api: s1.api, fetched: r1.fetched });
-	// (b) within CHECKOUT_EVERY_MS of that failed attempt: an opening checks without fetching
-	const r2 = await trigger(a);
+	check("(a) remote gone, nothing behind → fetch-error, never «al día»; header says it", ok3(s1, "fetch-error") && !/al día/.test(s1.api.summary) && FNOTE.test(r1.text), { fetchAttempts: r1.fetched, api: s1.api, header: short(r1.text.slice(r1.text.indexOf("checkout fetch-error")), 300) });
+	const r2 = await trigger(a, "hola 2");
 	const s2 = await snap(a.name, ws);
 	const st2 = stateFile(ws);
-	check("an opening right after a failed fetch (threshold) still does not say «al día»", s2.api.state !== "current" && !/al día/.test(s2.api.summary), { api: s2.api, fetchTriedAt: st2.fetchTriedAt, fetchedAt: st2.fetchedAt, fetched: r2.fetched });
-	// (c) remote down with commits already fetched (behind > 0): header says «atrasado»
+	check("(b) another opening inside the threshold (no fetch) → still fetch-error, not current", ok3(s2, "fetch-error") && !/al día/.test(s2.api.summary) && st2.fetchTriedAt !== st2.fetchedAt, { api: s2.api, fetchTriedAt: st2.fetchTriedAt, fetchedAt: st2.fetchedAt, log: r2.log.filter((l) => /checkout:/.test(l)) });
+	await sleep(WAIT);
+	const r3 = await trigger(a, "hola 3", X);
+	const s3 = await snap(a.name, ws);
+	check("(c) same session, next check (fetch fails again) → fetch-error, header NOT repeated", ok3(s3, "fetch-error") && !/checkout fetch-error/.test(r3.text) && r3.log.some((l) => /checkout: error de fetch/.test(l)), { api: s3.api, reply: short(r3.text, 300), log: r3.log.filter((l) => /checkout:/.test(l)) });
 	renameSync(`${bare}.off`, bare);
+	const r4 = await trigger(a, "hola 4");
+	const s4 = await snap(a.name, ws);
+	check("(d) remote back, still inside the threshold (no fetch yet) → still fetch-error", ok3(s4, "fetch-error"), { api: s4.api?.summary, log: r4.log.filter((l) => /checkout:/.test(l)) });
+	await sleep(WAIT);
+	const f0 = fetches();
+	const r5 = await trigger(a, "hola 5");
+	const s5 = await snap(a.name, ws);
+	check("(e) past the threshold, a correct fetch clears it → current", ok3(s5, "current") && fetches() - f0 === 1, { api: s5.api?.summary, fetched: fetches() - f0 });
+	// (f) failed fetch with commits already known (behind > 0): header «atrasado … el fetch falló»
 	push(mg, "c8 a");
-	G(ws, "fetch", "-q", "origin"); // what an earlier fetch brought
+	G(ws, "fetch", "-q", "origin");
 	renameSync(bare, `${bare}.off`);
 	await sleep(WAIT);
-	const r3 = await trigger(a);
-	const s3 = await snap(a.name, ws);
-	check("fetch failed with commits already known → fetch-error with behind, nothing moved", ok3(s3, "fetch-error") && s3.api.behind >= 1, { api: s3.api, header: short(r3.text, 400) });
-	check("its header says «atrasado … porque el fetch falló»", /checkout atrasado \d+: el fetch falló/.test(r3.text), short(r3.text, 400));
-	// (d) unreachable host (connection refused) instead of a missing path
+	const r6 = await trigger(a);
+	const s6 = await snap(a.name, ws);
+	check("(f) fetch failed with commits already known → fetch-error with behind, nothing moved; header «atrasado … el fetch falló»", ok3(s6, "fetch-error") && s6.api.behind >= 1 && /checkout atrasado \d+: el fetch falló/.test(r6.text), { api: s6.api, header: short(r6.text, 400) });
+	// (g) unreachable host (connection refused)
 	renameSync(`${bare}.off`, bare);
 	G(ws, "remote", "set-url", "origin", "git://127.0.0.1:20298/t.git");
 	await sleep(WAIT);
-	const t0 = Date.now();
 	await trigger(a);
-	const s4 = await snap(a.name, ws);
-	check("connection refused → fetch-error", ok3(s4, "fetch-error"), { api: s4.api, ms: Date.now() - t0 });
+	const s7 = await snap(a.name, ws);
+	check("(g) connection refused → fetch-error", ok3(s7, "fetch-error"), { api: s7.api?.summary });
 	G(ws, "remote", "set-url", "origin", bare);
 	await sleep(WAIT);
 	await trigger(a);
-	note("restored", (await snap(a.name, ws)).api?.summary);
+	const s8 = await snap(a.name, ws);
+	check("(h) remote fixed, past the threshold → updated", ok3(s8, "updated"), s8.api?.summary);
 };
 C.c9 = async () => {
-	// The 20 s fetch timeout: W's origin is the 200 MB-behind repo (2000 objects) behind slowproxy.mjs
-	// (127.0.0.1:20291 → git daemon 20290, RATE B/s). Times: created → started (claim) → finished.
+	// #1735 (main e5a8e460): W's origin is the 200 MB-behind repo (2000 objects) behind slowproxy.mjs
+	// (127.0.0.1:20291 → git daemon 20290, 4 MB/s). (a) with FETCH_S lowered to 20 in the lab copy;
+	// (b, c9b) with the real 120 s. Times: claim (started_at) → finished_at.
 	const D = `${L}/git/daemon`;
 	if (!S0.W) {
 		S0.W = await newAgent(`${S0.T.name.slice(0, -1)}w`, "st-test-agent", { slots: 2 });
@@ -485,34 +502,53 @@ C.c9 = async () => {
 		save();
 	}
 	const W = S0.W;
-	const tmp = () => sh(`ls '${W.ws}/.git/objects/pack' | grep -c '^tmp_pack' ; du -sm '${W.ws}/.git' | cut -f1`, W.ws).out.split("\n");
+	const PACK = `${W.ws}/.git/objects/pack`;
+	const DECOY = `${PACK}/tmp_pack_DECOYqa1707`;
+	if (!existsSync(DECOY)) writeFileSync(DECOY, `decoy of another git, not of the sync ${Date.now()}\n`);
+	const decoy0 = sha256(DECOY);
+	const tmpList = () => sh(`ls -A '${PACK}' | grep '^tmp_pack' || true`).out.split("\n").filter(Boolean);
+	const gitMB = () => Number(sh(`du -sm '${W.ws}/.git' | cut -f1`).out);
 	const times = (id) => {
 		const m = row(id);
-		const c = Date.parse(`${m.created_at.replace(" ", "T")}Z`);
-		return { slot: m.slot, claimToFinishMs: Date.parse(m.finished_at) - Date.parse(m.started_at), createdToFinishMs: Date.parse(m.finished_at) - c, state: m.state };
+		return { slot: m.slot, claimToFinishMs: Date.parse(m.finished_at) - Date.parse(m.started_at), state: m.state };
 	};
-	const one = async (label) => {
-		const t0 = Date.now();
-		const r = await trigger(W);
+	// Every git process of W's agent while a sync runs: any gc/prune/repack would show here.
+	const sampler = () => {
+		const seen = new Set();
+		const iv = setInterval(() => {
+			for (const p of procs()) if (p.home === `${W.dir}/home` && /\bgit\b|git-/.test(p.cmd)) seen.add(p.cmd.replace(/\s+/g, " ").slice(0, 120));
+			for (const f of tmpList()) seen.add(`pack dir: ${f}`);
+		}, 100);
+		return () => (clearInterval(iv), [...seen]);
+	};
+	const one = async (label, conv) => {
+		const before = tmpList();
+		const stop = sampler();
+		const r = await trigger(W, "hola", conv);
+		const gits = stop();
 		const s = await snap(W.name, W.ws);
-		const [n, mb] = tmp();
-		const out = { label, wallMs: Date.now() - t0, ...times(r.id), api: { state: s.api?.state, behind: s.api?.behind, summary: s.api?.summary }, header: /checkout atrasado/.test(r.text), tmpPacks: Number(n), gitMB: Number(mb), head: s.head };
+		const out = { label, ...times(r.id), api: { state: s.api?.state, reason: s.api?.reason, behind: s.api?.behind, summary: s.api?.summary }, header: short(r.text.slice(Math.max(0, r.text.indexOf("checkout"))), 260), tmpBefore: before, tmpAfter: tmpList(), decoy: sha256(DECOY) === decoy0, gitMB: gitMB(), head: s.head, gits, during: gits.filter((c) => c.startsWith("pack dir: ")), gcOrPrune: gits.filter((c) => /(^|\/|\s)git(\s+-c\s+\S+)*\s+(gc|prune|repack|maintenance|prune-packed)(\s|$)|git-(gc|prune|repack)\b/.test(c)) };
 		note(`c9 ${label}`, out);
 		return out;
 	};
-	const a1 = await one("1st opening, slow remote");
-	check("fetch over 20 s → fetch-error, never «al día», turn delayed ~20 s", a1.api.state === "fetch-error" && !/al día/.test(a1.api.summary) && a1.claimToFinishMs >= 19_000, a1);
-	const a2 = await one("2nd opening right after (inside the threshold, no fetch)");
-	check("inside the threshold after a timed-out fetch: still not «al día»", a2.api.state !== "current", a2);
-	await sleep(WAIT);
-	const t0 = Date.now();
-	const [ca, cb] = [await newConv("c9 a"), await newConv("c9 b")];
-	const [ma, mb] = await Promise.all([send(W.name, "hola a", { conv: ca }), send(W.name, "hola b", { conv: cb })]);
-	await msgDone(ma.id);
-	await msgDone(mb.id);
-	const [n3, mb3] = tmp();
-	note("c9 two openings at once after the threshold (2 slots)", { a: times(ma.id), b: times(mb.id), wallMs: Date.now() - t0, tmpPacks: Number(n3), gitMB: Number(mb3), api: (await agentRow(W.name)).checkout?.summary });
-	check("every retry starts over and times out again; garbage grows", Number(n3) >= 2, { tmpPacks: n3, gitMB: mb3 });
+	const bound = Number(/^export const FETCH_S = (\d+)/m.exec(readFileSync(`${LAB}/ws/.acp-runtime/st/checkout.mjs`, "utf8"))?.[1]);
+	if (process.env.C9 !== "b") {
+		const conv = await newConv("c9 cut");
+		const a1 = await one(`cut 1 (FETCH_S ${bound})`, conv);
+		check("(a) fetch over the bound → fetch-error, reason fetch-timeout, «el fetch superó el tope»", a1.api.state === "fetch-error" && a1.api.reason === "fetch-timeout" && /el fetch superó el tope/.test(a1.api.summary) && a1.claimToFinishMs >= bound * 1000, a1);
+		check("(a) no tmp_pack_* of that attempt left; the decoy stays byte for byte; no gc/prune/repack ran", a1.tmpAfter.length === 1 && a1.tmpAfter[0] === "tmp_pack_DECOYqa1707" && a1.decoy && a1.gcOrPrune.length === 0, { before: a1.tmpBefore, during: a1.during, after: a1.tmpAfter, decoy: a1.decoy, gits: a1.gits });
+		check("(a) header says it once («no se sabe si está al nivel», with the bound)", /checkout fetch-error: el fetch del checkout principal falló[^)]*el fetch superó el tope/.test(a1.header), a1.header);
+		await sleep(WAIT);
+		const a2 = await one("cut 2 (retry past the threshold, same session)", conv);
+		check("(a) retry cut again: still nothing left, garbage does not grow, header not repeated", a2.api.reason === "fetch-timeout" && a2.tmpAfter.length === 1 && a2.decoy && a2.gcOrPrune.length === 0 && !/checkout fetch-error/.test(a2.header) && a2.gitMB <= a1.gitMB + 1, { a1MB: a1.gitMB, a2MB: a2.gitMB, after: a2.tmpAfter, header: a2.header });
+	}
+	if (process.env.C9 !== "a") {
+		check("(b) the lab copy runs with the real bound", bound === 120, bound);
+		await sleep(WAIT);
+		const b1 = await one(`converge (FETCH_S ${bound})`);
+		check("(b) with 120 s the fetch finishes → updated; only the decoy left", b1.api.state === "updated" && b1.tmpAfter.length === 1 && b1.decoy, b1);
+		note("c9 (b) numbers", { claimToFinishMs: b1.claimToFinishMs, gitMB: b1.gitMB, developer: "53 s, 192 MB" });
+	}
 };
 C.c10 = async () => {
 	// U never had a message of its main checkout: GET /agents → checkout null; st status from a work says «desconocido».
