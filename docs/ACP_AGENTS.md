@@ -2173,13 +2173,13 @@ created. A `projectId` is 400 `manager-no-project`; a name another agent has is 
 «Pantalla inicial» (Cuenta) is stored per account: `homeScreen` in `GET /api/auth/status`, written by
 `PUT /api/auth/home-screen` (`manager` needs a Manager: 409 `no-manager`).
 
-## 4l. Project instructions (#1709, v64)
+## 4l. Project instructions (#1709, v65)
 
 One optional text per project, written by the person in **Ajustes del proyecto › Instrucciones
 para los agentes**, that reaches every agent of that project without depending on the repo, a
 checkout or a work: a main conversation, an existing or new work, an agent with no repo alike.
 
-- **Storage and limits**: `projects.instructions` (v64, `''` = none). Markdown as plain text, up to
+- **Storage and limits**: `projects.instructions` (v65, `''` = none). Markdown as plain text, up to
   4 000 characters (code points); line ends normalized to LF, trailing blanks dropped, control
   characters refused except line break and tab (`projects/directory.ts`). Written only through
   `PATCH /api/projects/:pid {instructions}` with the person's cookie (API.md); an agent's token

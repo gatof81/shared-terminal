@@ -766,7 +766,13 @@ describe("db:migrate-check (release gate)", () => {
 				quietTo: "08:00",
 				updatedAt: null,
 			},
-			applied: [{ version: 61 }, { version: 62 }, { version: 63 }, { version: 64 }, { version: 65 }],
+			applied: [
+				{ version: 61 },
+				{ version: 62 },
+				{ version: 63 },
+				{ version: 64 },
+				{ version: 65 },
+			],
 		});
 	});
 

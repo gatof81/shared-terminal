@@ -25,14 +25,14 @@ messages, tasks and shared files stay in the database (and in backups).
 
 A foreign or missing project is the same 404.
 
-**Shared instructions (#1709, v64).** `projects.instructions`: one optional text the person writes in
+**Shared instructions (#1709, v65).** `projects.instructions`: one optional text the person writes in
 Ajustes del proyecto › Instrucciones para los agentes, that every agent of the project receives in its
 protocol from its next message — without depending on the repo or a checkout. Markdown as plain
 text, up to 4 000 characters (code points); CRLF becomes LF, trailing blanks are dropped, control and
 bidi-override characters are refused except a line break and a tab (400 `invalid-instructions`); `''`
 removes them. Only the person's cookie writes them. Agents read the ones of their own project only
 (`st instructions`); how they enter the protocol, are replaced and withdrawn:
-[ACP_AGENTS.md §4l](./ACP_AGENTS.md#4l-project-instructions-1709-v64).
+[ACP_AGENTS.md §4l](./ACP_AGENTS.md#4l-project-instructions-1709-v65).
 
 Agents join or leave a project with `PATCH /api/acp/agents/:name {projectId | null}`, or at creation
 with `acpAgent.projectId` on `POST /api/sessions`.
