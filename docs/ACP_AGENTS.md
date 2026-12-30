@@ -2209,6 +2209,28 @@ checkout or a work: a main conversation, an existing or new work, an agent with 
 - The Manager's own preferences (§4k, «Instrucciones» of its profile) are a different text, of the
   person for their Manager; nothing here changes them.
 
+## 4m. Instruction layers: what belongs where (#1712)
+
+Seven places shape what an agent does. Each has one job; a rule lives in exactly one of them.
+
+| Layer | Owns | Lives in | Reaches the agent |
+| --- | --- | --- | --- |
+| **Backend** | Effective permissions and mandatory restrictions: what a token may read or write, project isolation, budgets, secrets | Code and database | Always: it is enforcement, not text |
+| **Protocol** | Behaviour every agent of every project follows: messages, tasks, works, waits, disk, secrets by name | The runner (`acp-runtime/runner.mjs`) | Every session; a changed text arrives once on resume |
+| **Project** | Operating policies shared by one team: review circuit, who merges, release rules, standing authorizations, reporting format | `projects.instructions` (§4l), edited in Ajustes del proyecto › Instrucciones para los agentes; agents read it with `st instructions` | Every session of that project's agents, checkout or not, as the `[st-proyecto]` section of the protocol; a changed or withdrawn text arrives once |
+| **Agent** | Identity, specialisation and responsibilities of one agent | `~/.claude/CLAUDE.md` (edited in Shared Terminal) | Sessions of that agent; a change resumes the session |
+| **Repository** | Technical conventions of the code: commands, architecture, invariants, style | `CLAUDE.md` and `.claude/rules/` in the repo | Sessions whose working directory is a checkout of it, at that checkout's commit |
+| **Skills** | Procedures: how to do a recurring kind of task | Runtime, repo, or the agent's own | On demand, when invoked |
+| **Memory** | Knowledge and experience: facts, preferences, lessons | The agent's memory, project knowledge (`st know`) | Recalled by relevance |
+
+Rules of precedence:
+
+- **Instructions never replace backend controls.** A restriction that must hold is enforced by the backend or by the runner's session options; text only explains it. If a text and the backend disagree, the backend is what happens.
+- **Memory informs; it does not authorize.** A memory entry never widens a permission or lifts a restriction because it is more recent. An authorization the person gave is formalised in the layer that owns it (project policy, or the agent's instructions) — memory may point to it, with its date and scope.
+- **The narrower layer specialises, it does not contradict.** Agent instructions refine project policy for one role; they do not override it. A conflict is a defect to fix in the text, not something the agent resolves by picking the newest.
+- **One home per rule.** A rule repeated in two layers drifts. The other layers link to it or say nothing.
+- **Operating policy does not live in the repository.** What depends on the team rather than on the code belongs to the project layer: a repo file reaches only agents with an up-to-date checkout, and a team without a repo never sees it.
+
 ## 5. Agent ↔ agent: the `st` CLI
 
 Inside an agent session, `st` is on the runner's `PATH` and calls the same API with the agent's token
