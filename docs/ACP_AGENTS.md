@@ -2171,9 +2171,10 @@ The connectors connected to the Claude account (claude.ai) are **off** in every 
 the person turns them on for that agent: `acp_agents.account_connectors` (0 by default;
 `PATCH /api/acp/agents/:name {accountConnectors: boolean}`, `GET /agents` → `accountConnectors`; in
 «Ajustes del agente», *Conectores de la cuenta*). The claim carries the setting (`X-ST-Connectors`:
-`1` on, anything else off) and the runner puts `ENABLE_CLAUDEAI_MCP_SERVERS=false` in the session's
-env (`_meta.claudeCode.options.env`) of `session/new` and `session/resume` unless it is `1` — the
-restriction lives in what the runner sends, not in a settings file the agent can write. A change
+`1` on, anything else off) and, unless it is `1`, the runner sends them off two ways in
+`_meta.claudeCode.options` of `session/new` and `session/resume`: `ENABLE_CLAUDEAI_MCP_SERVERS=false` in
+the session's `env` and `disableClaudeAiConnectors: true` in its `settings` (merged into the profile's).
+Surface reduction, not a boundary ([SECURITY.md → ACP agents](./SECURITY.md#acp-agents)). A change
 reopens the session (resumed, its context kept) on the agent's next message, like a protocol change,
 never with an open task. All or nothing: choosing connectors one by one is not offered. A Manager
 never gets them: the route answers 409 `manager-connectors-off`, the claim says `0`, and the runner

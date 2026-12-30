@@ -927,7 +927,13 @@ async function openSession(msg, profile, connectors) {
 	// docs/design/etapa-7/medicion-e5-e2.md §2). Sent on new AND resume: the
 	// adapter takes its options from each request — the profile's too (measured
 	// on resume against claude-agent-acp 0.108.0, #1084).
-	const _meta = { claudeCode: { options: { ...options, env: sessionEnv, promptSuggestions: false } } };
+	// The connectors off a second way too (#1705): the setting in the options'
+	// own settings, which the agent does not write — a settings file of its own
+	// can set env vars for the session, and a `true` of this one in any settings
+	// source applies. Merged into the profile's settings (the Manager's hook and
+	// memory dir), never replacing them.
+	const settings = accountConnectors ? options.settings : { ...options.settings, disableClaudeAiConnectors: true };
+	const _meta = { claudeCode: { options: { ...options, ...(settings ? { settings } : {}), env: sessionEnv, promptSuggestions: false } } };
 	const hash = protocolHash(protocol);
 	let sessionId;
 	let saved = existsSync(file) ? readSession(file) : null;
