@@ -7,7 +7,17 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -31,7 +41,7 @@ interface Checkout {
 	check: (
 		cwd: string,
 		stateDir: string,
-		o: { opening: boolean; everyMs: number; waitS?: number },
+		o: { opening: boolean; everyMs: number; waitS?: number; fetchS?: number },
 	) => Promise<{ c: State; ran: boolean }>;
 	hold: (stateDir: string, file: string, o?: { shared?: boolean; waitS?: number }) => Promise<Lock>;
 	summary: (c: Record<string, unknown> | null) => string;
@@ -281,6 +291,55 @@ describe("the main checkout's sync", () => {
 		expect(await s.sync()).toMatchObject({ state: "fetch-error", behind: 0 });
 	});
 
+	it("within the bound after a failed fetch: still «error de fetch», never «al día», until a fetch succeeds (#1734)", async () => {
+		const r = fresh();
+		const away = `${r.remote}.away`;
+		renameSync(r.remote, away);
+		const first = await r.sync();
+		expect(first).toMatchObject({ state: "fetch-error", behind: 0, fetchedAt: null });
+		// Opened again within the bound: no fetch, the failure stands.
+		const again = (await m.check(r.ws, r.state, { opening: true, everyMs: 3_600_000 })).c;
+		expect(again).toMatchObject({ state: "fetch-error", behind: 0, fetchedAt: null });
+		expect(m.summary({ ...again })).toMatch(/^error de fetch · .*último fetch correcto nunca$/);
+		// The header says it even when what was fetched last shows nothing behind.
+		expect(m.headerNote({ ...again })).toMatch(
+			/^el fetch del checkout principal falló .*no se sabe si está al nivel de origin\/main/,
+		);
+		renameSync(away, r.remote);
+		r.push("v2\n");
+		const ok = await r.sync();
+		expect(ok).toMatchObject({ state: "updated", behind: 0, fetchedAt: ok.checkedAt });
+		expect((await m.check(r.ws, r.state, { opening: true, everyMs: 3_600_000 })).c).toMatchObject({
+			state: "current",
+		});
+	});
+
+	it("a fetch cut by its bound: its own reason, and only the tmp_pack_* it left are removed (#1735)", async () => {
+		const r = fresh();
+		r.push("v2\n");
+		const packs = path.join(r.ws, ".git", "objects", "pack");
+		writeFileSync(path.join(packs, "tmp_pack_before"), "x");
+		// An upload-pack that hangs once the fetch has started writing its pack, as
+		// a slow link does: the half-received pack is what timeout leaves.
+		const slow = path.join(r.dir, "slow-upload-pack");
+		writeFileSync(slow, `#!/bin/sh\n: > '${path.join(packs, "tmp_pack_cut")}'\nsleep 30\n`);
+		chmodSync(slow, 0o755);
+		git(r.ws, "config", "remote.origin.uploadpack", slow);
+		const t0 = Date.now();
+		const c = (await m.check(r.ws, r.state, { opening: true, everyMs: 0, fetchS: 1 })).c;
+		expect(Date.now() - t0).toBeLessThan(15_000);
+		expect(c).toMatchObject({ state: "fetch-error", reason: "fetch-timeout", fetchedAt: null });
+		expect(m.summary({ ...c })).toContain("el fetch no terminó en 60 s");
+		expect(readdirSync(packs).filter((f) => f.startsWith("tmp_pack_"))).toEqual([
+			"tmp_pack_before",
+		]);
+		// Within the bound, the reason stays with the failure.
+		expect((await m.check(r.ws, r.state, { opening: true, everyMs: 3_600_000 })).c).toMatchObject({
+			state: "fetch-error",
+			reason: "fetch-timeout",
+		});
+	});
+
 	it("without origin: desconocido; not a repo (or a subdirectory of one): no es repo", async () => {
 		const r = fresh();
 		git(r.ws, "remote", "remove", "origin");
@@ -390,7 +449,9 @@ describe("the main checkout's sync", () => {
 		expect(m.summary(updated)).toContain("último fetch correcto nunca");
 		expect(m.headerNote(updated)).toBeNull();
 		expect(m.headerNote({ state: "current" })).toBeNull();
-		expect(m.headerNote({ state: "fetch-error", behind: 0 })).toBeNull();
+		expect(m.headerNote({ state: "fetch-error", behind: 0, default: "main" })).toMatch(
+			/^el fetch del checkout principal falló/,
+		);
 		expect(m.headerNote({ state: "fetch-error", behind: 2, default: "main" })).toMatch(
 			/porque el fetch falló/,
 		);

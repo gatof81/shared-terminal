@@ -23,7 +23,8 @@ export const SYNC_LOCK = "checkout.sync.lock";
 export const TURN_LOCK = "checkout.turn.lock";
 export const STATE_FILE = "checkout.json";
 
-// $1 = state dir (the turn lock), $2 = 1 to fetch first. Run with cwd = the
+// $1 = state dir (the turn lock), $2 = 1 to fetch first (`failed`: no fetch,
+// the last one failed — #1734), $3 = the fetch's bound in seconds. Run with cwd = the
 // main checkout, under SYNC_LOCK. Prints key=value lines; never changes
 // anything but HEAD's branch (and its files) by `git merge --ff-only`, and the
 // remote-tracking refs by the fetch. Hooks off for the merge: nobody is there
@@ -38,12 +39,32 @@ export const STATE_FILE = "checkout.json";
 // upon. A path collides when it exists in any form (file, directory, link), or
 // when one of its parents is not a directory, and HEAD does not track it. A
 // name git quotes (a newline, a quote) is taken as a collision, unchecked.
-export const SYNC = String.raw`dir=$1 fetch=$2
+//
+// A fetch cut by its bound (#1735): timeout kills git and its index-pack, which
+// leaves its half-received pack as objects/pack/tmp_pack_* — nothing removes it
+// with gc off, and every attempt starts over and leaves another. So, after a
+// cut, the tmp_pack_* that were not there before it are removed; never gc or
+// prune. A git of the agent's own fetching in the same instant would lose its
+// temporary pack too and fail (it is retried); one that was there before stays.
+export const SYNC = String.raw`dir=$1 fetch=$2 fetch_s=$3
 top=$(git rev-parse --show-toplevel 2>/dev/null)
 [ -n "$top" ] && [ "$top" = "$(pwd -P)" ] || { echo state=not-repo; exit 0; }
 if ! git remote get-url origin >/dev/null 2>&1; then echo state=unknown; echo reason=no-origin; exit 0; fi
 if [ "$fetch" = 1 ]; then
-	if timeout 20 git -c gc.auto=0 -c maintenance.auto=false fetch --quiet origin >/dev/null 2>&1; then echo fetch=ok; else echo fetch=failed; fetch=failed; fi
+	packs=$(git rev-parse --git-path objects/pack)
+	before=$(ls -A "$packs" 2>/dev/null | grep '^tmp_pack_')
+	timeout "$fetch_s" git -c gc.auto=0 -c maintenance.auto=false fetch --quiet origin >/dev/null 2>&1
+	rc=$?
+	if [ "$rc" = 0 ]; then echo fetch=ok; else
+		echo fetch=failed; fetch=failed
+		if [ "$rc" = 124 ]; then
+			echo reason=fetch-timeout
+			for f in "$packs"/tmp_pack_*; do
+				[ -f "$f" ] || continue
+				printf '%s\n' "$before" | grep -qxF -- "$(basename -- "$f")" || rm -f -- "$f"
+			done
+		fi
+	fi
 fi
 ref=$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) || { echo state=unknown; echo reason=no-origin-head; exit 0; }
 default=$(printf '%s' "$ref" | sed 's#^refs/remotes/origin/##')
@@ -99,10 +120,15 @@ export function parse(stdout) {
 	return r;
 }
 
+// The fetch's bound (#1735): a big delta on a slow link took 51 s in #1707's lab;
+// the whole script gets a minute more (its checks), and a slot waiting on
+// another's sync waits longer than that (check's waitS).
+export const FETCH_S = 60;
+
 /** Runs the script in `cwd` (the caller holds SYNC_LOCK); resolves the parsed lines, never rejects. */
-export function runScript(cwd, stateDir, fetch) {
+export function runScript(cwd, stateDir, fetch, fetchS = FETCH_S) {
 	return new Promise((resolve) => {
-		execFile("sh", ["-c", SYNC, "sh", stateDir, fetch ? "1" : "0"], { cwd, timeout: 60_000 }, (err, stdout, stderr) => {
+		execFile("sh", ["-c", SYNC, "sh", stateDir, String(fetch), String(fetchS)], { cwd, timeout: (fetchS + 60) * 1000 }, (err, stdout, stderr) => {
 			const r = parse(stdout);
 			if (err && !r.state) resolve({ state: "unknown", reason: "check-failed", detail: String(stderr || err.message).trim().slice(0, 300) });
 			else resolve(r);
@@ -175,7 +201,7 @@ function writeState(stateDir, c) {
  * the state now, and whether THIS call checked — one that found another sync
  * running waited for it and takes its outcome.
  */
-export async function check(cwd, stateDir, { opening, everyMs, waitS = 90 }) {
+export async function check(cwd, stateDir, { opening, everyMs, waitS = 150, fetchS = FETCH_S }) {
 	const lock = await hold(stateDir, SYNC_LOCK);
 	if (!lock.held) {
 		if (!lock.busy)
@@ -189,11 +215,16 @@ export async function check(cwd, stateDir, { opening, everyMs, waitS = 90 }) {
 		const since = (iso) => (iso ? Date.now() - Date.parse(iso) : Number.POSITIVE_INFINITY);
 		if (!opening && since(prev?.checkedAt) < everyMs) return { c: prev, ran: false };
 		const fetch = since(prev?.fetchTriedAt) >= everyMs;
+		// Within the bound after a failed fetch (#1734): no fetch, and still
+		// «error de fetch» (with its reason), never «al día» on refs that may be
+		// stale, until a fetch succeeds. A fetch that went well sets both times equal.
+		const failed = !fetch && prev?.fetchTriedAt != null && prev.fetchTriedAt !== prev.fetchedAt;
 		const at = new Date().toISOString();
-		const r = await runScript(cwd, stateDir, fetch);
+		const r = await runScript(cwd, stateDir, fetch ? 1 : failed ? "failed" : 0, fetchS);
+		const kept = failed && r.state === "fetch-error";
 		const c = {
 			state: r.state,
-			reason: r.reason ?? null,
+			reason: r.reason ?? (kept ? (prev.reason ?? null) : null),
 			head: r.head ?? null,
 			target: r.target ?? null,
 			default: r.default ?? null,
@@ -204,7 +235,8 @@ export async function check(cwd, stateDir, { opening, everyMs, waitS = 90 }) {
 			detail: r.detail ?? null,
 			checkedAt: at,
 			fetchedAt: r.fetch === "ok" ? at : (prev?.fetchedAt ?? null),
-			fetchTriedAt: fetch ? at : (prev?.fetchTriedAt ?? null),
+			// Only when the script got to fetch: before it (no origin, not a repo) nothing was tried.
+			fetchTriedAt: r.fetch ? at : (prev?.fetchTriedAt ?? null),
 		};
 		writeState(stateDir, c);
 		return { c, ran: true };
@@ -232,6 +264,8 @@ export function reasonText(c) {
 			return "origin/HEAD no está definido (la rama por defecto del remoto es desconocida)";
 		case "no-head":
 			return "el repo no tiene commits";
+		case "fetch-timeout":
+			return `el fetch no terminó en ${FETCH_S} s`;
 		case "check-failed":
 			return `la comprobación falló: ${c.detail ?? "?"}`;
 		case "other-branch":
@@ -279,10 +313,16 @@ export function summary(c) {
 	return parts.join(" · ");
 }
 
-/** The header's words when the checkout was left behind (or its fetch failed with it behind); null otherwise. */
+/** The header's words when the checkout was left behind or its fetch failed; null otherwise. */
 export function headerNote(c) {
-	if (c?.state !== "behind" && !(c?.state === "fetch-error" && c.behind > 0)) return null;
-	const why = c.state === "behind" ? reasonText(c) : "el fetch falló";
+	if (c?.state === "fetch-error" && !(c.behind > 0))
+		// Up to date with what was fetched last, but that may be old (#1734).
+		return (
+			`el fetch del checkout principal falló (comprobado con git ${hhmm(c.checkedAt)}, último fetch correcto ${hhmm(c.fetchedAt)}${c.reason ? `: ${reasonText(c)}` : ""}): ` +
+			`no se sabe si está al nivel de origin/${c.default ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama por defecto`
+		);
+	if (c?.state !== "behind" && c?.state !== "fetch-error") return null;
+	const why = c.state === "behind" ? reasonText(c) : c.reason ? reasonText(c) : "el fetch falló";
 	return (
 		`el checkout principal quedó atrasado (comprobado con git ${hhmm(c.checkedAt)}): ${c.behind ?? "?"} commits detrás de origin/${c.default ?? "?"}; ` +
 		`no avanzó solo porque ${why ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama por defecto`

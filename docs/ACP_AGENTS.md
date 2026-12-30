@@ -422,8 +422,12 @@ isolation.
 `refs/remotes/origin/HEAD` (the same base a work is made from), for a message in the main checkout
 only (a conversation's session, never a work's), before its session is opened: always when the slot is
 about to open or resume that session, else once the last check (any slot's) is older than
-`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 20 git fetch --quiet origin`) runs at those points
-only, when its last attempt is older than that bound. It advances only if ALL hold: the workspace is a
+`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 60 git fetch --quiet origin`) runs at those points
+only, when its last attempt is older than that bound; a fetch cut by it is `fetch-error` with its own
+reason (`fetch-timeout`, «el fetch no terminó en 60 s») and the `objects/pack/tmp_pack_*` that were
+not there before it are removed (its half-received pack; never `gc` or `prune`) (#1735). Within the
+bound after a failed fetch the state stays `fetch-error` (behind counted against the refs fetched
+last) until a fetch succeeds, never «al día» (#1734). It advances only if ALL hold: the workspace is a
 repo's root; no operation in progress (`index.lock`, `MERGE_HEAD`, `rebase-merge`, `rebase-apply`,
 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`); nothing changed in tracked files or the index; no
 untracked **or ignored** path on disk that the target adds (or a parent of one that is not a
@@ -448,7 +452,8 @@ its own name: `current` (al día: HEAD at the target or ahead), `updated` (actua
 (atrasado, with the reason that blocks it), `fetch-error` (error de fetch: nothing touched, never
 «al día»), `unknown` (desconocido: never checked — `checkout: null` — or the check failed, or no
 `origin`/`origin/HEAD`) and `not-repo` (no es repo). The header tells a session only that the checkout
-was **left behind** and why (a failed fetch with it behind included), once per change of state per
+was **left behind** and why, or that its fetch failed (even with nothing behind as far as it knows:
+what was fetched last may be old), once per change of state per
 session (its file's `checkoutSeen`). Merge events are not used: the 10-minute bound is the only
 trigger besides opening a session.
 
