@@ -283,7 +283,7 @@ el encabezado falso, la memoria por directorio (§7 de CX·3, **[S]**) y `works`
 ### 7.3 Migración
 
 Lo que el diff de esquema de `restore-test` debería mostrar, ni más ni menos: la tabla `project_links` con
-su índice y su trigger de archivo (calcado del de `manager_projects`, `migrations.ts:1463-1495`); las
+su índice y su trigger de archivo (calcado del de `manager_projects`, `migrations.ts:1463-1484`); las
 columnas `projects.lead`, `acp_agents.description`, `conversations.origin_project_id` y
 `origin_conversation_id`, todas `NULL` por defecto. **No es solo aditiva** si la respuesta cambia de tema:
 la respuesta la escribe el trigger `trg_agent_message_reply`, que hoy copia el tema del pedido y ya se
