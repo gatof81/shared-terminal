@@ -278,8 +278,7 @@ kit_db_auto() {
 	fi
 }
 # LOG_LEVEL=warn: a process of the SQLite build logs "[db] … open" on stdout before its answer, and every caller
-# compares the answer exactly. dbQuery || d1Query: R26 runs its preflight against the build that still exports
-# d1Query and its verify against the one that exports dbQuery; the release after R26 keeps dbQuery alone.
+# compares the answer exactly.
 # q <SQL> [param...] — JSON rows on stdout; "ERR …" on failure (callers compare exact strings, so an error
 # never passes as an expected answer). With KIT_DB=stopped the same rows from the file (db_node): a statement
 # that is not a read fails there, as node:sqlite refuses to write a database opened read-only.
@@ -296,7 +295,7 @@ catch(e){process.stdout.write("ERR "+e.message)}' -e SQL="$sql" -e PARAMS="$para
 		return 0
 	fi
 	docker exec -e LOG_LEVEL=warn -e SQL="$sql" -e PARAMS="$params" "$(app_id)" node -e '
-const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query;
+const db=require("./dist/db.js"); const query=db.dbQuery;
 (async()=>{const r=await query(process.env.SQL,JSON.parse(process.env.PARAMS));process.stdout.write(JSON.stringify(r.results))})()
 .catch(e=>{process.stdout.write("ERR "+e.message);})' 2>/dev/null </dev/null
 }
@@ -306,7 +305,7 @@ const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query;
 # the backend refuses a token without the current one. The whole row is read because the steps before a deploy
 # run on the schema before that column (no column ⇒ 0, and the backend of before ignores the claim).
 # One line: 06 hands it to /bin/sh (dash) through MINT_CMD, where %q must not produce bash-only $'…' quoting.
-MINT_JS='const jwt=require("jsonwebtoken"); const db=require("./dist/db.js"); const query=db.dbQuery||db.d1Query; const {validateJwtSecret}=require("./dist/auth.js"); validateJwtSecret(); (async()=>{const u=await query("SELECT * FROM users WHERE id = ?",[process.env.OWNER]); if(u.results.length!==1) process.exit(1); const r=u.results[0]; process.stdout.write(jwt.sign({sub:r.id,username:r.username,tv:r.token_version??0},process.env.JWT_SECRET,{expiresIn:Number(process.env.TTL)}));})().catch(()=>process.exit(1));'
+MINT_JS='const jwt=require("jsonwebtoken"); const db=require("./dist/db.js"); const query=db.dbQuery; const {validateJwtSecret}=require("./dist/auth.js"); validateJwtSecret(); (async()=>{const u=await query("SELECT * FROM users WHERE id = ?",[process.env.OWNER]); if(u.results.length!==1) process.exit(1); const r=u.results[0]; process.stdout.write(jwt.sign({sub:r.id,username:r.username,tv:r.token_version??0},process.env.JWT_SECRET,{expiresIn:Number(process.env.TTL)}));})().catch(()=>process.exit(1));'
 
 # mint_token <seconds> — MINT_JS for TOKEN_OWNER_USER_ID (same claims as the CLI token), on stdout. Never
 # printed to a terminal by any step.
@@ -505,7 +504,7 @@ acp_slots_check() {
 	done
 	chk "ACP runners: one process alive per expected slot, none more" "$got" "$want" "${2:+$2.runners}"
 }
-# acp_slots_expected <word> — the lines the two above must give, from D1: every RUNNING session that is an agent's,
+# acp_slots_expected <word> — the lines the two above must give, from the database: every RUNNING session that is an agent's,
 # slots 1..max_concurrency. "ERR …" when the query fails, so it never equals a snapshot.
 acp_slots_expected() {
 	acp_slots_lines "$1" "$(q "SELECT a.session_id, a.max_concurrency FROM acp_agents a JOIN sessions s ON s.session_id = a.session_id WHERE s.status = 'running'")"

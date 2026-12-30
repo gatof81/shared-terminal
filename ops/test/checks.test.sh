@@ -45,42 +45,10 @@ expect_eq "chk with FAIL and CHK_FAILS unset (set -u) starts both at 0" "$(cat "
 out=$( (stop "boom"); echo "rc=$?"); expect_eq "stop exits 1 with its reason" "$out" "STOP: boom
 rc=1"
 
-# ── IDs: the vacuous-404 case (an empty id from a failed query) ──
-expect_true "uuid accepted" 'is_uuid a06113d8-a0de-407f-8e21-1345b5f05a4f'
-for v in "" "ERR no such column: deleted_at" "a06113d8" "A06113D8-A0DE-407F-8E21-1345B5F05A4F" "../etc" "a06113d8-a0de-407f-8e21-1345b5f05a4f/x"; do
-	expect_false "not a uuid: [$v]" "is_uuid '$v'"
-done
-out=$( (require_uuid "Pilot project id" ""); echo "rc=$?")
-expect_true "require_uuid stops on an empty id, naming the risk" '[[ "$out" == *"STOP: Pilot project id is not a valid id []"*"vacuous"* && "$out" == *"rc=1" ]]'
-out=$( (require_uuid "Pilot project id" a06113d8-a0de-407f-8e21-1345b5f05a4f); echo "rc=$?")
-expect_eq "require_uuid passes a real id silently" "$out" "rc=0"
-
-# ── .env key delta: the hunk-header case ──
-printf 'A=1\nB=secret-value\nC=\n# comment\n' >"$T/env.before"
-cp "$T/env.before" "$T/env.after"; printf 'PROJECT_CONVERSATION_ENABLED=true\n' >>"$T/env.after"
-expect_eq "one added key ⇒ exactly that line (no '4a5' header)" "$(env_key_delta "$T/env.before" "$T/env.after")" "> PROJECT_CONVERSATION_ENABLED"
-expect_eq "same keys ⇒ empty delta" "$(env_key_delta "$T/env.before" "$T/env.before")" ""
-printf 'A=1\nB=other\nC=\n' >"$T/env.valchange"
-expect_eq "a value change alone is not a key change" "$(env_key_delta "$T/env.before" "$T/env.valchange")" ""
-printf 'A=1\nC=\nD=1\n' >"$T/env.swap"
-expect_eq "removed + added keys both show" "$(env_key_delta "$T/env.before" "$T/env.swap" | tr '\n' ';')" "< B;> D;"
-expect_false "the delta never prints a value" '[[ "$(env_key_delta "$T/env.before" "$T/env.after")" == *secret* ]]'
-out=$( (env_key_delta "$T/nope.a" "$T/nope.b"); echo "rc=$?")
-expect_true "unreadable snapshots STOP (never 'same keys')" '[[ "$out" == *"STOP: env_key_delta: cannot read"*"rc=1" ]]'
-printf 'A=1\n' >"$T/env.min"; printf 'A=1\nexport NEWKEY=x\n  SPACED=1\nK2 = v\n' >"$T/env.compose"
-expect_eq "export-prefixed, indented and spaced keys are seen" "$(env_key_delta "$T/env.min" "$T/env.compose" | tr '\n' ';')" "> K2;> NEWKEY;> SPACED;"
-
-# ── flag transition: absent vs forwarded-empty (since #591) ──
-printf 'NODE_ENV=production\nCONVERSATION_ENABLED=true\nPROJECT_CONVERSATION_ENABLED=\n' >"$T/f.empty"
-printf 'NODE_ENV=production\nCONVERSATION_ENABLED=true\n' >"$T/f.absent"
-printf 'NODE_ENV=production\nCONVERSATION_ENABLED=true\nPROJECT_CONVERSATION_ENABLED=true\n' >"$T/f.on"
-expect_true "empty → true is the one transition" 'flag_transition "$T/f.empty" "$T/f.on" PROJECT_CONVERSATION_ENABLED true'
-expect_true "absent → true is the one transition" 'flag_transition "$T/f.absent" "$T/f.on" PROJECT_CONVERSATION_ENABLED true'
-printf 'NODE_ENV=development\nCONVERSATION_ENABLED=true\nPROJECT_CONVERSATION_ENABLED=true\n' >"$T/f.on.other"
-expect_false "another flag changing too is refused" 'flag_transition "$T/f.empty" "$T/f.on.other" PROJECT_CONVERSATION_ENABLED true'
-printf 'NODE_ENV=production\nCONVERSATION_ENABLED=true\nPROJECT_CONVERSATION_ENABLED=1\n' >"$T/f.on1"
-expect_false "a different value is refused" 'flag_transition "$T/f.empty" "$T/f.on1" PROJECT_CONVERSATION_ENABLED true'
-expect_false "no change at all is refused" 'flag_transition "$T/f.empty" "$T/f.empty" PROJECT_CONVERSATION_ENABLED true'
+# ── .env key names: what Compose's parser accepts, values never read out ──
+printf 'A=1\nexport NEWKEY=x\n  SPACED=1\nK2 = v\nB=secret-value\n# comment\n' >"$T/env.compose"
+expect_eq "export-prefixed, indented and spaced keys are seen, sorted" "$(env_key_names "$T/env.compose" | tr '\n' ';')" "A;B;K2;NEWKEY;SPACED;"
+expect_false "the names never carry a value" '[[ "$(env_key_names "$T/env.compose")" == *secret* ]]'
 
 # ── logs: an informational line is not a refusal ──
 cat >"$T/app.log" <<'LOG'

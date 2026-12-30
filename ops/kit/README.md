@@ -25,7 +25,7 @@ Por st-ops, cada línea es un verbo: `preflight` (01, con `--release-file` y los
 (02), `offhost` (02b), `rollback-proof` (03), `deploy` (04), y la cadena que `deploy` deja corriendo hace `verify`
 (05, su salida en `steps/verify.out` del pedido, no en el LOG) y `acceptance` (06).
 
-`07-mint-ui-token.sh <LOG> | node experiments/acp-agents/acp-ui-check.mjs <capturas>` (el check de navegador
+`07-mint-ui-token.sh <LOG> | node ops/kit/tools/acp-ui-check.mjs <capturas>` (el check de navegador
 contra producción) no es parte del orden y **st-ops no lo alcanza**: ningún verbo resuelve a 07 (sus tests lo
 comprueban). Solo lo puede correr root, a mano.
 
@@ -338,4 +338,4 @@ Un cambio en `host.conf` (una clave nueva en `.env`, otra sesión de prueba) se 
 - `tools/resources-log.sh` sobre un `/proc` y un cgroup falsos;
 - `bash -n` y shellcheck sobre todo el kit.
 
-Lo que necesita el host real (Docker, D1, NAS) se prueba en el primer run supervisado.
+Lo que necesita el host real (Docker, la base, NAS) se prueba en el primer run supervisado.

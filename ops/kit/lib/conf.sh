@@ -19,7 +19,7 @@
 # Usage:
 #   declare -A CONF=(); conf_load <file> SCHEMA_ARRAY_NAME || exit 2
 #   "${CONF[KEY]}"                 a scalar
-#   conf_list KEY                  a list, one element per line (empty output for an empty list)
+#   "${CONF[KEY]}"                 a list too: its elements joined by newlines (lib/common.sh's `lst` reads it)
 
 # ── Types ────────────────────────────────────────────────────────────────────
 # Every regex is anchored; none admits whitespace, quotes, '$', backticks or control characters except
@@ -145,12 +145,6 @@ conf_load() {
 		esac
 	done
 	return $bad
-}
-
-# conf_list <key> — one element per line; nothing for an absent or empty list.
-conf_list() {
-	[ -n "${CONF[$1]-}" ] && printf '%s\n' "${CONF[$1]}"
-	return 0
 }
 
 # conf_read_one <file> <key> <type> — the value of ONE key in a foreign KEY=value file that may hold

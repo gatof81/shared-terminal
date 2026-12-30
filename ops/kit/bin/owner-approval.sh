@@ -28,7 +28,7 @@
 #   AGENT_EXISTS=yes|no            <agent name> is a live agent of the same owner
 #   OWNER_IS_TOKEN_OWNER=yes|no    the message's owner is host.conf TOKEN_OWNER_USER_ID
 #   APPROVES_CODE=yes|no           the body is exactly "ok <code>" or "@<agent> ok <code>", case-insensitive
-#   CREATED_EPOCH=<seconds>        agent_messages.created_at (D1's clock, UTC)
+#   CREATED_EPOCH=<seconds>        agent_messages.created_at (the database's clock, UTC)
 # Last line: RESULT owner-approval <OK|FAIL|USAGE> rc=<n>   0 = all of the above hold / 1 = not / 2 = usage
 set -uo pipefail
 KIT=$(cd "$(dirname "$0")/.." && pwd)
@@ -65,7 +65,7 @@ if len(rows) != 1: sys.exit(3)
 r = rows[0]
 for k in ("from_id", "to_id", "kind"):
     if not re.fullmatch(r"[A-Za-z0-9_.@:-]{1,128}", str(r[k])): sys.exit(4)
-# D1 writes created_at as %Y-%m-%dT%H:%M:%fZ (UTC).
+# The database writes created_at as %Y-%m-%dT%H:%M:%fZ (UTC).
 try:
     created = int(datetime.strptime(str(r["created_at"]), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc).timestamp())
 except ValueError:
