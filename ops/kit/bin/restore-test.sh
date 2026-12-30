@@ -61,7 +61,8 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$LOG/restore-test-$STAMP
 DEST=$BASE/st-restore-test-r$REL-$STAMP
 PROBE=st-restore-test:${TARGET:0:12}
-OLDBOOT=st-restore-test-old-r$REL-$STAMP
+# Not "-old-": the host reserves that pattern for containers it keeps, and refuses their rm.
+OLDBOOT=st-restore-test-prev-r$REL-$STAMP
 mkdir "$OUT" || stop "mkdir $OUT"
 mkdir -m 0700 "$DEST" "$DEST/db" "$DEST/ws" || stop "mkdir $DEST"
 # What it removes is said one by one, and only once it is gone (remove_container looks for the container after its

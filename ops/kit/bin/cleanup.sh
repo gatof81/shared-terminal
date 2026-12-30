@@ -4,7 +4,7 @@
 # `OK clean-<plan>`: the plan id is 12 hex of the list's sha256, so the owner approves exactly what is removed.
 #
 # What can be on the list, and nothing else (every name is the kit's own, or a workspace nobody owns):
-#   container <name> 0 <image> <state>  a container of restore-test's previous image (st-restore-test-old-r<n>-<UTC>,
+#   container <name> 0 <image> <state>  a container of restore-test's previous image (st-restore-test-prev-r<n>-<UTC>,
 #                             that exact name) that its cleanup could not remove: it would fail the next 05-verify
 #   image <ref> <bytes>       the kit's throwaway images (st-backup-tool, st-restore-probe, st-restore-test,
 #                             st-rbprobe-app), when no container uses them
@@ -45,7 +45,7 @@ KIT_IMAGES='^(st-backup-tool|st-restore-probe|st-restore-test|st-rbprobe-app):[A
 TMP_DIRS=(/var/tmp/st-offhost-verify-* /var/tmp/st-restore-test-* /var/tmp/st-session-image-*)
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 SAFE_RE='^/[A-Za-z0-9._/:-]+$'
-OLDBOOT_RE='^st-restore-test-old-r[0-9]+-[0-9TZ]+$'
+OLDBOOT_RE='^st-restore-test-prev-r[0-9]+-[0-9TZ]+$'
 
 [ -z "$(systemctl list-units --plain --no-legend --state=active 'st-kit-*' 2>/dev/null)" ] ||
 	stop "a kit step runs as a unit (st-kit-*): its files would be on the list; nothing listed or removed"
@@ -66,7 +66,7 @@ size() { du -sb -- "$1" 2>/dev/null | cut -f1; }
 # Answers 1 if Docker cannot be listed.
 plan_containers() {
 	local out name img state
-	out=$(docker ps -a --filter name=^/st-restore-test-old- --format '{{.Names}} {{.Image}} {{.State}}') || return 1
+	out=$(docker ps -a --filter name=^/st-restore-test-prev- --format '{{.Names}} {{.Image}} {{.State}}') || return 1
 	while read -r name img state; do
 		[[ $name =~ $OLDBOOT_RE ]] && echo "container $name 0 $img $state"
 	done <<<"$out"
