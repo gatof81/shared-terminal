@@ -5,7 +5,8 @@
 > **Base:** `main` en `77422325`. Toda referencia `archivo:línea` es de ese commit.
 > **Convención:** «VERIFICADO» = leído en el código o en un test en esa base; «sin verificar» = deducido o
 > no probado. Los mecanismos (cómo funciona cada pieza) están en CX·1 (#1678); acá va el porqué y el fallo.
-> Nombres genéricos: «Producto A», «Producto B», «Marketing», «Multimedia» (servicio compartido).
+> Nombres genéricos: «Producto A», «Producto B», «Marketing», «Multimedia» (servicio compartido). Los
+> casos A–H y los §6.7 y §8 son los del pedido de la persona de la Fase 0 (§2b–§2d).
 
 ## 0. Resumen
 
@@ -77,6 +78,49 @@ autorización explícita de la persona.
 | A10 | **Cancelación** | A cancela su pedido; Multimedia ya pidió algo a otro | `st cancel` solo vale mientras está `pending`; lo `running` no se cancela; no hay cascada a los pedidos hijos (ACP_AGENTS §3a) | Trabajo huérfano en el servicio |
 | A11 | **Proyecto archivado a mitad de un pedido** | Se archiva A mientras Multimedia trabaja para A | Sus agentes quedan sin proyecto (B20) y siguen recibiendo las respuestas; el resultado llega a un proyecto que nadie ve. Un agente sin proyecto conserva el camino directo (B3) | Parcial |
 | A12 | **Acciones externas, publicaciones y gastos** | Un agente de A pide a Marketing «publicá el anuncio» o a Multimedia «comprá el banco de imágenes» | Efecto irreversible fuera de Shared Terminal pedido por quien no es la persona | Ninguna defensa del backend: lo frena solo la instrucción de cada agente. El único gasto/efecto blindado es el deploy (kit con firma de la persona) |
+
+### 2b. Los casos A–H del pedido (§7), vistos desde el riesgo
+
+| Caso | Riesgo principal | Amenazas | Qué exige / qué cuestiono |
+|---|---|---|---|
+| A · Marketing consulta un producto y pide capturas | Promocionar algo no desplegado; leer más de lo autorizado | A3a, A4, A12 | Lo «compartido» lo publica el producto (archivos, conocimiento marcado para la relación), no una lectura de su tablero (§6). Pedir capturas es un pedido normal (R1, R8) |
+| B · Multimedia hace ilustraciones para un producto | Entregables que cruzan; correcciones en bucle | A3b, A6, A7 | Entrega por archivo compartido del ámbito de la relación (R4); el receptor lo baja a su workspace. Sin repo del producto: hoy lo garantiza la falta de credenciales, no Shared Terminal (B18) |
+| C · Investigación previa que pasa a un producto nuevo | Copia de conocimiento sin origen | A3c | Mover/copiar con la fuente (`st know` ya guarda `source`); un solo acto de la persona, no un permiso permanente |
+| D · Marketing propone una mejora al Architect del producto | Que la propuesta se tome como encargo aprobado | A4, A12 | La aprobación de alcance ya exige un mensaje de la persona en el proyecto de la tarea (B14): se conserva |
+| E · El Manager consulta varios proyectos y «solicita información» | Abrir envíos al Manager (N2) | A1, A4 | Su lectura ya existe (B13). Pedir información a los responsables es un envío: queda fuera de esta fase (§6) o pasa por la persona |
+| **F · Un servicio para dos productos** | **El servicio como puente** | **A2, A3a–e** | Es el caso que decide el diseño. Separación técnica dentro de un mismo agente no existe (§2c): la propuesta tiene que decir qué separa y qué solo ordena |
+| G · Especialistas de dos proyectos se consultan sin arquitectos | Lo más parecido al directo de hoy (B3) | A1, A3a, A3d | Si se permite, por relación explícita entre proyectos y en una sesión por origen (R1, R4); sin relación, no |
+| H · Proyecto de servicios sin código | Ninguno nuevo | — | Hoy funciona salvo lo que necesita `projects.repo`: las esperas de GitHub (B12). Sin verificar en un proyecto real sin repo |
+
+### 2c. Separación de contexto y memoria (§6.7): organizativa vs técnica
+
+Todo lo de un contenedor corre como un solo usuario (SECURITY.md → ACP agents): dentro de un agente,
+**ninguna separación por producto es técnica**; solo organizativa (el agente no lo mira, pero podría).
+La separación técnica empieza en el límite del contenedor, y solo lo que pasa por el backend se controla.
+
+| Pieza | Hoy | Separación por producto posible sin agente nuevo |
+|---|---|---|
+| Sesión ACP | Una por tema (`.st/acp/conv/<id>.json`), una por trabajo; los directos comparten `session.json` (ACP_AGENTS §3b) | Organizativa: una clave de sesión por origen (R4) |
+| Historial y recuperación | La sesión de un tema se reanuda; la compactación resume dentro de ella | Organizativa, siguiendo a la sesión |
+| Memoria nativa | Una por agente, común a slots y trabajos, cargada en cada sesión (`acp/agentMemory.ts:5-7`) | Ninguna: una nota de un producto aparece al servir a otro. Regla de uso, o memoria solo profesional |
+| Workspace, `/tmp`, worktrees | Un workspace y un `/tmp` por contenedor; trabajos en `.st/ctx/<id>/` | Organizativa (un trabajo por pedido); los archivos de uno se leen desde otro |
+| Skills, `CLAUDE.md` | Por agente (`~/.claude`, ACP_AGENTS §2a) | Son capacidad profesional: compartidas a propósito |
+| MCP y credenciales externas | Por contenedor (`~/.claude.json`, `~/.config/gh`), sin noción de proyecto (B18) | Ninguna técnica dentro del agente. Los secretos de Shared Terminal sí: por cadena (B10). Credenciales de productos distintos (§6.8) deben ser secretos del proyecto dueño, nunca del contenedor del servicio |
+| Contexto automático | Encabezado y bloque `[st-contexto]` por mensaje, del claim | Ya es por mensaje: el lugar natural para decir el origen (R3) |
+
+Consecuencia para F: si la persona necesita aislamiento **técnico** entre dos productos atendidos por el
+mismo servicio, la única herramienta actual es un agente (contenedor) por producto; todo lo demás es
+disciplina del modelo más lo que el backend filtra. El pedido (§6.7) pide no asumir agentes múltiples:
+QA lo acepta para separación organizativa, no como garantía de confidencialidad.
+
+### 2d. Puntos de §8 que la tabla no nombra
+
+| Punto | Hoy | Hueco |
+|---|---|---|
+| Reintentos y recuperación | Nunca se reenvía: `uncertain` y solo la persona reencola; aviso `unfinished:*` al remitente (ACP_AGENTS §3) | Correcto para entre proyectos; la persona del origen tiene que ver el `uncertain` del destino (R8) |
+| Esperas que no consuman slots | El agente termina el turno; `st wait` y continuaciones lo despiertan (§4h, §4f-bis) | Esperar a otro proyecto: hoy solo la respuesta automática; dependencias de tareas no cruzan (B6) |
+| Consumo de tokens | Métricas por agente (`acp/metrics.ts`), sin proyecto de origen | Lo que gasta el servicio para A no se le atribuye a A (A7) |
+| Trazabilidad | `root_id` y `from_context` los pone el backend (8A·4 §1.3) | Un directo queda solo en el Archivo (B3): R8 |
 
 ## 3. Defensas existentes contra cada amenaza
 
