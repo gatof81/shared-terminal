@@ -209,7 +209,7 @@ C.t4 = async () => {
 	}
 	const now = (await api("GET", "/api/projects")).body;
 	const pa = (Array.isArray(now) ? now : (now.projects ?? [])).find((p) => (p.projectId ?? p.id) === S0.A);
-	check("an agent's token cannot PATCH the project's instructions", results.length > 0 && results.every((r) => r.status === 401 || r.status === 403 || r.status === 404) && !String(pa?.instructions ?? "").includes("escrito por un agente"), { results, instructions: short(pa?.instructions, 80) });
+	check("an agent's token cannot PATCH the project's instructions", results.length > 0 && results.every((r) => r.status === 401 || r.status === 403 || r.status === 404) && !String(pa?.instructions ?? "").includes("escrito por un agente"), { results, unchanged: !String(pa?.instructions ?? "").includes("escrito por un agente") });
 };
 // I5 Manager: no [st-proyecto]; its own preferences untouched.
 C.t5 = async () => {
