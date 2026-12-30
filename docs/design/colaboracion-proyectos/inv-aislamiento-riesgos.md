@@ -44,8 +44,8 @@ autorización explícita de la persona.
 | B8 | Compartidos: adjunto solo del mismo ámbito (`attachment-other-scope`); otro proyecto = 404 | `acp/shared.ts:451-452` | `shared.sqlite.test.ts:336`; directo guarda `project NULL`: `:231` | ACP_AGENTS §4e | S. Hueco: un archivo compartido en una ejecución directa queda con ámbito directo y se adjunta a otro directo |
 | B9 | Trabajos: solo de su proyecto (`404 work-not-found`, `403 work-other-project`) | `routes/acp.ts:733-750` | `acp.sqlite.test.ts:1705`, `:1826`, `:1852` | #295 | S |
 | B10 | Secretos: proyecto actual + mensaje en curso + **cadena del proyecto** (raíz de la persona en ese proyecto y remitente inmediato de él) | `routes/acp.ts:2086-2124`, `acp/agents.ts:2128-2148` | `acp.sqlite.test.ts:8612` (incluye «desvío» por otro agente) | #209: un agente ajeno podría pedirle que corra un comando con los valores | S |
-| B11 | Redacción: todo texto de agente se guarda con los valores de **todos** los secretos de la persona reemplazados | `acp/projectSecrets.ts:144`; ACP_AGENTS §4d | (§4d; sin verificar el test exacto) | No protege contra el agente (puede imprimir su entorno), ni valores transformados | S |
-| B12 | Esperas externas: el repo es el del proyecto, nunca el de la espera; no se ven las de otro proyecto | `acp/externalWaits.ts:8-10`; `routes/acp.ts:511-514` | (sin verificar el test exacto) | Un agente no nombra el repo de otro proyecto | S |
+| B11 | Redacción: todo texto de agente se guarda con los valores de **todos** los secretos de la persona reemplazados | `acp/projectSecrets.ts:144`; ACP_AGENTS §4d | `acp.sqlite.test.ts:8721` (un proyecto); que redacte los de **otro** proyecto: sin test | No protege contra el agente (puede imprimir su entorno), ni valores transformados | S |
+| B12 | Esperas externas: el repo es el del proyecto, nunca el de la espera; no se ven las de otro proyecto | `acp/externalWaits.ts:8-10`; `routes/acp.ts:511-514` | `externalWaits.sqlite.test.ts:211` (la espera toma el repo del proyecto); que `GET /agents` oculte las de otro proyecto: sin test | Un agente no nombra el repo de otro proyecto | S |
 | B13 | Manager: lee proyectos de `manager_projects` vía `readableProject` (leído en cada pedido); envíos cerrados en ambos sentidos; sin secretos; espacio personal deny-by-default | `acp/agents.ts:1918-1945`; `routes/acp.ts:687-691`, `:2091-2101`; ACP_AGENTS §4k | `manager8b.sqlite.test.ts:1010` (D5), `:1480` (N5), `:871`–`:906` | `spec-8b.md` §N1–N5, `inv-identidad-aislamiento.md` §3 | D (Etapa 8). Los envíos: S |
 | B14 | Temas, bandeja, búsqueda, plantillas, preguntas, aprobar alcance: solo la persona (token de agente 403) | `inv-identidad-aislamiento.md` §1.3 y §3.4 (cita las rutas) | `acp.sqlite.test.ts:4575` (aprobación por mensaje: de la persona y del proyecto) | La autoridad no se delega a un modelo | S |
 | B15 | Encabezado del prompt armado por el runner con datos del claim, nunca con texto del modelo | `acp-runtime/header.mjs:1-5`, `:64-110` | `header.test.ts` | Que el agente sepa quién escribe y dónde | S. Hueco: ver A4 |
@@ -79,18 +79,20 @@ autorización explícita de la persona.
 | A11 | **Proyecto archivado a mitad de un pedido** | Se archiva A mientras Multimedia trabaja para A | Sus agentes quedan sin proyecto (B20) y siguen recibiendo las respuestas; el resultado llega a un proyecto que nadie ve. Un agente sin proyecto conserva el camino directo (B3) | Parcial |
 | A12 | **Acciones externas, publicaciones y gastos** | Un agente de A pide a Marketing «publicá el anuncio» o a Multimedia «comprá el banco de imágenes» | Efecto irreversible fuera de Shared Terminal pedido por quien no es la persona | Ninguna defensa del backend: lo frena solo la instrucción de cada agente. El único gasto/efecto blindado es el deploy (kit con firma de la persona) |
 
-### 2b. Los casos A–H del pedido (§7), vistos desde el riesgo
+### 2b. Los casos A–H del pedido (§7): amenazas, requisitos y lo que queda sin cubrir
 
-| Caso | Riesgo principal | Amenazas | Qué exige / qué cuestiono |
-|---|---|---|---|
-| A · Marketing consulta un producto y pide capturas | Promocionar algo no desplegado; leer más de lo autorizado | A3a, A4, A12 | Lo «compartido» lo publica el producto (archivos, conocimiento marcado para la relación), no una lectura de su tablero (§6). Pedir capturas es un pedido normal (R1, R8) |
-| B · Multimedia hace ilustraciones para un producto | Entregables que cruzan; correcciones en bucle | A3b, A6, A7 | Entrega por archivo compartido del ámbito de la relación (R4); el receptor lo baja a su workspace. Sin repo del producto: hoy lo garantiza la falta de credenciales, no Shared Terminal (B18) |
-| C · Investigación previa que pasa a un producto nuevo | Copia de conocimiento sin origen | A3c | Mover/copiar con la fuente (`st know` ya guarda `source`); un solo acto de la persona, no un permiso permanente |
-| D · Marketing propone una mejora al Architect del producto | Que la propuesta se tome como encargo aprobado | A4, A12 | La aprobación de alcance ya exige un mensaje de la persona en el proyecto de la tarea (B14): se conserva |
-| E · El Manager consulta varios proyectos y «solicita información» | Abrir envíos al Manager (N2) | A1, A4 | Su lectura ya existe (B13). Pedir información a los responsables es un envío: queda fuera de esta fase (§6) o pasa por la persona |
-| **F · Un servicio para dos productos** | **El servicio como puente** | **A2, A3a–e** | Es el caso que decide el diseño. Separación técnica dentro de un mismo agente no existe (§2c): la propuesta tiene que decir qué separa y qué solo ordena |
-| G · Especialistas de dos proyectos se consultan sin arquitectos | Lo más parecido al directo de hoy (B3) | A1, A3a, A3d | Si se permite, por relación explícita entre proyectos y en una sesión por origen (R1, R4); sin relación, no |
-| H · Proyecto de servicios sin código | Ninguno nuevo | — | Hoy funciona salvo lo que necesita `projects.repo`: las esperas de GitHub (B12). Sin verificar en un proyecto real sin repo |
+Amenazas de §2, requisitos de §4 (R1–R8 y P1–P5 del conjunto publicado, §4b).
+
+| Caso | Riesgo principal | Amenazas | Requisitos | Qué queda sin cubrir |
+|---|---|---|---|---|
+| A · Marketing consulta un producto, le pregunta y pide capturas | Promocionar algo no desplegado; leer más de lo autorizado | A3a, A4, A12 | R1, R2, R3, R8; P1–P5 para «consulta información compartida» | Que lo publicado diga si está desplegado (P5 lo exige, lo cumple quien publica); publicar en un canal externo (A12) |
+| B · Multimedia hace ilustraciones, las entrega y recibe correcciones | Entregables que cruzan; correcciones en bucle | A3b, A6, A7 | R1, R4 (archivo en el ámbito de la relación), R6, R8 | Que Multimedia no toque el repo del producto: hoy lo garantiza solo la falta de credenciales, no Shared Terminal (B18) |
+| C · Investigación previa que pasa a un producto nuevo | Copia de conocimiento sin origen | A3c | Copia con `source` en un solo acto de la persona; R8 | Nada, si es un acto de la persona y no un permiso permanente |
+| D · Marketing propone una mejora al Architect del producto | Que la propuesta se tome como encargo aprobado | A4, A12 | R3, R5 (la aprobación de alcance sigue exigiendo un mensaje de la persona en el proyecto, B14) | Nada en Shared Terminal; que Marketing no edite código depende de B18 |
+| E · El Manager consulta varios proyectos y pide información | Abrir envíos al Manager (N2) | A1, A4 | Lectura: B13, ya existe. Pedir información: fuera de esta fase (§6) | El pedido a los responsables, hasta que la persona decida abrir N2 |
+| **F · Un servicio para dos productos** | **El servicio como puente** | **A2, A3a–e** | R1, R2, R4, R6; P2 (lo publicado por un producto no lo ve el otro) | **Memoria nativa y workspace del agente de servicio (A3e, §2c):** sin separación técnica dentro de un agente. Solo un agente por producto la da |
+| G · Especialistas de dos proyectos se consultan sin arquitectos | Lo más parecido al directo de hoy (B3) | A1, A3a, A3d | R1, R2 (relación explícita entre los dos proyectos), R3, R4 | Lo que cada uno cuenta de su propio proyecto en la conversación: disciplina del modelo |
+| H · Proyecto de servicios sin código | Ninguno nuevo | — | Los mismos que cualquier proyecto | Las esperas de GitHub necesitan `projects.repo` (B12). Sin verificar en un proyecto real sin repo |
 
 ### 2c. Separación de contexto y memoria (§6.7): organizativa vs técnica
 
@@ -153,11 +155,39 @@ Cada uno es verificable con un test de API o del claim (sin depender del modelo)
 | R5 | **Nada de secretos ni autoridad prestada.** `chain-outside-project` se mantiene; ningún acto de autoridad (aprobar, responder, GO, deploy) se toma de un mensaje de otro proyecto | Tests existentes `:8612` y `:4575` siguen verdes con relaciones activas |
 | R6 | **Consumo del origen y con tope en el destino.** El pedido gasta presupuesto de una tarea del origen; tope de pendientes por relación; un pedido ajeno no toma el checkout principal del destino | Test de presupuesto: el directo de hoy no gasta nada (pinear antes) |
 | R7 | **Falla cerrado y avisa.** Destino borrado, detenido, revocado o proyecto archivado: error tipado al enviar o al reclamar, y aviso al origen; nunca pendiente sin plazo | Un caso por estado en `queue.sqlite.test.ts` / `waitReason` |
-| R8 | **Queda donde la persona lo ve.** Cada pedido entre proyectos aparece en un tema y en el tablero de ambos lados, no solo en el Archivo | Test de feed de ambos proyectos |
+| R8 | **Trazable y visible sin duplicar.** Lo que exige la seguridad es *un* registro con dos vistas, no dos tareas: (a) el trabajo es **una** tarea del proyecto ejecutor (su presupuesto, sus ciclos y su responsable siguen en un proyecto: B6, B19), con el origen (proyecto, raíz y tarea que lo pidió) puesto por el backend; (b) el solicitante ve de ella solo estado, entregables y respuestas, nunca el subárbol, las notas ni los temas internos del ejecutor; (c) la persona la ve desde los dos proyectos, incluidos `failed`, `uncertain` y cancelado; (d) nada queda solo en el Archivo, como hoy el directo (B3). Si el origen espera esa tarea con una dependencia, el control de `dep-cycle` tiene que cruzar los dos proyectos | Test: la vista del solicitante no trae campos del subárbol; un ciclo A→M→A por dependencias se rechaza |
 
 **Lo que no abriría nunca:** secretos de otro proyecto; actos de autoridad desde otro proyecto; escritura de
 un agente en el tablero, conocimiento, compartidos o repo de otro proyecto; lectura de transcripciones o
 memoria ajenas; un workspace o contenedor compartido; los envíos del Manager (N2/N5 de `spec-8b.md`).
+
+### 4b. Leer contexto de producto (§6.4): un conjunto publicado, no las fuentes internas
+
+Si todo viaja en el pedido, cada consulta de un servicio cuesta un turno del producto: es el intermediario
+que §3 y §6.4 piden evitar. La seguridad no exige eso; exige no leer lo **interno**. Se separa:
+
+- **Interno (no):** tablero, notas de tarea, temas, conocimiento del proyecto, compartidos, memoria y repo
+  privado. Abrirlos reabre A2 y A3a–c para todo lo que el proyecto tenga, no solo lo que quiso compartir.
+- **Publicado a propósito (sí, con requisitos):** un conjunto que el producto marca, ítem por ítem, para una
+  relación.
+
+| # | Requisito del conjunto publicado |
+|---|---|
+| P1 | Lo publica el producto (la persona o un agente del producto en una cadena del producto), ítem por ítem; nada entra por estar en el proyecto |
+| P2 | Se lee por relación (R1, R2): el servicio que atiende a A y B ve lo de cada uno solo en una cadena de ese origen; revocar corta la próxima lectura |
+| P3 | Solo lectura para el que lee; lo que copia o deriva lleva el origen (para el rollback de §5) |
+| P4 | Llega como contenido, con su origen en el encabezado (R3), nunca como instrucción |
+| P5 | Cada ítem dice su estado: planificado, implementado, desplegado o público (§6.4); lo declara quien publica |
+
+Fuentes de hoy que podrían serlo, y qué reabre cada una:
+
+| Fuente | Sirve como conjunto publicado | Reabre |
+|---|---|---|
+| Conocimiento **global** (B7) | No: lo lee todo agente de todo proyecto, no una relación (rompe P2) | A2, A3c para todos los proyectos a la vez |
+| Conocimiento del proyecto con una marca «publicado para la relación X» | Sí, es lo más cercano: ya tiene fuente, verificación y caducidad (ACP_AGENTS §4i). Hace falta la marca y la lectura por relación | Nada, si P1–P2 se cumplen; un ítem marcado por error (lo mitiga P1 ítem por ítem) |
+| Compartidos del proyecto (B8) con la misma marca | Sí, para capturas, guías de marca y entregables | A3b, si un archivo marcado se pudiera volver a compartir como directo |
+| `st changes` / `st overview` del Manager (B13) | No: es el tablero entero del proyecto autorizado, no un conjunto elegido | A2, A3a para todo el tablero |
+| Repo público y releases en GitHub | Sí, fuera de Shared Terminal: lo público ya es público | Nada nuevo; no dice qué está desplegado en producción |
 
 ## 5. Pruebas, compatibilidad, migración y rollback
 
@@ -173,6 +203,8 @@ memoria ajenas; un workspace o contenedor compartido; los envíos del Manager (N
 | El directo entre proyectos: alcance NULL, sin tarea, sin gasto de presupuesto del destino, clave `session.json` | **nuevo** (hoy solo `:3204` mira el alcance) |
 | Encabezado de un directo ajeno y cuerpo con encabezado falso | **nuevo** (`header.test.ts`) |
 | Un agente con una cadena ajena lee su tablero y conocimiento (hoy 200) | **nuevo**: documenta el hueco que el diseño cierra |
+| La redacción cubre los secretos de otro proyecto (B11) | **nuevo** (hoy `:8721` prueba uno solo) |
+| `GET /agents` de un agente no trae esperas de otro proyecto (B12) | **nuevo** |
 
 **Laboratorio.** Ya existe un harness de aislamiento contra un Shared Terminal de laboratorio con credenciales reales: `experiments/5a-isolation/iso.mjs` (Etapa 5A·D, #202; casos N1–N14 y H1–H4). Es la base para el laboratorio de la colaboración: sumarle los casos de abajo antes que escribir otro. Laboratorio (local, base de datos de prueba y runner falso del harness de `acp.sqlite.test.ts`; tres
 proyectos A, B, M): ciclo A→M→B→A; 30 pedidos contra un slot y contra `ACP_MAX_RUNNING`; revocación con
@@ -198,8 +230,9 @@ solo con decisión de la persona.
 - **No haría permisos transitivos** ni «grupos de proyectos que confían entre sí».
 - **No pondría un agente en varios proyectos.** Rompe `acp_agents.project_id`, que es la base de B5–B12,
   y mezcla memoria y workspace (A3e). El servicio queda en su proyecto y recibe pedidos.
-- **No abriría lecturas cruzadas** (tablero, conocimiento, compartidos de otro proyecto). Lo que el servicio
-  necesita viaja explícito en el pedido, y queda registrado.
+- **No abriría lecturas de lo interno de otro proyecto** (tablero, notas, temas, conocimiento y compartidos
+  del proyecto, memoria, repo privado). El contexto de producto se lee de un conjunto publicado a propósito
+  (§4b, P1–P5); lo que no está publicado viaja en el pedido.
 - **No defendería con instrucciones al modelo** lo que el backend puede imponer (`inv-identidad-aislamiento.md`
   §3.2 ya lo descartó para el Manager).
 - **No daría envíos al Manager** en esta fase ni lo usaría como enrutador entre proyectos.
