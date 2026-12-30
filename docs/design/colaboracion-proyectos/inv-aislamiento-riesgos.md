@@ -247,7 +247,8 @@ solo con decisión de la persona.
 ## 7. Pruebas, migración y rollback de la propuesta CX·3
 
 Completa §13 de `propuesta.md` (CX·3, #1680) sobre su Etapa 1, tal como quedó en el PR #1544 (v3 más la
-revocación en orden fijo, `ac54c7ca`) y con D13 del informe CX·6 (`informe.md` §6 y §9). Lo general está en §5.
+revocación en orden fijo, `ac54c7ca`), con D13 del informe CX·6 (`informe.md` §6 y §9) y con la v3.1 de la
+revisión #1684: revocar es una sola transacción y fallar lo pendiente es idempotente. Lo general está en §5.
 
 ### 7.1 Un caso de API por regla de §3.3 (y por lo que agrega la revisión)
 
@@ -267,12 +268,13 @@ revocación en orden fijo, `ac54c7ca`) y con D13 del informe CX·6 (`informe.md`
 | Camino de vuelta | Agente de M → agente de A desde el tema de origen; con el pedido abierto, cerrado y con A→M revocada | Solo al que pidió, nunca sin la relación (leída en la misma sentencia) y solo con T y X vivos; a otro agente de A, rechazado. Con el pedido ya cerrado y la relación viva, pasa: la v3 sacó «mientras haya pedido abierto» (P §3.1 punto 5) |
 | Un salto por el camino de vuelta | El agente de A trabaja en T lo que M mandó por el camino de vuelta y le escribe a un tercer proyecto C con A→C | Rechazado: es ejecución ajena por el remitente, aunque T sea un tema interno de A (P §3.4) |
 | Destino caído | Borrado, sin responsable, proyecto archivado | Error tipado al enviar (`unknown-recipient`, `no-lead`, …) |
-| Tema de origen archivado en M (D13) | X archivado; nuevo pedido desde T | Abre un tema derivado nuevo X2 con una nota de sistema que enlaza a X; nunca `conversation-archived` ni un tema nuevo sin esa nota |
+| Tema de origen archivado en M (D13, regla de P §3.3) | X archivado; nuevo pedido desde T | Abre un tema derivado nuevo X2 con una nota de sistema que enlaza a X; nunca `conversation-archived` ni un tema nuevo sin esa nota |
 | D13: respuesta tardía | Con X ya archivado, termina un mensaje que corría en X | Su respuesta igual vuelve a T (por `reply_conversation_id`, no por el tema vivo) |
 | D13: X archivado sigue siendo ajeno | Lo que todavía corre en X archivado intenta escribirle a un tercero o tocar el tablero interno de M | Rechazado como ejecución ajena: el archivo de X no la vuelve interna |
 | D13: dos envíos a la vez | Dos `st send` simultáneos desde T hacia M con X archivado | Un solo X2: el índice único sobre los derivados no archivados (RV §1.1) hace perder a uno al crear el tema, y los dos pedidos quedan en X2, ninguno en un tercer tema |
-| Carrera: revocar mientras entra un envío (Etapa 0) | Borrar A→M (por la persona o por el archivo de A o M) en paralelo con `st send` de A a M | Ningún pedido cruzado queda `pending` sin relación, también cuando el borrado lo hace el trigger de archivo; el envío que pierde la carrera no escribe nada. El caso mide el resultado, no el mecanismo (P §3.3 lo resuelve hoy con un orden fijo: borrar y después fallar) |
-| Revocación cortada a la mitad | Falla la segunda sentencia (error de la base) o el backend cae entre las dos | Ningún pedido cruzado queda `pending` sin relación: el reclamo no relee la relación (P §13) y lo entregaría. Con la relación ya borrada y un pending de ese par, revocar de nuevo —o el arreglo que elija `@architect` en #1684— lo deja en `failed` con aviso |
+| Carrera: revocar mientras entra un envío (Etapa 0) | Borrar A→M (por la persona o por el archivo de A o M) en paralelo con `st send` de A a M | Ningún pedido cruzado queda `pending` sin relación, también cuando el borrado lo hace el trigger de archivo; el envío que pierde la carrera no escribe nada. El caso mide el resultado, no el mecanismo (v3.1: borrar y después fallar, en una sola transacción) |
+| Revocación cortada a la mitad | Error inyectado entre las dos sentencias (borrar la relación, fallar lo pendiente) | Rollback de la transacción: la relación sigue, lo pendiente sigue `pending` **con** relación y la revocación responde error; nada queda `pending` sin relación, que el reclamo entregaría porque no relee la relación (P §13) |
+| Revocar una relación ausente | Sin A→M y con un pedido `pending` de A hacia M (estado armado en el test) | Revocar falla lo pendiente del par (`failed` + aviso al que pidió) y responde bien: fallar lo pendiente es idempotente (v3.1) |
 | Espera a otro proyecto | `st task block --project P` sin relación hacia P; y con relación | Sin relación, rechazado y nada escrito; con relación, `blocked_project_id` escrito, y el `unblock` lo borra |
 
 Y los invariantes del repo que la Etapa 1 toca: las escrituras nuevas publican su evento por `AcpAgents`
@@ -300,9 +302,8 @@ informe §3 y §6):
   la Etapa 1; P no le da nombre todavía), todas `NULL` por defecto; el índice parcial de
   `reply_conversation_id`; y el **índice único sobre los temas derivados no archivados**
   (`idx_conversations_origin`, `WHERE … archived_at IS NULL`), que es lo que sostiene D13.
-- **`tasks.blocked_project_id`** («espera a otro proyecto», informe §6): si `@architect` la deja en la
-  interfaz (1·5), es **una segunda migración** de la Etapa 1 y su diff va aparte; si entra en la de la
-  1·1, va en esta lista (nit 3 de #1684).
+- **`tasks.blocked_project_id`** («espera a otro proyecto», informe §6), también `NULL` por defecto: va en
+  la migración única de la 1·1 y la interfaz en la 1·5; no hay segunda migración en la Etapa 1 (#1684).
 - **Cambiados:** `idx_tasks_origin` (`migrations.ts:2401`, hoy `(owner_user_id, origin_key)`) reemplazado
   por `(owner_user_id, project_id, origin_key)` (RV §1.1, fila de origen de objetivo; P §11 lo cuenta como
   «1 índice reemplazado»); y el trigger de respuesta (abajo).
