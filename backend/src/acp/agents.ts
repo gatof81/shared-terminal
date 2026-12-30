@@ -27,7 +27,7 @@ import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
 import { deriveSubkey } from "../secrets.js";
-import type { AgentProfile } from "../wire.js";
+import type { AcpAgentInfo, AgentProfile } from "../wire.js";
 import { WARN_CROSSED_SQL } from "./budgets.js";
 import { claimPause } from "./claimPause.js";
 import { maxContinuationsFromEnv } from "./continuation.js";
@@ -453,6 +453,8 @@ const HELD_TTL_MS = 60_000;
  * a command line or an environment — and one line without control or format
  * characters, at most `max` characters.
  */
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/;
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 async function adapterError(ownerUserId: string, v: unknown, max: number): Promise<string | null> {
 	if (typeof v !== "string" || !v) return null;
 	const one = (await redactSecrets(ownerUserId, v)).replace(/[\p{C}\s]+/gu, " ").trim();
@@ -520,6 +522,9 @@ interface ModelApplied {
  * are the adapter's own for `model` (the product hardcodes none); empty when
  * that model offers no effort.
  */
+/** The main checkout's last sync check, as its runner reported it (#1706; memory only). */
+type CheckoutState = NonNullable<AcpAgentInfo["checkout"]>;
+
 interface EffortApplied {
 	/** The model the runner had applied when it reported (its requested id). */
 	model: string | null;
@@ -1184,6 +1189,38 @@ export class AcpAgents {
 
 	effortAppliedOf(agentId: string): EffortApplied | null {
 		return this.effortApplied.get(agentId) ?? null;
+	}
+
+	/** The main checkout's last sync check (#1706, acp-runtime/checkout.mjs; memory only). */
+	private readonly checkout = new Map<string, CheckoutState>();
+
+	async setCheckout(agent: AgentRow, body: unknown): Promise<void> {
+		const b = (body ?? {}) as Record<string, unknown>;
+		const str = (v: unknown, re: RegExp) => (typeof v === "string" && re.test(v) ? v : null);
+		const STATES = ["current", "updated", "behind", "fetch-error", "unknown", "not-repo"] as const;
+		const state = STATES.find((x) => x === b.state);
+		const checkedAt = str(b.checkedAt, ISO);
+		const summary = await adapterError(agent.owner_user_id, b.summary, 600);
+		if (!state || !checkedAt || !summary) return;
+		this.checkout.set(agent.agent_id, {
+			state,
+			reason: str(b.reason, /^[a-z-]{1,32}$/),
+			head: str(b.head, SHA),
+			target: str(b.target, SHA),
+			default: str(b.default, /^[\w./-]{1,200}$/),
+			behind:
+				typeof b.behind === "number" && Number.isInteger(b.behind) && b.behind >= 0
+					? b.behind
+					: null,
+			summary,
+			checkedAt,
+			fetchedAt: str(b.fetchedAt, ISO),
+		});
+		this.publish(agent.owner_user_id, { type: "agents" });
+	}
+
+	checkoutOf(agentId: string): CheckoutState | null {
+		return this.checkout.get(agentId) ?? null;
 	}
 
 	/**
@@ -2654,6 +2691,7 @@ export class AcpAgents {
 		this.modelApplied.delete(agent.agent_id);
 		this.effortApplied.delete(agent.agent_id);
 		this.skillsApplied.delete(agent.agent_id);
+		this.checkout.delete(agent.agent_id);
 		this.held.delete(agent.agent_id);
 		for (let k = 1; k <= MAX_SLOTS; k++) this.turns.delete(`${agent.agent_id}:${k}`);
 		this.publish(agent.owner_user_id, { type: "agents" });

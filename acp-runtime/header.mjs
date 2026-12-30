@@ -81,6 +81,9 @@ export function marker(msg, cwdOf, now = new Date()) {
 	const shared = msg.sharedCheckout?.length
 		? ` · otra conversación tuya está usando este checkout (${msg.sharedCheckout.map((id) => `#${id}`).join(", ")}): no cambies rama ni archivos`
 		: "";
+	// The main checkout left behind by its sync (#1706): said once per change of
+	// its state, by the runner (checkout.mjs headerNote), never on every turn.
+	const checkout = msg.checkoutNote ? ` · ${msg.checkoutNote}` : "";
 	// Every session of the agent is apart and knows nothing of the others: this is
 	// what they run now, so two of them do not take the same task unknowingly
 	// (#373, inv-sesiones-slots §1.7). At most max_concurrency − 1 (≤ 3) entries.
@@ -107,7 +110,7 @@ export function marker(msg, cwdOf, now = new Date()) {
 	const rem = Array.isArray(msg.managerReminders) && msg.managerReminders.length
 		? ` · desde tu último turno acá, Shared Terminal le entregó a la persona ${msg.managerReminders.length === 1 ? "un recordatorio" : `${msg.managerReminders.length} recordatorios`} sin pasar por vos: ${msg.managerReminders.map((r) => `«${r.text}»${r.local ? ` (${r.local})` : ""}`).join(", ")}`
 		: "";
-	const head = `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${also}${from}${kind}${files}${rem}]`;
+	const head = `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${checkout}${also}${from}${kind}${files}${rem}]`;
 	return msg.managerProfile ? `${head}\n${MANAGER_RULES}` : head;
 }
 

@@ -1213,6 +1213,63 @@ describe("ACP messages: scope, replies, loop guard (v22)", () => {
 		}
 	});
 
+	it("#1706: the main checkout's report is kept as sent (memory only), malformed fields dropped, the line redacted", async () => {
+		const TOKEN = "tok-1706-abcdefghij";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_1706", value: TOKEN }))
+				.status,
+		).toBe(201);
+		const dev = async () =>
+			((await call(owner, "GET", "/agents")).body as Array<Record<string, unknown>>).find(
+				(a) => a.name === "developer",
+			)?.checkout;
+		try {
+			const at = "2026-12-30T15:20:00.000Z";
+			const report = {
+				state: "behind",
+				reason: "refused",
+				head: "a".repeat(40),
+				target: "b".repeat(40),
+				default: "main",
+				behind: 3,
+				summary: `atrasado · git no hizo el fast-forward: ${TOKEN}`,
+				checkedAt: at,
+				fetchedAt: at,
+			};
+			expect((await call(as("developer"), "POST", "/runner/checkout", report)).status).toBe(204);
+			expect(await dev()).toEqual({
+				...report,
+				summary: "atrasado · git no hizo el fast-forward: [secreto:TOK_1706]",
+			});
+			// Without a known state, a date or a line: ignored (the last one stays).
+			for (const bad of [
+				{ ...report, state: "x" },
+				{ ...report, checkedAt: "ayer" },
+				{ ...report, summary: "" },
+			])
+				await call(as("developer"), "POST", "/runner/checkout", bad);
+			expect(await dev()).toMatchObject({ state: "behind", behind: 3 });
+			await call(as("developer"), "POST", "/runner/checkout", {
+				...report,
+				state: "not-repo",
+				head: "no-sha",
+				behind: -1,
+				reason: "Con Espacios",
+				summary: "no es repo",
+			});
+			expect(await dev()).toMatchObject({
+				state: "not-repo",
+				head: null,
+				behind: null,
+				reason: null,
+			});
+			// A session's own credential cannot report for the runner.
+			expect((await call(owner, "POST", "/runner/checkout", report)).status).not.toBe(204);
+		} finally {
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_1706");
+		}
+	});
+
 	it("effort: stored per agent (default = NULL), sent with every claim, the adapter's report kept as sent", async () => {
 		const sid = "77777777-7777-4777-8777-777777777777";
 		db.prepare(

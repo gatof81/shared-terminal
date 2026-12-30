@@ -84,6 +84,7 @@ const agent = (name: string, projectId: string | null = null): AcpAgentInfo => (
 	modelApplied: null,
 	effort: null,
 	effortApplied: null,
+	checkout: null,
 	projectId,
 	profile: "developer",
 	runnerSeenAt: null,

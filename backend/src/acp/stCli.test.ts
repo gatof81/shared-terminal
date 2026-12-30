@@ -357,6 +357,7 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 			{
 				name: "dev",
 				...idle,
+				checkout: { summary: "atrasado · 3 commits detrás de origin/main (aaaaaaaa)" },
 				runningIn: [
 					{
 						id: 7543,
@@ -433,6 +434,7 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 		expect(r.code).toBe(0);
 		expect(r.out.split("\n")).toEqual([
 			"@dev (vos)",
+			"  checkout principal: atrasado · 3 commits detrás de origin/main (aaaaaaaa)",
 			"  corre #7543 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · trabajo e6-status · rama work/e6-status · desde 2026-12-14 22:40 UTC",
 			"    nota del agente, sin verificar (@dev, mensaje #7540, 2026-12-14 22:30 UTC):",
 			"      Decisiones: a",
@@ -444,6 +446,7 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 			"  pregunta abierta #12 a la persona (mensaje #7543)",
 			"  espera #3 · checks del PR #1181 · abierta · tarea #508 · trabajo e6-status",
 			"@qa",
+			"  checkout principal: desconocido · todavía no se comprobó",
 			"  sin nada en curso",
 			"",
 		]);
@@ -463,7 +466,7 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 		const r = await st("status");
 		expect(r.code).toBe(0);
 		expect(r.out).toBe(
-			"@dev (vos)\n  corre #1 · tarea #9 · checkout principal · desde 2026-12-14 22:40 UTC\n",
+			"@dev (vos)\n  checkout principal: desconocido · todavía no se comprobó\n  corre #1 · tarea #9 · checkout principal · desde 2026-12-14 22:40 UTC\n",
 		);
 	});
 });

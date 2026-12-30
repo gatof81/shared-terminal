@@ -733,6 +733,7 @@ async function status() {
 	full.sort((a, b) => (b.name === me) - (a.name === me));
 	for (const a of full) {
 		console.log(`@${a.name}${a.name === me ? " (vos)" : ""}`);
+		console.log(`  checkout principal: ${a.checkout?.summary ?? "desconocido · todavía no se comprobó"}`);
 		if (!a.runningIn.length && !a.queue.length && !a.waitingFor.length && !a.questions.length && !a.externalWaits.length && !a.heldBy?.length)
 			console.log("  sin nada en curso");
 		for (const r of a.runningIn) {

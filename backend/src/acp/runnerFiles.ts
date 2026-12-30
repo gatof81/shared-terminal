@@ -9,12 +9,13 @@
  * runner at deploy (#519). `runnerFiles.test.ts` ties the two.
  *
  * In this order: a runner restarts when runner.mjs changes, and on restart it
- * imports authWait.mjs, header.mjs, manager.mjs and prune.mjs — which must
+ * imports authWait.mjs, checkout.mjs, header.mjs, manager.mjs and prune.mjs — which must
  * already be the new ones; and a Manager's session names manager-hook.mjs,
  * which must exist before the runner that names it.
  */
 export const RUNNER_FILES = [
 	"authWait.mjs",
+	"checkout.mjs",
 	"header.mjs",
 	"manager-hook.mjs",
 	"manager.mjs",

@@ -47,6 +47,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { AUTH_NOTE, authReleases, authRetryMs } from "./authWait.mjs";
+import { check as checkCheckout, headerNote, hold, readState as readCheckoutState, summary as checkoutSummary, TURN_LOCK } from "./checkout.mjs";
 import { marker as headerOf } from "./header.mjs";
 import { MANAGER_ADAPTERS, managerOptions, managerPrompt, memoryDirOf, PROFILES, profileFrom } from "./manager.mjs";
 import { pruneOld } from "./prune.mjs";
@@ -91,12 +92,13 @@ const CONTRACT = 4; // of the claim: the backend gives messages to a runner that
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
-// What the runner loads at start: itself and its local modules (header.mjs, prune.mjs, manager.mjs).
+// What the runner loads at start: itself and its local modules (authWait.mjs, checkout.mjs, header.mjs, manager.mjs, prune.mjs).
 // A release that changes only one of them must restart it too, or the old
 // code keeps running with no sign of it (#519).
 const LOADED = [
 	SELF,
 	new URL("./authWait.mjs", import.meta.url).pathname,
+	new URL("./checkout.mjs", import.meta.url).pathname,
 	new URL("./header.mjs", import.meta.url).pathname,
 	new URL("./manager.mjs", import.meta.url).pathname,
 	new URL("./prune.mjs", import.meta.url).pathname,
@@ -168,7 +170,7 @@ const PROTOCOL = [
 // change of this text.
 const protocolHash = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
-// ── The agent's instructions (~/.claude/CLAUDE.md) ─────────────────────────
+// ── The agent's instructions (~/.claude/CLAUDE.md and the repo's) ──────────
 // Unlike the system prompt, Claude Code re-reads its CLAUDE.md files at every
 // session start — a resume included — and adds to the conversation only the
 // ones that changed since, once (an `instructions` attachment, "changed":
@@ -177,14 +179,83 @@ const protocolHash = (text) => createHash("sha256").update(text).digest("hex").s
 // new text arrives once and the context is kept). An OPEN session re-reads
 // nothing. So the session file records the hash the session was opened with,
 // and a slot about to run the next message of the session it has open closes
-// and resumes it when the file changed since — only idle, never with an open
-// task (openSession). Nothing of the text goes through the runner.
+// and resumes it when one of the files changed since — only idle, never with
+// an open task (openSession). Nothing of the text goes through the runner.
+// Per session, by its cwd (#1706): the user's file and the repo's own
+// (CLAUDE.md, .claude/CLAUDE.md, .claude/rules/*.md) — the main checkout's,
+// which the sync below moves, or a work's worktree's (a rebase changes it).
 const INSTRUCTIONS = `${env.HOME}/.claude/CLAUDE.md`;
-function instructionsHash() {
+function instructionFiles(cwd) {
+	let rules = [];
 	try {
-		return createHash("sha256").update(readFileSync(INSTRUCTIONS)).digest("hex").slice(0, 12);
-	} catch {
-		return "none";
+		rules = readdirSync(`${cwd}/.claude/rules`).filter((f) => f.endsWith(".md")).sort().map((f) => `${cwd}/.claude/rules/${f}`);
+	} catch {}
+	return [INSTRUCTIONS, `${cwd}/CLAUDE.md`, `${cwd}/.claude/CLAUDE.md`, ...rules];
+}
+function instructionsHash(cwd) {
+	const hash = createHash("sha256");
+	for (const f of instructionFiles(cwd)) {
+		hash.update(`${f}\0`);
+		try {
+			hash.update(readFileSync(f));
+		} catch {
+			hash.update("\u0001absent");
+		}
+		hash.update("\0");
+	}
+	return hash.digest("hex").slice(0, 12);
+}
+
+// ── The main checkout's sync (#1706, checkout.mjs) ────────────────────────
+// Only for a message in the main checkout (a conversation's session, never a
+// work's), before its session is opened: always when the slot is about to
+// open or resume that session, else once the last check (any slot's) is older
+// than CHECKOUT_EVERY_MS — the same bound for the fetch. Then the message holds
+// the shared turn lock until it ends, its session's open/resume included: what
+// the sync brought is what that session reads, and no other slot's sync moves
+// the checkout under it. The outcome is shared by the slots
+// (<state>/checkout.json) and reported to the backend (memory only, like model
+// and effort).
+const CHECKOUT_EVERY_MS = Number(env.CHECKOUT_EVERY_MS ?? 10 * 60_000);
+const readCheckout = () => readCheckoutState(STATE);
+const reportCheckout = (c) => {
+	const { fetchTriedAt: _, ...shown } = c;
+	return api("POST", "/runner/checkout", { ...shown, summary: checkoutSummary(c) });
+};
+async function checkoutTurn(msg) {
+	const { ctx, conv } = sessionOf(msg);
+	if (ctx !== null) return null;
+	try {
+		const { c, ran } = await checkCheckout(CWD, STATE, { opening: open?.key !== keyOf(ctx, conv), everyMs: CHECKOUT_EVERY_MS });
+		if (ran) {
+			log(`checkout: ${checkoutSummary(c)}`);
+			await reportCheckout(c);
+		}
+	} catch (err) {
+		log(`checkout sync failed: ${err.message}`);
+	}
+	const lock = await hold(STATE, TURN_LOCK, { shared: true, waitS: 30 });
+	if (!lock.held) log(`message #${msg.id}: runs without the checkout's turn lock (${lock.busy ? "held for 30 s" : "flock unavailable"})`);
+	return lock;
+}
+// The header says it once per change of state, to each session (its file
+// records the state it was last told of): only when the checkout was left behind.
+function checkoutChange(file) {
+	const c = readCheckout();
+	if (!c) return null;
+	const seen = `${c.state}:${c.reason ?? ""}`;
+	let told = null;
+	try {
+		told = readSession(file).checkoutSeen ?? null;
+	} catch {}
+	if (told === seen) return null;
+	return { note: headerNote(c), seen };
+}
+function checkoutSeen(file, seen) {
+	try {
+		saveSession(file, { ...readSession(file), checkoutSeen: seen });
+	} catch (err) {
+		log(`checkout mark ${file}: ${err.message}`);
 	}
 }
 
@@ -880,7 +951,7 @@ async function openSession(msg, profile, connectors) {
 	await dropSkillsFor(profile);
 	const { ctx, conv } = sessionOf(msg);
 	const key = keyOf(ctx, conv);
-	const instructions = instructionsHash();
+	const instructions = instructionsHash(cwdOf(ctx));
 	// The Claude account's connectors (claude.ai) are off unless the agent's
 	// setting turns them on, and never for a Manager (#1705). Said in the
 	// session's env, which the agent cannot rewrite — a settings.json it can
@@ -1269,8 +1340,11 @@ async function run(sessionId, msg) {
 		log(`message #${msg.id} from @${msg.from_id}`);
 		const protocol = protocolBlock(sessionId);
 		const update = [...protocol, ...context.blocks];
+		const sessionFileOf = open?.sessionId === sessionId ? open.file : null;
+		const checkout = msg.context || !sessionFileOf ? null : checkoutChange(sessionFileOf);
 		const answered = (r) => {
 			if (protocol.length) protocolGiven(sessionId);
+			if (checkout) checkoutSeen(sessionFileOf, checkout.seen);
 			context.given();
 			if (current?.msg !== msg) return;
 			current.stopReason = r.stopReason;
@@ -1281,7 +1355,7 @@ async function run(sessionId, msg) {
 			if (!current.checked) current.bgTimer = setTimeout(() => bgCheck(sessionId), BG_CHECK_MS);
 			checkIdle();
 		};
-		request("session/prompt", { sessionId, prompt: [{ type: "text", text: `${headerOf(msg, cwdOf)}\n${msg.body}` }, ...update] })
+		request("session/prompt", { sessionId, prompt: [{ type: "text", text: `${headerOf(checkout?.note ? { ...msg, checkoutNote: checkout.note } : msg, cwdOf)}\n${msg.body}` }, ...update] })
 			.then(answered)
 			.catch((err) => {
 				if (current?.msg !== msg) return;
@@ -1446,22 +1520,27 @@ async function recover(msg, questionsOrphaned) {
 		await releaseMessage(sys.body, "el slot está retenido por una tarea abierta: vuelve a la cola");
 		return;
 	}
+	const lock = await checkoutTurn(sys.body);
 	try {
-		await openSession(sys.body, sys.profile, sys.connectors);
-	} catch (err) {
-		log(`report #${sys.body.id}: cannot open the session: ${err.message}`);
-		await api("POST", `/runner/messages/${sys.body.id}/result`, {
-			attempt: sys.body.attempts,
-			state: "failed",
-			note: `no se pudo abrir la sesión ACP: ${String(err.message).slice(0, 200)}`,
-		});
-		return;
+		try {
+			await openSession(sys.body, sys.profile, sys.connectors);
+		} catch (err) {
+			log(`report #${sys.body.id}: cannot open the session: ${err.message}`);
+			await api("POST", `/runner/messages/${sys.body.id}/result`, {
+				attempt: sys.body.attempts,
+				state: "failed",
+				note: `no se pudo abrir la sesión ACP: ${String(err.message).slice(0, 200)}`,
+			});
+			return;
+		}
+		// What the resume itself sets off (e.g. Claude Code's "didn't finish before
+		// the previous session ended" notification of a killed task, which opens a
+		// turn of its own that only a prompt closes) shows up right after it.
+		await new Promise((ok) => setTimeout(ok, STARTUP_WINDOW_MS));
+		await run(open.sessionId, sys.body);
+	} finally {
+		await lock?.release();
 	}
-	// What the resume itself sets off (e.g. Claude Code's "didn't finish before
-	// the previous session ended" notification of a killed task, which opens a
-	// turn of its own that only a prompt closes) shows up right after it.
-	await new Promise((ok) => setTimeout(ok, STARTUP_WINDOW_MS));
-	await run(open.sessionId, sys.body);
 }
 
 async function main() {
@@ -1481,6 +1560,9 @@ async function main() {
 		note: "el agente se reinició antes de recibir la respuesta: no se usó",
 	});
 	if (orphaned.body?.length) log(`${orphaned.body.length} question(s) of the previous run orphaned`);
+	// The backend keeps the checkout's state in memory: a restarted one hears it again.
+	const checkout = SLOT === 1 ? readCheckout() : null;
+	if (checkout) await reportCheckout(checkout);
 	const running = await api("GET", `/runner/running?slot=${SLOT}`);
 	if (SLOT === 1) await pruneAtStart();
 	if (running.status === 200) await recover(running.body, !!orphaned.body?.length);
@@ -1555,10 +1637,19 @@ async function main() {
 			log(`message #${r.body.id}: back to pending (a task spawned during the claim holds ${open.key})`);
 			continue;
 		}
+		// Idle here, by construction: model and effort switch before a claimed message starts.
+		const applyConfig = async () => {
+			if (!open) return;
+			await applyModel(open.sessionId, r.model);
+			await applyEffort(open.sessionId, r.effort ?? "default");
+		};
 		if (want) {
+			// From here to the end of the message: the main checkout's sync, then its turn lock.
+			const lock = await checkoutTurn(r.body);
 			try {
 				await openSession(r.body, r.profile, r.connectors);
 			} catch (err) {
+				await lock?.release();
 				// Nothing was sent to the agent: the message failed, it did not run.
 				const what = want.ctx !== null ? `del trabajo ${want.ctx}` : `de la conversación ${want.conv ?? "(ninguna)"}`;
 				log(`message #${r.body.id}: cannot open the session ${what}: ${err.message}`);
@@ -1569,14 +1660,16 @@ async function main() {
 				});
 				continue;
 			}
+			try {
+				await applyConfig();
+				await run(open.sessionId, r.body);
+			} finally {
+				await lock?.release();
+			}
+			continue;
 		}
-		// Idle here, by construction: switch before the claimed message starts.
-		if (open) {
-			await applyModel(open.sessionId, r.model);
-			await applyEffort(open.sessionId, r.effort ?? "default");
-		}
-		if (r.status === 200) await run(open.sessionId, r.body);
-		else if (r.status === 409) {
+		await applyConfig();
+		if (r.status === 409) {
 			// Something of ours is `running` while we run nothing: our claim
 			// landed but its answer was lost. Judge it like a restart would.
 			const cur = await api("GET", `/runner/running?slot=${SLOT}`);

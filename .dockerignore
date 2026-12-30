@@ -13,6 +13,7 @@
 !backend/tsconfig.json
 !backend/src/
 !acp-runtime/authWait.mjs
+!acp-runtime/checkout.mjs
 !acp-runtime/header.mjs
 !acp-runtime/manager-hook.mjs
 !acp-runtime/manager.mjs

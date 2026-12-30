@@ -137,6 +137,7 @@ export function mockAgent(
 		modelApplied: null,
 		effort: null,
 		effortApplied: null,
+		checkout: null,
 		profile: "developer",
 		runnerSeenAt: null,
 		running: [],

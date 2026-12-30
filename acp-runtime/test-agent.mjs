@@ -43,10 +43,12 @@
 //   cerrá|limpiá trabajo @x <id> → st work close|clean <id>
 //   ocupá <p>                → tries to listen on p: EADDRINUSE / bound (freed)
 //   commit <archivo>: <t>    → writes it, git add + commit + push origin HEAD
+//   escribí <archivo>: <t>   → writes it in the session's cwd (no git)
 // The st ones answer with the output and `exit <code>`. Every answer ends with
 // the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->`, whether
 // the account's connectors are on (ENABLE_CLAUDEAI_MCP_SERVERS of its env, #1705) and,
-// when the header says so, `desde el trabajo <id>` and `checkout compartido con <ids>`.
+// when the header says so, `desde el trabajo <id>`, `checkout compartido con <ids>` and
+// `checkout atrasado <n>: <motivo>`.
 //   compartí <nombre>: <t>   → writes <t> to /tmp/st-test-share/<nombre> and runs
 //                              `st share` on it (the answer carries the reference)
 //   preguntá: <q> | a | b    → asks the person (ACP elicitation/create, the form
@@ -81,7 +83,8 @@
 // Attachments the header lists (« · adjuntos: …») show in that context too,
 // each with its size as read from disk.
 // Like Claude Code, every session start (new or resume) reads
-// ~/.claude/CLAUDE.md, and a resume whose file changed since the session last
+// ~/.claude/CLAUDE.md and the cwd's (CLAUDE.md, .claude/CLAUDE.md,
+// .claude/rules/*.md), and a resume whose file changed since the session last
 // read it counts one delivery in the session's file (`instructionsDelivered`);
 // an open session reads nothing.
 // A prompt block starting with "[st-protocolo]" (the runner's protocol update
@@ -99,7 +102,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const ME = process.env.ST_AGENT ?? "test";
@@ -114,12 +117,23 @@ if (process.argv.includes("--login")) {
 	console.log("Login de prueba completo: credenciales guardadas en ~/.claude.");
 	process.exit(0);
 }
-function instructionsHash() {
+// The user's file and the cwd's repo ones (CLAUDE.md, .claude/CLAUDE.md, .claude/rules/*.md).
+function instructionsHash(cwd) {
+	let rules = [];
 	try {
-		return createHash("sha256").update(readFileSync(`${process.env.HOME}/.claude/CLAUDE.md`)).digest("hex");
-	} catch {
-		return "none";
+		rules = readdirSync(`${cwd}/.claude/rules`).filter((f) => f.endsWith(".md")).sort().map((f) => `${cwd}/.claude/rules/${f}`);
+	} catch {}
+	const hash = createHash("sha256");
+	for (const f of [`${process.env.HOME}/.claude/CLAUDE.md`, ...(cwd ? [`${cwd}/CLAUDE.md`, `${cwd}/.claude/CLAUDE.md`, ...rules] : [])]) {
+		hash.update(`${f}\0`);
+		try {
+			hash.update(readFileSync(f));
+		} catch {
+			hash.update("\u0001absent"); // like the runner: a file deleted is a change
+		}
+		hash.update("\0");
 	}
+	return hash.digest("hex");
 }
 const DIR = `${process.env.RUNNER_STATE ?? `${process.env.HOME}/.st-test-agent`}/test-agent`;
 // One file per session: the adapters of an agent's slots share this directory,
@@ -311,6 +325,7 @@ async function prompt(sessionId, text) {
 	};
 	const fromWork = /desde el trabajo «([^»]+)»/.exec(header)?.[1];
 	const shared = /está usando este checkout \(([^)]+)\)/.exec(header)?.[1];
+	const behind = /el checkout principal quedó atrasado \([^)]*\): (\d+) commits[^;]*; no avanzó solo porque ([^.]+)\./.exec(header);
 	// The runner's downloaded attachments: each path and its size on disk (or «falta»).
 	const attached = / · adjuntos: (.+)\]$/.exec(header)?.[1]?.split(", ").map((p) => {
 		try {
@@ -319,7 +334,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${behind ? ` · checkout atrasado ${behind[1]}: ${behind[2]}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;
@@ -361,6 +376,11 @@ async function prompt(sessionId, text) {
 			srv.listen(Number(m[1]), () => srv.close(() => resolve("bound")));
 		});
 		await say(`ocupá ${m[1]}: ${res} ${ctx}`);
+	} else if ((m = /^escribí ([^:\n]+):\s*([\s\S]+)$/im.exec(body))) {
+		const f = `${loaded.get(sessionId)?.cwd}/${m[1].trim()}`;
+		mkdirSync(f.slice(0, f.lastIndexOf("/")), { recursive: true });
+		writeFileSync(f, `${m[2].trim()}\n`);
+		await say(`escrito ${m[1].trim()} ${ctx}`);
 	} else if ((m = /^commit ([^:\n]+):\s*([\s\S]+)$/im.exec(body))) {
 		const l = loaded.get(sessionId);
 		const opts = { cwd: l?.cwd, env: { ...process.env, ...l?.env, GIT_TERMINAL_PROMPT: "0" }, encoding: "utf8" };
@@ -586,7 +606,7 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 		else if (method === "session/new") {
 			const sessionId = randomUUID();
 			load(params, sessionId);
-			sessions[sessionId] = { prompts: 0, instructions: instructionsHash() };
+			sessions[sessionId] = { prompts: 0, instructions: instructionsHash(params.cwd) };
 			save();
 			result = { sessionId, configOptions: configOptions(sessions[sessionId]) };
 		} else if (method === "session/resume") {
@@ -595,7 +615,7 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 			unload(params.sessionId);
 			load(params, params.sessionId);
 			const s = sessions[params.sessionId];
-			const h = instructionsHash();
+			const h = instructionsHash(params.cwd);
 			if (s.instructions !== h) {
 				s.instructions = h;
 				s.instructionsDelivered = (s.instructionsDelivered ?? 0) + 1;

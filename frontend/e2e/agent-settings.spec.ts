@@ -91,6 +91,7 @@ test.describe("agent settings", () => {
 		const labels = page.locator(`${DIALOG} .acp-set-label`);
 		await expect(labels).toHaveText([
 			"Runtime",
+			"Checkout principal",
 			"Modelo",
 			"Esfuerzo",
 			"Mensajes a la vez",
