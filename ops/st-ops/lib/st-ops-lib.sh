@@ -1176,11 +1176,26 @@ DIAG_LOG_FILES=" 02b-offhost.out 02b-offhost.result 04-deploy.out 04-deploy.resu
  acceptance.txt deploy-started.txt ROLLBACK.md rollback-started.txt rollback-up.log app-before-rollback.log
  app-after-rollback.log rollback-loops.txt "
 DIAG_LOG_FILES=${DIAG_LOG_FILES//$'\n'/ }
+# The files of the open lab `diag lab-log` may show (the kit's bin/lab.sh): what `up` writes in the lab's directory,
+# and what its newest `run` writes in run-<UTC>/. Not the copy (db/, ws/), nor a run's manifest, snapshots or schemas
+# (production's tables and row counts): what is not listed is refused.
+DIAG_LAB_UP_FILES=" up-restore.log up-boot.log "
+DIAG_LAB_RUN_FILES=" backup.log build.log target-boot.log invariants.txt rollback-boot.log restore.log restored-boot.log "
 # The host's systemd units of a deploy: st-ops's chain and the kit's detached steps (lib/common.sh detach).
 DIAG_UNITS=('st-ops-chain-*' 'st-kit-*')
 
+# The newest run under $1: a real directory of ours whose name matches $2 and starts with its UTC time, so the glob's
+# (sorted) last one is the newest. A link or a foreign name is not a run.
+newest_run() { # $1 = dir, $2 = name regex
+	local f last=''
+	for f in "$1"/*; do
+		[[ ${f##*/} =~ $2 && -d $f && ! -L $f && $(stat -c %u "$f") == "$EUID" ]] && last=$f
+	done
+	[[ -n $last ]] && echo "$last"
+}
+
 verb_diag() {
-	local topics="containers | units | disk | backend-log [<n>] | log <id> <file>"
+	local topics="containers | units | disk | backend-log [<n>] | log <id> <file> | lab-log <file> | lab-result"
 	(($# >= 1)) || die usage "diag <topic>: $topics"
 	[[ -n $DIAG_MAX_LINES ]] || die conf "diag needs DIAG_MAX_LINES (its line cap) in st-ops.conf"
 	local max=$DIAG_MAX_LINES n d log f p paths=() root
@@ -1225,6 +1240,42 @@ verb_diag() {
 		log=$(request_log "$d") || die request "request $2 has no valid LOG"
 		f=$log/$3
 		[[ -f $f && ! -L $f ]] || die diag "no $3 in the request's LOG"
+		echo "diag: $f, last $max lines"
+		diag_run "$max" tail -n "$max" -- "$f"
+		;;
+	lab-log)
+		p=${DIAG_LAB_UP_FILES:1}${DIAG_LAB_RUN_FILES:1:-1}
+		(($# == 2)) || die usage "diag lab-log <file>   (files: $p)"
+		[[ $DIAG_LAB_UP_FILES$DIAG_LAB_RUN_FILES == *" $2 "* ]] || die usage "diag lab-log: $2 is not one of: $p"
+		n=$(open_lab) || die lab "no lab is open"
+		# The kit's directory of that lab, checked as its lab_dir_ours (kit/lib/lab.sh): never a path the caller names.
+		d=$ST_LAB_BASE/stlab-$n
+		[[ -d $d && ! -L $d && $(stat -c %u "$d") == "$EUID" && $(stat -c %a "$d") == 700 && -f $d/.stlab &&
+			! -L $d/.stlab && $(<"$d/.stlab") == "$n" ]] || die diag "lab $n has no directory of the kit's in $ST_LAB_BASE"
+		if [[ $DIAG_LAB_RUN_FILES == *" $2 "* ]]; then
+			d=$(newest_run "$d" '^run-[0-9]{8}T[0-9]{6}Z$') || die diag "lab $n has no run yet"
+		fi
+		f=$d/$2
+		[[ -f $f && ! -L $f ]] || die diag "no $2 in $d"
+		echo "diag: $f, last $max lines"
+		diag_run "$max" tail -n "$max" -- "$f"
+		;;
+	lab-result)
+		(($# == 1)) || die usage "diag lab-result"
+		n=$(open_lab) || die lab "no lab is open"
+		d=$ST_OPS_STATE/labs/$n
+		[[ ! -L $d ]] || die diag "lab $n's register is a link"
+		# st-ops's record of the newest `lab run` (kit_into): its outcome, then the end of what the kit printed.
+		d=$(newest_run "$d" '^[0-9]{8}T[0-9]{6}Z-run$') || die diag "lab $n has no run yet"
+		f=$d/outcome
+		if [[ ! -e $f ]]; then echo "diag: $d: no outcome (the run has not ended)"
+		else
+			[[ -f $f && ! -L $f ]] || die diag "the outcome in $d is not a file"
+			echo "diag: $f"
+			diag_run "$max" cat -- "$f"
+		fi
+		f=$d/out
+		[[ -f $f && ! -L $f ]] || die diag "no out in $d"
 		echo "diag: $f, last $max lines"
 		diag_run "$max" tail -n "$max" -- "$f"
 		;;
@@ -1526,6 +1577,11 @@ last_deployed_request() {
 	done
 	[[ -n $last ]] && echo "$last"
 }
+release_state() { # $1 = that request's dir; prints rolled-back | closed | open (kit-update and status read it here)
+	if [[ -e $1/rollback ]]; then echo rolled-back
+	elif [[ -e $1/release-closed ]]; then echo closed
+	else echo open; fi
+}
 
 # The owner's "I will not go back": after it, no rollback of this release, and the kit may move (kit-update). A
 # request that is not active any more (closed, cancelled, expired) and whose deploy ran; once.
@@ -1564,7 +1620,7 @@ verb_kit_update() {
 	local d id from r
 	with_lock
 	id=$(active_request) && die pending "request $id is active"
-	if d=$(last_deployed_request) && [[ ! -e $d/release-closed && ! -e $d/rollback ]]; then
+	if d=$(last_deployed_request) && [[ $(release_state "$d") == open ]]; then
 		die open "the last release ($(basename "$d")) is not closed: its rollback is bound to this kit; the owner closes it first (close $(basename "$d") <message>, OK $(approval_code "$d/request.txt")-close)"
 	fi
 	from=$(kit_head) && is_sha "$from" || die kit "cannot read the kit's commit"
@@ -2094,7 +2150,9 @@ st-ops verbs:
                                       notifies the owner when it ends or stops (/etc/st-ops/notify-url)
   result <id> [<step>|accept|...]     state of a request; verify/acceptance/restore-test/rollback: their output; a detached step: its .result; accept: the record
   cancel <id>                         close a request (refused while a step's outcome is unknown)
-  diag <topic> [...]                  read-only: containers | units | disk | backend-log [<n>] | log <id> <file>
+  diag <topic> [...]                  read-only: containers | units | disk | backend-log [<n>] | log <id> <file> |
+                                      lab-log <file> (the open lab's: up's files or its newest run's) | lab-result
+                                      (the open lab's newest `lab run`: its outcome and the end of its output)
   nightly-status                      read-only: the nightly backup's last run, and whether its script is main's
   rollback-check <id> [<message id>]  read-only: the kit's rollback gates for that request's LOG, nothing moves
   rollback <id> <message id>          the owner's chat message "OK <code>-rollback": the kit's rollback of that LOG, once
@@ -2138,6 +2196,7 @@ verb_status() {
 		d=$(request_dir "$last")
 		echo "last-request: $last $(request_state "$d")$([[ -f $d/accepted/bug ]] && echo " (bug #$(<"$d/accepted/bug"))")"
 	else echo "last-request: none"; fi
+	if d=$(last_deployed_request); then echo "last-deployed: $(basename "$d") $(release_state "$d")"; else echo "last-deployed: none"; fi
 }
 
 verb_propose() {
