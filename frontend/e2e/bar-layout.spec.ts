@@ -195,6 +195,7 @@ test.describe("the bar layout", () => {
 			/Invitaciones/,
 			/Admin/,
 			/Salir/,
+			/Salir en todos los dispositivos/,
 		]);
 		await expect(menu.locator('[data-action="logout"]')).toHaveCSS("border-top-style", "solid");
 		await menu.locator('[data-action="admin"]').click();
