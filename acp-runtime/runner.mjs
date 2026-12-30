@@ -92,7 +92,8 @@ const CONTRACT = 4; // of the claim: the backend gives messages to a runner that
 const CLOSE_WAIT_MS = 5_000; // how long to wait for another slot to close the session this one opens
 const CREDENTIALS = `${env.HOME}/.claude/.credentials.json`;
 const SELF = new URL(import.meta.url).pathname;
-// What the runner loads at start: itself and its local modules (authWait.mjs, checkout.mjs, header.mjs, manager.mjs, prune.mjs).
+// What the runner loads at start: itself and its local modules (authWait.mjs, checkout.mjs, header.mjs, manager.mjs, prune.mjs),
+// and reference.sh, which checkout.mjs reads as text when it is imported.
 // A release that changes only one of them must restart it too, or the old
 // code keeps running with no sign of it (#519).
 const LOADED = [
@@ -102,6 +103,7 @@ const LOADED = [
 	new URL("./header.mjs", import.meta.url).pathname,
 	new URL("./manager.mjs", import.meta.url).pathname,
 	new URL("./prune.mjs", import.meta.url).pathname,
+	new URL("./reference.sh", import.meta.url).pathname,
 ];
 // The Manager's PreToolUse hook: run by Claude Code at each tool call, not loaded here.
 const MANAGER_HOOK = new URL("./manager-hook.mjs", import.meta.url).pathname;
@@ -248,7 +250,9 @@ function instructionsHash(cwd) {
 // the sync brought is what that session reads, and no other slot's sync moves
 // the checkout under it. The outcome is shared by the slots
 // (<state>/checkout.json) and reported to the backend (memory only, like model
-// and effort).
+// and effort). What it follows is the project's reference branch, as the
+// backend gives it with every message (`referenceBranch`, #1710; '' = the
+// remote's default).
 const CHECKOUT_EVERY_MS = Number(env.CHECKOUT_EVERY_MS ?? 10 * 60_000);
 const readCheckout = () => readCheckoutState(STATE);
 const reportCheckout = (c) => {
@@ -259,7 +263,8 @@ async function checkoutTurn(msg) {
 	const { ctx, conv } = sessionOf(msg);
 	if (ctx !== null) return null;
 	try {
-		const { c, ran } = await checkCheckout(CWD, STATE, { opening: open?.key !== keyOf(ctx, conv), everyMs: CHECKOUT_EVERY_MS });
+		const named = typeof msg.referenceBranch === "string" ? msg.referenceBranch : "";
+		const { c, ran } = await checkCheckout(CWD, STATE, { opening: open?.key !== keyOf(ctx, conv), everyMs: CHECKOUT_EVERY_MS, named });
 		if (ran) {
 			log(`checkout: ${checkoutSummary(c)}`);
 			await reportCheckout(c);

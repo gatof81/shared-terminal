@@ -148,8 +148,8 @@ Web Push needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | POST   | /api/projects | `{name, clientRequestId}` — idempotent create (409 `project-limit`, 503 `outcome-unknown`: retry with the same id) |
-| GET    | /api/projects | Live projects with `agentCount` and `instructions` (never the person's personal space, 8B) |
-| PATCH  | /api/projects/:pid | `{name?, instructions?}` (at least one) — rename a live project (same rules as create) and/or set its shared instructions for its agents (#1709: up to 4 000 characters, `''` removes them; 400 `invalid-instructions`); archived or foreign ⇒ 404; returns the project with `agentCount` and `instructions`. Agents and messages reference the id, so nothing else changes |
+| GET    | /api/projects | Live projects with `agentCount`, `instructions` and `referenceBranch` (never the person's personal space, 8B) |
+| PATCH  | /api/projects/:pid | `{name?, instructions?, referenceBranch?}` (at least one) — rename a live project (same rules as create), set its shared instructions for its agents (#1709: up to 4 000 characters, `''` removes them; 400 `invalid-instructions`) and/or its reference branch (#1710: a branch name on origin, `''` = the remote's default; 400 `invalid-reference-branch`); archived or foreign ⇒ 404; returns the project with `agentCount`, `instructions` and `referenceBranch`. Agents and messages reference the id, so nothing else changes |
 | DELETE | /api/projects/:pid | Archive (its agents leave it) |
 
 See [PROJECTS.md](./PROJECTS.md).

@@ -102,6 +102,7 @@ import type { BrowserManager } from "../browser/manager.js";
 import { registerBrowserRoutes } from "../browser/routes.js";
 import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
+import { projectReferenceBranch } from "../projects/directory.js";
 import type { AcpAgentInfo, ExternalWait } from "../wire.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
@@ -356,6 +357,9 @@ export function buildAcpRouter({
 		projectInstructions: await acp
 			.projectInstructions(agent.owner_user_id, now.project_id)
 			.then((p) => (p?.text ? { name: p.name, text: p.text } : null)),
+		// The branch the main checkout follows (#1710, checkout.mjs): of the
+		// agent's own project now, like the instructions; '' = the remote's default.
+		referenceBranch: await projectReferenceBranch(agent.owner_user_id, now.project_id),
 		...(now.profile === "manager"
 			? {
 					managerProfile: await acp.managerProfile(agent.owner_user_id),

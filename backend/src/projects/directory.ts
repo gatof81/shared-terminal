@@ -32,6 +32,16 @@ const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/;
 export const PROJECT_INSTRUCTIONS_MAX = 4000;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching controls is the point
 const UNSAFE_INSTRUCTIONS_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029‪-‮⁦-⁩]/;
+/**
+ * The project's reference branch (#1710): a branch name on origin, as
+ * `git check-ref-format --branch` would take it, narrowed to what a shell
+ * argument and a header carry plainly — ASCII letters, digits, `._/-`; no
+ * leading `-` or `.`, no `..`, `//`, `/.`, `@{`, no trailing `/` or `.`, no
+ * `.lock` component, and never `HEAD` (origin/HEAD is what '' already means).
+ * It reaches acp-runtime/reference.sh as a positional argument, never as text.
+ */
+const REFERENCE_BRANCH_RE =
+	/^(?!-)(?!\.)(?!.*\.\.)(?!.*\/\/)(?!.*\/\.)(?!.*@\{)(?!.*[/.]$)(?!.*\.lock(?:\/|$))(?!HEAD$)[A-Za-z0-9._/-]{1,200}$/;
 
 /** Every refusal: an HTTP status and a stable code. */
 export class ProjectError extends Error {
@@ -53,6 +63,8 @@ interface ProjectSummary {
 	agentCount: number;
 	/** Its shared instructions for its agents (#1709); '' = none. */
 	instructions: string;
+	/** The branch its agents follow (#1710); '' = the remote's default. */
+	referenceBranch: string;
 }
 
 type Allowed = { allowed: true } | { allowed: false; reason: string };
@@ -108,6 +120,36 @@ function cleanInstructions(v: unknown): string {
 	const t = v.replace(/\r\n?/g, "\n").normalize("NFC").trimEnd();
 	if ([...t].length > PROJECT_INSTRUCTIONS_MAX || UNSAFE_INSTRUCTIONS_RE.test(t)) throw bad();
 	return t;
+}
+
+function cleanReferenceBranch(v: unknown): string {
+	const t = typeof v === "string" ? v.trim() : null;
+	if (t === null || (t !== "" && !REFERENCE_BRANCH_RE.test(t)))
+		throw new ProjectError(
+			400,
+			"invalid-reference-branch",
+			"referenceBranch must be empty or a branch name (letters, digits, . _ / -)",
+		);
+	return t;
+}
+
+/**
+ * The reference branch (#1710) of an agent's project, as the main checkout's
+ * sync (routes/acp.ts, with every message) and a new work's base (works.ts)
+ * take it: '' when the project names none, or there is no live common project
+ * (the personal space has none) — the remote's default branch, then.
+ */
+export async function projectReferenceBranch(
+	ownerId: string,
+	projectId: string | null,
+): Promise<string> {
+	if (projectId === null) return "";
+	const r = await dbQuery<{ reference_branch: string }>(
+		`SELECT reference_branch FROM projects
+		 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'`,
+		[projectId, ownerId],
+	);
+	return r.results[0]?.reference_branch ?? "";
 }
 
 /** A path id that cannot be one answers like a missing one (404), never 400. */
@@ -203,6 +245,7 @@ export class ProjectDirectory {
 					createdAt: iso(createdAtDb, "projects.created_at"),
 					agentCount: 0,
 					instructions: "",
+					referenceBranch: "",
 				},
 			};
 		}
@@ -224,8 +267,9 @@ export class ProjectDirectory {
 			request_hash: string;
 			agent_count: number;
 			instructions: string;
+			reference_branch: string;
 		}>(
-			`SELECT p.project_id, p.name, p.created_at, p.request_hash, p.instructions, ${AGENT_COUNT}
+			`SELECT p.project_id, p.name, p.created_at, p.request_hash, p.instructions, p.reference_branch, ${AGENT_COUNT}
 			 FROM projects p WHERE p.owner_user_id = ? AND p.client_request_id = ? AND p.kind = 'project'`,
 			[ownerId, clientRequestId],
 		);
@@ -240,6 +284,7 @@ export class ProjectDirectory {
 				createdAt: iso(row.created_at, "projects.created_at"),
 				agentCount: row.agent_count,
 				instructions: row.instructions,
+				referenceBranch: row.reference_branch,
 			},
 		};
 	}
@@ -253,8 +298,9 @@ export class ProjectDirectory {
 			created_at: string;
 			agent_count: number;
 			instructions: string;
+			reference_branch: string;
 		}>(
-			`SELECT p.project_id, p.name, p.created_at, p.instructions, ${AGENT_COUNT}
+			`SELECT p.project_id, p.name, p.created_at, p.instructions, p.reference_branch, ${AGENT_COUNT}
 			 FROM projects p
 			 WHERE p.owner_user_id = ? AND p.archived_at IS NULL AND p.kind = 'project'
 			 ORDER BY p.created_at, p.project_id`,
@@ -266,6 +312,7 @@ export class ProjectDirectory {
 			createdAt: iso(row.created_at, "projects.created_at"),
 			agentCount: row.agent_count,
 			instructions: row.instructions,
+			referenceBranch: row.reference_branch,
 		}));
 		return {
 			projects,
@@ -279,12 +326,13 @@ export class ProjectDirectory {
 	}
 
 	/**
-	 * Change a live project's name and/or its shared instructions (#1709): ONE
-	 * statement, owner-only, archived or foreign ⇒ the same 404. The id is what
-	 * agents (`acp_agents.project_id`) and messages (their scope) reference, so
-	 * nothing else moves. Setting a value is idempotent: after a lost answer the
-	 * client simply repeats it. Nothing is published: the runner reads the
-	 * instructions on every claim (routes/acp.ts `runnerMessage`).
+	 * Change a live project's name, its shared instructions (#1709) and/or its
+	 * reference branch (#1710): ONE statement, owner-only, archived or foreign
+	 * ⇒ the same 404. The id is what agents (`acp_agents.project_id`) and
+	 * messages (their scope) reference, so nothing else moves. Setting a value
+	 * is idempotent: after a lost answer the client simply repeats it. Nothing
+	 * is published: the runner reads the instructions and the reference branch
+	 * on every claim (routes/acp.ts `runnerMessage`), a new work at its creation.
 	 */
 	async updateProject(
 		ownerId: string,
@@ -292,13 +340,19 @@ export class ProjectDirectory {
 		rawBody: unknown,
 	): Promise<ProjectSummary> {
 		const b = requireObject(rawBody);
-		const extra = Object.keys(b).find((k) => k !== "name" && k !== "instructions");
+		const FIELDS = ["name", "instructions", "referenceBranch"];
+		const extra = Object.keys(b).find((k) => !FIELDS.includes(k));
 		if (extra !== undefined)
 			throw new ProjectError(400, "invalid-body", `${extra} is not an editable field`);
-		if (!("name" in b) && !("instructions" in b))
-			throw new ProjectError(400, "invalid-body", "name or instructions is required");
+		if (!FIELDS.some((k) => k in b))
+			throw new ProjectError(
+				400,
+				"invalid-body",
+				"name, instructions or referenceBranch is required",
+			);
 		const name = "name" in b ? cleanName(b.name) : null;
 		const instructions = "instructions" in b ? cleanInstructions(b.instructions) : null;
+		const reference = "referenceBranch" in b ? cleanReferenceBranch(b.referenceBranch) : null;
 		if (!isDirectoryId(projectId)) throw new ProjectError(404, "project-not-found");
 		const r = await dbQuery<{
 			project_id: string;
@@ -306,12 +360,14 @@ export class ProjectDirectory {
 			created_at: string;
 			agent_count: number;
 			instructions: string;
+			reference_branch: string;
 		}>(
-			`UPDATE projects SET name = COALESCE(?, name), instructions = COALESCE(?, instructions)
+			`UPDATE projects SET name = COALESCE(?, name), instructions = COALESCE(?, instructions),
+			   reference_branch = COALESCE(?, reference_branch)
 			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'
-			 RETURNING project_id, name, created_at, instructions,
+			 RETURNING project_id, name, created_at, instructions, reference_branch,
 			   (SELECT COUNT(*) FROM acp_agents a WHERE a.project_id = projects.project_id) AS agent_count`,
-			[name, instructions, projectId, ownerId],
+			[name, instructions, reference, projectId, ownerId],
 		);
 		const row = r.results[0];
 		if (!row) throw new ProjectError(404, "project-not-found");
@@ -321,6 +377,7 @@ export class ProjectDirectory {
 			createdAt: iso(row.created_at, "projects.created_at"),
 			agentCount: row.agent_count,
 			instructions: row.instructions,
+			referenceBranch: row.reference_branch,
 		};
 	}
 

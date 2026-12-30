@@ -1319,6 +1319,20 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("projects", "instructions TEXT NOT NULL DEFAULT ''");
 		},
 	},
+	{
+		// #1710: the project's reference branch — the one on origin its agents'
+		// main checkouts follow and a new work starts from without --base
+		// (acp-runtime/reference.sh, its one resolution). '' is «the remote's
+		// default branch» (origin/HEAD), what every project of before meant.
+		// What a name may be lives in code (projects/directory.ts), the route
+		// being the only writer.
+		version: 66,
+		description:
+			"projects.reference_branch: the branch its agents follow; '' = the remote's default (#1710)",
+		apply: async () => {
+			await addColumnIfMissing("projects", "reference_branch TEXT NOT NULL DEFAULT ''");
+		},
+	},
 ];
 
 /**

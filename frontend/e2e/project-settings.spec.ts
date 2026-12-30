@@ -1,5 +1,5 @@
 // «Ajustes del proyecto» (#892 R-B, `#/projects/<pid>/settings`): the entry
-// from the selector, Instrucciones para los agentes (#1709), Secretos (add, the name's checks, replace, delete, the
+// from the selector, Rama de referencia (#1710), Instrucciones para los agentes (#1709), Secretos (add, the name's checks, replace, delete, the
 // limit), its states, the archive confirmation's line about secrets — and
 // that the page sends no resize to a terminal and keeps no secret value in
 // the DOM after saving.
@@ -64,6 +64,7 @@ test.describe("project settings", () => {
 		await expect(page).toHaveTitle(/Ajustes del proyecto/);
 		await expect(page.locator(".pset-h")).toHaveText([
 			"Automatización",
+			"Rama de referencia",
 			"Instrucciones para los agentes",
 			"Secretos",
 			"Biblioteca",
@@ -143,6 +144,59 @@ test.describe("project settings", () => {
 		).toBeVisible();
 		expect(backend.projectInstructionWrites.at(-1)).toBe("");
 		expect(web.instructions).toBe("");
+		expect(resizes(backend) - r0, "no resize reached a terminal").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("reference branch: the remote's default, change it, a refusal in the field's words, back to empty; no resize", async ({
+		page,
+		app,
+		backend,
+	}, info) => {
+		const web = backend.projects.find((p) => p.projectId === WEB)!;
+		await app.login("alice", SETTINGS);
+		const r0 = resizes(backend);
+		const region = page.getByRole("region", { name: "Rama de referencia" });
+		await expect(region.locator("p.pset-help")).toContainText("no se cambia solo");
+		await expect(region.locator(".pset-auto-repo-line")).toContainText(
+			"La rama por defecto del remoto",
+		);
+		const change = region.getByRole("button", { name: "Cambiar la rama de referencia" });
+		await change.click();
+		const field = region.getByLabel("Rama (vacía: la por defecto del remoto)");
+		await expect(field).toBeFocused();
+		await field.fill("a..b");
+		await field.press("Enter");
+		await expect(region.locator(".pset-err")).toContainText("sin «origin/»");
+		await expect(field).toHaveAttribute("aria-invalid", "true");
+		await field.fill(" develop ");
+		await expect(field).not.toHaveAttribute("aria-invalid", "true");
+		if (SHOTS)
+			await region.screenshot({ path: `${SHOTS}/${info.project.name}-reference-form.png` });
+		await region.getByRole("button", { name: "Guardar" }).click();
+		await expect(
+			page.locator(".toast-item", { hasText: "Rama de referencia: develop" }),
+		).toBeVisible();
+		expect(backend.projectReferenceWrites).toEqual(["a..b", "develop"]);
+		expect(web.referenceBranch).toBe("develop");
+		await expect(region.locator(".pset-name")).toHaveText("develop");
+		await expect(change).toBeFocused();
+		if (SHOTS) await region.screenshot({ path: `${SHOTS}/${info.project.name}-reference.png` });
+		// Escape closes without a write; emptied: the remote's default again.
+		await change.click();
+		await field.press("Escape");
+		await expect(field).toBeHidden();
+		expect(backend.projectReferenceWrites).toHaveLength(2);
+		await change.click();
+		await field.fill("");
+		await region.getByRole("button", { name: "Guardar" }).click();
+		await expect(
+			page.locator(".toast-item", { hasText: "Rama de referencia: la por defecto del remoto" }),
+		).toBeVisible();
+		expect(web.referenceBranch).toBe("");
+		await expect(region.locator(".pset-auto-repo-line")).toContainText(
+			"La rama por defecto del remoto",
+		);
 		expect(resizes(backend) - r0, "no resize reached a terminal").toBe(0);
 		expect(app.errors).toEqual([]);
 	});

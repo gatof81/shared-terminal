@@ -57,6 +57,29 @@ describe("works: container scripts", () => {
 		expect(run(PREFLIGHT, "x", "no-such-ref").lines).toEqual(["bad-base=no-such-ref"]);
 	});
 
+	it("preflight without a base: the project's reference branch (#1710); one not on origin is refused; a base given wins", () => {
+		const seed = path.join(root, "seed");
+		git("-C", seed, "commit", "-q", "--allow-empty", "-m", "dev");
+		git("-C", seed, "push", "-q", "origin", "HEAD:develop");
+		const dev = git("-C", seed, "rev-parse", "HEAD");
+		const main = git("-C", ws, "rev-parse", "origin/main");
+		try {
+			expect(run(PREFLIGHT, "st-9", "", "develop").lines).toEqual([
+				"base=origin/develop",
+				`sha=${dev}`,
+			]);
+			expect(run(PREFLIGHT, "st-9", "", "").lines).toEqual(["base=origin/main", `sha=${main}`]);
+			expect(run(PREFLIGHT, "st-9", "", "no-esta").lines).toEqual(["no-reference=no-esta"]);
+			expect(run(PREFLIGHT, "st-9", "origin/main", "develop").lines).toEqual([
+				"base=origin/main",
+				`sha=${main}`,
+			]);
+		} finally {
+			git("-C", ws, "update-ref", "-d", "refs/remotes/origin/develop");
+			git("--git-dir", path.join(root, "remote.git"), "branch", "-D", "develop");
+		}
+	});
+
 	it("create makes the worktree on work/<id> once; inspect tells ok / none / branch-only / other", () => {
 		const sha = git("-C", ws, "rev-parse", "origin/main");
 		expect(run(CREATE, "st-1", sha)).toMatchObject({ code: 0, lines: ["created"] });

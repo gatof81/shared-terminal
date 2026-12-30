@@ -80,6 +80,7 @@ const REASONS = {
 	"not-a-repo": "el workspace del agente no es un repositorio git",
 	"bad-work-id": "id de trabajo inválido (minúsculas, dígitos y guiones, hasta 40)",
 	"bad-base": "ref base inválida o inexistente",
+	"no-reference": "la rama de referencia del proyecto no está en origin",
 	"execution-ended": "el mensaje para el que corre este proceso ya terminó: no se envió nada",
 	"work-busy": "el trabajo tiene mensajes pendientes o en curso",
 	"work-not-closed": "primero cerralo (st work close)",
