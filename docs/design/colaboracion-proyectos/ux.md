@@ -2,7 +2,7 @@
 
 > **Estado:** propuesta (Fase 0, tarea #1681 de la épica #1675). No se implementa nada. **Base:** `main`
 > en `77422325`.
-> **Diseña sobre:** la propuesta de arquitectura CX·3 (#1680, «P»), con las auditorías CX·1
+> **Diseña sobre:** la propuesta de arquitectura CX·3 (#1680, «P»), **versión 2** (sus cambios, en P §16), con las auditorías CX·1
 > (`inv-tecnica.md`, «IT») y CX·2 (`inv-aislamiento-riesgos.md`, «AR»), y sobre el diseño del Manager ya
 > hecho: `docs/design/etapa-8/ux-manager.md` §4 («8C-UX») y `adenda-decisiones.md` §3–§4.
 > **Reglas:** DESIGN.md; cito los IDs (`CMP-11`, `STA-14`…) en lugar de repetirlos.
@@ -14,17 +14,17 @@
 ## 0. Resumen
 
 1. **Ninguna pantalla nueva.** Todo entra en cinco lugares que ya existen: **Ajustes del proyecto** (una
-   sección «Colaboración»), el **hilo del tema** (origen, tarjeta del pedido), la **fila del rail** y
+   sección «Colaboración»), el **tema** (origen, lista de pedidos a otros proyectos), la **fila del rail** y
    **Pendientes** (de dónde viene un tema), el **Tablero** (una palabra) y **Conocimiento** (una marca).
 2. **El patrón para configurar ya existe y la persona lo conoce:** la página **Acceso del Manager**
    (`managerPages.ts`): una casilla por proyecto que se guarda sola, «Deshacer» en el lugar, y dos listas
    fijas «Qué puede hacer» / «Qué no puede hacer» **[V]**. La colaboración copia esa forma.
-3. **El patrón del pedido que cruza también existe:** la **tarjeta de encargo** y la **nota en la voz del
-   sistema** de 8C-UX §4, diseñadas para el Manager. Un pedido entre proyectos es el mismo objeto con
-   otro remitente.
+3. **Las piezas del pedido que cruza también existen:** la **nota en la voz del sistema** de 8C-UX §4
+   para el tema que nace de un pedido, y la **píldora del objetivo** del encabezado del tema con un menú
+   anclado (`CMP-5`) para la lista de temas derivados de P §3.2.
 4. **El origen se dice con palabras, nunca con un color** (`COL-3`, `DEC-21`): «· Multimedia» después del
    nombre de un agente ajeno, «de Producto A» en la fila de un tema que nació de un pedido.
-5. **Cuestiono cinco cosas de la propuesta** (§12). Las dos que más pesan: una tarea que espera a otro
+5. **Cuestiono cinco cosas de la propuesta** (§12; una ya la incorporó la v2). Las dos que más pesan: una tarea que espera a otro
    proyecto **no** debería quedar «bloqueada» (en el tablero se lee en rojo, como una falla), y el tema que
    crea el backend **no** debería titularse con el título del tema de origen (cruza un texto que nadie
    mandó).
@@ -43,7 +43,7 @@ sola: si falla, las otras siguen a la vista (como hoy).
 | Casillas por proyecto, guardado inmediato, «Deshacer» | `projectsSection` y `removedNote` en `managerPages.ts` (Acceso) | Se extraen a un componente común: hoy viven en el archivo del Manager. Es el único código compartido que hay que mover |
 | Listas fijas «Qué pueden / Qué no pueden» y pie «Lo impone Shared Terminal…» | `accessList` y `ACCESS_*` (`managerWords.ts`) | Textos nuevos, misma forma |
 | Responsable con guardado por campo | `savedSelect` de `acpSettings.ts` (`CMP-16`) | Un `select` más |
-| Confirmación cuando revocar tiene costo | `confirmDialog` (`CMP-14`) | Ninguno |
+| Confirmación cuando relacionar expone entradas o revocar hace fallar pedidos | `confirmDialog` (`CMP-14`) | Ninguno |
 
 **Boceto** (Producto A; el orden es el de lectura):
 
@@ -67,7 +67,7 @@ Pueden pedirle a Producto A…
 
 Qué concede pedirle a un proyecto
   • Escribirle a cualquiera de sus agentes, por su nombre o a su responsable.
-  • Mandarle archivos y recibir los que entregue.
+  • Mandarle archivos y leer los que entregue en el tema del pedido.
   • Leer lo que ese proyecto publicó en Conocimiento.
 Qué no concede
   • Ver su tablero, sus temas, su biblioteca ni su repositorio.
@@ -89,20 +89,30 @@ Qué no concede
   producto.
 - **Qué concede, fijo y corto.** Es el texto de §2.1 de P en palabras de la persona. Son frases fijas y no
   dependen del estado: es la regla de 8B.1-b para Acceso.
-- **Al marcar «Pueden pedirle a Producto A · Marketing»**, la nota de estado (`role="status"`) dice lo
-  que no se ve: «Marketing ya puede leer las 4 entradas que Producto A publicó.». Publicar es por entrada y
-  la relación se agrega después: sin esta línea, la relación nueva expone en silencio lo publicado antes.
+- **Qué entradas quedan legibles (P §6, v2).** La marca «publicada» vale para todas las relaciones del
+  proyecto, así que una relación nueva expone lo publicado antes. Al marcar «Pueden pedirle a Producto A ·
+  Marketing»:
+
+  | Producto A tiene entradas publicadas | Qué pasa |
+  | --- | --- |
+  | Ninguna | Se guarda al instante, con «Deshacer» (el patrón de Acceso) |
+  | Una o más | Antes de guardar, `confirmDialog`: «Marketing va a poder leer lo que Producto A publicó», con la lista de títulos (hasta 8; si hay más, «y 3 más · Ver en Conocimiento ›»), cada una con su estado de `STA-16` («por verificar» incluida: es lo que más importa ver). Botones «Cancelar» y «Permitir». No es `.danger`: no destruye nada |
+
+  Se muestra **antes** y no después con «Deshacer» porque la defensa es que la persona decida qué ve el
+  otro proyecto (AR hallazgo 5), y una lectura hecha mientras tanto no se deshace. La línea de ayuda de
+  la lista («4 entradas · Ver ›») lo sigue diciendo después.
 
 **Revocar** = desmarcar.
 
 | Situación | Qué pasa | Por qué |
 | --- | --- | --- |
-| Sin pedidos en cola ni corriendo | Se guarda al instante. Debajo de la fila: «Producto A ya no puede pedirle a Multimedia.» con «Deshacer» | Es el patrón de Acceso: lo que se deshace con un toque no se confirma (`CMP-14`) |
-| Con pedidos en cola o corriendo | Primero `confirmDialog`: «Quitar el permiso de Producto A para pedirle a Multimedia». Mensaje: «2 pedidos en cola no se van a hacer; @diseñador recibe el aviso. El que @ilustrador está trabajando termina y su respuesta vuelve. Los temas y archivos que ya se intercambiaron quedan donde están.» Botones «Cancelar» y «Quitar el permiso» (`.danger`) | Lo que se pierde (la cola) no vuelve con «Deshacer». Necesita que `GET` de la relación devuelva cuántos pedidos tiene pendientes, un dato que el backend ya cuenta para el tope `link-busy` (P §3.3) |
+| Sin pedidos pendientes | Se guarda al instante. Debajo de la fila: «Producto A ya no puede pedirle a Multimedia.» con «Deshacer» | Es el patrón de Acceso: lo que se deshace con un toque no se confirma (`CMP-14`) |
+| Con pedidos pendientes | Primero `confirmDialog`: «Quitar el permiso de Producto A para pedirle a Multimedia». Mensaje: «2 pedidos pendientes fallan ahora y @diseñador recibe el aviso. El que @ilustrador está trabajando termina y su respuesta vuelve. Los temas quedan como registro; los archivos que Producto A no incorporó dejan de poderse leer desde Producto A.» Botones «Cancelar» y «Quitar el permiso» (`.danger`). «Deshacer» después solo devuelve el permiso: lo que falló no vuelve | En la v2, revocar hace fallar lo pendiente **en ese acto** (P §3.3), y eso no se deshace. Necesita que la lectura de relaciones devuelva cuántos pedidos pendientes tiene cada par: con la v2 ya no hay tope que lo cuente, así que es una lectura nueva (chica, por el par) |
 | Falla al guardar | La casilla vuelve a como estaba y el error queda debajo de la lista (`acp-set-error`, `role="alert"`), como en Acceso | `STA-8` |
 
 **No va:** el espacio del Manager (P §2.1) ni los proyectos archivados (Acceso ya los omite **[C]**).
-Tampoco el propio proyecto.
+Tampoco el propio proyecto. **Archivar un proyecto** borra sus relaciones y hace fallar lo pendiente igual
+que revocar (P §2.1): la confirmación de archivar que ya existe suma esa consecuencia, con la cantidad.
 
 ## 2. Agentes de otro proyecto
 
@@ -121,9 +131,9 @@ del agente, no del proyecto, y un color por proyecto competiría con los colores
 
 **«Para:» no ofrece agentes de otros proyectos [R].** La relación es para que *los agentes* se pidan
 cosas. La persona ya tiene acceso a todos los proyectos: si quiere hablar con `@ilustrador`, lo hace en el
-tema de Multimedia, al que llega con «Abrir en Multimedia ›» (§3). Ponerlos en «Para:» obligaría a
-decidir qué es un mensaje de la persona que cruza: de quién es el presupuesto, si crea el tema destino, si
-cuenta para el tope. Es diseño nuevo para un atajo. Se mide en el uso: si la persona copia a mano
+tema de Multimedia, al que llega desde la lista de pedidos de T (§3.2). Ponerlos en «Para:» obligaría a
+decidir qué es un mensaje de la persona que cruza: de quién es el presupuesto, si crea el tema derivado,
+adónde vuelve la respuesta. Es diseño nuevo para un atajo. Se mide en el uso: si la persona copia a mano
 correcciones de un tema al otro, se revisa.
 
 **La descripción de una línea (P §2.3):**
@@ -167,36 +177,56 @@ autoridad es del proyecto que ejecuta (P §3.3).
 **Búsqueda** (`searchDialog.ts`, `CMP-20`): la fila de un tema muestra su proyecto; un tema con origen
 suma «· de Producto A». Nada más.
 
-### 3.2 En el proyecto de origen (Producto A): la tarjeta del pedido que salió
+**Dato que necesita la interfaz.** La v2 guarda solo `origin_conversation_id` (sin `origin_project_id`).
+El nombre del proyecto de origen tiene que llegar en la lectura del tema, sacado por un `JOIN` con el tema
+de origen (una columna, no un `OR`). Sin eso, la fila no puede decir «de Producto A» sin una lectura por
+tema.
 
-El pedido vive en el tema de Multimedia (P §3.2). En T se ve una **tarjeta de pedido**: la tarjeta de
-encargo de 8C-UX §4, que es la fila de destinatario de `STA-14` con su contexto. Va en el lugar del
-hilo donde `@diseñador` lo mandó.
+### 3.2 En el proyecto de origen (Producto A): la lista de temas derivados
+
+El pedido vive en el tema derivado X, no en T (P §3.1). La v2 cambia la tarjeta por pedido por **una
+lista de los temas derivados de T**: a qué proyecto se pidió y en qué estado está (P §3.2). Hay a lo sumo
+uno vivo por proyecto destino, así que la lista es corta: casi siempre uno, rara vez tres.
+
+**Dónde va: en el encabezado del tema, con la forma de la píldora del objetivo.** Hoy el encabezado de un
+tema muestra a la derecha la píldora «◆ Login con OAuth · 1/5», que abre el objetivo **[V]**. Al lado va
+una píldora de pedidos, con la misma forma y el mismo tamaño:
 
 ```
-@diseñador → @ilustrador · Multimedia                         10:42
-  Necesito 3 ilustraciones para la landing, estilo de las referencias…   Ver detalle ▾
-  ● trabajando · en «Ilustraciones para la landing»            Abrir en Multimedia ›
+Rediseño de la landing                     ◆ Landing v2 · 2/4   ↗ Multimedia · trabajando    🔍  ⋯
+Producto A
 ```
 
-| Estado del pedido | Línea (palabras de `STA-14`, con su tono) |
+| Temas derivados | La píldora | Al tocarla |
+| --- | --- | --- |
+| 1 | «↗ Multimedia · trabajando» (el estado del último pedido, con las palabras de `STA-14`) | Va directo a X (`#/projects/<pid>/c/<cid>`) |
+| 2 o más | «↗ Pedidos a 2 proyectos», sin número en píldora de tono: es inventario, no señal (`STA-11`) | Menú anclado (`CMP-5`) con una fila por proyecto: «Multimedia · @ilustrador trabajando ›», «Marketing · respondió ›». Cada fila va a su X |
+
+| Estado de un tema derivado (el de su último pedido) | Palabra, con su tono (`STA-14`, `CMP-8` `.bare`) |
 | --- | --- |
-| En cola | «○ en cola», con el motivo si lo hay: «— su sesión está detenida», «— espera lugar» |
-| Corriendo | «● trabajando» |
-| Respondido | «● respondió · ver», que lleva a la respuesta en T (la respuesta vuelve a T, P §3.1 punto 4) |
-| Falló | «● falló — se quitó el permiso de Producto A para pedirle a Multimedia» / «— @ilustrador ya no existe» / «— Multimedia está archivado» (§9) |
-| Cancelado | «cancelado» en `--c-muted` |
+| En cola | «en cola», con el motivo si lo hay: «— su sesión está detenida», «— espera lugar» |
+| Corriendo | «@ilustrador trabajando» |
+| Respondido | «respondió» |
+| Falló | «falló — se quitó el permiso» / «— @ilustrador ya no existe» / «— Multimedia está archivado» (§9) |
+| Tema derivado archivado | «archivado» en `--c-muted`. Pedir de nuevo desde T falla con aviso (P §3.3; ver §12, punto 6) |
 
-- Lo que `@ilustrador` mande después desde su tema (aclaraciones, entregas) aparece en T como mensajes de
-  «@ilustrador · Multimedia», con sus adjuntos (§5).
-- «Abrir en Multimedia ›» es un enlace (`CMP-2`) a `#/projects/<pid>/c/<cid>`. Con 44 px de alto en
-  táctil.
-- Un segundo pedido desde T cae en el mismo tema de Multimedia (P §3.1). En T es otra tarjeta con el
-  mismo enlace.
-- El texto se pliega con «Ver detalle» (`chatFold.ts`), como hoy una consulta entre agentes.
-- **Cancelar** va en el ⋯ de la tarjeta mientras el pedido está en cola: «Cancelar el pedido…», que es
-  el «Cancelar la consulta…» que hoy tienen las consultas entre agentes (`acpThread.ts`), con su misma
-  confirmación (`CMP-5`). No hay un botón en la tarjeta.
+**Por qué en el encabezado y no en el hilo.** No hay un mensaje en T donde anclarla: el pedido salió en X.
+Una tarjeta suelta en el hilo, sin mensaje, sería un objeto nuevo. La píldora ya existe, está a la vista en
+todo el tema y no se va con el scroll. El nombre accesible dice todo: «Pedido a Multimedia: @ilustrador
+trabajando. Abrir el tema en Multimedia».
+
+**En el hilo de T** solo aparece lo que vuelve: la respuesta y lo que `@ilustrador` manda por el camino de
+vuelta, como mensajes de «@ilustrador · Multimedia» (§2). Como el pedido no está en T, la respuesta lleva
+en su encabezado «respuesta al pedido de @diseñador · Ver en Multimedia ›», si la fila de la respuesta trae
+el id de su pedido **[S]** (no lo verifiqué; lo confirma quien especifique el trigger de la v2). Si no lo
+trae, alcanza la píldora.
+
+**Cancelar** un pedido en cola se hace en X, desde el ⋯ del mensaje («Cancelar la consulta…», que ya existe
+para las consultas entre agentes en `acpThread.ts`). No va una acción en la píldora: la persona ya está a
+un toque de X.
+
+**T no se archiva con un pedido afuera** (P §3.2): «Archivar» y «Eliminar» de T se muestran deshabilitados
+con su razón, como hoy cuando hay mensajes activos (`CMP-11`): «Tiene un pedido pendiente en Multimedia.»
 
 ## 4. Tareas externas
 
@@ -205,7 +235,7 @@ hilo donde `@diseñador` lo mandó.
 | Etapa | Cómo queda la tarjeta (`taskModel.taskWord`, `STA-15`) |
 | --- | --- |
 | **1** (sin `--task` entre proyectos) | El agente declara la espera como un vínculo externo de la tarea («pedido a Multimedia»). La tarjeta dice **«espera algo externo»** (tono `off`) y el detalle «Espera algo externo: pedido a Multimedia» **[C]**. **No** `st task block`: ver abajo |
-| **3** (con `--task`) | La palabra sale del pedido asociado y abierto: **«espera a Multimedia»**, tono `off`, en el lugar de «espera a #N» (misma familia). En el detalle, sección «Ahora»: la tarjeta de pedido de §3.2 con «Abrir en Multimedia ›». Es una palabra nueva de `STA-15` y necesita su DEC |
+| **3** (con `--task`) | La palabra sale del pedido asociado y abierto: **«espera a Multimedia»**, tono `off`, en el lugar de «espera a #N» (misma familia). En el detalle, sección «Ahora»: «Pedido a Multimedia · @ilustrador trabajando · Abrir ›», la misma fila del menú de §3.2. Es una palabra nueva de `STA-15` y necesita su DEC |
 
 **Por qué no «bloqueada» [R].** P §4 dice «bloqueada con el motivo "espera a Multimedia"». En el tablero,
 `blockedReason` gana sobre casi todo y se pinta **«bloqueada» en rojo** (`tone: "err"`, `taskModel.ts`)
@@ -215,22 +245,30 @@ forma correcta ya existe para las esperas de GitHub: una palabra `off` que dice 
 del protocolo y de la skill `coordinar` («si esperás a otro proyecto, vinculá la espera, no bloquees»),
 no de la interfaz.
 
-**Del lado del ejecutor (Multimedia):** si crea un objetivo, es una tarea más en su tablero. Su detalle
+**Del lado del ejecutor (Multimedia):** si crea un objetivo (la v2 lo habilita desde la Etapa 1), es una tarea más en su tablero. Su detalle
 dice «Origen: pedido de @diseñador (Producto A) ›», con la misma forma que «Origen: tu mensaje al
 Manager ›» de 8C-UX §4 (`taskDetail.ts`). Nadie de Producto A lo ve.
 
 ## 5. Entregables
 
+En la v2 un archivo **no cruza**: el que entrega lo comparte en X y el que pidió lo **lee** desde T mientras
+exista la relación. Pasa a su Biblioteca solo cuando su equipo lo incorpora, volviéndolo a compartir
+(P §5).
+
 | Lugar | Archivo | Qué se ve |
 | --- | --- | --- |
-| **En T** (Producto A) | `sharedMedia.ts` (`fileCard`, `CMP-21`) | La tarjeta de archivo de siempre, dentro del mensaje de «@ilustrador · Multimedia». El encabezado del mensaje ya dice de dónde viene: la tarjeta no repite nada |
-| **Biblioteca** (Producto A) | `sharedLibrary.ts` (fila de `CMP-11`) | La columna «autor · tema» (hoy «@dev · Sin tema» **[V]**) dice «@ilustrador · Multimedia, en «Rediseño de la landing»». El filtro «Autor» lista a `@ilustrador (Multimedia)` |
-| **Visor** | `sharedViewer.ts` | «Recibido de Multimedia · 30 dic» debajo del nombre |
-| **Medidor** | `sharedMeter.ts` (`CMP-19`) | Nada: el archivo cuenta en los dos proyectos (P §5) y el medidor ya suma las filas del proyecto |
-| **En Multimedia** (quien entrega) | — | Nada nuevo. Su fila es la de siempre |
+| **En T** (Producto A) | `sharedMedia.ts` (`fileCard`, `CMP-21`), `sharedRefs.ts` | La tarjeta de archivo de siempre, dentro del mensaje de «@ilustrador · Multimedia», que trae la referencia `shared:<id>` en su texto. Debajo del nombre, en `--c-muted`: «de Multimedia · no está en tu Biblioteca». Abrir y descargar funcionan como siempre |
+| **Si se revoca o el que lo compartió lo borra** | `sharedMedia.ts` | El estado «ya no está disponible» que la tarjeta ya tiene (`gone`) **[C]**, con la razón cuando se sabe: «Ya no se puede leer: se quitó el permiso de Producto A para pedirle a Multimedia». Ocupa el mismo alto (`STA-13`) |
+| **Biblioteca de Producto A** | `sharedLibrary.ts` | **Nada** hasta que un agente lo incorpora. Entonces es una fila común, con ese agente de autor |
+| **Biblioteca de Multimedia** | `sharedLibrary.ts` | La fila común; la columna de tema ya dice «en «Ilustraciones para la landing»», y el origen del tema dice para qué producto fue (P §5: origen marcado desde la Etapa 1). El filtro «Tema» alcanza para listar lo de un producto |
+| **Medidor** | `sharedMeter.ts` (`CMP-19`) | Nada: cuenta solo lo del proyecto |
 
-No va una pestaña «Recibidos» ni un filtro «Origen»: el filtro «Autor» ya separa, y con pocos proyectos
-alcanza.
+**Sin botón «Agregar a mi Biblioteca» en la tarjeta [R]**, aunque sería el atajo obvio. Incorporar es un
+acto del equipo que recibe (P §5) y necesitaría una escritura nueva de la persona. La persona que quiera
+quedárselo lo pide a un agente de Producto A, o lo baja y lo adjunta. Se revisa si pasa seguido.
+
+**Por qué decir «no está en tu Biblioteca».** Es la consecuencia que no se ve: un archivo que hoy se ve en
+T deja de verse si se revoca la relación. La frase evita descubrirlo tarde.
 
 ## 6. Responsable del proyecto
 
@@ -240,7 +278,7 @@ alcanza.
 | Equipo del rail | En la primera línea de la fila, después del nombre: «@arq · responsable» en `--c-muted`. La segunda línea sigue siendo el estado (`STA-14`) | `projectRail.ts` |
 | Ajustes del otro proyecto | En la fila marcada de §1: «responsable @ilustrador · 2 agentes» | `projectSettings.ts` |
 | Resumen | En la fila del agente, dentro del grupo del proyecto, igual que en el rail | `overviewView.ts` |
-| Tarjeta de pedido | Si el pedido nombró al proyecto y no al agente: «@diseñador → Multimedia (a su responsable, @ilustrador)» | `acpThread.ts` |
+| Lista de pedidos de T | Si el pedido nombró al proyecto y no al agente, la fila del menú dice «Multimedia (a su responsable, @ilustrador) · trabajando» | `acpConversation.ts` |
 
 Sin coronas, estrellas ni emoji (`COL-6`, §2 de DESIGN.md). La palabra alcanza y la lee el lector de
 pantalla.
@@ -272,11 +310,15 @@ de §1 en Ajustes.
 | **Fila** (`CMP-24`: estado · categoría · «global» · autor) | Suma «publicada» en la misma posición que «global» y con la misma forma: «vigente · producto · publicada · escrita por vos». Palabra, sin color |
 | **Filtro «Ámbito»** (hoy Todos / Este proyecto / Global **[C]**) | Suma «Publicadas». Es el destino de «4 entradas · Ver ›» en Ajustes |
 | **Detalle** | Una línea en Datos: «Publicada por @arq el 12 dic · la leen Marketing y Multimedia» (los proyectos que **hoy** tienen relación hacia este; si ninguno: «Publicada · ningún proyecto la puede leer todavía»). En Historial, publicar y despublicar con quién lo hizo. Acción de la persona: «Dejar de publicar» (en el ⋯ de la entrada) |
+| **Origen** (P §5 y §7, desde la Etapa 1) | Una entrada que un agente registró trabajando en un tema derivado suma «desde un pedido de Producto A» en su fila y en Datos. Así la persona ve en Multimedia qué aprendió el servicio de cada producto |
 | **Formulario** | Una casilla debajo de «Ámbito»: «Publicarla para los proyectos que pueden pedirle a Producto A», con la lista de nombres en la ayuda («Hoy: Marketing.»). Sin relaciones, la casilla igual se puede marcar y la ayuda dice «Ningún proyecto puede pedirle a Producto A todavía.» Deshabilitada si el Ámbito es «Global» (lo global ya lo leen todos) |
 
+Un agente que corre un pedido ajeno no puede publicar (P §6, v2): la interfaz no tiene que hacer nada con
+eso, porque la marca la pone el backend o la rechaza.
+
 **Para quién, sin ambigüedad:** «publicada» quiere decir «la leen los proyectos que pueden pedirle a
-este», no una lista por entrada. Por eso el detalle nombra los proyectos de hoy y Ajustes avisa al agregar
-una relación (§1). Una lista por entrada sería la matriz que P §2.1 descarta.
+este», no una lista por entrada. Por eso el detalle nombra los proyectos de hoy y Ajustes muestra la lista
+antes de agregar una relación (§1). Una lista por entrada sería la matriz que P §2.1 descarta.
 
 **Qué no va:** las entradas publicadas *de otros* proyectos dentro de mi página de Conocimiento. Las lee el
 agente con `st know search --project`. La persona tiene acceso al otro proyecto y lo abre ahí.
@@ -286,10 +328,10 @@ agente con `st know search --project`. La persona tiene acceso al otro proyecto 
 | Situación | Dónde se ve | Forma (`STA-12`: el escalón más bajo que alcanza) |
 | --- | --- | --- |
 | **Sin responsable** (o el responsable se borró) | Ajustes del propio proyecto: el `select` en «Sin responsable» y la ayuda «Sin responsable, un pedido a Producto A que no nombra a un agente no se envía.». Ajustes de quien pide, en la fila de ese proyecto: «sin responsable: tus agentes tienen que nombrar a quién le piden» | Escalón 1, en línea. **No va a Pendientes** (§12, punto 3) |
-| **Relación revocada con pedidos en curso** | En T, la tarjeta de cada pedido en cola pasa a «falló — se quitó el permiso…». En el tema de Multimedia, una nota de sistema en el momento: «Shared Terminal · Se quitó el permiso de Producto A para pedirle a Multimedia (10:42). Lo que estaba en cola no se hizo.» El tema queda como registro; la persona puede seguir escribiendo ahí a sus agentes | Escalón 1. La confirmación previa está en §1 |
-| **Destinatario detenido** | La tarjeta: «○ en cola — su sesión está detenida». En el rail de Multimedia, el agente ya dice su estado | Escalón 1. Lo dice `waitReason` **[C]**; no hace falta una franja |
-| **Destinatario borrado, proyecto archivado** | Tarjeta en «falló — …» con la razón | Escalón 1 |
-| **Tope de pedidos por relación (`link-busy`)** | En ningún lugar de la interfaz: se rechaza al enviar y el agente lo sabe en ese turno | — |
+| **Relación revocada con pedidos pendientes** (P §3.3: fallan en ese acto y se avisa) | **En T:** la píldora pasa a «↗ Multimedia · falló — se quitó el permiso», y el aviso a `@diseñador` aparece en el hilo como el aviso de «no terminó» que la v2 ya escribe en T (P §3.1 punto 4), con este texto **[R]**: «Shared Terminal · El pedido a @ilustrador (Multimedia) no se hizo: se quitó el permiso de Producto A para pedirle a Multimedia.». Las tarjetas de archivos de Multimedia pasan a «Ya no se puede leer» (§5). **En X:** una nota de sistema en el momento: «Shared Terminal · Se quitó el permiso de Producto A para pedirle a Multimedia (10:42). Los pedidos pendientes fallaron.». El tema queda como registro y la persona puede seguir escribiéndoles ahí a sus agentes. **En el rail de Multimedia:** la segunda línea de X dice «de Producto A · sin permiso» en `--c-muted`, no en rojo: ahí nada falló | Escalón 1. La confirmación previa está en §1 |
+| **Destinatario detenido** | La píldora y la fila del menú: «en cola — su sesión está detenida». En el rail de Multimedia, el agente ya dice su estado | Escalón 1. Lo dice `waitReason` **[C]**, que la v2 no cambia; no hace falta una franja |
+| **Destinatario borrado, proyecto archivado** | Píldora en «falló — …» con la razón, y el mismo aviso en el hilo | Escalón 1 |
+| **Tema derivado archivado** | Píldora en «archivado». El próximo pedido desde T falla con su error (P §3.3) y el agente lo cuenta | Escalón 1; ver §12, punto 6 |
 | **Sin proyectos para relacionar** | Ajustes › Colaboración: «Todavía no tenés otros proyectos.» (la forma de Acceso) | `STA-7` |
 | **La sección no cargó** | Su `stateBox("error")` con «Reintentar»; el resto de Ajustes sigue | `CMP-7`, `CMP-13` |
 
@@ -303,8 +345,10 @@ agente con `st know search --project`. La persona tiene acceso al otro proyecto 
   línea entra en unos 38 caracteres, y un proyecto de 80 caracteres sin corte se comería el estado.
 - **Encabezado del tema:** el subtítulo «Multimedia · pedido de Producto A» se corta con «…», y la nota del
   sistema al empezar el tema lo dice entero.
-- **Tarjeta de pedido:** a ≤ 480 px «Abrir en Multimedia ›» pasa a su propia línea (la regla de `CMP-11`:
-  la acción nunca se sale de la pantalla). Blanco de 44 px.
+- **Píldora de pedidos:** en el teléfono el encabezado no tiene lugar para dos píldoras. Hoy el objetivo
+  pasa a la línea del subtítulo («Plataforma web ◆ 1/5» **[V]**), y los pedidos van ahí detrás, con forma
+  corta: «↗ Multimedia» (con 2 o más: «↗ 2 proyectos»). El estado va en el nombre accesible y en el menú
+  (`CMP-5`, anclado a lo ancho en el teléfono, `MOB-9`). Blanco de 44 px de alto.
 - **Teclado abierto:** nada de esto toca el compositor (`MOB-2`). «Para:» no cambia (§2).
 - Validación de iPhone: solo con la guía de iPhone en un dispositivo real. Chromium o el proyecto `webkit`
   del e2e no la reemplazan.
@@ -317,10 +361,11 @@ agente con `st know search --project`. La persona tiene acceso al otro proyecto 
   persona (tabla de §4 de DESIGN.md). El nombre del agente mantiene su tono (≥ 4.85:1,
   `agentNameContrast.test.ts`).
 - **Ningún color nuevo y ningún tono para el origen** (`COL-3`, `COL-6`). Rojo solo para «falló», que es
-  una falla real. Ámbar no aparece: nada de esto espera una decisión de la persona, salvo la confirmación
-  de revocar.
+  una falla real. Ámbar no aparece: nada de esto espera una decisión de la persona, salvo las confirmaciones
+  de relacionar y de revocar, que son diálogos.
 - **Las oraciones de permisos van completas**, sin abreviar («puede pedirle a», no «→»). Las flechas que
-  hay en la tarjeta («@diseñador → @ilustrador») son las que ya usa el hilo («Vos → @qa» **[V]**).
+  hay en el hilo («@diseñador → @ilustrador») son las que ya usa («Vos → @qa» **[V]**). La «↗» de la
+  píldora es un glifo de texto, no un emoji, y siempre va con el nombre del proyecto.
 - Lo que hay que comprobar al implementar: 125 % del tamaño del texto (`TYP-8`) en Ajustes y en la fila
   del rail, nombres al límite (`@agente` de 32, proyecto de 80, tema de 120) y axe en `e2e/a11y.spec.ts`.
 
@@ -332,9 +377,12 @@ agente con `st know search --project`. La persona tiene acceso al otro proyecto 
 | 2 | §3.1: tema destino con clave (T, destino); el título no está definido | Título = primera línea del primer pedido. El origen va en sus columnas, no en el título | El título de T es texto interno de Producto A que nadie mandó: es la regla de 8C §3.1 («no abrir lo que no se mandó»). Además, un título armado como «Producto A · …» repite la marca y se pierde al renombrar |
 | 3 | §2.2: «sin responsable: error `no-lead` y la persona lo ve en Pendientes» | Error síncrono al agente (ya lo es) y el estado en Ajustes de los dos lados. Fuera de Pendientes | Pendientes es «lo que te espera». Un envío que falló no es una decisión: el agente lo sabe en su turno y lo cuenta. Sumar un tipo de fila a Pendientes cuesta más que la sección de Ajustes, que igual hay que hacer |
 | 4 | §2.3: descripción de hasta 200 caracteres | 120 | Que sea una línea de verdad en `st agents` y en el campo (§2) |
-| 5 | §2.1: «leer lo que `to` publicó» entra con la misma fila | De acuerdo con un solo permiso, con un requisito de interfaz: al crear una relación, decir cuántas entradas publicadas pasan a leerse (§1) | Publicar y relacionar ocurren en momentos distintos; sin el aviso, una relación nueva expone lo publicado antes |
+| 5 | §2.1: «leer lo que `to` publicó» entra con la misma fila | De acuerdo con un solo permiso, con un requisito de interfaz: al crear una relación, mostrar qué entradas publicadas pasan a leerse, **antes** de guardar (§1) | **La v2 lo incorporó** (P §6). Lo que agrego: que sea antes y no un «Deshacer» después |
+| 6 | §3.1 y §3.3 (v2): un tema derivado vivo por (T, destino), y con X archivado el envío falla «nunca un tema nuevo en silencio» | Que con X archivado el próximo pedido desde T cree un X nuevo, y que la nota de sistema de ese X diga «Tema nuevo: el anterior se archivó · Ver ›» | Hoy archivar X es una limpieza normal de la lista de Multimedia, pero cierra para siempre el camino de T hacia Multimedia sin que la persona lo sepa, y la salida (desarchivar un tema viejo) no es obvia. Con la nota, el tema nuevo no es «en silencio». Si se mantiene la regla de la v2, la confirmación de archivar X tiene que decirlo: «Producto A no va a poder volver a pedirle a Multimedia desde «Rediseño de la landing»» |
 
-**Lo que confirmo desde UX:** un solo permiso dirigido (D1) se explica en dos encabezados y dos listas
+**Lo que confirmo desde UX:** la lista de temas derivados en lugar de una tarjeta por pedido (v2) es más
+simple también en la interfaz: un objeto por proyecto, no uno por mensaje. Y que los archivos no crucen
+solos deja la Biblioteca de cada proyecto con lo que su equipo eligió. Además: un solo permiso dirigido (D1) se explica en dos encabezados y dos listas
 fijas, y una matriz no se explicaría. El pedido como mensaje en un tema del destino (P §3) es lo que hace
 posible «sin pantallas nuevas»: hilo, Pendientes, preguntas, búsqueda y notificaciones salen gratis.
 Cerrar el directo (D5) saca el único camino que hoy la persona no ve (solo aparece en el Archivo del
@@ -349,10 +397,10 @@ agente, IT §2).
 | Estado o subárbol de la tarea ajena | P §4. La palabra del pedido alcanza |
 | Permisos por agente o por capacidad | P §2.1, D1 |
 | Filtro o grupo «Pedidos de otros proyectos» en la lista de temas | La segunda línea ya lo dice. Se revisa si un proyecto de servicios llena su lista de temas ajenos |
-| Pestaña «Recibidos» en la Biblioteca | Lo separa el filtro «Autor» (§5) |
+| Pestaña «Recibidos» en la Biblioteca, o botón «Agregar a mi Biblioteca» en la tarjeta | Lo recibido se lee desde T; incorporarlo es del equipo (§5, P §5) |
 | Entradas publicadas de otros proyectos en mi Conocimiento | §8 |
 | Bloque de pedidos entre proyectos en Resumen o en el Manager | §7 |
-| Contador o píldora de pedidos salientes | `STA-11`: los números son solo para lo que espera a la persona |
+| Número con tono, o en la píldora de Pendientes, para los pedidos salientes | `STA-11`: los números de señal son solo para lo que espera a la persona. La píldora de §3.2 es inventario |
 | Color, icono o emoji por proyecto | `COL-3`, `COL-6`, `DEC-21` |
 | Reenviar un pedido, «Delegar a otro proyecto» desde una tarea | Reenviar es otro mensaje del agente. Delegar es Etapa 3 y se pide por mensaje |
 | Notificaciones configurables por relación | Las del tema alcanzan (P §3.2) |
@@ -365,20 +413,26 @@ agente, IT §2).
 | --- | --- | --- | --- |
 | 1 | `projectSettings.ts` + componente común sacado de `managerPages.ts` | Sección «Colaboración»: responsable, dos listas, qué concede, revocar | M |
 | 1 | `acpSettings.ts`, `newSession.ts` | Campo «Descripción» | S |
-| 1 | `acpThread.ts`, `chatFold.ts`, `acpModel.ts` | «· Proyecto» en el agente ajeno; nota de sistema del tema con origen; tarjeta de pedido con sus estados | M |
+| 1 | `acpThread.ts`, `chatFold.ts`, `acpModel.ts` | «· Proyecto» en el agente ajeno; nota de sistema del tema derivado y de la revocación; «respuesta al pedido · Ver en Multimedia ›» | M |
+| 1 | `acpConversation.ts` | Píldora y menú de temas derivados en el encabezado de T; archivar T deshabilitado con su razón | S–M |
 | 1 | `acpConversation.ts`, `projectRail.ts`, `acpInbox.ts`, `searchDialog.ts` | Origen en el subtítulo, la fila, el grupo de Pendientes y la búsqueda; «responsable» en Equipo | S |
-| 1 | `sharedLibrary.ts`, `sharedViewer.ts` | Origen en la fila y en el visor; el autor ajeno en el filtro | S |
+| 1 | `sharedMedia.ts` | «de Multimedia · no está en tu Biblioteca» y la razón de «ya no está disponible» | S |
+| 1 | `knowledgePage.ts`, `knowledgeDetail.ts` | «desde un pedido de Producto A» en la fila y en Datos | XS |
 | 1 | `managerWords.ts` | Dos frases de Acceso | XS |
-| 2 | `knowledgePage.ts`, `knowledgeDetail.ts`, `knowledgeForm.ts` | «publicada», filtro, detalle, casilla del formulario | S–M |
-| 3 | `taskModel.ts`, `taskDetail.ts` | «espera a Proyecto»; tarjeta en «Ahora»; «Origen: pedido de…» | S |
-| Docs | DESIGN.md | DEC nuevos: la palabra de `STA-15` (Etapa 3), el origen en la fila de `CMP-11`, el sufijo de proyecto del agente, la nota de sistema del tema con origen (sobre `DEC-41`) | — |
+| 2 | `knowledgePage.ts`, `knowledgeDetail.ts`, `knowledgeForm.ts` | «publicada», filtro, detalle, casilla del formulario. La lista de entradas legibles de §1 va con la sección de Ajustes si la marca entra antes | S–M |
+| 1 | `taskDetail.ts` | «Origen: pedido de @diseñador (Producto A) ›» en el objetivo del ejecutor (la v2 lo pasa a la Etapa 1) | XS |
+| 3 | `taskModel.ts`, `taskDetail.ts` | «espera a Proyecto»; la fila del pedido en «Ahora» | S |
+| Docs | DESIGN.md | DEC nuevos: la palabra de `STA-15` (Etapa 3), el origen en la fila de `CMP-11`, el sufijo de proyecto del agente, la nota de sistema del tema con origen (sobre `DEC-41`), la píldora de temas derivados | — |
+
+Todo lo de la Etapa 1 es el PR 1·5 de P §13 («Interfaz», M). Sumado, este documento lo deja en **M–L**:
+la píldora con su menú y la sección de Ajustes con sus dos confirmaciones son lo más grande.
 
 **Lo que ve y hace la persona** en cada caso (la parte de interfaz del entregable 8):
 
 | Caso | La persona |
 | --- | --- |
 | A, D | Marca «Marketing puede pedirle a Producto A» en Ajustes de cualquiera de los dos. Ve los pedidos de Marketing como temas «de Marketing» en Producto A, y en Marketing la respuesta en el tema de origen |
-| B | Marca «Producto A puede pedirle a Multimedia». En T ve la tarjeta avanzar y recibe los archivos en el hilo y en la Biblioteca. Las correcciones las pide `@diseñador`. Si la persona quiere hablar con `@ilustrador`, va a Multimedia |
+| B | Marca «Producto A puede pedirle a Multimedia». En T ve avanzar la píldora «↗ Multimedia» y lee los archivos en el hilo. Pasan a su Biblioteca cuando `@diseñador` los incorpora. Las correcciones las pide `@diseñador`. Si la persona quiere hablar con `@ilustrador`, va a Multimedia |
 | C | Igual que B: el informe llega como archivo. Después marca publicadas las entradas del servicio (Etapa 2) |
 | E | Lo cuenta el Manager en su conversación (§7). Sin pantalla |
 | F | Nada que ver: cada producto muestra solo sus temas. En el servicio, la segunda línea de cada tema dice de quién es |
@@ -391,7 +445,11 @@ agente, IT §2).
   Ajustes del proyecto, Acceso del Manager, el tema con el menú «Para:» abierto, Pendientes, el rail,
   Tablero, Biblioteca y Conocimiento. Las referencias a esas pantallas salen de ahí.
 - **Leído en el código [C]:** `taskModel.taskWord` (bloqueada en rojo, espera algo externo),
-  `managerPages.ts` (casillas, «Deshacer»), `projectSettings.ts` (secciones), `acpRecipientPicker.ts`.
+  `managerPages.ts` (casillas, «Deshacer»), `projectSettings.ts` (secciones), `acpRecipientPicker.ts`,
+  `sharedMedia.ts` (estado `gone` de la tarjeta de archivo), `sharedRefs.ts`.
+- **Versión de la propuesta:** v2 (compartido 2194), con sus cuatro cambios para UX: lista de temas
+  derivados (§3.2), archivos leídos desde el tema (§5), entradas legibles al relacionar (§1) y revocación
+  que hace fallar lo pendiente (§1, §9). Sin tope por relación.
 - **No inspeccionado:** nada de lo propuesto existe todavía, así que nada se vio. No se probó en Safari ni
   en un iPhone.
 
