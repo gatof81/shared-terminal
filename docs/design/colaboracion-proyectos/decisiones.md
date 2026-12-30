@@ -73,7 +73,10 @@ de este mismo origen». Cuesta que, hasta la Etapa 2, el servicio no reciba solo
 producto ni siquiera al volver a trabajar para él: lo busca con `st know search`.
 
 **Lo que esto no es.** Es separación del **contexto automático**. No es aislamiento: el agente puede buscar
-cualquier entrada de su proyecto, y su memoria nativa, su disco y sus credenciales siguen siendo uno. Qué
+cualquier entrada de su proyecto, y su memoria nativa, su disco y sus credenciales siguen siendo uno. Y
+la regla cubre solo lo registrado **desde** un tema derivado: lo que el servicio aprendió atendiendo a un
+producto y registra después desde un tema interno suyo no lleva origen y se ofrece al verificarse. Eso es
+organizativo, igual que la memoria nativa. Qué
 se separa de verdad en esas capas lo mide el laboratorio (#1687).
 
 ### 3.2 Archivos y entregables
@@ -116,8 +119,12 @@ ni permite seguir la conversación, pero el texto cruza.
 
 **Recomendación [R]: cerrarlo sin cascada.** Al escribir la respuesta de un pedido cruzado, si la relación
 ya no existe, a T vuelve un **aviso fijo** («@ilustrador respondió después de que se quitó el permiso; la
-respuesta quedó en Multimedia») en lugar del texto. La respuesta queda en el tema derivado, donde la
-persona la puede leer. Con eso la regla es simple de decir: **después de revocar no cruza nada**. El costo
+respuesta quedó en Multimedia») en lugar del texto. Con la relación ausente, **la fila de respuesta en T
+lleva el aviso fijo y es la única fila de respuesta**. El texto real queda solo como resultado del pedido
+en el tema derivado (su `result_text`), donde la persona lo puede leer, **sin ninguna fila hacia A en X**:
+el agente de A nunca corre en un tema de M. La condición se evalúa dentro del escritor de respuestas, en la
+misma sentencia, para que una revocación concurrente no la esquive (revisión de `@qa`, #1692). Con eso la
+regla es simple de decir: **después de revocar no cruza nada**. El costo
 es una condición en el escritor de respuestas, que la Etapa 1 ya reescribe; su viabilidad en el trigger la
 tiene que confirmar `@developer` al planificar la 1·3 **[S]**. Sigue sin haber cancelación del turno en
 curso: M gasta ese turno. Lo considero aceptable.
