@@ -170,6 +170,15 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   chat shows that paragraph and folds the rest); a turn that ends waiting on GitHub declares it with
   `st wait` in that same work; and each work/conversation is a separate session, so the real state
   of a PR or task is checked (`st status`) before asking about it or fixing it.
+- **Currency rule (#1717).** `PROTOCOL` says that memory, knowledge, another agent's word and what
+  was read in earlier turns orient but do not prove how something is today: an answer about the
+  current state that comes from one of them, or from a checkout the header marked behind, is checked
+  against the right source in proportion to what is at stake, or says where it comes from and that it
+  may have changed. Checkout, reference branch, a work, a PR and what is deployed are different
+  sources; main is not production, and the deployed state is named only when the question is about
+  it. Trimmed after @qa's lab (#1715, shared 2230): the longer V6 wording held where the checkout
+  could not advance, but closed almost every answer with «no comprobé producción» and added
+  `st status` / `st know search` nobody needed. It asks for no fetch per question.
 
 ## 3. Messages
 

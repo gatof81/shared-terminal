@@ -1585,6 +1585,11 @@ describe("runner: the project's shared instructions (#1709)", () => {
 		expect((await direct("ri", "uno")).state).toBe("done");
 		const born = adapter("ri");
 		expect(born.system).toContain("[st-proyecto] Instrucciones del proyecto «Runner».");
+		// The currency rule (#1717) is the universal protocol's, before the project's section.
+		expect(born.system.indexOf("orientan, pero no prueban cómo está algo hoy")).toBeGreaterThan(-1);
+		expect(born.system.indexOf("orientan, pero no prueban")).toBeLessThan(
+			born.system.indexOf("[st-proyecto]"),
+		);
 		expect(born.system).toContain(
 			"\nUsá pnpm, nunca npm.\n[fin de las instrucciones del proyecto]",
 		);
