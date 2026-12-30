@@ -35,7 +35,7 @@ import { ApiError } from "./http.js";
 import { runSessionAction } from "./sessionCore.js";
 import { activeSessionId, isMobile, sessions } from "./sessionState.js";
 import { onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
-import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
+import { button, el, retryButton, serverErrorText, stateBox } from "./ui.js";
 import {
 	getView,
 	onSessionSync,
@@ -826,7 +826,11 @@ function errorBox(err: { message: string; httpStatus: number; code: string | nul
 			: err.httpStatus === 429
 				? "Demasiados pedidos a git a la vez: probá de nuevo en un momento."
 				: serverErrorText(err.httpStatus);
-	return errorState("No se pudo leer el repositorio", msg, () => void load(), err.message);
+	return stateBox(
+		"error",
+		{ title: "No se pudo leer el repositorio", text: msg, detail: err.message },
+		retryButton(() => void load()),
+	);
 }
 
 function notRepoBox(candidates: string[]): HTMLElement {
@@ -923,7 +927,11 @@ function renderDiff(): void {
 						? "Demasiados pedidos a git a la vez: probá de nuevo en un momento."
 						: serverErrorText(e.httpStatus);
 			diffEl.appendChild(
-				errorState("No se pudo cargar el diff", msg, () => void openDiff(sel), e.message),
+				stateBox(
+					"error",
+					{ title: "No se pudo cargar el diff", text: msg, detail: e.message },
+					retryButton(() => void openDiff(sel)),
+				),
 			);
 		}
 		return;

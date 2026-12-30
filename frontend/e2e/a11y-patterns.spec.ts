@@ -346,3 +346,34 @@ test.describe("accessibility contract per pattern: the composer (A11Y-13, A11Y-1
 		expect(app.errors).toEqual([]);
 	});
 });
+
+test.describe("accessibility contract per pattern: the state of a view (CMP-7)", () => {
+	test("an error: role=status (never alert), a heading that says what failed, one sentence and «Reintentar»", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableTasks();
+		let failing = true;
+		backend.override = async (_m, path, route) => {
+			if (!failing || !/^\/acp\/tasks\?/.test(path)) return false;
+			await route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+			return true;
+		};
+		await app.login("alice", `#/projects/${WEB}/tasks`);
+		// status, not alert: the views rebuild the box on every repaint, and an
+		// alert would be read again each time.
+		const box = page.getByRole("status").filter({ hasText: "No se pudo cargar el tablero" });
+		await expect(box).toHaveClass(/\bstate-card-error\b/);
+		await expect(page.locator(".state-card[role=alert]")).toHaveCount(0);
+		await expect(box.getByRole("heading", { name: "No se pudo cargar el tablero" })).toBeVisible();
+		await expect(box.locator("p")).toContainText("Las conversaciones siguen funcionando");
+		const retry = box.getByRole("button", { name: "Reintentar" });
+		await retry.focus();
+		await expect(retry).toBeFocused();
+		failing = false;
+		await page.keyboard.press("Enter");
+		await expect(page.locator(".state-card-error")).toHaveCount(0);
+		expect(app.errors).toEqual([]);
+	});
+});

@@ -115,7 +115,7 @@ import { navigateProject, projectRouteHash } from "./router.js";
 import { personBody } from "./sharedMedia.js";
 import { personParts, refFor, withRefs } from "./sharedRefs.js";
 import { icon } from "./taskIcons.js";
-import { el, syncChildren } from "./ui.js";
+import { el, stateBox, syncChildren } from "./ui.js";
 import {
 	type DeliveredWait,
 	deliveredWait,
@@ -396,7 +396,11 @@ export class AcpThread {
 	private resizeObs: ResizeObserver | null = null;
 	private readonly observedRows = new Set<Element>();
 	private readonly errorEl = el("div", "acp-chat-error");
-	private readonly emptyEl = el("div", "acp-chat-empty");
+	private readonly emptyTopic = stateBox(
+		"empty",
+		"Sin mensajes en esta conversación todavía. Mencioná a un agente con @ para empezar.",
+	);
+	private readonly emptyArchive = stateBox("empty", "Sin mensajes en este archivo.");
 	private readonly moreBtn = el("button", "btn sm acp-more", "Cargar anteriores");
 	/** Unsent text per topic: a draft never follows the person into another topic. */
 	private readonly drafts = new Map<string, string>();
@@ -1078,7 +1082,7 @@ export class AcpThread {
 			this.newIds.clear();
 			this.endBtn.reset();
 			this.offerUnsent();
-			this.threadEl.replaceChildren(el("div", "acp-chat-empty", "Cargando…"));
+			this.threadEl.replaceChildren(stateBox("loading", "Cargando…"));
 			this.setPlaceholder();
 		}
 		if (!this.unwatch) {
@@ -1650,13 +1654,8 @@ export class AcpThread {
 		}
 		const custom = this.messages.length === 0 ? (this.emptyContent?.() ?? null) : null;
 		if (custom) nodes.push(custom);
-		else if (this.messages.length === 0) {
-			this.emptyEl.textContent =
-				this.source?.kind === "archive"
-					? "Sin mensajes en este archivo."
-					: "Sin mensajes en esta conversación todavía. Mencioná a un agente con @ para empezar.";
-			nodes.push(this.emptyEl);
-		}
+		else if (this.messages.length === 0)
+			nodes.push(this.source?.kind === "archive" ? this.emptyArchive : this.emptyTopic);
 		const used = new Set<string>();
 		// «Nuevos desde tu última visita»: before the first item with news
 		// since the mark this topic had when it was opened.

@@ -71,7 +71,7 @@ import {
 } from "./taskTreeView.js";
 import { configureActions } from "./taskWrite.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
-import { button, el, syncChildren } from "./ui.js";
+import { button, el, retryButton, stateBox, syncChildren } from "./ui.js";
 import { inboxWaits, interruptionDecides } from "./waitsModel.js";
 
 /**
@@ -364,24 +364,26 @@ function render(p: string): void {
 	};
 	const parts = () =>
 		gone
-			? [empty("gone", "Proyecto no encontrado", "No existe o fue archivado.")]
+			? [empty("gone", "info", "Proyecto no encontrado", "No existe o fue archivado.")]
 			: !b
 				? status === "error"
 					? [
 							empty(
 								`error:${errorText}`,
+								"error",
 								"No se pudo cargar el tablero",
 								`${errorText} Las conversaciones siguen funcionando.`,
-								button("Reintentar", "btn sm primary", () => void reloadTasks()),
+								retryButton(() => void reloadTasks()),
 							),
 						]
-					: [row("loading", 0, () => el("p", "tb-note", "Cargando…"))]
+					: [row("loading", 0, () => stateBox("loading", "Cargando…"))]
 				: b.tasks.size === 0
 					? [
 							// The project's decisions with no task still say they wait (I-15).
 							...waitStrip(b),
 							empty(
 								"none",
+								"empty",
 								"Todavía no hay tareas en este proyecto",
 								"Las crean los agentes cuando un pedido tuyo necesita varios pasos o varias personas. Los pedidos simples se resuelven en la conversación, sin tareas.",
 								button("Ir a las conversaciones", "btn sm", () =>
@@ -439,13 +441,16 @@ function render(p: string): void {
 	]);
 }
 
-function empty(key: string, title: string, text: string, action?: HTMLElement): HTMLElement {
-	return row(`empty:${key}`, [title, text], () => {
-		const box = el("div", "tb-empty");
-		box.append(el("h3", undefined, title), el("p", undefined, text));
-		if (action) box.append(action);
-		return box;
-	});
+function empty(
+	key: string,
+	kind: "empty" | "info" | "error",
+	title: string,
+	text: string,
+	action?: HTMLElement,
+): HTMLElement {
+	return row(`empty:${key}`, [title, text], () =>
+		stateBox(kind, { title, text }, ...(action ? [action] : [])),
+	);
 }
 
 /** «Ver … anteriores», while there are pages not read. */

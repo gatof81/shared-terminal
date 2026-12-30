@@ -31,7 +31,7 @@ import {
 import { projectName, projectState } from "./projectDirectory.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { meterEl } from "./sharedMeter.js";
-import { button, el, stateBox, syncChildren } from "./ui.js";
+import { button, el, retryButton, stateBox, syncChildren } from "./ui.js";
 
 /** The server's own limits (backend acp/projectSecrets.ts). */
 export const SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -204,11 +204,10 @@ notifSection.setAttribute("aria-labelledby", notifHeading.id);
 }
 
 // The project's own state (archived / not found): no section shows.
-const goneBox = el("div", "tb-empty");
-goneBox.append(
-	el("h3", undefined, "Proyecto no encontrado"),
-	el("p", undefined, "No existe o fue archivado."),
-);
+const goneBox = stateBox("info", {
+	title: "Proyecto no encontrado",
+	text: "No existe o fue archivado.",
+});
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -334,8 +333,8 @@ function renderSecrets(): void {
 		syncChildren(secBody, [
 			stateBox(
 				"error",
-				"No se pudieron cargar los secretos.",
-				button("Reintentar", "btn sm", () => {
+				{ title: "No se pudieron cargar los secretos", text: "Probá de nuevo en un momento." },
+				retryButton(() => {
 					secLoad = "loading";
 					render();
 					void loadSecrets();

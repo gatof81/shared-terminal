@@ -399,7 +399,7 @@ p.pset-help {
 .pset-wait:has(> .pset-row-main > .pset-wait-detail:not([hidden])) > .pset-acts {
   align-self: flex-start;
 }
-.pset .files-state {
+.pset .state-card {
   margin: 0.5rem 0;
   padding: 1rem 0;
   align-items: flex-start;

@@ -156,7 +156,7 @@ test.describe("Conocimiento", () => {
 		);
 		backend.knowledgeFailure = 0;
 		await page.getByRole("button", { name: "Reintentar" }).click();
-		await expect(page.locator(".files-state-empty p")).toHaveText(
+		await expect(page.locator(".state-card-empty p")).toHaveText(
 			"Todavía no hay conocimiento en este proyecto. Lo que se guarde acá lo consultan los agentes del proyecto; lo global, los de todos.",
 		);
 		const k = entry(backend, {

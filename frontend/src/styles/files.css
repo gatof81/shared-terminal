@@ -406,38 +406,6 @@ span.files-crumb {
   overflow: auto;
 }
 
-.files-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  padding: 2.5rem 1.5rem;
-  text-align: center;
-  color: var(--c-muted);
-  font-size: var(--fs-s);
-  line-height: 1.5;
-  flex: 1;
-}
-.files-state p {
-  max-width: 34rem;
-}
-.files-state-error {
-  color: var(--c-err-text);
-}
-.files-state-loading p::before {
-  content: "";
-  display: inline-block;
-  width: 0.8em;
-  height: 0.8em;
-  margin-right: 0.5em;
-  border: 2px solid var(--c-border);
-  border-top-color: var(--c-accent);
-  border-radius: 50%;
-  vertical-align: -0.1em;
-  animation: files-spin 0.8s linear infinite;
-}
-
 /* Code view: line-number gutter + highlighted body, no wrapping so the
    gutter stays aligned (long lines scroll horizontally). */
 .files-code {

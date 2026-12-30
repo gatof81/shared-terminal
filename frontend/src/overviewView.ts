@@ -78,7 +78,7 @@ import { diskLow, memHigh, SERVER_MEM_BYTES } from "./serverHealth.js";
 import { sessions } from "./sessionState.js";
 import { setTitlePage } from "./tabTitle.js";
 import { summaryText } from "./taskModel.js";
-import { button, el, stateBox, syncChildren } from "./ui.js";
+import { button, el, retryButton, stateBox, syncChildren } from "./ui.js";
 import { decisionsText, goalDecisions, inboxWaits, toSeeText } from "./waitsModel.js";
 
 const LIVE_DEBOUNCE_MS = 600;
@@ -602,8 +602,8 @@ function paintAgents(): void {
 				? row("err", 0, () => {
 						const box = stateBox(
 							"error",
-							"No se pudieron leer los agentes.",
-							button("Reintentar", "btn sm", () => {
+							{ title: "No se pudieron leer los agentes", text: "Probá de nuevo en un momento." },
+							retryButton(() => {
 								agentsFailed = false;
 								paint();
 								void firstAgentsRead(gen);
@@ -850,8 +850,11 @@ function paintServer(): void {
 			serverBody.replaceChildren(
 				stateBox(
 					"error",
-					"No se pudo leer el estado del servidor.",
-					button("Reintentar", "btn sm", () => readServer()),
+					{
+						title: "No se pudo leer el estado del servidor",
+						text: "Probá de nuevo en un momento.",
+					},
+					retryButton(() => readServer()),
 				),
 			);
 		else serverBody.replaceChildren(el("p", "ov-note", "Leyendo…"));

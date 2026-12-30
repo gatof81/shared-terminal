@@ -39,7 +39,7 @@ import { fileIcon } from "./fileIcons.js";
 import { formatBytes } from "./format.js";
 import { renderMarkdown } from "./markdown.js";
 import { routeHash } from "./router.js";
-import { button, el, errorState, stateBox } from "./ui.js";
+import { button, el, retryButton, stateBox } from "./ui.js";
 
 // The backend's rules (acp/agentSkills.ts), checked here first so a typo is
 // said under its field without a round trip; the backend checks them again.
@@ -235,11 +235,14 @@ function listView(
 	if (l.state === "error") {
 		if (l.err.code !== "session-not-running")
 			out.push(
-				errorState(
-					"No se pudieron leer las skills.",
-					readFailText(l.err),
-					() => void load(a.name),
-					l.err.message,
+				stateBox(
+					"error",
+					{
+						title: "No se pudieron leer las skills",
+						text: readFailText(l.err),
+						detail: l.err.message,
+					},
+					retryButton(() => void load(a.name)),
 				),
 			);
 		return out;
@@ -418,13 +421,17 @@ function showView(a: AcpAgentInfo, s: AgentState, v: Extract<View, { kind: "show
 	box.append(head, el("p", "agent-disk-note", originText(a, v.skill)));
 	if (v.err) {
 		box.append(
-			errorState(
-				"No se pudo leer la skill.",
-				v.err.code === "skill-not-found"
-					? "Ya no está en el disco del agente."
-					: readFailText(v.err),
-				() => void openShow(a.name, v.skill),
-				v.err.message,
+			stateBox(
+				"error",
+				{
+					title: "No se pudo leer la skill",
+					text:
+						v.err.code === "skill-not-found"
+							? "Ya no está en el disco del agente."
+							: readFailText(v.err),
+					detail: v.err.message,
+				},
+				retryButton(() => void openShow(a.name, v.skill)),
 			),
 		);
 		return box;

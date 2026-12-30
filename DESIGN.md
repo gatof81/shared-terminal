@@ -287,14 +287,15 @@ Antes de crear un componente, usá uno de estos. Un componente «parecido» para
 
 ### CMP-7 Estado de una vista (`ui.ts` → `stateBox`)
 
-- **Para qué:** cargando, vacío, error o info de una vista entera.
-- **No se ocupa de:** el error de un campo (CMP-3); un error transitorio (toast, CMP-6); la conexión (STA-10).
-- **Variantes:** `stateBox(kind, message, ...actions)`: centrado, con `role="status"` o `role="alert"` y como mucho una acción («Reintentar», «Poner en marcha»).
+- **Para qué:** cargando, vacío, error o info de una vista entera o de un panel (el árbol de Files, el diff de Git, el hilo de una conversación, una sección de Ajustes).
+- **No se ocupa de:** el error de un campo (CMP-3); un error transitorio (toast, CMP-6); la conexión (STA-10); la línea de una lista vacía dentro de una sección, un menú o un diálogo («Sin secretos todavía.», «Elegí a quién con + o @»), que sigue siendo una línea de texto `--c-muted`.
+- **Forma:** una sola, `.state-card` (`styles/base.css`): centrada en el espacio que le deja su contenedor, un título opcional (`h3`, `--fs-base`, `--c-text`), una frase (`--fs-s`, `--c-muted`, nunca más chica) y como mucho una acción debajo. En Ajustes (`.pset`) se alinea a la izquierda, con menos aire. El error no es rojo: lo dice su título.
+- **Variantes:** `stateBox(kind, words, ...actions)`, con `kind` `loading` (spinner delante de la frase), `empty`, `info` o `error`; `words` es la frase sola o `{ title, text, detail? }`. Un error siempre lleva título (el tipo lo exige) y, si se puede reintentar, `retryButton(fn)` («Reintentar», `.btn.sm.primary`). Siempre `role="status"`, también el error: las vistas reconstruyen la caja en cada repintado y un `alert` se anunciaría otra vez cada vez.
 - **Estados:**
   - **Vacío:** dice qué falta y ofrece la primera acción útil (un proyecto sin agentes ofrece agregar uno).
-  - **Error, uno solo por vista** (el del Tablero es el modelo): un título que dice qué no se pudo («No se pudo leer el repositorio»), una frase en español con lo que pasó y qué hacer («El servidor respondió con un error (502). Reintentá en unos segundos.») y «Reintentar» como `.btn`. El mensaje crudo del servidor o de `fetch` («Request failed (502)») va solo al `title`. Mientras la lista falla, lo que depende de ella queda vacío: ningún panel vecino dice algo que contradiga el error («Elegí un archivo…»).
-- **Hacé / no hagas:** usá `stateBox` en lugar de un div con spinner o una línea roja con el mensaje del servidor.
-- **Lo verifica:** `e2e/task-board.spec.ts` (el error del Tablero con «Reintentar»). Sin test del componente.
+  - **Error, uno solo por vista** (el del Tablero es el modelo): un título que dice qué no se pudo («No se pudo leer el repositorio»), una frase en español con lo que pasó y qué hacer («El servidor respondió con un error (502). Reintentá en unos segundos.») y «Reintentar». El mensaje crudo del servidor o de `fetch` («Request failed (502)») va solo al `title`, por `detail`. Mientras la lista falla, lo que depende de ella queda vacío: ningún panel vecino dice algo que contradiga el error («Elegí un archivo…»).
+- **Hacé / no hagas:** usá `stateBox` en lugar de un div con spinner, una línea roja con el mensaje del servidor o una caja de vacío propia con su clase.
+- **Lo verifica:** `e2e/a11y-patterns.spec.ts` (el patrón: `role="status"`, título, frase y «Reintentar» con teclado), `e2e/task-board.spec.ts` (el error del Tablero), `e2e/connection-errors.spec.ts` (Files y Git sin conexión).
 
 ### CMP-8 Chip de estado (`.chip`, `base.css`)
 

@@ -37,7 +37,7 @@ import {
 	verificationText,
 } from "./knowledgeModel.js";
 import { navigateProject, projectRouteHash } from "./router.js";
-import { button, el, errorState, errorText, serverErrorText, stateBox } from "./ui.js";
+import { button, el, errorText, retryButton, serverErrorText, stateBox } from "./ui.js";
 
 export interface DetailHost {
 	/** The project whose page shows it (a global entry opens in any). */
@@ -380,16 +380,20 @@ export class KnowledgeDetailView {
 		if (this.load === "error" || !this.k) {
 			const st = this.err?.status ?? 0;
 			this.root.replaceChildren(
-				errorState(
-					"No se pudo leer la entrada",
-					st === 0
-						? "No se pudo conectar con el servidor. Reintentá en unos segundos."
-						: serverErrorText(st),
-					() => {
+				stateBox(
+					"error",
+					{
+						title: "No se pudo leer la entrada",
+						text:
+							st === 0
+								? "No se pudo conectar con el servidor. Reintentá en unos segundos."
+								: serverErrorText(st),
+						detail: this.err?.message,
+					},
+					retryButton(() => {
 						this.load = "loading";
 						void this.read();
-					},
-					this.err?.message,
+					}),
 				),
 			);
 			return;

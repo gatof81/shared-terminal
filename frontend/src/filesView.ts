@@ -43,7 +43,7 @@ import { renderMarkdown } from "./markdown.js";
 import { saveBlob } from "./saveBlob.js";
 import { activeSessionId, isMobile, sessions } from "./sessionState.js";
 import { inTools, onWorkChange, reportWorkGone, workFor } from "./toolsContext.js";
-import { button, el, errorState, serverErrorText, stateBox } from "./ui.js";
+import { button, el, retryButton, serverErrorText, stateBox } from "./ui.js";
 import {
 	getView,
 	onSessionSync,
@@ -637,11 +637,14 @@ function renderTree(): void {
 	}
 	if (root.error) {
 		treeEl.appendChild(
-			errorState(
-				"No se pudo cargar el workspace",
-				serverErrorText(root.error.status),
-				() => void loadDir(""),
-				root.error.message,
+			stateBox(
+				"error",
+				{
+					title: "No se pudo cargar el workspace",
+					text: serverErrorText(root.error.status),
+					detail: root.error.message,
+				},
+				retryButton(() => void loadDir("")),
 			),
 		);
 		return;
@@ -1210,13 +1213,17 @@ function renderPreview(): void {
 			);
 		else
 			previewEl.appendChild(
-				errorState(
-					"No se pudo cargar la vista previa",
-					preview.httpStatus === 404
-						? "Este archivo ya no existe. Actualizá para refrescar el árbol."
-						: serverErrorText(preview.httpStatus),
-					() => void openPreview(path),
-					preview.message,
+				stateBox(
+					"error",
+					{
+						title: "No se pudo cargar la vista previa",
+						text:
+							preview.httpStatus === 404
+								? "Este archivo ya no existe. Actualizá para refrescar el árbol."
+								: serverErrorText(preview.httpStatus),
+						detail: preview.message,
+					},
+					retryButton(() => void openPreview(path)),
 				),
 			);
 		return;
@@ -1245,7 +1252,13 @@ function renderPreview(): void {
 		previewEl.appendChild(previewHeader(name, meta, [download]));
 		const body = el("div", "files-image");
 		if (preview.imageError) {
-			body.appendChild(stateBox("error", `No se pudo cargar la imagen: ${preview.imageError}`));
+			body.appendChild(
+				stateBox("error", {
+					title: "No se pudo cargar la imagen",
+					text: "Probá de nuevo en un momento o descargá el archivo.",
+					detail: preview.imageError,
+				}),
+			);
 		} else if (preview.imageUrl) {
 			const img = el("img");
 			img.alt = name;

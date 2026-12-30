@@ -115,7 +115,7 @@ test.describe("Métricas", () => {
 	}) => {
 		await page.route(/\/api\/acp\/metrics/, (r) => r.fulfill({ status: 502, body: "{}" }));
 		await app.login("alice", "#/metrics?period=7d");
-		await expect(page.locator(".mx-body")).toContainText("No se pudieron calcular las métricas.");
+		await expect(page.locator(".mx-body")).toContainText("No se pudieron calcular las métricas");
 		await page.unroute(/\/api\/acp\/metrics/);
 		await page.locator(".mx-body").getByRole("button", { name: "Reintentar" }).click();
 		await expect(agentRow(page, app.mobile, "arq")).toContainText("186");

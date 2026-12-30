@@ -42,7 +42,7 @@ import {
 	setManagerIdentity,
 } from "./personalSpace.js";
 import { sessions } from "./sessionState.js";
-import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
+import { button, el, retryButton, segmentedKeys, setPressed, stateBox } from "./ui.js";
 
 type Field =
 	| "displayName"
@@ -94,9 +94,13 @@ function paintState(): void {
 	else if (load === "error")
 		box.replaceChildren(
 			section(
-				errorState("No se pudo leer su perfil", "Probá de nuevo en un momento.", () => {
-					void readProfile();
-				}),
+				stateBox(
+					"error",
+					{ title: "No se pudo leer su perfil", text: "Probá de nuevo en un momento." },
+					retryButton(() => {
+						void readProfile();
+					}),
+				),
 			),
 		);
 }

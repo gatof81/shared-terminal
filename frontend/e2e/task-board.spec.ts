@@ -495,7 +495,7 @@ test.describe("task board", () => {
 			return true;
 		};
 		await app.login("alice", BOARD);
-		const box = page.locator(".tb-empty");
+		const box = page.locator(".state-card");
 		await expect(box).toContainText("No se pudo cargar el tablero");
 		await expect(box).toContainText("Las conversaciones siguen funcionando");
 		failing = false;
@@ -510,7 +510,9 @@ test.describe("task board", () => {
 	}) => {
 		backend.enableConversations();
 		await app.login("alice", BOARD);
-		await expect(page.locator(".tb-empty")).toContainText("Todavía no hay tareas en este proyecto");
+		await expect(page.locator(".state-card")).toContainText(
+			"Todavía no hay tareas en este proyecto",
+		);
 		await page.getByRole("button", { name: "Ir a las conversaciones" }).click();
 		if (app.mobile) {
 			await expect(page.locator(".rail-board-row")).toBeVisible();
@@ -557,6 +559,6 @@ test.describe("task board", () => {
 	test("an archived project's board does not pretend", async ({ app, backend, page }) => {
 		backend.enableTasks();
 		await app.login("alice", "#/projects/6b1f2c3d-0000-4000-8000-0000000000ff/tasks");
-		await expect(page.locator(".tb-empty")).toContainText("Proyecto no encontrado");
+		await expect(page.locator(".state-card")).toContainText("Proyecto no encontrado");
 	});
 });

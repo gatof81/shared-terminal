@@ -57,7 +57,7 @@ import { managerPushChoice, openNotifications } from "./notificationsDialog.js";
 import { managerLabel, managerRef } from "./personalSpace.js";
 import { cancelReminder, openSnooze, reopenReminder } from "./reminderActions.js";
 import { navigateProject } from "./router.js";
-import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
+import { button, el, retryButton, segmentedKeys, setPressed, stateBox } from "./ui.js";
 
 let repaint: () => void = () => {};
 let shown = false;
@@ -159,9 +159,13 @@ export function noticesSections(): HTMLElement[] {
 	if (!p)
 		return [
 			noticesFailed()
-				? errorState("No se pudo leer Avisos", "Probá de nuevo en un momento.", () => {
-						void readNotices().then(() => void readExtras());
-					})
+				? stateBox(
+						"error",
+						{ title: "No se pudo leer Avisos", text: "Probá de nuevo en un momento." },
+						retryButton(() => {
+							void readNotices().then(() => void readExtras());
+						}),
+					)
 				: stateBox("loading", "Cargando…"),
 		];
 	if (form?.phone && phoneNow()) return [form.root];
