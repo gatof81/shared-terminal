@@ -97,6 +97,7 @@ const agent = (name: string, projectId: string | null = null): AcpAgentInfo => (
 	heldBy: [],
 	maxConcurrency: 1,
 	parallelConversations: false,
+	accountConnectors: false,
 	questions: [],
 	externalWaits: [],
 	loginMethods: [],

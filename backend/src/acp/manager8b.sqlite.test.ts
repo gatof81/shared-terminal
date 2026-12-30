@@ -1349,6 +1349,10 @@ describe("8B · personal space and profile [#1081]", () => {
 			expect(await call("PATCH", "/api/acp/agents/manager", { body: { projectId } })).toMatchObject(
 				{ status: 409, error: "manager-project-fixed" },
 			);
+		// …nor gets the Claude account's connectors (#1705).
+		expect(
+			await call("PATCH", "/api/acp/agents/manager", { body: { accountConnectors: true } }),
+		).toMatchObject({ status: 409, error: "manager-connectors-off" });
 	});
 
 	it("E7a/E7b GET /projects omits the space, and with it 50 common projects fit; the 51st fails as today", async () => {
@@ -2924,6 +2928,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			});
 		const idle = await claim("manager");
 		expect(idle.headers.get("x-st-profile")).toBe("manager");
+		expect(idle.headers.get("x-st-connectors")).toBe("0");
 		db.prepare(
 			"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state) VALUES (?, 'owner', 'dev-b', 'request', '(e8b claim)', 'pending')",
 		).run(OWNER);

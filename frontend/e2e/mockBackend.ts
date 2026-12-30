@@ -149,6 +149,7 @@ export function mockAgent(
 		heldBy: [],
 		maxConcurrency: 1,
 		parallelConversations: false,
+		accountConnectors: false,
 		questions: [],
 		externalWaits: [],
 		loginMethods: [],
@@ -5603,10 +5604,12 @@ export class MockBackend {
 				effort?: string | null;
 				maxConcurrency?: number;
 				parallelConversations?: boolean;
+				accountConnectors?: boolean;
 			};
 			if (typeof b.maxConcurrency === "number") a.maxConcurrency = b.maxConcurrency;
 			if (typeof b.parallelConversations === "boolean")
 				a.parallelConversations = b.parallelConversations;
+			if (typeof b.accountConnectors === "boolean") a.accountConnectors = b.accountConnectors;
 			if ("projectId" in b) a.projectId = b.projectId ?? null;
 			if (typeof b.model === "string") a.model = b.model;
 			if ("effort" in b) a.effort = b.effort === "default" ? null : (b.effort ?? null);

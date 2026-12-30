@@ -1294,6 +1294,19 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("users", "token_version INTEGER NOT NULL DEFAULT 0");
 		},
 	},
+	{
+		// #1705. Whether the agent's sessions load the connectors of the Claude
+		// account (claude.ai). 0 on every existing row: off for all, on only by
+		// the person's PATCH. The runner sets the restriction in the session's env
+		// (ENABLE_CLAUDEAI_MCP_SERVERS), never in a settings file the agent can
+		// write; a Manager never gets them, whatever this column says.
+		version: 64,
+		description:
+			"acp_agents.account_connectors: the Claude account's connectors, off by default (#1705)",
+		apply: async () => {
+			await addColumnIfMissing("acp_agents", "account_connectors INTEGER NOT NULL DEFAULT 0");
+		},
+	},
 ];
 
 /**

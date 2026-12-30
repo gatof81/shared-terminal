@@ -2165,6 +2165,21 @@ session.
   check resends the message into the same session, whose transcript keeps every copy (#854). Known
   cost: a login that does not change that file is noticed up to an hour late.
 
+### The Claude account's connectors (#1705, v64)
+
+The connectors connected to the Claude account (claude.ai) are **off** in every agent's sessions unless
+the person turns them on for that agent: `acp_agents.account_connectors` (0 by default;
+`PATCH /api/acp/agents/:name {accountConnectors: boolean}`, `GET /agents` → `accountConnectors`; in
+«Ajustes del agente», *Conectores de la cuenta*). The claim carries the setting (`X-ST-Connectors`:
+`1` on, anything else off) and, unless it is `1`, the runner sends them off two ways in
+`_meta.claudeCode.options` of `session/new` and `session/resume`: `ENABLE_CLAUDEAI_MCP_SERVERS=false` in
+the session's `env` and `disableClaudeAiConnectors: true` in its `settings` (merged into the profile's).
+Surface reduction, not a boundary ([SECURITY.md → ACP agents](./SECURITY.md#acp-agents)). A change
+reopens the session (resumed, its context kept) on the agent's next message, like a protocol change,
+never with an open task. All or nothing: choosing connectors one by one is not offered. A Manager
+never gets them: the route answers 409 `manager-connectors-off`, the claim says `0`, and the runner
+keeps them off for that profile whatever it is told.
+
 ## 7a. Model
 
 Chosen at create (`acpAgent.model`, the form offers Sonnet 5.5 — default —, Opus 5.5 and Fable 5.2; ACP agents run the Claude Code bundled with the adapter's SDK — 2.1.326 in claude-acp-0.108.0 — not the image's CLI) and changed with `PATCH /api/acp/agents/:name {model}` (stored in `acp_agents.model`, nothing restarted). The backend sends the requested model with every claim (`X-ST-Model`); the runner switches the live ACP session with the adapter's own `session/set_config_option {configId: "model"}` while idle (a running message finishes on its model) and again after every adapter (re)start — on a resume claude-agent-acp would otherwise go back to the launch-time `ANTHROPIC_MODEL` — and reports the adapter's answer (`POST /runner/model`, memory only; `/agents` → `modelApplied`); the adapter matches ids loosely, so a row that does not name the requested family and version is reported as an error, never as applied.

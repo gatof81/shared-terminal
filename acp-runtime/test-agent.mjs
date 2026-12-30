@@ -44,7 +44,8 @@
 //   ocupá <p>                → tries to listen on p: EADDRINUSE / bound (freed)
 //   commit <archivo>: <t>    → writes it, git add + commit + push origin HEAD
 // The st ones answer with the output and `exit <code>`. Every answer ends with
-// the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->` and,
+// the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->`, whether
+// the account's connectors are on (ENABLE_CLAUDEAI_MCP_SERVERS of its env, #1705) and,
 // when the header says so, `desde el trabajo <id>` and `checkout compartido con <ids>`.
 //   compartí <nombre>: <t>   → writes <t> to /tmp/st-test-share/<nombre> and runs
 //                              `st share` on it (the answer carries the reference)
@@ -189,7 +190,12 @@ const load = (params, sessionId) => {
 	if (other) violation("opened while open in another adapter", sessionId, other);
 	writeFileSync(openOf(sessionId), ME_PROC);
 	const o = params._meta?.claudeCode?.options ?? {};
-	loaded.set(sessionId, { env: o.env ?? {}, suggestions: o.promptSuggestions !== false, profile: profileOf(o, params.systemPrompt), cwd: params.cwd, timers: new Set(), procs: new Set() });
+	// The account's connectors (#1705): off only if both the env var and the
+	// setting say so, on only if neither does; anything else is reported as such.
+	const envOff = o.env?.ENABLE_CLAUDEAI_MCP_SERVERS === "false";
+	const settingOff = o.settings?.disableClaudeAiConnectors === true;
+	const connectors = envOff && settingOff ? "apagados" : !envOff && !settingOff ? "encendidos" : `a medias (env ${envOff ? "off" : "on"}, settings ${settingOff ? "off" : "on"})`;
+	loaded.set(sessionId, { connectors, env: o.env ?? {}, suggestions: o.promptSuggestions !== false, profile: profileOf(o, params.systemPrompt), cwd: params.cwd, timers: new Set(), procs: new Set() });
 };
 /**
  * What a restricting profile put in the session (8B, acp-runtime/manager.mjs),
@@ -313,7 +319,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;

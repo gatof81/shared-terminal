@@ -123,6 +123,13 @@ const CLAIM_WAIT_MS = 20_000;
  * same way — the 8B deploy and rollback procedure, unchanged.
  */
 const RUNNER_CONTRACT = 4;
+/**
+ * X-ST-Connectors (#1705): "1" lets the session load the Claude account's
+ * connectors; anything else (and a runner that reads no header) keeps them off.
+ * A Manager's is "0" whatever its row says: the runner forces it off too.
+ */
+const connectorsOf = (a: AgentRow): string =>
+	a.account_connectors === 1 && a.profile !== "manager" ? "1" : "0";
 /** `st share` per agent (or person) and minute (ACP_SHARE_PER_MINUTE). */
 const SHARE_PER_MINUTE = 30;
 /** Shared-file reads per caller and minute: a topic with many images, three at a time. */
@@ -469,6 +476,7 @@ export function buildAcpRouter({
 		effortApplied: acp.effortAppliedOf(a.agent_id),
 		maxConcurrency: a.max_concurrency,
 		parallelConversations: a.parallel_conversations === 1,
+		accountConnectors: a.account_connectors === 1,
 		projectId: a.project_id ?? null,
 		profile: a.profile,
 		runnerSeenAt: acp.runnerSeenAt(a.agent_id),
@@ -1579,10 +1587,11 @@ export function buildAcpRouter({
 
 	// PATCH /agents/:name {projectId?: string | null, model?: string,
 	// effort?: string | null, maxConcurrency?: 1..MAX_SLOTS,
-	// parallelConversations?: boolean} — join / leave a project; change the model
-	// or the reasoning effort (both applied by the runner when idle); change how
-	// many messages it runs at once (slots) and whether its conversations may
-	// run at once in its main checkout.
+	// parallelConversations?: boolean, accountConnectors?: boolean} — join /
+	// leave a project; change the model or the reasoning effort (both applied by
+	// the runner when idle); change how many messages it runs at once (slots),
+	// whether its conversations may run at once in its main checkout, and whether
+	// its sessions load the Claude account's connectors (#1705; never a Manager's).
 	router.patch(
 		"/agents/:name",
 		wrap(async (req, res) => {
@@ -1594,16 +1603,22 @@ export function buildAcpRouter({
 				effort?: unknown;
 				maxConcurrency?: unknown;
 				parallelConversations?: unknown;
+				accountConnectors?: unknown;
 			};
 			const hasProject = "projectId" in body;
 			const hasModel = "model" in body;
 			const hasEffort = "effort" in body;
 			const hasSlots = "maxConcurrency" in body;
 			const hasParallel = "parallelConversations" in body;
-			if (!hasProject && !hasModel && !hasEffort && !hasSlots && !hasParallel)
+			const hasConnectors = "accountConnectors" in body;
+			if (!hasProject && !hasModel && !hasEffort && !hasSlots && !hasParallel && !hasConnectors)
 				return void res.status(400).json({
-					error: "projectId, model, effort, maxConcurrency or parallelConversations is required",
+					error:
+						"projectId, model, effort, maxConcurrency, parallelConversations or accountConnectors is required",
 				});
+			const connectors = body.accountConnectors;
+			if (hasConnectors && typeof connectors !== "boolean")
+				return void res.status(400).json({ error: "accountConnectors must be a boolean" });
 			const parallel = body.parallelConversations;
 			if (hasParallel && typeof parallel !== "boolean")
 				return void res.status(400).json({ error: "parallelConversations must be a boolean" });
@@ -1629,6 +1644,9 @@ export function buildAcpRouter({
 			// The Manager lives in its space for good (v60 trigger): say it, not a 500.
 			if (hasProject && (await acp.byName(owner, req.params.name))?.profile === "manager")
 				return void res.status(409).json({ error: "manager-project-fixed" });
+			// Nor its connectors: a Manager runs without them, always (#1705).
+			if (hasConnectors && (await acp.byName(owner, req.params.name))?.profile === "manager")
+				return void res.status(409).json({ error: "manager-connectors-off" });
 			let row = hasProject
 				? await acp.setProject(owner, req.params.name, projectId as string | null)
 				: null;
@@ -1640,6 +1658,8 @@ export function buildAcpRouter({
 			if (hasSlots) row = await acp.setMaxConcurrency(owner, req.params.name, slots as number);
 			if (hasParallel)
 				row = await acp.setParallelConversations(owner, req.params.name, parallel as boolean);
+			if (hasConnectors)
+				row = await acp.setAccountConnectors(owner, req.params.name, connectors as boolean);
 			if (!row) return void res.status(404).json({ error: "not-found" });
 			res.json(agentView(row, await acp.loads(owner)));
 		}),
@@ -3017,6 +3037,7 @@ export function buildAcpRouter({
 			// every claim (nothing of it in the runner's memory), and the context epoch
 			// past which it opens new sessions («Reiniciar contexto»).
 			res.setHeader("X-ST-Profile", now.profile);
+			res.setHeader("X-ST-Connectors", connectorsOf(now));
 			// A slot past a lowered cap claims nothing more, and any slot may take its
 			// key: it closes whatever session it keeps (idle, with no open task).
 			if (slot > now.max_concurrency) res.setHeader("X-ST-Release", "*");
@@ -3045,6 +3066,7 @@ export function buildAcpRouter({
 			// same profile and epoch a claim gives (ajustes §2, §9.6).
 			const now = acp.current(agent);
 			res.setHeader("X-ST-Profile", now.profile);
+			res.setHeader("X-ST-Connectors", connectorsOf(now));
 			res.json(await runnerMessage(agent, now, msg));
 		}),
 	);

@@ -3475,6 +3475,12 @@ export const acpSetParallel = (name: string, parallelConversations: boolean) =>
 		method: "PATCH",
 		body: JSON.stringify({ parallelConversations }),
 	});
+/** Whether its sessions load the Claude account's connectors (#1705): applied on its next message. */
+export const acpSetAccountConnectors = (name: string, accountConnectors: boolean) =>
+	acpJson<AcpAgentInfo>(`/agents/${encodeURIComponent(name)}`, {
+		method: "PATCH",
+		body: JSON.stringify({ accountConnectors }),
+	});
 export const acpAnswer = (
 	id: number,
 	body: { action: "accept" | "decline"; content?: Record<string, unknown> },

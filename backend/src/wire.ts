@@ -113,6 +113,11 @@ export interface AcpAgentInfo {
 	maxConcurrency: number;
 	/** v31: its conversations run at once, sharing the main checkout. */
 	parallelConversations: boolean;
+	/**
+	 * v64 (#1705): its sessions load the connectors of the Claude account. Off by
+	 * default; always off for a Manager.
+	 */
+	accountConnectors: boolean;
 	/** Its open questions to the person, oldest first. */
 	questions: { id: number; messageId: number | null; conversationId: string | null }[];
 	/**

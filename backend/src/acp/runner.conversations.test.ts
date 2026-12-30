@@ -753,6 +753,37 @@ describe("runner: the agent's instructions changed (~/.claude/CLAUDE.md, #938)",
 	}, 60_000);
 });
 
+// #1705: the Claude account's connectors are off in the session's env unless
+// the agent's setting turns them on; a change reopens the session (resumed,
+// context kept) on its next message, like a protocol change.
+describe("runner: the Claude account's connectors (#1705)", () => {
+	const reopened = () =>
+		((logs.get("rc") ?? "").match(/account connectors changed: reopened/g) ?? []).length;
+
+	it("off by default; on with the setting, in the same session; off again", async () => {
+		const off = await settled((await post("rc", "sin conectores", A)).id);
+		expect(off.result_text).toContain("conectores de la cuenta apagados");
+		const r0 = reopened();
+		expect((await call("PATCH", "/agents/rc", { accountConnectors: true })).status).toBe(200);
+		try {
+			const on = await settled((await post("rc", "con conectores", A)).id);
+			expect(on.state).toBe("done");
+			expect(on.result_text).toContain("conectores de la cuenta encendidos");
+			expect(count(on)).toBe(count(off) + 1); // resumed: the history kept
+			expect(reopened()).toBe(r0 + 1);
+			// Nothing changed: no reopen.
+			const again = await settled((await post("rc", "siguen", A)).id);
+			expect(again.result_text).toContain("conectores de la cuenta encendidos");
+			expect(reopened()).toBe(r0 + 1);
+		} finally {
+			await call("PATCH", "/agents/rc", { accountConnectors: false });
+		}
+		const back = await settled((await post("rc", "apagados otra vez", A)).id);
+		expect(back.result_text).toContain("conectores de la cuenta apagados");
+		expect(reopened()).toBe(r0 + 2);
+	}, 60_000);
+});
+
 describe("runner: interchangeable slots, conversations in parallel (4.5)", () => {
 	const state = (f: string) => JSON.parse(readFileSync(path.join(stateOf("rp"), f), "utf8"));
 	const start = (slot: number) => startRunner("rp", slot);
@@ -1069,6 +1100,7 @@ describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", ()
 		expect(m.result_text).toContain(
 			`perfil: herramientas Bash,Read,Write,Edit · mcp estricto · hook sí · memoria ${memoryOf("rm")} · protocolo Manager · skills empaquetadas no`,
 		);
+		expect(m.result_text).toContain("conectores de la cuenta apagados");
 		expect(existsSync(memoryOf("rm"))).toBe(true);
 		expect(
 			JSON.parse(readFileSync(path.join(stateOf("rm"), "conv", `${C1}.json`), "utf8")),
@@ -1092,6 +1124,9 @@ describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", ()
 		expect(count(m)).toBe(3);
 		expect(m.result_text).toContain("perfil: herramientas Bash,Read,Write,Edit");
 		expect(logs.get("rm")).toContain(`(c:${C1})`);
+		// #1705: a Manager never gets the account's connectors, on resume either.
+		expect(m.result_text).toContain("conectores de la cuenta apagados");
+		expect((await call("PATCH", "/agents/rm", { accountConnectors: true })).status).toBe(409);
 	}, 60_000);
 
 	it("8B.1-a the person's profile: name and zone reach the session; a change reaches it once, on the next message", async () => {

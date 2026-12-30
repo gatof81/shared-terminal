@@ -460,6 +460,12 @@ Always available; a session is an agent only when created with `acpAgent`
   but nothing protects the session's workspace, its credentials (Git, `gh`, the Claude login) or
   anything those reach from what the agent decides to do — the same posture as the `claude` alias in
   a traditional session.
+- **The Claude account's connectors are off by default** (#1705). Connectors connected to the
+  Claude account act on outside services with the permissions the account gave each one, and with
+  `bypassPermissions` nothing asks before a call. So the runner starts every agent session with them
+  off, set in what it sends when it opens the session; the person turns them on per agent in «Ajustes
+  del agente», all or nothing, and only for that agent. A Manager never gets them. Like the Manager's
+  profile, this is surface reduction, not a boundary: everything in the container runs as one user.
 - **Agent credentials.** Each runner gets `ST_TOKEN = acp1.<agentId>.<HMAC>` (the runner routes only)
   and gives each ACP session one of its own, `acp1.<agentId>.<w|c>.<work|conversation>.<HMAC>` (every
   other agent route; what it sends is attributed to the message running in that session), keyed by a

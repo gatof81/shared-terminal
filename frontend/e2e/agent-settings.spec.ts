@@ -96,6 +96,7 @@ test.describe("agent settings", () => {
 			"Mensajes a la vez",
 			"Conversaciones a la vez",
 			"Proyecto",
+			"Conectores de la cuenta",
 		]);
 		await expect(page.locator(`${DIALOG} .acp-set-sub`)).toHaveText("Trabajo simultáneo");
 		const max = page.getByLabel("Mensajes a la vez", { exact: true });
@@ -132,6 +133,25 @@ test.describe("agent settings", () => {
 		).toHaveLength(2);
 		// Nothing of this is flagged on the session's ⋯.
 		await expect(page.locator("#session-menu-btn .bar-menu-flag")).toHaveCount(0);
+	});
+
+	test("the account's connectors: off by default, the note says what on means (#1705)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		const arq = backend.acpAgents.find((a) => a.name === "arq")!;
+		await app.login("alice", ARQ);
+		await app.openAgentSettings();
+		const sel = page.getByLabel("Conectores de la cuenta", { exact: true });
+		const row = page.locator(`${DIALOG} .acp-chat-connectors`);
+		await expect(sel).toHaveValue("off");
+		expect(await sel.locator("option").allTextContents()).toEqual(["Apagados", "Encendidos"]);
+		await expect(row).toContainText("sin pedirte confirmación en cada uso");
+		await sel.selectOption({ label: "Encendidos" });
+		await row.getByRole("button", { name: "Guardar" }).click();
+		await expect.poll(() => arq.accountConnectors).toBe(true);
+		await expect(row.locator(".acp-field-state")).toHaveText("Guardado");
 	});
 
 	test("more in course than the saved cap: they finish", async ({ app, backend, page }) => {

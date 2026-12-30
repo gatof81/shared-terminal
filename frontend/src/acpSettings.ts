@@ -46,6 +46,7 @@ import {
 	type AcpAgentInfo,
 	acpListAgents,
 	acpLogin,
+	acpSetAccountConnectors,
 	acpSetConcurrency,
 	acpSetEffort,
 	acpSetModel,
@@ -323,6 +324,8 @@ function render(): void {
 		parallelRow(a),
 		projectRow(a),
 	);
+	// A Manager never gets them (#1705): no setting to show.
+	if (a.profile !== "manager") parts.push(connectorsRow(a));
 	if (a.authRequired) parts.push(loginBox(a));
 	body.replaceChildren(...parts);
 	if (which) body.querySelector<HTMLElement>(`[data-ctl="${which}"]`)?.focus();
@@ -653,6 +656,42 @@ function parallelRow(a: AcpAgentInfo): HTMLElement {
 	}
 	const parts: HTMLElement[] = [select, button, status, help];
 	return settingRow("acp-chat-parallel", "Conversaciones a la vez", ...parts, error);
+}
+
+/**
+ * Whether its sessions load the connectors of the Claude account (#1705). Off
+ * by default; the note says what turning them on means, since nothing asks
+ * again per call.
+ */
+function connectorsRow(a: AcpAgentInfo): HTMLElement {
+	const status = fieldStatus("connectors");
+	const { select, button, error } = savedSelect(
+		"connectors",
+		"Conectores de la cuenta",
+		[
+			["off", "Apagados"],
+			["on", "Encendidos"],
+		],
+		a.accountConnectors ? "on" : "off",
+		"Guardar",
+		(v) => acpSetAccountConnectors(a.name, v === "on"),
+		"los conectores",
+		status,
+	);
+	const help = el(
+		"span",
+		"acp-effort-note",
+		"Los conectores de tu cuenta de Claude (claude.ai). Encendidos, el agente actúa en cada servicio con los permisos que la cuenta le dio a ese conector, sin pedirte confirmación en cada uso. Se aplica desde su próximo mensaje.",
+	);
+	return settingRow(
+		"acp-chat-connectors",
+		"Conectores de la cuenta",
+		select,
+		button,
+		status,
+		help,
+		error,
+	);
 }
 
 /** Its project: where its conversations happen (without one it has none). */
