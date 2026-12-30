@@ -2206,6 +2206,11 @@ checkout or a work: a main conversation, an existing or new work, an agent with 
   to one without instructions), its `[st-protocolo]` block says explicitly that the project
   instructions it received before no longer apply (and that this does not touch the repo's
   CLAUDE.md). Moving to another project with instructions: the new section replaces the old one.
+- **After a compaction**: a session whose system prompt is not the protocol in force gets the block
+  again (§2a), so it is left with the text in force — the changed one, or, when they were withdrawn
+  and its system prompt still carries a section (`bornProject`), the notice that they no longer
+  apply. Verified with the test adapter (`runner.conversations.test.ts`); with the real adapter it is
+  part of the validation with real sessions (#1711).
 - The Manager's own preferences (§4k, «Instrucciones» of its profile) are a different text, of the
   person for their Manager; nothing here changes them.
 
@@ -2230,6 +2235,21 @@ Rules of precedence:
 - **The narrower layer specialises, it does not contradict.** Agent instructions refine project policy for one role; they do not override it. A conflict is a defect to fix in the text, not something the agent resolves by picking the newest.
 - **One home per rule.** A rule repeated in two layers drifts. The other layers link to it or say nothing.
 - **Operating policy does not live in the repository.** What depends on the team rather than on the code belongs to the project layer: a repo file reaches only agents with an up-to-date checkout, and a team without a repo never sees it.
+
+### Common to every adapter, or specific to Claude
+
+| Mechanism | Scope |
+| --- | --- |
+| Backend enforcement (tokens, project isolation, budgets, secrets) | Every adapter |
+| Protocol and project instructions, delivered by the runner with the session and once more when their hash changes (§2a, §4l) | Every adapter the runner drives — a new session gets them through `systemPrompt` of `session/new`, which each adapter is checked for in its battery (§2a) |
+| Project knowledge (`st know`), tasks, shared files | Every adapter: they are Shared Terminal's |
+| Agent instructions as `~/.claude/CLAUDE.md`, repository `CLAUDE.md` and `.claude/rules/`, and their reload on resume or after a compaction | Claude Code only. Another adapter reads its own files (or none): a rule that must reach every agent goes in the protocol or the project layer |
+| Skills (`~/.claude/skills`, the `Skill` tool) and the native memory folder | Claude Code only |
+| Session options the runner sets (tool lists, hooks, connector switch) | Per adapter: each one is verified on the adapter it is used with |
+
+### Explaining an enforced restriction
+
+Enforcement and explanation are different jobs, and a mandatory restriction usually needs both. The backend (or the runner's session options) makes it hold; the layer that owns the topic tells the agent that it exists and why, so the agent plans around it instead of discovering it by failing. The text is never the control: removing the sentence must not remove the restriction.
 
 ## 5. Agent ↔ agent: the `st` CLI
 

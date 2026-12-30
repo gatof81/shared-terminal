@@ -181,9 +181,12 @@ const protocolHash = (text) => createHash("sha256").update(text).digest("hex").s
 // reaches each session the way a change of PROTOCOL does — a new session in
 // its system prompt, a resumed one in its `[st-protocolo]` block, once.
 // What the session was last given of it is its own hash in the session file
-// (`project`, '' = none): a session that had some and now has none (emptied,
-// or the agent left the project) is told in that block that they no longer
-// apply, since the old text stays in its history.
+// (`project`, '' = none), and what its system prompt carries (`bornProject`):
+// a session that had some and now has none (emptied, or the agent left the
+// project) is told in that block that they no longer apply, since the old
+// text stays in its history — and, while its system prompt still has a
+// section, in every block it gets again (after a compaction, the system
+// prompt is what remains).
 function projectSection(pi) {
 	const text = typeof pi?.text === "string" ? pi.text.trim() : "";
 	if (!text) return "";
@@ -757,7 +760,7 @@ function saveSession(file, data) {
 function protocolBlock(sessionId) {
 	const none = { blocks: [], given: () => {} };
 	if (open?.sessionId !== sessionId || !open.protocolStale) return none;
-	const gone = open.project === "" && open.projectGiven !== "" ? ` ${PROJECT_GONE}` : "";
+	const gone = open.project === "" && (open.projectGiven !== "" || open.bornProject !== "") ? ` ${PROJECT_GONE}` : "";
 	const text = `[st-protocolo] Las instrucciones de Shared Terminal cambiaron; desde ahora rigen estas, en lugar de las que recibiste antes en esta sesión (al iniciarla o en un [st-protocolo] anterior):${gone} ${open.protocol}`;
 	const seq = open.contextSeq;
 	return { blocks: [{ type: "text", text }], given: () => protocolGiven(sessionId, seq) };
@@ -1070,8 +1073,8 @@ async function openSession(msg, profile, connectors) {
 		saved = readSession(file);
 		sessionId = saved.sessionId;
 		// before the request: what the resume itself sets off is this session's
-		// `born`/`project` absent: a file of before #1709 — born unknown, given no project text.
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, born: saved.born ?? null, project, projectGiven: saved.project ?? "", instructions, accountConnectors, contextDue: "resume", contextSeq: 0 };
+		// `born`/`bornProject`/`project` absent: a file of before #1709 — born unknown, given no project text.
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: saved.protocol !== hash, born: saved.born ?? null, bornProject: saved.bornProject ?? "", project, projectGiven: saved.project ?? "", instructions, accountConnectors, contextDue: "resume", contextSeq: 0 };
 		saveSession(file, { ...saved, slot: SLOT, instructions, profile, epoch });
 		keepConfigOptions(await request("session/resume", { sessionId, cwd, mcpServers: [], systemPrompt, _meta }));
 		log(`resumed session ${sessionId} (${key})${accountConnectors ? ", account connectors on" : ""}`);
@@ -1079,9 +1082,9 @@ async function openSession(msg, profile, connectors) {
 		const created = await request("session/new", { cwd, mcpServers: [], systemPrompt, _meta });
 		keepConfigOptions(created);
 		sessionId = created.sessionId;
-		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, born: hash, project, projectGiven: project, instructions, accountConnectors, contextDue: "new", contextSeq: 0 };
+		open = { ctx, conv, key, sessionId, file, profile, epoch, protocol, protocolStale: false, born: hash, bornProject: project, project, projectGiven: project, instructions, accountConnectors, contextDue: "new", contextSeq: 0 };
 		mkdirSync(file.slice(0, file.lastIndexOf("/")), { recursive: true });
-		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, born: hash, project, instructions, profile, epoch, slot: SLOT });
+		saveSession(file, { sessionId, cwd, ...(conv ? { conversation: conv } : {}), protocol: hash, born: hash, bornProject: project, project, instructions, profile, epoch, slot: SLOT });
 		log(`new session ${sessionId} (${key})${profile === "developer" ? "" : `, profile ${profile}`}${accountConnectors ? ", account connectors on" : ""}`);
 	}
 	// The ACP equivalent of --dangerously-skip-permissions, for this session only.

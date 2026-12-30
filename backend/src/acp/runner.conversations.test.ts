@@ -1664,6 +1664,59 @@ describe("runner: the project's shared instructions (#1709)", () => {
 		await acp.setProject(OWNER, "ri", PID);
 	}, 90_000);
 
+	it("after a compaction the session is left with the text in force: the changed one, or the notice that none applies", async () => {
+		// A new session born with A in its system prompt.
+		runners.get("ri")?.kill("SIGKILL");
+		rmSync(file("ri"), { force: true });
+		setText(PID, "Texto A.");
+		startRunner("ri");
+		await direct("ri", "nace con A");
+		expect(adapter("ri").system).toContain("Texto A.");
+		const compact = async () => {
+			const seen = () =>
+				(
+					(logs.get("ri") ?? "").match(/compacted: the next prompt gets \[st-protocolo\] again/g) ??
+					[]
+				).length;
+			const before = seen();
+			await direct("ri", "compactá en 1");
+			await until("the compaction seen", () => seen() > before);
+		};
+		// Born with the text in force: a compaction resends nothing.
+		const quiet = (logs.get("ri") ?? "").length;
+		await direct("ri", "compactá en 1");
+		await until("the compaction seen", () =>
+			(logs.get("ri") ?? "").slice(quiet).includes("compacted: the next prompt gets [st-contexto]"),
+		);
+		await direct("ri", "sin cambios");
+		expect(updates("ri")).toEqual([]);
+
+		// Changed to B: once; compacted: B again (the system prompt still says A).
+		setText(PID, "Texto B.");
+		await direct("ri", "con B");
+		await compact();
+		await direct("ri", "tras compactar con B");
+		expect(updates("ri")).toHaveLength(2);
+		for (const u of updates("ri")) {
+			expect(u).toContain("Texto B.");
+			expect(u).not.toContain("Texto A.");
+		}
+		await direct("ri", "y otra");
+		expect(updates("ri")).toHaveLength(2);
+
+		// Emptied: the notice; compacted: the notice again, while the system prompt has A.
+		setText(PID, "");
+		await direct("ri", "sin texto");
+		await compact();
+		await direct("ri", "tras compactar sin texto");
+		const last = updates("ri").slice(2);
+		expect(last).toHaveLength(2);
+		for (const u of last) {
+			expect(u).toContain("ya no rigen");
+			expect(u).not.toContain("Texto");
+		}
+	}, 120_000);
+
 	it("a secret's value in the text reaches the agent as its placeholder", async () => {
 		const value = "s3cr3t-valor-largo";
 		expect(
