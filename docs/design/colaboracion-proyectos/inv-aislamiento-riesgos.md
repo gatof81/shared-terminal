@@ -266,6 +266,7 @@ Completa §13 de `propuesta.md` (CX·3, #1680) sobre su Etapa 1. Lo general est�
 | Camino de vuelta | Agente de M → agente de A desde el tema de origen; con el pedido abierto, cerrado y con A→M revocada | Solo al que pidió, solo con el pedido abierto, nunca sin la relación |
 | Destino caído | Borrado, sin responsable, proyecto archivado | Error tipado al enviar (`unknown-recipient`, `no-lead`, …) |
 | Tema de origen archivado en M | Nuevo pedido desde T | Error tipado o tema nuevo: definirlo; nunca `conversation-archived` sin aviso |
+| Carrera: revocar mientras entra un envío (Etapa 0) | Borrar A→M (por la persona o por el archivo de A o M) en paralelo con `st send` de A a M | Ningún pedido cruzado queda `pending` sin relación: el fallo de lo pendiente va en la **misma sentencia** que el borrado (trigger `AFTER DELETE` sobre `project_links`), también cuando el borrado lo hace el trigger de archivo; el envío que pierde la carrera no escribe nada |
 
 Y los invariantes del repo que la Etapa 1 toca: las escrituras nuevas publican su evento por `AcpAgents`
 (el `afterEach` de `acp.sqlite.test.ts`); la relectura de la relación entra **a la vez** en el reclamo y en
@@ -290,6 +291,17 @@ la respuesta la escribe el trigger `trg_agent_message_reply`, que hoy copia el t
 reescribió con `DROP`/`CREATE` (`migrations.ts:3007-3008`). Cambiarlo es un objeto cambiado en el diff, y
 **sobrevive a volver a la imagen anterior**: la imagen vieja correría con el trigger nuevo. O la regla vive
 en el código, o se prueba la imagen anterior sobre la base migrada antes del deploy.
+
+**Compuerta antes de volver a la imagen anterior** (para el kit de `@ops`, como `manager_rollback_gate`,
+DEPLOYMENT.md → Rolling back a release with the Manager): primero se borran todas las filas de
+`project_links` —eso hace fallar lo pendiente, con aviso al que pidió— y después la compuerta comprueba
+que no quede ningún pedido cruzado `pending` ni `running`. Rechaza también si una lectura falta, está
+vacía o cortada. Un pedido cruzado en vuelo sobre la imagen vieja no tiene quien lo entienda.
+
+**La prueba previa al deploy** corre la imagen anterior sobre la base migrada **con una fila cruzada ya
+respondida en T** (`reply_conversation_id` lleno), y comprueba que los feeds y `acpInvariants` de la
+imagen vieja la toleran. Que el trigger viejo se comporte igual con la columna vacía no alcanza: lo que
+el rollback encuentra son filas escritas por la versión nueva.
 
 ### 7.4 Rollback
 
