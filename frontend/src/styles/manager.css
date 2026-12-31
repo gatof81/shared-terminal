@@ -344,7 +344,8 @@
   display: flex;
   flex-direction: column;
 }
-.mp-project {
+.mp-project,
+.mp-project-send {
   display: flex;
   align-items: center;
   gap: var(--s-2);
@@ -353,7 +354,8 @@
   color: var(--c-text);
   cursor: pointer;
 }
-.mp-project input {
+.mp-project input,
+.mp-project-send input {
   flex: none;
   width: 1.1rem;
   height: 1.1rem;
@@ -361,7 +363,8 @@
   accent-color: var(--c-accent);
 }
 @media (pointer: coarse) {
-  .mp-project {
+  .mp-project,
+  .mp-project-send {
     min-height: 44px;
   }
 }
@@ -1106,4 +1109,14 @@ p.mp-access-foot {
   .mgr-held-box .btn {
     min-height: 44px;
   }
+}
+/* «Puede encargarle trabajo» (8C, adenda §1): under its project, in at the name's level. */
+.mp-project-send {
+  margin-left: calc(1.1rem + var(--s-2));
+  font-size: var(--fs-s);
+}
+/* «Encargos:» in «Cómo llegó a esto» (8C, criterio §2). */
+.mgr-prov-encargos {
+  margin: 0 0 var(--s-2);
+  padding-left: 1.1rem;
 }

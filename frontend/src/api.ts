@@ -353,6 +353,8 @@ export interface ProjectSummary {
 	instructions: string;
 	/** The branch on origin its agents follow (#1710); '' = the remote's default. */
 	referenceBranch: string;
+	/** Its lead (8C §4.11): the agent the Manager writes to first; null = none. Checked when used. */
+	lead: string | null;
 }
 
 export interface ProjectsResponse {
@@ -458,6 +460,18 @@ export function setProjectReferenceBranch(
 		{ method: "PATCH", body: JSON.stringify({ referenceBranch }) },
 		(b): b is ProjectSummary =>
 			isObj(b) && typeof b.projectId === "string" && typeof b.referenceBranch === "string",
+	);
+}
+
+/** Its lead (`PATCH /projects/:pid {lead}`, 8C §4.11; null = none): 400 `invalid-lead` if not of the project. */
+export function setProjectLead(
+	projectId: string,
+	lead: string | null,
+): Promise<ProjectAnswer<ProjectSummary>> {
+	return projectRequest(
+		`/projects/${encodeURIComponent(projectId)}`,
+		{ method: "PATCH", body: JSON.stringify({ lead }) },
+		(b): b is ProjectSummary => isObj(b) && typeof b.projectId === "string" && "lead" in b,
 	);
 }
 
@@ -3541,8 +3555,8 @@ export interface AcpManager {
 	hue: number;
 	sessionId: string;
 	spaceId: string;
-	/** The projects it may read. */
-	projects: Array<{ projectId: string; name: string }>;
+	/** The projects it may read; `canSend`: it may also ask them for work (8C §4.10, off by default). */
+	projects: Array<{ projectId: string; name: string; canSend: boolean }>;
 	contextEpoch: number;
 	nativeMemory: boolean;
 }
@@ -3635,12 +3649,41 @@ export const acpRunDigest = (clientId: string, messageId?: number) =>
 		method: "POST",
 		body: JSON.stringify(messageId ? { clientId, messageId } : { clientId }),
 	});
-/** Replaces the projects it may read (§9.3): 404 `project-not-found` writes nothing. */
-export const acpSetManagerProjects = (projectIds: string[]) =>
+/**
+ * Replaces the projects it may read (§9.3) and, of those, the ones it may ask
+ * for work (`sendProjectIds`, 8C §4.10): 404 `project-not-found` writes nothing.
+ */
+export const acpSetManagerProjects = (projectIds: string[], sendProjectIds: string[]) =>
 	acpJson<{ projects: AcpManager["projects"] }>("/manager/projects", {
 		method: "PUT",
-		body: JSON.stringify({ projectIds }),
+		body: JSON.stringify({ projectIds, sendProjectIds }),
 	});
+/**
+ * A request the Manager sent to a project's agent from one of the person's
+ * conversations (8C §4.7): its card there. `body` is the exact text that went
+ * out; `note` why it failed (`manager-revoked`, `manager-send-off`, …).
+ */
+export interface AcpEncargo {
+	id: number;
+	rootId: number | null;
+	to: string;
+	projectId: string | null;
+	projectName: string | null;
+	/** Its topic in the project (X). */
+	conversationId: string | null;
+	conversationTitle: string | null;
+	body: string | null;
+	notice: boolean;
+	state: AcpMessageState;
+	note?: string | null;
+	cancelledAt: string | null;
+	createdAt: string;
+	finishedAt: string | null;
+	resultText: string | null;
+}
+/** The requests sent from conversation `id` of the personal space, oldest first. */
+export const acpEncargos = (id: string) =>
+	acpJson<{ encargos: AcpEncargo[] }>(`/conversations/${encodeURIComponent(id)}/encargos`);
 /** The two resets (spec-8b-ajustes §6, §9.3). */
 export interface AcpManagerReset {
 	scope: "context" | "memory";

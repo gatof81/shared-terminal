@@ -652,10 +652,10 @@ test.describe("visual", () => {
 		await shot(page, "manager-thread");
 	});
 
-	test("Manager: «Procedencia y fuentes» open", async ({ app, backend, page }) => {
+	test("Manager: «Cómo llegó a esto» open", async ({ app, backend, page }) => {
 		backend.enableManager();
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
-		await page.getByRole("button", { name: "Procedencia y fuentes ▾" }).click();
+		await page.getByRole("button", { name: "Cómo llegó a esto ▾" }).click();
 		await expect(page.locator(".mgr-prov-block")).toBeVisible();
 		await page.locator(".mgr-prov-block").scrollIntoViewIfNeeded();
 		await shot(page, "manager-provenance");
@@ -665,7 +665,7 @@ test.describe("visual", () => {
 	test("Manager: its name and colour, «Mi lectura» unfolded", async ({ app, backend, page }) => {
 		backend.enableManager({ displayName: "Ada", hue: 265 });
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
-		await page.getByRole("button", { name: "Procedencia y fuentes ▾" }).click();
+		await page.getByRole("button", { name: "Cómo llegó a esto ▾" }).click();
 		const opinion = page.locator(".mgr-answer li.mgr-line").last();
 		await expect(opinion.locator(".mgr-prov")).toHaveText(
 			" — opinión de Ada, no un dato registrado",

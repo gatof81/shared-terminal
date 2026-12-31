@@ -179,6 +179,8 @@ export interface MockAcpMessage {
 	client_id: string | null;
 	/** v27: the topic (null: the Archive). */
 	conversation_id: string | null;
+	/** v67 (8C): a Manager's request — the person's conversation its reply goes back to. */
+	reply_conversation_id?: string | null;
 	/** The work it runs in (`st send --work`), if any. */
 	context?: string | null;
 	team?: number | null;
@@ -280,6 +282,8 @@ export interface MockProject {
 	instructions?: string;
 	/** #1710: the branch its agents follow; absent = '' (the remote's default). */
 	referenceBranch?: string;
+	/** 8C §4.11: the agent the Manager writes to first; absent = none. */
+	lead?: string | null;
 }
 
 /** Etapa 8B (`enableManager()`): alice's Manager, its personal space and topics. */
@@ -293,7 +297,14 @@ export const MANAGER_IDS = {
 	/** 8D: «Resúmenes» (the backend's) and the topic a reminder was asked in. */
 	digests: "c0000000-0000-4000-8000-0000000000a3",
 	suppliers: "c0000000-0000-4000-8000-0000000000a4",
+	/** 8C: the person's conversation T the Manager asked a project from, and its topic X there. */
+	encargos: "c0000000-0000-4000-8000-0000000000a5",
+	encargoTopic: "c0000000-0000-4000-8000-0000000000b1",
 };
+
+/** 8C (`enableEncargos()`): the exact text the Manager sent to @arq. */
+export const ENCARGO_TEXT =
+	"Destrabá el exportador antes del viernes: el cliente necesita el CSV de pagos.";
 
 /**
  * The Manager's answer in «Qué cambió en Plataforma web»: one line per CLI
@@ -715,6 +726,10 @@ export class MockBackend {
 		],
 	]);
 	instructionsWrites: Array<{ agent: string; content: string; baseHash: string | null }> = [];
+	/** Every `lead` a `PATCH /projects/:pid` sent (8C §4.11), in order. */
+	projectLeadWrites: unknown[] = [];
+	/** The next `lead` PATCH answers 400 `invalid-lead` (the agent left meanwhile). */
+	leadRefusal = false;
 	/** Every `referenceBranch` a `PATCH /projects/:pid` sent (#1710), in order. */
 	projectReferenceWrites: unknown[] = [];
 	/** Every `instructions` a `PATCH /projects/:pid` sent (#1709), in order. */
@@ -2725,6 +2740,43 @@ export class MockBackend {
 		return { ...rest, externalWaits: [] } as MockAcpAgent;
 	}
 
+	/** `GET /manager`'s and the PUT's `projects`, with `canSend` (8C §4.10). */
+	private managerProjectsView() {
+		return this.managerProjects.map((id) => ({
+			projectId: id,
+			name: this.projects.find((p) => p.projectId === id)?.name ?? "",
+			canSend: this.managerSend.has(id),
+		}));
+	}
+
+	/** The rows of `GET …/encargos` (8C §4.7, `EncargoView`), oldest first. */
+	encargosOf(conversationId: string) {
+		return this.acpMessages
+			.filter((m) => m.reply_conversation_id === conversationId && m.kind === "request")
+			.map((m) => {
+				const x = this.acpConversations.find((c) => c.id === m.conversation_id);
+				const root = this.acpMessages.find((o) => o.id === m.root_id);
+				return {
+					id: m.id,
+					rootId: m.root_id ?? null,
+					to: m.to_id,
+					projectId: m.project_id,
+					projectName: this.projects.find((p) => p.projectId === m.project_id)?.name ?? null,
+					conversationId: m.conversation_id,
+					conversationTitle: x?.title ?? null,
+					body: m.body,
+					notice: m.notice === 1,
+					state: m.state,
+					note: m.note,
+					cancelledAt: m.cancelled_at ?? null,
+					createdAt: m.created_at,
+					finishedAt: m.finished_at,
+					resultText: m.result_text,
+					origin: { conversationId, title: null, at: root?.created_at ?? null },
+				};
+			});
+	}
+
 	private convView(c: MockConversation) {
 		const rows = this.acpMessages.filter((m) => m.conversation_id === c.id);
 		const times = [c.createdAt, ...rows.flatMap((m) => [m.created_at, m.finished_at ?? ""])];
@@ -2927,6 +2979,17 @@ export class MockBackend {
 			this.convCreations.set(String(b.clientRequestId), c.id);
 			this.pushConversation(c.id);
 			await json(201, { ...this.convView(c), replayed: false });
+			return true;
+		}
+		// 8C §4.7: the Manager's requests sent from a conversation of the personal space.
+		const enc = /^\/acp\/conversations\/([^/]+)\/encargos$/.exec(path);
+		if (enc && method === "GET") {
+			const t = this.acpConversations.find((x) => x.id === decodeURIComponent(enc[1]!));
+			if (!t || t.projectId !== MANAGER_IDS.space) {
+				await json(404, { error: "conversation-not-found" });
+				return true;
+			}
+			await json(200, { encargos: this.encargosOf(t.id) });
 			return true;
 		}
 		const one =
@@ -3546,6 +3609,9 @@ export class MockBackend {
 	managerContextEpoch = 0;
 	managerNativeMemory = true;
 	managerProjectWrites: string[][] = [];
+	/** 8C §4.10: the projects it may ask for work, and each PUT's `sendProjectIds` (null: absent). */
+	managerSend = new Set<string>();
+	managerSendWrites: Array<string[] | null> = [];
 	managerResets: Array<"context" | "memory"> = [];
 	/** The error code `POST /acp/manager/reset` answers instead (null: it resets). */
 	managerResetFailure: "busy" | "session-stopped" | null = null;
@@ -3730,6 +3796,92 @@ export class MockBackend {
 			note(902, "El exportador va primero que la importación", "current", "owner"),
 			note(903, "Una idea que ya no vale", "invalidated", null),
 		);
+	}
+
+	/**
+	 * Etapa 8C on top of enableManager: in T («Exportador de pagos»), the
+	 * person asked; the Manager sent @arq of Plataforma web a request (in the
+	 * queue), opening topic X there, and answered. Plataforma web may be asked
+	 * (`canSend`). The request's id is returned, to move it on with
+	 * `updateAcpMessage` / `answerEncargo`.
+	 */
+	enableEncargos(): number {
+		this.managerSend.add(PROJECT_IDS.web);
+		this.acpConversations.push(
+			{
+				id: MANAGER_IDS.encargos,
+				projectId: MANAGER_IDS.space,
+				title: "Exportador de pagos",
+				createdAt: iso(1390),
+				archivedAt: null,
+				readAt: iso(1500),
+				recipients: { agents: ["manager"] },
+			},
+			{
+				id: MANAGER_IDS.encargoTopic,
+				projectId: PROJECT_IDS.web,
+				title: "Destrabá el exportador antes del viernes",
+				createdAt: iso(1410),
+				archivedAt: null,
+				readAt: iso(1410),
+				recipients: { agents: ["arq"] },
+				originRootId: 0,
+			},
+		);
+		const post = this.addAcpMessage({
+			to_id: "manager",
+			body: "Decile al de Plataforma web que destrabe el exportador, que el cliente necesita el CSV.",
+			state: "done",
+			result_text: "Le pedí a Plataforma web que destrabe el exportador. Te aviso cuando responda.",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.encargos,
+			created_at: iso(1400),
+			started_at: iso(1400),
+			finished_at: iso(1420),
+		});
+		this.acpConversations.find((c) => c.id === MANAGER_IDS.encargoTopic)!.originRootId = post.id;
+		const e = this.addAcpMessage({
+			from_id: "manager",
+			to_id: "arq",
+			body: ENCARGO_TEXT,
+			project_id: PROJECT_IDS.web,
+			conversation_id: MANAGER_IDS.encargoTopic,
+			reply_conversation_id: MANAGER_IDS.encargos,
+			root_id: post.id,
+			depth: 1,
+			created_at: iso(1410),
+		});
+		return e.id;
+	}
+
+	/**
+	 * Request `id` answered (8C §4.4): its result on it, and the reply the
+	 * trigger writes into T for the Manager — which it answered with `said`.
+	 */
+	answerEncargo(id: number, text: string, said: string): void {
+		const e = this.acpMessages.find((m) => m.id === id)!;
+		this.updateAcpMessage(id, {
+			state: "done",
+			started_at: e.started_at ?? iso(1500),
+			finished_at: iso(1600),
+			result_text: text,
+		});
+		const r = this.addAcpMessage({
+			from_id: e.to_id,
+			to_id: e.from_id,
+			kind: "reply",
+			reply_to: id,
+			body: `Respuesta de @${e.to_id} a tu mensaje #${id}:\n\n${text}`,
+			state: "done",
+			result_text: said,
+			project_id: MANAGER_IDS.space,
+			conversation_id: e.reply_conversation_id ?? null,
+			root_id: e.root_id ?? null,
+			created_at: iso(1600),
+			started_at: iso(1600),
+			finished_at: iso(1650),
+		});
+		this.pushAcp({ type: "message", message: { ...r } });
 	}
 
 	/**
@@ -4036,6 +4188,7 @@ export class MockBackend {
 			agentCount: 0,
 			instructions: p.instructions ?? "",
 			referenceBranch: p.referenceBranch ?? "",
+			lead: p.lead ?? null,
 		};
 	}
 
@@ -4506,6 +4659,29 @@ export class MockBackend {
 				for (const a of this.acpAgents) if (a.projectId === live.projectId) a.projectId = null;
 				await route.fulfill({ status: 204 });
 			}
+			return true;
+		}
+		if (one && method === "PATCH" && "lead" in ((req.postDataJSON() ?? {}) as object)) {
+			// 8C §4.11, like projects/directory.ts: an agent of THIS project now, or null.
+			const v = (req.postDataJSON() as { lead: unknown }).lead;
+			this.projectLeadWrites.push(v);
+			if (!live) {
+				await json(404, { error: "project-not-found" });
+				return true;
+			}
+			const lead = typeof v === "string" && v !== "" ? v : null;
+			if (
+				(v !== null && typeof v !== "string") ||
+				(lead !== null &&
+					(this.leadRefusal ||
+						!this.acpAgents.some((a) => a.name === lead && a.projectId === live.projectId)))
+			) {
+				this.leadRefusal = false;
+				await json(400, { error: "invalid-lead" });
+				return true;
+			}
+			live.lead = lead;
+			await json(200, this.projectSummary(live));
 			return true;
 		}
 		if (one && method === "PATCH" && "referenceBranch" in ((req.postDataJSON() ?? {}) as object)) {
@@ -5017,10 +5193,7 @@ export class MockBackend {
 				hue: profile.hue,
 				sessionId: a.sessionId,
 				spaceId: MANAGER_IDS.space,
-				projects: this.managerProjects.map((id) => ({
-					projectId: id,
-					name: this.projects.find((p) => p.projectId === id)?.name ?? "",
-				})),
+				projects: this.managerProjectsView(),
 				contextEpoch: this.managerContextEpoch,
 				nativeMemory: this.managerNativeMemory,
 			});
@@ -5064,7 +5237,9 @@ export class MockBackend {
 			return true;
 		}
 		if (path === "/acp/manager/projects" && method === "PUT") {
-			const ids = (req.postDataJSON() as { projectIds?: unknown }).projectIds;
+			const body = req.postDataJSON() as { projectIds?: unknown; sendProjectIds?: unknown };
+			const ids = body.projectIds;
+			const send = body.sendProjectIds;
 			if (!this.manager) {
 				await json(404, { error: "no-manager" });
 				return true;
@@ -5086,15 +5261,25 @@ export class MockBackend {
 				await json(404, { error: "project-not-found" });
 				return true;
 			}
+			// 8C §4.10: a subset of the list; absent, nobody gains or loses it.
+			if (
+				send !== undefined &&
+				(!Array.isArray(send) || send.some((x) => !(ids as unknown[]).includes(x)))
+			) {
+				await json(400, { error: "bad-projects" });
+				return true;
+			}
 			this.managerProjectWrites.push([...(ids as string[])]);
-			this.managerProjects = [...new Set(ids as string[])];
+			this.managerSendWrites.push(send === undefined ? null : [...(send as string[])]);
+			const next = new Set(ids as string[]);
+			this.managerSend = new Set(
+				send === undefined
+					? [...this.managerSend].filter((id) => next.has(id))
+					: (send as string[]),
+			);
+			this.managerProjects = [...next];
 			this.pushAcp({ type: "agents" });
-			await json(200, {
-				projects: this.managerProjects.map((id) => ({
-					projectId: id,
-					name: this.projects.find((p) => p.projectId === id)?.name ?? "",
-				})),
-			});
+			await json(200, { projects: this.managerProjectsView() });
 			return true;
 		}
 		if (path === "/acp/manager/reset" && method === "POST") {

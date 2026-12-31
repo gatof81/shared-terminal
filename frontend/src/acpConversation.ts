@@ -259,7 +259,9 @@ export function topicPage(
 	// answers with their provenance, a first use when empty.
 	const mgr = isPersonalSpace(projectId) ? managerRef() : null;
 	thread.fixedRecipient = mgr ? { name: mgr.name } : null;
-	thread.resultBody = mgr ? (m) => provenanceBlock(m.result_text ?? "") : null;
+	thread.resultBody = mgr ? (m, encargos) => provenanceBlock(m.result_text ?? "", encargos) : null;
+	// 8C: the requests it sent from this conversation, as cards.
+	thread.readsEncargos = mgr !== null;
 	thread.emptyContent = mgr ? firstUseEl : null;
 	// 8D: its reminders, digests and «Programado» lines, from the data.
 	thread.decor = mgr ? decor : null;
@@ -354,6 +356,7 @@ export function draftPage(projectId: string, opener: "rail" | "other"): HTMLElem
 	const mgr = managerRef();
 	thread.fixedRecipient = mgr ? { name: mgr.name } : null;
 	thread.resultBody = null;
+	thread.readsEncargos = false;
 	thread.decor = null;
 	thread.emptyContent = firstUseEl;
 	back.setAttribute("aria-label", "Volver a las conversaciones");

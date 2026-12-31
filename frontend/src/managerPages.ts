@@ -23,6 +23,7 @@ import { acpAgentsList, onAcpAgentsRead, readAcpAgents } from "./acpStatusFeed.j
 import {
 	type AcpAgentInfo,
 	type AcpConversation,
+	type AcpManager,
 	type AgentMemory,
 	type AgentMemoryFile,
 	acpAgentMemory,
@@ -124,7 +125,7 @@ let headerInPage = true;
 /** Acceso: a write of its projects in flight (one at a time), its failure, the last one taken away. */
 let savingProjects = false;
 let projectsError = "";
-let removed: { projectId: string; name: string } | null = null;
+let removed: { projectId: string; name: string; couldSend: boolean } | null = null;
 
 /** Memoria: its native memory and what it noted, each read on its own. */
 type Load = "loading" | "ready" | "error";
@@ -297,9 +298,7 @@ function section(title: string, id: string, ...body: Array<HTMLElement | null>):
  * do — fixed, never the state of Avisos (ux-8b1b-detalle §5.2) — and whose
  * rule that is.
  */
-function accessSections(
-	authorised: ReadonlyArray<{ projectId: string; name: string }>,
-): HTMLElement[] {
+function accessSections(authorised: AcpManager["projects"]): HTMLElement[] {
 	return [
 		projectsSection(authorised),
 		section("Qué puede hacer", "mp-acc-can-h", accessList(ACCESS_CAN)),
@@ -365,11 +364,9 @@ function managerAgent(): AcpAgentInfo | null {
  * #10419), so an authorised id the read still names that is not live is
  * left out here and never sent back (§9.3 accepts live projects only).
  */
-function projectsSection(
-	authorised: ReadonlyArray<{ projectId: string; name: string }>,
-): HTMLElement {
+function projectsSection(authorised: AcpManager["projects"]): HTMLElement {
 	const live = projects();
-	const allowed = new Set(authorised.map((p) => p.projectId));
+	const allowed = new Map(authorised.map((p) => [p.projectId, p]));
 	const list = el("div", "mp-projects");
 	list.setAttribute("role", "group");
 	list.setAttribute("aria-labelledby", "mp-set-projects-h");
@@ -383,6 +380,20 @@ function projectsSection(
 		box.addEventListener("change", () => void toggleProject(p.projectId, p.name, box.checked));
 		row.append(box, el("span", "mp-project-name", p.name));
 		list.append(row);
+		// Asking is a permission of its own (8C §4.10), only on a project it reads.
+		const read = allowed.get(p.projectId);
+		if (read) {
+			const sendRow = el("label", "mp-project-send");
+			const send = el("input");
+			send.type = "checkbox";
+			send.checked = read.canSend;
+			send.disabled = savingProjects;
+			send.dataset.ctl = `send:${p.projectId}`;
+			send.setAttribute("aria-describedby", "mp-set-send-help");
+			send.addEventListener("change", () => void toggleSend(p.projectId, p.name, send.checked));
+			sendRow.append(send, el("span", undefined, "Puede encargarle trabajo"));
+			list.append(sendRow);
+		}
 		if (removed?.projectId === p.projectId) list.append(removedNote(removed));
 	}
 	if (live.length === 0)
@@ -390,17 +401,24 @@ function projectsSection(
 	const error = el("p", "acp-set-error", projectsError);
 	error.hidden = projectsError === "";
 	if (projectsError) error.setAttribute("role", "alert");
+	const sendHelp = el(
+		"p",
+		"pset-help",
+		'Con "Puede encargarle trabajo", le escribe al equipo en tu nombre. Ves el texto exacto en la conversación.',
+	);
+	sendHelp.id = "mp-set-send-help";
 	return section(
-		"Proyectos que puede leer",
+		"Proyectos",
 		"mp-set-projects-h",
-		el("p", "pset-help", "Lee sus tareas, temas, conocimiento e historial. No escribe en ellos."),
+		el("p", "pset-help", "Lee sus tareas, temas, conocimiento e historial."),
+		sendHelp,
 		list,
 		error,
 	);
 }
 
 /** Under the project just taken away, until leaving the page (role=status: said once). */
-function removedNote(r: { projectId: string; name: string }): HTMLElement {
+function removedNote(r: { projectId: string; name: string; couldSend: boolean }): HTMLElement {
 	const box = el("div", "mp-removed");
 	box.setAttribute("role", "status");
 	const acts = el("span", "mp-removed-acts");
@@ -416,7 +434,7 @@ function removedNote(r: { projectId: string; name: string }): HTMLElement {
 		navigateProject({ projectId: m.spaceId, page: "memory" });
 	});
 	acts.append(undo, toMemory);
-	box.append(el("span", undefined, REMOVED_TEXT(r.name)), acts);
+	box.append(el("span", undefined, REMOVED_TEXT(r.name, r.couldSend)), acts);
 	return box;
 }
 
@@ -426,30 +444,69 @@ function removedNote(r: { projectId: string; name: string }): HTMLElement {
  * quick taps are two writes in order, never two at once.
  */
 async function toggleProject(projectId: string, name: string, on: boolean): Promise<void> {
+	const info = managerInfo();
+	if (!info) return;
+	const couldSend = info.projects.some((p) => p.projectId === projectId && p.canSend);
+	await saveProjects(
+		(p) => p.projectId !== projectId,
+		on ? projectId : null,
+		null,
+		() => {
+			if (on && removed?.projectId === projectId) removed = null;
+			if (!on) removed = { projectId, name, couldSend };
+		},
+		on
+			? `No se pudo autorizar ${name}. Probá de nuevo.`
+			: `No se pudo quitar ${name}. Probá de nuevo.`,
+	);
+}
+
+/** «Puede encargarle trabajo» changed: the same whole-list write, `sendProjectIds` with it or without. */
+async function toggleSend(projectId: string, name: string, on: boolean): Promise<void> {
+	await saveProjects(
+		() => true,
+		null,
+		{ projectId, on },
+		() => {},
+		`No se pudo cambiar el permiso de encargar a ${name}. Probá de nuevo.`,
+	);
+}
+
+/**
+ * The list as it is minus what `keep` leaves out, plus `add` (read, asking
+ * off), with `send` applied to the asking ones. Turning asking off asks no
+ * confirmation: it is the safe way (what was queued fails, its card says so).
+ */
+async function saveProjects(
+	keep: (p: AcpManager["projects"][number]) => boolean,
+	add: string | null,
+	send: { projectId: string; on: boolean } | null,
+	done: () => void,
+	failed: string,
+): Promise<void> {
 	if (savingProjects) return;
 	const info = managerInfo();
 	if (!info) return;
 	savingProjects = true;
 	projectsError = "";
 	const live = new Set(projects().map((p) => p.projectId));
-	const next = info.projects
-		.map((p) => p.projectId)
-		.filter((id) => live.has(id) && id !== projectId);
-	if (on) next.push(projectId);
+	const kept = info.projects.filter((p) => live.has(p.projectId) && keep(p));
+	const next = kept.map((p) => p.projectId);
+	if (add) next.push(add);
+	const sending = kept
+		.filter((p) => (send?.projectId === p.projectId ? send.on : p.canSend))
+		.map((p) => p.projectId);
 	render();
 	try {
-		const r = await acpSetManagerProjects(next);
-		if (on && removed?.projectId === projectId) removed = null;
-		if (!on) removed = { projectId, name };
+		const r = await acpSetManagerProjects(next, sending);
+		done();
 		patchManagerInfo({ projects: r.projects });
 	} catch (err) {
 		const e = err as { code?: string };
 		projectsError =
 			e.code === "project-not-found"
 				? "Un proyecto de la lista ya no está: se volvió a leer. No se guardó nada."
-				: on
-					? `No se pudo autorizar ${name}. Probá de nuevo.`
-					: `No se pudo quitar ${name}. Probá de nuevo.`;
+				: failed;
 		if (e.code === "project-not-found")
 			window.dispatchEvent(new CustomEvent("st:projects-changed"));
 		void readManagerInfo();

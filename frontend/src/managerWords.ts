@@ -8,8 +8,11 @@ import type { AgentMemoryFile } from "./api.js";
 import { managerLabel } from "./personalSpace.js";
 import { errorText } from "./ui.js";
 
-export const REMOVED_TEXT = (name: string) =>
-	`Quitaste ${name}. Desde ahora ${managerLabel()} no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.`;
+/** `couldSend`: it had «Puede encargarle trabajo» on — back on the list, it starts off (8C §4.10). */
+export const REMOVED_TEXT = (name: string, couldSend = false) =>
+	`Quitaste ${name}. Desde ahora ${managerLabel()} no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.${
+		couldSend ? ' Si lo volvés a agregar, "Puede encargarle trabajo" empieza apagado.' : ""
+	}`;
 
 export const resetContextText = () =>
 	`${managerLabel()} empieza cada conversación sin recordar lo conversado.\n\nSe conserva: tus conversaciones, su memoria y lo que anotó.`;

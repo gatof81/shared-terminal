@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { lineLook, parseLabel, provenanceBlock, shortDate } from "./managerProvenance.js";
+import {
+	footCount,
+	lineLook,
+	parseLabel,
+	provenanceBlock,
+	shortDate,
+} from "./managerProvenance.js";
 
 describe("parseLabel", () => {
 	it("reads each label only as a literal prefix", () => {
@@ -71,5 +77,26 @@ describe("provenanceBlock", () => {
 		expect(box.querySelector("img")).toBeNull();
 		expect(box.querySelector("li")?.textContent).toContain("<img src=x onerror=alert(1)>");
 		expect(provenanceBlock("- uno\n- dos").querySelector(".mgr-prov-foot")).toBeNull();
+	});
+
+	it("«Cómo llegó a esto ▾» with the requests it sent (8C): the foot even without labels", () => {
+		const box = provenanceBlock("Le pedí a Proyecto A que lo destrabe.", [
+			{ id: 7, where: "Proyecto A › Exportador", who: "@arq", word: "respondió", route: null },
+		]);
+		expect(box.querySelector(".mgr-prov-btn")?.textContent).toBe("Cómo llegó a esto ▾");
+		expect(box.querySelector(".mgr-prov-count")?.textContent).toBe("1 encargo");
+		const block = box.querySelector<HTMLElement>(".mgr-prov-block")!;
+		expect(block.textContent).toBe("Encargos:Proyecto A › Exportador · @arq · respondió");
+		expect(box.querySelector(".mgr-prov-sources")).toBeNull();
+	});
+});
+
+describe("footCount", () => {
+	it("is an inventory of requests and sources, nothing with neither", () => {
+		expect(footCount(1, 4, true)).toBe("1 encargo · 4 fuentes");
+		expect(footCount(2, 0, false)).toBe("2 encargos");
+		expect(footCount(0, 3, true)).toBe("3 fuentes");
+		expect(footCount(0, 1, true)).toBe("1 fuente");
+		expect(footCount(0, 0, false)).toBe("");
 	});
 });

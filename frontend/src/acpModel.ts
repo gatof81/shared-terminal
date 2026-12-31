@@ -2,7 +2,7 @@
 // mentions, a topic's timeline, per-recipient states, activity rows, agent
 // status words. No DOM, no network: unit-tested in acpModel.test.ts.
 
-import type { AcpActivity, AcpAgentInfo, AcpMessage, AcpWait } from "./api.js";
+import type { AcpActivity, AcpAgentInfo, AcpConversation, AcpMessage, AcpWait } from "./api.js";
 import { deliveredContinuation, readyText } from "./continuationModel.js";
 import { clockTime } from "./format.js";
 import { isManagerAgent, managerHue, managerLabel, nameInitial } from "./personalSpace.js";
@@ -1306,4 +1306,13 @@ export function titleFromFirstLine(text: string, now: Date): string {
 	const head = chars.slice(0, 60).join("");
 	const space = head.lastIndexOf(" ");
 	return `${space > 0 ? head.slice(0, space) : head}…`;
+}
+
+/**
+ * The person's message a Manager's request opened topic `c` for (8C §4.3,
+ * `originRootId`); null: any other topic. Read here because the field joins
+ * the backend's `AcpConversation` with the PR that writes it (#1752).
+ */
+export function originRootOf(c: AcpConversation): number | null {
+	return (c as { originRootId?: number | null }).originRootId ?? null;
 }
