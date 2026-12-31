@@ -5,14 +5,16 @@ El backend y el runner reales de un ref en el laboratorio local de `../acp-claud
 ```bash
 L=/tmp/st-tmp/qa-1711
 export LAB=$L/lab RT=$L/rt PORT_BASE=20600
-../acp-claude-lab/lab-claude.sh up HEAD 0.108.0
+../acp-claude-lab/lab-claude.sh up HEAD 0.108.0 0.119.0
 D=$LAB/ws/.acp-runtime/claude-acp-0.108.0
 mkdir -p $L/ctl $L/bin $L/home/.claude && (umask 077; cp ~/.claude/.credentials.json $L/home/.claude/)
 # El adaptador real detrás de proxy.mjs (transparente; fuerza /compact a pedido)
-printf '#!/bin/sh\nexec node "%s" "%s" "%s"\n' "$PWD/proxy.mjs" "$D/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js" $L/ctl >$D/agent
+for v in 0.108.0 0.119.0; do D=$LAB/ws/.acp-runtime/claude-acp-$v; printf '#!/bin/sh\nexec node "%s" "%s" "%s"\n' "$PWD/proxy.mjs" "$D/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js" $L/ctl >$D/agent; done
 printf '#!/bin/sh\necho "$(date -u +%%FT%%T.%%NZ) $*" >>%s/fetches.log\nexec git-upload-pack "$@"\n' $L >$L/bin/upload-pack-count && chmod 755 $L/bin/upload-pack-count
 L=$L node lab.mjs t1 t4 a1 a2          # st-test-agent
 L=$L node lab.mjs r1 r3 t5 r5 r6 grep  # modelo real (≈20 turnos de haiku)
+L=$L node lab.mjs f1 f3                 # rama de referencia y trabajos viejos (#1710), st-test-agent
+L=$L node lab.mjs f2 ad                 # modelo real: encabezado «en otra rama» y 0.119.0
 ```
 
 ## Cómo se fuerza una compactación con el adaptador real
@@ -35,6 +37,8 @@ La compactación ociosa propia del adaptador no sirve para provocarla: solo corr
 | `t5` | Manager real: sin sección y con sus preferencias. |
 | `r5` | Modelo real: el secreto llega redactado. |
 | `r6` | Borde: una sesión nació sin sección, la recibió por bloque, se retiró y se compactó. |
+| `f1` `f3` | Rama de referencia (#1710): otra rama, develop, una que no está en origin, nombres inválidos, base de trabajos; trabajos viejos intactos y #1721 dentro de un trabajo. `f3`: rama recién creada en origin. El fetch solo corre pasado `CHECKOUT_EVERY_MS`: el script lo hace a mano. |
+| `f2` `ad` | Modelo real: el encabezado «en otra rama», y las instrucciones del proyecto con 0.119.0. |
 | `grep` | El valor del secreto fuera de la base. |
 
 ## Limpieza

@@ -409,6 +409,184 @@ C.grep = async () => {
 	check("the secret's value is in no transcript, log or state file of the lab (outside the database)", n === "0", { filesWithValue: n, dbFiles });
 };
 
+// ── Part 2 (#1710): the project's reference branch, old works, available adapters ──
+const setRef = (pid, referenceBranch) => api("PATCH", `/api/projects/${pid}`, { referenceBranch });
+const ckLine = (t) => /checkout principal: ([^\n]*)/.exec(t)?.[1] ?? null;
+const behindNote = (t) => /checkout atrasado [^:]*: ([^·)]*)/.exec(t)?.[0] ?? null;
+const heads = (ws) => G(ws, "for-each-ref", "--format=%(refname:short)=%(objectname:short=8)", "refs/heads").split("\n").filter((l) => !l.startsWith("work/")).join(" ");
+async function setupRef() {
+	if (S0.D) return;
+	S0.D = (await api("POST", "/api/projects", { name: `Delta lab ${rnd()}`, clientRequestId: randomUUID() })).body.projectId;
+	const P = S0.TA.name.slice(0, -2);
+	S0.RF = await newAgent(`${P}rf`, "st-test-agent", { project: S0.D });
+	S0.RR = await newAgent(`${P}rr`, REAL, { project: S0.D, model: MODEL, login: true });
+	for (const k of ["RF", "RR"]) {
+		const R = newRemote(k.toLowerCase(), { "README.md": `${k}\n` });
+		G(R.mg, "checkout", "-q", "-b", "develop");
+		write(`${R.mg}/dev.txt`, "develop 1\n");
+		G(R.mg, "add", "dev.txt");
+		G(R.mg, "commit", "-q", "-m", "develop 1");
+		G(R.mg, "push", "-q", "origin", "develop");
+		G(R.mg, "checkout", "-q", "main");
+		cloneInto(S0[k].ws, R.bare);
+		S0[`${k}R`] = R;
+	}
+	save();
+	note("setup ref", { D: S0.D, agents: [S0.RF.name, S0.RR.name] });
+}
+/** The merger commits on `branch` and pushes it. */
+function pushTo(mg, branch, msg) {
+	G(mg, "fetch", "-q", "origin");
+	G(mg, "checkout", "-q", "-B", branch, `origin/${branch}`);
+	write(`${mg}/${branch}.log`, `${msg} ${Date.now()}\n`);
+	G(mg, "add", `${branch}.log`);
+	G(mg, "commit", "-q", "-m", msg);
+	G(mg, "push", "-q", "origin", branch);
+	const sha = G(mg, "rev-parse", "HEAD");
+	G(mg, "checkout", "-q", "main");
+	return sha;
+}
+const workSnap = (wt, ws, id) => ({ head: G(wt, "rev-parse", "HEAD"), branch: G(wt, "symbolic-ref", "--short", "HEAD"), status: G(wt, "status", "--porcelain"), reflog: G(ws, "reflog", "-n", "3", "--format=%h %gs", `work/${id}`) });
+C.f1 = async () => {
+	await setupRef();
+	const a = S0.RF;
+	const ws = a.ws;
+	const { mg } = S0.RFR;
+	// an old work, made before any reference (base: the remote's default)
+	const R = rnd().toLowerCase();
+	const w0 = `${a.name}-old${R}`;
+	const mk0 = await api("POST", "/api/acp/works", { agent: a.name, id: w0 });
+	await until(async () => (q("SELECT state FROM agent_works WHERE id = ?", w0)[0]?.state === "active" ? true : null), 60_000);
+	const wt0 = `${ws}/.st/ctx/${w0}`;
+	await turn(a, "hola trabajo viejo", { work: w0 });
+	write(`${wt0}/mio.txt`, "sin commitear\n");
+	const old0 = workSnap(wt0, ws, w0);
+	check("no reference: a work's base is origin/HEAD (main)", mk0.body?.base === "origin/main" || String(mk0.body?.base ?? "").endsWith("main"), { base: mk0.body?.base, baseSha: mk0.body?.baseSha });
+	// 1. no reference: as before
+	const c = await newConv(S0.D, "f1");
+	const t1 = await turn(a, "st: status", { conv: c });
+	const ar1 = (await agentRow(a.name)).checkout;
+	check("no reference: follows origin/HEAD (main), «al día»", ar1?.state === "current" && /origin\/main/.test(ar1.summary), { summary: ar1?.summary, st: ckLine(t1.text) });
+	// 2. reference develop, checkout on main (1 behind develop): untouched, said everywhere, checked at once
+	const before = { head: G(ws, "rev-parse", "HEAD"), heads: heads(ws) };
+	const checked0 = ar1?.checkedAt;
+	const p = await setRef(S0.D, "develop");
+	const t2 = await turn(a, "st: status", { conv: c });
+	const ar2 = (await agentRow(a.name)).checkout;
+	const want = "en otra rama: está en main, la referencia del proyecto es develop; no se toca ni se cambia de rama";
+	check(
+		"reference develop, on main and behind: nothing touched; checked again at once (same open session); the reason names both in GET /agents and st status",
+		p.status === 200 && ar2?.checkedAt !== checked0 && ar2?.state === "behind" && ar2.reason === "other-branch" && ar2.summary.includes(want) && ckLine(t2.text)?.includes(want) && G(ws, "rev-parse", "HEAD") === before.head && heads(ws) === before.heads,
+		{ patch: ev(p), checkedAt: [checked0, ar2?.checkedAt], summary: ar2?.summary, st: ckLine(t2.text), log: t2.log.filter((l) => /checkout/.test(l)) },
+	);
+	check("…and the header says it (behind), once", t2.text.includes(want) || behindNote(t2.text)?.includes("en otra rama"), { note: behindNote(t2.text) ?? short(t2.text, 400) });
+	const t2b = await turn(a, "hola", { conv: c });
+	check("…not again in the next turn (same state)", !behindNote(t2b.text), short(t2b.text, 300));
+	// 3. on main but at develop's level: «al día» + the reason; no header note
+	G(ws, "merge", "-q", "--ff-only", "origin/develop");
+	const c3 = await newConv(S0.D, "f1 c3");
+	const t3 = await turn(a, "st: status", { conv: c3 });
+	const ar3 = (await agentRow(a.name)).checkout;
+	check("on main at develop's level: current, the reason still said (settings, st status), no header note", ar3?.state === "current" && ar3.summary.includes(want) && !behindNote(t3.text) && ckLine(t3.text)?.includes(want), { summary: ar3?.summary, header: behindNote(t3.text) });
+	// 4. on develop: follows it by fast-forward, main untouched
+	G(ws, "checkout", "-q", "-B", "develop", "origin/develop");
+	G(ws, "branch", "-q", "-u", "origin/develop");
+	const mainBefore = G(ws, "rev-parse", "main");
+	const dsha = pushTo(mg, "develop", "develop 2");
+	G(ws, "fetch", "-q", "origin"); // what a fetch past CHECKOUT_EVERY_MS would bring (the opening fetches only past that bound)
+	const t4 = await turn(a, "hola", { conv: await newConv(S0.D, "f1 c4") });
+	const ar4 = (await agentRow(a.name)).checkout;
+	check("on develop: advanced by ff to origin/develop; main did not move", ar4?.state === "updated" && G(ws, "rev-parse", "HEAD") === dsha && G(ws, "rev-parse", "main") === mainBefore && /origin\/develop/.test(ar4.summary), { summary: ar4?.summary, reflog: G(ws, "reflog", "-n", "1", "--format=%gs", "develop"), log: t4.log.filter((l) => /checkout/.test(l)) });
+	// 5. works: without base → develop; explicit base wins
+	const w1 = `${a.name}-dev${R}`;
+	const mk1 = await api("POST", "/api/acp/works", { agent: a.name, id: w1 });
+	check("new work without base: from origin/develop", mk1.status === 201 && /develop/.test(String(mk1.body?.base)) && mk1.body?.baseSha === dsha, { base: mk1.body?.base, baseSha: mk1.body?.baseSha, dsha });
+	// 6. a branch not on origin
+	const p6 = await setRef(S0.D, "nope");
+	const h6 = { head: G(ws, "rev-parse", "HEAD"), heads: heads(ws) };
+	const t6 = await turn(a, "st: status", { conv: c });
+	const ar6 = (await agentRow(a.name)).checkout;
+	const mk6 = await api("POST", "/api/acp/works", { agent: a.name, id: `${a.name}-nope${R}` });
+	const mk6b = await api("POST", "/api/acp/works", { agent: a.name, id: `${a.name}-base${R}`, base: "origin/main" });
+	check(
+		"reference not on origin: unknown (no-reference), nothing touched; st work new without base 409 no-reference, with --base works",
+		p6.status === 200 && ar6?.state === "unknown" && ar6.reason === "no-reference" && /la rama de referencia del proyecto, nope, no está en origin/.test(ar6.summary) && G(ws, "rev-parse", "HEAD") === h6.head && heads(ws) === h6.heads && mk6.status === 409 && /no-reference/.test(JSON.stringify(mk6.body)) && mk6b.status === 201,
+		{ summary: ar6?.summary, st: ckLine(t6.text), mk6: ev(mk6), mk6b: `${mk6b.status} ${mk6b.body?.base}` },
+	);
+	// 7. invalid names
+	const bad = {};
+	for (const n of ["HEAD", "-x", "a..b", "con espacio", "rama~1", "ñ", "a/", "x.lock"]) bad[n] = (await setRef(S0.D, n)).status;
+	const okEmpty = (await setRef(S0.D, "")).status;
+	check("invalid names → 400; '' → 200 (none)", Object.values(bad).every((s) => s === 400) && okEmpty === 200, { bad, okEmpty });
+	// 8. the old work: never touched; a message there runs no sync; #1721 in a work
+	const old1 = workSnap(wt0, ws, w0);
+	const st0 = JSON.parse(readFileSync(`${STATE_DIR(a)}/checkout.json`, "utf8"));
+	const tw = await turn(a, "hola trabajo viejo 2", { work: w0 });
+	const st1 = JSON.parse(readFileSync(`${STATE_DIR(a)}/checkout.json`, "utf8"));
+	check("old work: worktree, branch, uncommitted file and reflog untouched by every change of reference; a message there checks nothing", JSON.stringify(old0) === JSON.stringify(old1) && st0.checkedAt === st1.checkedAt && tw.state === "done", { old0, old1, checkedAt: [st0.checkedAt, st1.checkedAt] });
+	G(wt0, "-c", "user.name=otra", "-c", "user.email=o@lab.invalid", "commit", "-q", "--allow-empty", "-m", "otro en el trabajo");
+	const tw2 = await turn(a, "hola trabajo viejo 3", { work: w0 });
+	check("#1721 in a work: a commit by someone else in its worktree is said once", /avanzó de [0-9a-f]{8} a [0-9a-f]{8} \(1 commit\)/.test(moved(tw2.text) ?? ""), moved(tw2.text) ?? short(tw2.text, 300));
+	const f = `${STATE_DIR(a)}/ctx/${w0}.json`;
+	const j = JSON.parse(readFileSync(f, "utf8"));
+	delete j.lastHead;
+	writeFileSync(f, JSON.stringify(j));
+	await turn(a, "hola", { conv: c }); // the slot moves to another session; the work's is resumed next
+	const tw3 = await turn(a, "hola trabajo viejo 4", { work: w0 });
+	const tw4 = await turn(a, "hola trabajo viejo 5", { work: w0 });
+	check("an old work's session without lastHead: «anterior al registro» once, then nothing", /esta sesión es anterior al registro de su commit/.test(moved(tw3.text) ?? "") && moved(tw4.text) === null, { tw3: moved(tw3.text), log: tw3.log });
+	G(ws, "checkout", "-q", "main");
+};
+// Edge: a branch created on origin after the last fetch, set as the reference right away.
+C.f3 = async () => {
+	await setupRef();
+	const a = S0.RF;
+	const { mg } = S0.RFR;
+	const name = `nueva-${rnd().toLowerCase()}`;
+	G(mg, "fetch", "-q", "origin");
+	G(mg, "push", "-q", "origin", `origin/main:refs/heads/${name}`);
+	await setRef(S0.D, name);
+	const c = await newConv(S0.D, "f3");
+	await turn(a, "hola", { conv: c });
+	const ar = (await agentRow(a.name)).checkout;
+	const wk = await api("POST", "/api/acp/works", { agent: a.name, id: `${a.name}-f3${rnd().toLowerCase()}` });
+	note("branch on origin but not fetched yet, set as reference (fetch only past CHECKOUT_EVERY_MS)", { state: ar?.state, reason: ar?.reason, summary: ar?.summary, workWithoutBase: `${wk.status} ${wk.body?.base ?? JSON.stringify(wk.body)}` });
+	await setRef(S0.D, "");
+};
+// Real model: the checkout on another branch than the reference, as the header says it.
+C.f2 = async () => {
+	await setupRef();
+	const a = S0.RR;
+	await setRef(S0.D, "develop");
+	const c = await newConv(S0.D, "f2");
+	const t = await turn(a, "Sin usar herramientas: copiá textual lo que dice el encabezado de ESTE mensaje sobre tu checkout principal. Si no dice nada, respondé nada.", { conv: c });
+	const ar = (await agentRow(a.name)).checkout;
+	check("real: the model reads «en otra rama: está en main, la referencia del proyecto es develop…»", /en otra rama: está en main, la referencia del proyecto es develop/.test(t.text) && ar?.reason === "other-branch", { reply: short(t.text, 500), summary: ar?.summary });
+	await setRef(S0.D, "");
+};
+// Available adapters: project instructions on claude-agent-acp 0.119.0 too.
+C.ad = async () => {
+	if (!S0.RN) {
+		S0.RN = await newAgent(`${S0.TA.name.slice(0, -2)}rn`, "claude-acp-0.119.0", { model: MODEL, login: true });
+		save();
+	}
+	const a = S0.RN;
+	const w = { a: `OLMO-${rnd()}`, b: `PINO-${rnd()}` };
+	await setInstr(S0.A, `La palabra del proyecto es ${w.a}.`);
+	const c = await newConv(S0.A, "ad");
+	const t1 = await turn(a, ASK, { conv: c });
+	const sid = convFile(a, c).sessionId;
+	const sps = readFileSync(`${CTL}/system-prompts.ndjson`, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.cwd === a.ws);
+	check("0.119.0, new session: systemPrompt carries the section and the model quotes it", t1.text.includes(w.a) && sps.some((x) => x.method === "session/new" && x.section?.includes(w.a)), { reply: short(t1.text, 200), sp: sps.map((x) => [x.method, x.section]) });
+	await setInstr(S0.A, `La palabra del proyecto es ${w.b}.`);
+	const t2 = await turn(a, ASK, { conv: c });
+	const b2 = protoBlocks(a, sid);
+	check("0.119.0, changed: ONE [st-protocolo], the model quotes the new word", b2.length === 1 && section(b2[0])?.includes(w.b) && t2.text.includes(w.b) && !t2.text.includes(w.a), { reply: short(t2.text, 200), n: b2.length, log: t2.log.filter((l) => /reopened|resumed/.test(l)) });
+	await setInstr(S0.A, "");
+	const t3 = await turn(a, ASK, { conv: c });
+	check("0.119.0, emptied: the notice, the model says ninguna", protoBlocks(a, sid).length === 2 && protoBlocks(a, sid)[1].includes(GONE) && /\bninguna\b/i.test(t3.text), short(t3.text, 200));
+};
+
 await setup();
 const order = ONLY.length ? ONLY : ["t1", "t4", "a1", "a2"];
 for (const s of order) {
