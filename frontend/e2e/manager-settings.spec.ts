@@ -102,7 +102,7 @@ test.describe("Manager · its pages (8B.1-b §2)", () => {
 			"Leer los proyectos que marcaste arriba: sus tareas, temas, conocimiento e historial.",
 			"Anotar en su propio espacio lo que te sirve recordar.",
 			"Recordar lo que le decís sobre cómo preferís las cosas.",
-			"Encargarle trabajo a un proyecto en el que lo habilitaste, solo cuando se lo pedís: ves el texto exacto que manda.",
+			"Encargarle trabajo a un proyecto que marcaste con «Puede encargarle trabajo», solo cuando vos se lo pedís: ves el texto exacto que manda.",
 			"Avisarte por su cuenta, solo si lo encendiste en Avisos ›",
 		]);
 		const cannot = page.getByRole("region", { name: "Qué no puede hacer" });

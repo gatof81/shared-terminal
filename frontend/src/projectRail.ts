@@ -15,7 +15,7 @@
 
 import { inboxNow, onInbox } from "./acpInboxStore.js";
 import { acpLiveUp, subscribeAcp } from "./acpLive.js";
-import { agentHue, agentInitial, originRootOf, type TeamState, teamState } from "./acpModel.js";
+import { agentHue, agentInitial, type TeamState, teamState } from "./acpModel.js";
 import {
 	acpAgentsList,
 	acpAgentsReading,
@@ -1210,7 +1210,7 @@ function convRow(
 	const when = listTime(c.lastActivityAt, now);
 	// The Manager's topics all go to it: its row says no recipient.
 	// A topic the Manager opened for a request (8C): said instead of who takes part.
-	const who = manager ? "" : originRootOf(c) !== null ? "abierto por el Manager" : participants(c);
+	const who = manager ? "" : c.originRootId != null ? "abierto por el Manager" : participants(c);
 	const unread = c.unread;
 	return row(
 		`c:${c.id}`,

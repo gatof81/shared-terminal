@@ -3675,7 +3675,7 @@ export interface AcpEncargo {
 	body: string | null;
 	notice: boolean;
 	state: AcpMessageState;
-	note?: string | null;
+	note: string | null;
 	cancelledAt: string | null;
 	createdAt: string;
 	finishedAt: string | null;

@@ -37,7 +37,6 @@ import {
 	messagePlace,
 	notCancelledText,
 	noticeOf,
-	originRootOf,
 	recipientState,
 	recipientsOf,
 	sizeNote,
@@ -1684,7 +1683,7 @@ export class AcpThread {
 			this.moreBtn.disabled = false;
 			nodes.push(this.moreBtn);
 		}
-		if (!this.hasEarlier && this.conversation && originRootOf(this.conversation) !== null)
+		if (!this.hasEarlier && this.conversation && this.conversation.originRootId != null)
 			nodes.push(this.originNote);
 		const custom = this.messages.length === 0 ? (this.emptyContent?.() ?? null) : null;
 		if (custom) nodes.push(custom);
