@@ -2245,18 +2245,18 @@ created. A `projectId` is 400 `manager-no-project`; a name another agent has is 
 
 Etapa 8C: on a request of the person, the Manager writes to **one agent of a project** — by name, or
 to the project's lead — and the reply comes back by itself to the conversation it was asked in. Design
-and decisions: `docs/design/etapa-8/spec-8c.md`; the base it reuses (v67) is in [§4c One goal per
+and decisions: `docs/design/etapa-8/spec-8c.md`; the base it reuses (v68) is in [§4c One goal per
 request](#one-goal-per-request) and the reply trigger.
 
 ### Reading is not asking
 
-`manager_projects.can_send` (v67, **0 by default**): being on the list still authorises only reading;
+`manager_projects.can_send` (v68, **0 by default**): being on the list still authorises only reading;
 asking is a second switch per project the person turns on (`PUT /manager/projects {projectIds,
 sendProjectIds}`, a subset; absent = nobody gains or loses it; a project that leaves the list and comes
 back starts off). `GET /manager` gives `canSend` per project; the Manager sees it in `st agents` and
 `st overview` («puede encargar: sí/no»).
 
-**The lead** (`projects.lead`, v67): an agent's name or none, set only by the person (`PATCH
+**The lead** (`projects.lead`, v68): an agent's name or none, set only by the person (`PATCH
 /api/projects/:pid {lead}`), who must be an agent **of that project** at that moment — checked in the
 same UPDATE. No foreign key and no clean-up: if the agent leaves, the value stays and the send checks it
 (`no-lead`). It gives no authority; it is «who is written to first». The personal space has none.
@@ -2299,7 +2299,7 @@ is still only a new key.
   (a runner of before ignores it). `GET /messages/<root>` is still 404 to it; secrets stay
   `chain-outside-project` (the chain is born in the space); from X it writes to its team as in any
   topic, `recipient-other-project` to another project and `manager-owner-only` to the Manager.
-- Its result is written back by the reply trigger (v67) **to T**, in T's project, without a task —
+- Its result is written back by the reply trigger (v68) **to T**, in T's project, without a task —
   while the request's project is still on the list (reading, not `can_send`). Its unfinished notice
   (failed, uncertain, cancelled) goes to T too. A reply produces no reply, as ever.
 - T stays while a request is out (`request-out` in its `in-use` reasons, §4b).

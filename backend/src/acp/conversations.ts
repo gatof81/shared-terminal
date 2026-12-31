@@ -84,7 +84,7 @@ export interface ConversationRow {
 	muted_at: string | null;
 	/** Pinned by the person (v40): first in the rail, in pin order; archiving clears it. */
 	pinned_at: string | null;
-	/** A Manager's request opened it (8C, v67): the person's message it came from. */
+	/** A Manager's request opened it (8C, v68): the person's message it came from. */
 	origin_root_id: number | null;
 }
 

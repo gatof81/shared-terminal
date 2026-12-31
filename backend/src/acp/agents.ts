@@ -2177,7 +2177,7 @@ export class AcpAgents {
 	 *   `manager-send-off` with asking turned off — and tells the Manager in T
 	 *   (noticeUnfinished: ids and names, nothing of the project).
 	 * - A running one is left to end: revoking does not cancel a team's work.
-	 *   Off the list, its reply is not written (the reply trigger, v67); with
+	 *   Off the list, its reply is not written (the reply trigger, v68); with
 	 *   asking merely off, it is.
 	 */
 	async revokeManagerRequests(ownerUserId: string): Promise<void> {

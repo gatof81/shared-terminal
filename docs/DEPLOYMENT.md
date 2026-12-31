@@ -791,7 +791,7 @@ runner contract stays 4. Going back to R49 (v61) is a rollback of **code** only:
 
 ## Rolling back a release with the Manager's requests (Etapa 8C)
 
-v67 stays (migrations are not undone): the image before 8C runs over a database with
+v68 stays (migrations are not undone): the image before 8C runs over a database with
 `reply_conversation_id`, `origin_root_id`, `manager_projects.can_send` and `projects.lead`. The old code
 writes none of them, so the reply trigger behaves as v46's and the Manager is back to `manager-no-send`.
 What is in flight ([ACP_AGENTS.md §4k.1](./ACP_AGENTS.md#4k1-the-manager-asks-the-projects-8c); the
@@ -807,7 +807,7 @@ source is spec-8c §5):
     off in every project (what is queued fails and tells T, §4k.1 Revoking); `@ops` reminds it in the
     rollback request.
   - **An emergency or automatic rollback**: the effect is accepted.
-- **Two goals of different projects under one root** (one per project since v67): the old code's
+- **Two goals of different projects under one root** (one per project since v68): the old code's
   re-read of a goal after a conflict may answer `origin-other-project` on a retry. Accepted.
 
 Proved before the deploy: the previous image over the migrated database (`@qa`).
