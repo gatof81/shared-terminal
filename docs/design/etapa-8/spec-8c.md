@@ -1,7 +1,11 @@
 # Etapa 8C — El Manager encarga: especificación
 
 Especificación de `@architect` para la tarea #1748 (épica #1747). La persona autorizó 8C en el
-mensaje #14702: implementar, revisar y mergear con autonomía; **el deploy de backend, con su GO**.
+mensaje #14702 y, tras la revisión conjunta con Colaboración entre proyectos, eligió hacerla ahora
+con la base común construida para que esa etapa la reuse (#14754), sumando cinco puntos: consulta
+de encargos, consolidación, responsable de proyecto, permiso de encargar separado del de leer y un
+plan de pruebas más amplio. Implementar, revisar y mergear con autonomía; **el deploy de backend,
+con su GO**.
 
 **Base de diseño:** [adenda §3 y §4](./adenda-decisiones.md) (**AD**), [UX §3–§4](./ux-manager.md)
 (**UX**), y lo que dicen de 8C la [propuesta §9](../colaboracion-proyectos/propuesta.md) (**CX**) y
@@ -30,9 +34,17 @@ Manager, X = el tema del proyecto destino).
 5. **Nada de autoridad viaja con el encargo**: secretos, aprobación de alcance, preguntas, GO y
    tablero quedan como hoy. De las dos negaciones de 8B se abre una sola (`manager-no-send`, y
    angosta); `manager-owner-only` **no se abre**.
-6. Una migración (v67): dos columnas, dos índices nuevos, un índice reemplazado y el trigger de
+6. **Leer no es encargar.** Estar en la lista del Manager sigue autorizando solo a leer. Encargar
+   es un permiso aparte por proyecto, **apagado por defecto**, que enciende la persona (§4.10).
+7. **Responsable de proyecto**: un dato simple por proyecto. Con él, el Manager encarga «al
+   proyecto» sin saber cómo se llama su Architect, y sirve a equipos sin Architect (§4.11).
+8. El Manager **consulta sus encargos** (pendientes, hechos, cancelados, fallidos) con una lectura
+   del backend, no de memoria, y en cada turno ve el estado de los demás encargos del mismo
+   pedido, para consolidar (§4.7, §4.12).
+9. Una migración (v67): cuatro columnas, dos índices nuevos, un índice reemplazado y el trigger de
    respuesta reescrito de modo que, con la columna nueva vacía, es idéntico al actual.
-7. Cuatro PR: tres de backend (una sola release, con GO) y uno de interfaz.
+10. Cuatro PR: dos de backend (una sola release, con GO), uno de interfaz y uno eventual de
+    ajustes.
 
 ## 1. Estado verificado en `main`
 
@@ -80,13 +92,18 @@ Dos cosas que AD §3 daba por hacer y **ya sirven sin cambios [C]**:
 | AD §4 | La respuesta pendiente se comprueba «en la entrega» | En el trigger que la escribe **y** al quitar el proyecto de la lista (§4.6) | El reclamo y `waitReason` no se tocan (RV §1.2, 1c) |
 | UX §4 | En X, una cita literal del mensaje de la persona y «Ver tu mensaje ›» | Una nota de sistema sin texto ni hora | AD §1.2 retiró la cita |
 | UX §4 | La tarjeta suma el enlace a la tarea; el detalle de la tarea dice «Origen: tu mensaje al Manager» | Fuera de esta entrega (§8) | No hacen falta para el circuito |
+| AD §3.7, §4 | La lista del Manager autoriza a leer y, con 8C, a encargar | Encargar es un permiso aparte por proyecto, apagado por defecto (§4.10) | Abrir 8C no puede ampliar en silencio lo que ya está autorizado a leer. La tarjeta da trazabilidad, no previene |
+| CX §2.2, RV §1.2 (1h) | El responsable del proyecto llega con la Etapa 1 | Entra acá, como un dato (§4.11) | Es chico, lo pidió la persona y hay equipos sin Architect; la Etapa 1 lo reusa tal cual |
 | — | — | El Manager encarga solo si la raíz de su turno es un mensaje de la persona | La marca «originado en un pedido de la persona» tiene que ser cierta también en un turno de resumen o recordatorio (8D) |
 
 ## 3. Alcance
 
 **Entra:**
 
-- El Manager envía un pedido o un aviso a **un** agente de un proyecto de su lista.
+- El Manager envía un pedido o un aviso a **un** agente de un proyecto de su lista **con permiso
+  de encargar**, por nombre o al responsable del proyecto.
+- Permiso de encargar por proyecto y responsable de proyecto, con su ajuste en la interfaz.
+- Consulta de encargos para el Manager y estado de los encargos hermanos en su encabezado.
 - Tema en el proyecto destino, uno vivo por (raíz, proyecto).
 - La respuesta, el «no terminó» y el «cancelado» vuelven a T.
 - Un encargo por raíz y proyecto; `--again`.
@@ -109,11 +126,14 @@ La negación de `routes/acp.ts:636` se reemplaza por este camino, **solo** para 
 
 | Condición | Respuesta |
 | --- | --- |
-| Trae `task`, `work`, `conversationId`, `team`, `projectId`, `attachments` o varios destinatarios | `403 manager-plain-send` |
+| Trae `task`, `work`, `conversationId`, `team`, `projectId`, `attachments` o varios destinatarios; o trae `to` y `project` a la vez, o ninguno | `403 manager-plain-send` |
 | No hay ejecución en curso | `409 execution-ended`, como hoy |
 | La raíz de la ejecución no es un mensaje de la persona (`from_id = 'owner'`) en una conversación | `403 manager-no-request` |
 | El destinatario no existe, es el propio Manager, no tiene proyecto, o su proyecto no está en la lista | `400 unknown-recipient` (el código de hoy), con los nombres que sí puede usar (los de `GET /agents`). **La misma respuesta en los cuatro casos**: no dice si existe |
+| Vino `project` (id o nombre exacto de un proyecto de la lista) y el proyecto no tiene responsable, o el responsable ya no es un agente de ese proyecto | `409 no-lead` `{project, agents}`: el Manager elige un nombre |
+| El proyecto del destinatario está en la lista pero sin permiso de encargar | `403 manager-send-off` `{project}`. No oculta nada: el Manager ya lee ese proyecto |
 | Ya hay un mensaje del Manager bajo esa raíz hacia ese proyecto y no vino `again: true` | `409 manager-already-sent` `{id, to, conversationId, state}` |
+| Ya hay 5 mensajes del Manager bajo esa raíz hacia ese proyecto (con los `--again`) | `409 manager-too-many`: corta un ida y vuelta sin fin entre el Manager y un equipo |
 | Profundidad y rondas por raíz | `409 depth-limit`, `409 chain-budget`, como hoy |
 
 Si pasa, el backend:
@@ -125,9 +145,9 @@ Si pasa, el backend:
 3. Deja al destinatario como destinatario del tema X (para que la persona, al escribir en X, le
    hable a él).
 
-**En la misma sentencia del `INSERT`**, no antes: que el proyecto siga en `manager_projects`, vivo
-y común; que el destinatario siga en ese proyecto; y que no exista otro mensaje del Manager bajo
-esa raíz hacia ese proyecto (salvo `again`). Así dos envíos concurrentes no pasan los dos y una
+**En la misma sentencia del `INSERT`**, no antes: que el proyecto siga en `manager_projects` con
+`can_send = 1`, vivo y común; que el destinatario siga en ese proyecto; que no exista otro mensaje
+del Manager bajo esa raíz hacia ese proyecto (salvo `again`); y el tope de 5. Así dos envíos concurrentes no pasan los dos y una
 revocación no deja pasar un envío posterior. Va por `AcpAgents` y publica su evento, como toda
 escritura de `agent_messages`.
 
@@ -167,7 +187,8 @@ El aviso (`notice: true`) está permitido y cuenta para la regla de un encargo p
   está vacía) y **sin tarea** cuando la columna tiene valor. Con la columna vacía es idéntico a v46.
 - **Condición extra, solo con la columna con valor:** la respuesta se escribe únicamente si el
   proyecto del pedido sigue en `manager_projects`. Si no, el resultado queda en el pedido, en X,
-  donde la persona lo lee (AD §4, «Respuestas pendientes de entregar»).
+  donde la persona lo lee (AD §4, «Respuestas pendientes de entregar»). Mira la fila (leer), **no**
+  `can_send`: apagar el permiso de encargar no corta la respuesta de un encargo que ya corre.
 - **`noticeUnfinished`** (`acp/agents.ts:2497`): el mismo `COALESCE`. Un encargo fallido, incierto
   o cancelado le avisa al Manager en T.
 - El Manager corre la respuesta en la sesión de T y su texto es lo que lee la persona. No hay
@@ -195,11 +216,15 @@ El aviso (`notice: true`) está permitido y cuenta para la regla de un encargo p
 | Respuesta ya escrita y todavía `pending` para el Manager | Falla con la misma nota: no se le entrega. Queda en T, que es de la persona |
 | El tema X y lo que el equipo hizo | Sigue: revocar no cancela trabajo de un equipo |
 
+**Apagar solo el permiso de encargar** (el proyecto sigue en la lista): los encargos `pending`
+hacia ese proyecto fallan igual, con la nota `manager-send-off`; lo que ya corre termina y su
+respuesta **sí** vuelve.
+
 Orden fijo, como en CX §3.3: primero se borra la fila y después se falla lo pendiente, desde un
 método de `AcpAgents`; el paso es idempotente. Para el archivo de un proyecto, el mismo método
 después del `UPDATE`.
 
-### 4.7 Lectura de los encargos para la persona
+### 4.7 Lectura de los encargos: la persona y el Manager
 
 `GET /api/acp/conversations/:cid/encargos` — solo la persona, solo una conversación del espacio
 personal (404 en cualquier otro caso). Una lectura por el índice de `reply_conversation_id`.
@@ -211,8 +236,22 @@ Devuelve, del más viejo al más nuevo y con tope de 200:
 ```
 
 `body` es el texto exacto que salió. Cancelar usa la ruta que ya existe (`POST
-/messages/:id/cancel`, `routes/acp.ts:1795`). La tarjeta se actualiza con los eventos de `/ws/acp`
-que ya publica cada cambio de un mensaje.
+/messages/:id/cancel`, `routes/acp.ts:1795`), que solo cancela lo que no empezó: con el
+destinatario ya trabajando responde `409 not-pending`, la tarjeta no ofrece «Cancelar» y la persona
+le escribe al equipo en X. La tarjeta se actualiza con los eventos de `/ws/acp` que ya publica cada
+cambio de un mensaje.
+
+**Para el Manager:** `GET /api/acp/manager/encargos?state=&project=&root=&before=` — solo su
+credencial o la persona. La misma lectura, de todas sus conversaciones, por el mismo índice, de a
+50, del más nuevo al más viejo. `state`: `open` (en cola o corriendo), `done`, `failed`,
+`cancelled`; sin él, todos. Cada fila suma el origen (`rootId`, título de T y fecha del pedido de
+la persona) y el resultado (`resultText`, recortado; entero con `st get <id>`, que ya funciona para
+sus propios mensajes). De un proyecto que ya no está en su lista devuelve la fila **sin `body` ni
+resultado**: sabe que existió y cómo terminó, no lee contenido nuevo.
+
+En el CLI: `st encargos [--abiertos|--hechos|--fallidos|--cancelados] [--project <p>]`, en la lista
+del hook. Es la respuesta a «¿qué te encargué y cómo quedó?» sin depender de lo que la
+conversación recuerde: sobrevive a reiniciar el contexto y a una conversación nueva.
 
 ### 4.8 Runner, CLI y protocolo del Manager
 
@@ -228,7 +267,7 @@ que ya publica cada cambio de un mensaje.
   de encargar; al recibir la respuesta contásela a la persona; para insistir, `--again`.
 - La batería de adaptadores del Manager (`MANAGER_ADAPTERS`) se vuelve a correr con el hook nuevo.
 
-### 4.9 Interfaz
+### 4.9 Interfaz (encargos)
 
 `@designer` da el criterio antes de implementar (tarea propia), partiendo de UX §4 con los cambios
 de §2. Lo que el contrato fija:
@@ -241,6 +280,58 @@ de §2. Lo que el contrato fija:
 - **En X**, una nota en la voz del sistema: «El Manager abrió este tema por un pedido tuyo». La
   fila del tema lo dice. El pedido del Manager no se pliega. Sin cita ni hora del mensaje original.
 - Letra y contraste según DESIGN.md: la persona lee desde el teléfono.
+- El criterio de `@designer` (tarea #1750) fija el detalle.
+
+### 4.10 Permiso de encargar, separado del de leer
+
+- `manager_projects.can_send`, 0 por defecto. **Ningún proyecto ya autorizado gana nada con el
+  deploy**: el Manager sigue sin poder enviar hasta que la persona encienda algún proyecto.
+- `PUT /manager/projects` acepta, además de `projectIds`, `sendProjectIds` (un subconjunto; si
+  falta, nadie pierde ni gana el permiso). Un id que no está en `projectIds` es `400
+  bad-projects`. `GET` devuelve `canSend` por proyecto. Un proyecto que sale de la lista y vuelve
+  a entrar empieza apagado.
+- El Manager lo ve en `st agents` / `st overview` («puede encargar: sí/no») para no intentar en
+  vano.
+- **Interfaz:** en los Ajustes del Manager, cada proyecto de la lista tiene un segundo interruptor,
+  «Puede encargarle trabajo», apagado, con una línea que dice qué significa: el Manager le escribe
+  al equipo en tu nombre; vos ves el texto exacto en la conversación.
+- **Modos futuros** (solo lectura · encarga solo · encarga con tu confirmación): este dato es el
+  lugar donde crecen; hoy tiene dos valores y no se generaliza (§8).
+
+### 4.11 Responsable de proyecto
+
+- `projects.lead`: el nombre de un agente, o vacío. Lo escribe solo la persona, por la ruta que ya
+  cambia nombre, instrucciones y rama de referencia del proyecto (`projects/directory.ts`), que
+  exige que sea un agente **de ese proyecto** en ese momento. El espacio personal no tiene.
+- No hay clave foránea ni limpieza: si el agente se va del proyecto o se borra, el dato queda y **se
+  valida al usarlo** (`no-lead`). La interfaz lo muestra como «sin responsable».
+- Uso en 8C: `st send --project "<proyecto>" "…"` del Manager va al responsable. El Manager puede
+  seguir nombrando a un agente. `st agents` marca al responsable de cada proyecto.
+- **Interfaz:** en Ajustes del proyecto, un selector «Responsable» con los agentes del proyecto y
+  «Ninguno».
+- No cambia nada más: ni permisos, ni a quién le llegan las continuaciones, ni el tablero. Un
+  responsable no es un rol con autoridad; es «a quién se le escribe primero».
+
+### 4.12 Consolidación de un pedido repartido en varios proyectos
+
+Cómo funciona con lo que ya existe **[C]**, sin nada nuevo salvo el último punto:
+
+- El Manager envía a A, B y C y **termina su turno**: no ocupa ningún slot mientras espera.
+- Cada respuesta (o aviso de «no terminó» o cancelado) es un mensaje para el Manager en T: lo
+  despierta sola, sin que la persona escriba. Llegan en el orden en que terminan los equipos y se
+  atienden de a una, en la sesión de T, que conserva lo anterior.
+- Una respuesta no genera otra respuesta: no hay bucle. Lo que el Manager diga al atenderla es su
+  mensaje para la persona.
+- Un reinicio del backend no pierde nada: lo que estaba en cola sigue en cola; lo que corría queda
+  incierto y avisa al Manager en T por el camino de §4.4.
+- **Lo nuevo:** en el encabezado de cada turno del Manager cuya raíz tiene encargos, una línea con
+  el estado de todos: « · encargos de este pedido: Proyecto A respondió (#N), Proyecto B
+  trabajando (#M), Proyecto C falló (#K)». Sale de una lectura por `idx_agent_messages_root` al
+  armar el reclamo. Con eso, en cada respuesta el Manager sabe si es parcial o la última, sin
+  memoria: dice «llegó A, faltan B y C» o consolida. El protocolo se lo indica.
+
+Qué **no** hace 8C: esperar a que estén todas para despertar una sola vez, ni un plazo tras el cual
+avise que un proyecto no contestó. Ver §8.
 
 ## 5. Migración v67
 
@@ -251,6 +342,8 @@ Una sola, con el backend del PR 1. Sin reconstruir tablas.
 | `agent_messages.reply_conversation_id` | `TEXT` | Adónde vuelve la respuesta de este pedido |
 | índice | `idx_agent_messages_reply_conv (owner_user_id, reply_conversation_id) WHERE reply_conversation_id IS NOT NULL` | `request-out`, la lectura de §4.7 y la revocación |
 | `conversations.origin_root_id` | `INTEGER` | El tema de un encargo |
+| `manager_projects.can_send` | `INTEGER NOT NULL DEFAULT 0` | Permiso de encargar (§4.10) |
+| `projects.lead` | `TEXT` | Responsable del proyecto (§4.11) |
 | índice único | `idx_conversations_origin_root (owner_user_id, origin_root_id, project_id) WHERE origin_root_id IS NOT NULL AND archived_at IS NULL` | Un tema vivo por raíz y proyecto |
 | `idx_tasks_origin` | `DROP` + `CREATE UNIQUE … (owner_user_id, project_id, origin_key) WHERE origin_key IS NOT NULL` | §4.5 |
 | `trg_agent_message_reply` | `DROP` + `CREATE` (§4.4) | La vuelta a T |
@@ -259,26 +352,40 @@ La regla de un encargo por raíz y proyecto no necesita índice propio: va en el
 `idx_agent_messages_root` (`migrations.ts:2963`).
 
 **Rollback a la imagen anterior sobre la base migrada:** el código viejo no escribe ninguna de las
-dos columnas, así que el trigger se comporta como v46 y el Manager vuelve a `manager-no-send`. Los
-encargos en vuelo terminan y su respuesta vuelve a T (el trigger vive en la base). Única diferencia
-visible: dos objetivos de proyectos distintos bajo una misma raíz, que el código viejo no esperaba;
-su relectura puede devolver `origin-other-project` en un reintento. Se acepta. No hace falta
-compuerta de rollback. Se prueba antes del deploy con la imagen anterior sobre la base migrada.
+columnas nuevas, así que el trigger se comporta como v46 y el Manager vuelve a `manager-no-send`.
+La respuesta normal de un encargo en vuelo vuelve a T (el trigger vive en la base). Dos diferencias:
+
+- **El aviso de «no terminó» o cancelado lo escribe el código, no el trigger** (hallazgo de
+  `@developer` en la revisión): con la imagen anterior copia el tema del pedido, así que un encargo
+  en vuelo que falle o se cancele le avisaría al Manager en X, en una sesión con alcance del
+  proyecto. Por eso el rollback tiene **una compuerta de un paso**: antes de volver a la imagen
+  anterior, la persona apaga el permiso de encargar de todos los proyectos (lo que hace fallar lo
+  que está en cola, §4.6) y `@ops` comprueba con una consulta que no quede ningún encargo `pending`
+  ni `running`. Va en el procedimiento de la release.
+- Dos objetivos de proyectos distintos bajo una misma raíz, que el código viejo no esperaba: su
+  relectura puede devolver `origin-other-project` en un reintento. Se acepta.
+
+Se prueba antes del deploy con la imagen anterior sobre la base migrada.
 
 ## 6. PRs
 
 | PR | Contenido | Talla | Deploy |
 | --- | --- | --- | --- |
-| **1** | v67 completa; origen de objetivo por proyecto (§4.5) con su documentación; trigger y `noticeUnfinished` con `COALESCE`; `request-out` en `BUSY`. **Ningún camino escribe todavía las columnas nuevas** | S–M | Backend |
-| **2** | El envío del Manager (§4.1), el tema X (§4.3), la revocación (§4.6), el dato `encargo` del reclamo y el encabezado (§4.2), `again` en `st send`, hook y protocolo (§4.8), la lectura de §4.7; N2 reescrito; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md` | **M–L**, el delicado | Backend + runner |
-| **3** | Interfaz (§4.9) sobre el backend mock de e2e | M | Pages, al mergear |
+| **1** | La base común: v67 completa; origen de objetivo por proyecto (§4.5) con su documentación; trigger y `noticeUnfinished` con `COALESCE`; `request-out` en `BUSY`. **Ningún camino escribe todavía las columnas nuevas** | S–M | Backend |
+| **2** | El envío del Manager (§4.1), el tema X (§4.3), la revocación (§4.6), el dato `encargo` del reclamo y el encabezado (§4.2), `again` y `--project` en `st send`, hook y protocolo (§4.8), las lecturas de §4.7 y `st encargos`, el permiso de encargar (§4.10) y el responsable (§4.11) en sus rutas, la línea de encargos hermanos (§4.12); N2 reescrito; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md` | **M–L**, el delicado. Si crece, se parte en 2a (envío, tema, vuelta, revocación) y 2b (lecturas, responsable, permiso en rutas) | Backend + runner |
+| **3** | Interfaz (§4.9), el interruptor de §4.10 y el selector de §4.11, sobre el backend mock de e2e | M | Pages, al mergear |
 | **4** | Solo si hace falta: ajustes que salgan de la validación de `@qa` | S | — |
 
 - 1 y 2 salen en **una misma release**, que `@ops` propone y la persona aprueba. El PR 3 se mergea
   antes o junto: sin encargos no dibuja nada.
 - Hasta la release, el Manager de producción sigue sin poder enviar.
-- El PR abierto #1546 (caracterización de la frontera entre proyectos) fija `manager-no-send`: el
-  que mergee segundo ajusta ese caso.
+- **#1546 (caracterización de la frontera entre proyectos) entra antes del PR 1.** Fija
+  `manager-no-send`; el PR 2 ajusta ese caso.
+- **Una sola release de backend si coincide con otra migración en curso** (el PR #1562 lleva una):
+  el que mergee segundo toma el número siguiente, y la actualización del kit de operación (#1749)
+  va antes de la release.
+- Como el permiso de encargar nace apagado, el deploy no cambia nada hasta que la persona lo
+  encienda en un proyecto: ese es el momento en que 8C empieza a existir en producción.
 
 ## 7. Pruebas
 
@@ -317,27 +424,73 @@ Focalizadas; en `acp/manager8b.sqlite.test.ts` salvo donde se indica.
 | E14 | Trigger con la columna vacía | Las respuestas de hoy, byte a byte (los casos existentes de `acp.sqlite.test.ts` no cambian) |
 | E15 | Planes | `acp.sqlite.test.ts` comprueba que las lecturas nuevas van por sus índices; `queue.sqlite.test.ts` sigue igual sin tocarlo |
 
-**Runner:** `header.test.ts` (la marca), `managerHook.test.ts` (`send` permitido; `-f`, `--work`,
-`--task` no), `managerProtocol.test.ts`, `stCli.test.ts` (`again`).
+**Permiso, responsable, consulta y consolidación:**
+
+| # | Caso | Espera |
+| --- | --- | --- |
+| P1 | Tras migrar, todos los proyectos de la lista | `can_send = 0`; todo envío del Manager, `403 manager-send-off`; las lecturas, iguales que antes |
+| P2 | Encender A y no B | Encargo a A pasa; a B, `manager-send-off`, sin fila ni tema |
+| P3 | Apagar A con un encargo en cola y otro corriendo | El de la cola falla con aviso en T; el que corre termina y su respuesta vuelve |
+| P4 | A sale de la lista y vuelve a entrar | Vuelve apagado |
+| P5 | Un agente (también el Manager) llama a `PUT /manager/projects` | 403, como hoy |
+| R1 | `--project A` con responsable; sin responsable; con un responsable que ya no está en A | Va al responsable; `409 no-lead` con los agentes de A en los otros dos |
+| R2 | Poner de responsable a un agente de otro proyecto, o en el espacio personal | Rechazado |
+| C1 | `st encargos` tras «Reiniciar contexto» y desde otra conversación | Lista todo, con origen, destinatario, estado y resultado |
+| C2 | `st encargos` con A quitado de la lista | La fila de A sin texto ni resultado |
+| C3 | Un agente común llama a la lectura del Manager | 403 |
+
+**Varios proyectos, fallas y reinicios** (los escenarios que pidió la persona; a nivel de backend
+con SQLite real, y los marcados **[S]** además con sesiones reales en la validación de `@qa`):
+
+| # | Caso | Espera |
+| --- | --- | --- |
+| V1 | Un pedido, encargos a A, B y C **[S]** | Tres temas, tres filas, una raíz; el turno del Manager termina y no queda ningún mensaje suyo corriendo |
+| V2 | Responden en orden C, A, B **[S]** | Tres despertares en T, en ese orden; cada encabezado trae el estado de los tres; la persona no escribe nada |
+| V3 | A falla y B responde | Aviso de A y respuesta de B en T; el encabezado del último dice cuál falló |
+| V4 | Reinicio del backend con uno en cola y uno corriendo **[S]** | El de la cola se entrega después; el que corría queda incierto y avisa en T; ninguna fila duplicada |
+| V5 | Reintento del turno del Manager cortado después de enviar a A y antes de B | `manager-already-sent` para A, B se envía: un encargo por proyecto |
+| V6 | Quitar A de la lista con el encargo corriendo **[S]** | El equipo termina; la respuesta no se escribe; el Manager no recibe contenido de A |
+| V7 | Cancelar con el destinatario ya trabajando | `409 not-pending`; el encargo sigue; la tarjeta no ofrece «Cancelar» |
+| V8 | Llegan las respuestas con la persona ausente | El Manager las atiende solo; T queda como no leída con su resumen |
+| V9 | Bucle: el Manager insiste con `--again` en cada respuesta | Se corta en 5 por raíz y proyecto (`manager-too-many`) y, antes, en las rondas por raíz |
+| V10 | Slots: durante la espera de V1 | Cero mensajes `running` del Manager; un mensaje nuevo de la persona al Manager en otra conversación corre enseguida |
+
+**Runner:** `header.test.ts` (la marca y la línea de encargos hermanos), `managerHook.test.ts`
+(`send` y `encargos` permitidos; `-f`, `--work`, `--task` no), `managerProtocol.test.ts`,
+`stCli.test.ts` (`again`, `--project`, `encargos`).
 
 **Interfaz (PR 3):** un spec e2e en `desktop` y `mobile` con el backend mock: tarjeta con el texto
-exacto, estado que avanza, cancelar, respuesta anidada, enlace al tema, nota en X; contrato de
-accesibilidad del control plegable. Capturas nuevas dentro de la imagen de CI.
+exacto, estado que avanza, cancelar, respuesta anidada, enlace al tema, nota en X; el interruptor
+«Puede encargarle trabajo» y el selector «Responsable»; contrato de accesibilidad del control
+plegable. Capturas nuevas dentro de la imagen de CI.
 
 **Validación de `@qa`**, una sola, con sesiones reales después de la release: un encargo real a un
 proyecto de prueba de punta a punta, el reintento tras cortar el turno, quitar el proyecto de la
 lista con un encargo en cola, y la imagen anterior sobre la base migrada **antes** del deploy. El
 iPhone real lo valida la persona.
 
-## 8. Qué queda fuera
+## 8. Qué resuelve 8C y qué queda para después
+
+**Resuelve:**
+
+- Encargar a uno o varios proyectos desde un pedido de la persona, sin duplicar ante reintentos.
+- Que la persona vea el texto exacto y pueda cancelar lo que no empezó.
+- Que el resultado vuelva solo al Manager y este se lo cuente, parcial o consolidado, sin ocupar
+  slots mientras espera y sin que la persona vuelva a escribir.
+- Que el Manager pueda responder «qué encargué y cómo quedó» en cualquier momento.
+- Que leer un proyecto no implique poder encargarle.
+- Encargar «al proyecto» sin conocer a su equipo.
+
+**Queda para después** (los tres primeros, como tareas de backlog bajo #1747 con recomendación):
 
 | Qué | Por qué |
 | --- | --- |
+| Confirmación previa del texto como modo por proyecto (solo lectura · encarga solo · encarga con confirmación) | Es un estado nuevo del encargo y su tarjeta. Obligatorio antes de colaboradores (8.5). Hoy: apagado o encendido |
+| Consolidar en un solo despertar (esperar a todos) y avisar por plazo cuando un proyecto no contesta | Pide una espera nueva sobre varios mensajes. Primero medir en el piloto si la línea de encargos hermanos alcanza |
+| Que el responsable reciba también las continuaciones o lo que llega de otro proyecto | Es de la Etapa 1 de Colaboración entre proyectos; el dato ya queda |
 | Que un agente le escriba al Manager (camino de vuelta) | N5; el equipo informa en su respuesta y el Manager lee el tablero |
-| Confirmación previa del texto por la persona (AD §3.2 b) | Obligatoria antes de colaboradores (8.5), no en el piloto |
 | Secretos en un encargo | P4 |
 | Que el Manager cree, mueva o cierre tareas | P5 |
-| Elegir al «responsable» del proyecto por backend | No existe ese dato; lo dice el protocolo (el Architect). Llega con la Etapa 1 de Colaboración entre proyectos, si se autoriza |
 | Enlace a la tarea en la tarjeta; «Origen: tu mensaje al Manager» en la tarea | No hacen falta para el circuito |
 | Push por un encargo o su respuesta | P12; T queda como no leída |
 | Encargar desde un resumen o un recordatorio (8D) | La persona no lo pidió en ese turno |
@@ -352,7 +505,7 @@ pasa a confirmación previa.
 ## 9. Cómo no se cierra la Etapa 1 de Colaboración entre proyectos
 
 La Etapa 1 **no está autorizada** y esta entrega no construye nada de ella: ni relaciones entre
-proyectos, ni responsable, ni temas derivados de un tema, ni camino de vuelta. Lo que 8C deja es
+proyectos, ni temas derivados de un tema, ni camino de vuelta. Lo que 8C deja es
 compatible con su diseño:
 
 | Pieza de 8C | Relación con la Etapa 1 |
@@ -362,6 +515,8 @@ compatible con su diseño:
 | `conversations.origin_root_id` | Columna propia de 8C. La Etapa 1 agrega la suya (`origin_conversation_id`, por tema) sin tocar esta: 8C deduplica por raíz y la Etapa 1 por tema (RV §6 fila 7) |
 | Condición de `manager_projects` en el trigger | La Etapa 1 reescribe el trigger una vez más para sumar su relación; con las dos columnas vacías sigue siendo v46 |
 | `recipient-other-project` | Queda intacto para todo agente común. La excepción de 8C es por perfil, no por relación |
+| `projects.lead` | Es la columna de RV §1.1, con la misma regla (se valida al enviar). La Etapa 1 solo suma su uso |
+| `manager_projects.can_send` | Propio del Manager. La relación entre proyectos de la Etapa 1 es otra tabla |
 | `again` en el cuerpo | Disponible si la Etapa 1 quiere una regla parecida |
 
 Lo que la Etapa 1 tendrá que decidir y 8C no decide: si un tema con `origin_root_id` cuenta como
@@ -373,6 +528,8 @@ Lo que la Etapa 1 tendrá que decidir y 8C no decide: si un tema con `origin_roo
 - Cómo dibuja hoy el hilo una respuesta cuyo pedido no está en él más allá de
   `frontend/src/acpThread.ts:2130` (lo resuelve el PR 3).
 - Que «Reiniciar memoria completa» falle bien con un encargo afuera (se comprueba en el PR 2).
+- Que `st get <id>` le devuelva hoy al Manager un mensaje enviado por él, y que dos respuestas a T
+  se atiendan de a una en la misma sesión: se confirman con V2 y C1.
 - Que el texto de un encargo real entre cómodo en la regla de una línea del hook (se mide en el
   piloto).
 
