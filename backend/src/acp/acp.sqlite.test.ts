@@ -3258,7 +3258,8 @@ describe("ACP conversations (v27)", () => {
 		await work("ana");
 	});
 
-	it("a run with no conversation keeps the old rule: a recipient of another project gets it direct", async () => {
+	// Today's behavior pinned, not a rule (#1686): Etapa 1 changes it.
+	it("cambia en la Etapa 1: hoy una ejecución sin tema le escribe directo a un agente de otro proyecto (201)", async () => {
 		const sent = await call(owner, "POST", "/messages", {
 			to: "ana",
 			body: "archivo",
