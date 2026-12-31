@@ -61,6 +61,9 @@ const fx = {
 	calls: [] as string[],
 	/** What the cleaning script reports (its reason lines, or removed / absent). */
 	clean: ["removed"] as string[],
+	/** HEADS (#1716): the `ref=` it says, and a work whose HEAD line is not a sha. */
+	headsRef: "main",
+	badHead: "",
 };
 const out = (s: string, exitCode = 0) => ({
 	stdout: Buffer.from(s),
@@ -117,9 +120,12 @@ const container = {
 			// HEADS (#1716): $1 = the reference named, then the ids.
 			const ids = cmd.slice(5);
 			fx.calls.push(`heads ${id} ${ids.join(" ")}`);
-			const lines = ["ref=main"];
+			const lines = [`ref=${fx.headsRef}`];
 			for (const w of ids)
-				if (d.dirs.has(w)) lines.push(`work=${w} ${"c".repeat(40)} work/${w} 3\t1`);
+				if (d.dirs.has(w))
+					lines.push(
+						`work=${w} ${w === fx.badHead ? "no-es-un-sha" : "c".repeat(40)} work/${w} 3\t1`,
+					);
 			return out(`${lines.join("\n")}\n`);
 		}
 		fx.calls.push(`inspect ${id}`);
@@ -1968,6 +1974,27 @@ describe("ACP works: creation, delegation (v26)", () => {
 			).size,
 		);
 		expect(heads.join(" ")).not.toContain("st-42");
+		// What the container says is checked: a HEAD that is not a sha is no data;
+		// the reference's name passes through the redactor.
+		const TOKEN = "tok-1716-abcdefghij";
+		expect(
+			(await call(owner, "POST", "/projects/p-1/secrets", { name: "TOK_1716", value: TOKEN }))
+				.status,
+		).toBe(201);
+		fx.headsRef = `rama-${TOKEN}`;
+		fx.badHead = "por-arq";
+		try {
+			const odd = (await call(owner, "GET", "/works?git=1")).body as Array<Record<string, unknown>>;
+			expect(odd.find((w) => w.id === "por-arq")?.git).toBeNull();
+			expect(odd.find((w) => w.id === "st-43")?.git).toMatchObject({
+				reference: "rama-[secreto:TOK_1716]",
+			});
+			expect(JSON.stringify(odd)).not.toContain(TOKEN);
+		} finally {
+			fx.headsRef = "main";
+			fx.badHead = "";
+			await call(owner, "DELETE", "/projects/p-1/secrets/TOK_1716");
+		}
 		// The agent's container stopped: its works say nothing, the list still answers.
 		fx.running = false;
 		try {

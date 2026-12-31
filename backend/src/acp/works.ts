@@ -565,10 +565,14 @@ export class AcpWorks {
 					if (!sh) return;
 					const named = await projectReferenceBranch(ownerUserId, agent.project_id);
 					const out = parse((await sh(HEADS, named, ...ids)).stdout);
-					const reference = out.get("ref")?.[0] ?? null;
+					// What the agent's container says is shown to agents: a HEAD that is
+					// not a full sha is not one (the line is skipped), and names pass
+					// through the redactor like any text from there.
+					const ref = out.get("ref")?.[0];
+					const reference = ref ? redact(ref) : null;
 					for (const line of out.get("work") ?? []) {
 						const [id, head, branch, behind, ahead] = line.split(/\s+/);
-						if (!id || !head || !ids.includes(id)) continue;
+						if (!id || !head || !ids.includes(id) || !/^[0-9a-f]{40}$/.test(head)) continue;
 						const n = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : null);
 						found.set(id, {
 							head,
