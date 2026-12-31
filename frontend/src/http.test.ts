@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, errorFromBody } from "./http.js";
-import { sessionRefusal } from "./sessionWords.js";
+import { sessionRefusal, startCause } from "./sessionWords.js";
 import { errorText } from "./ui.js";
 
 describe("errorFromBody: the backend's two conventions", () => {
@@ -64,5 +64,18 @@ describe("sessionRefusal", () => {
 	it("a start refused after a failed postCreate says what to do", () => {
 		const e = errorFromBody(409, { error: "Session failed during postCreate; recreate it" }, "x");
 		expect(sessionRefusal(e, "No se pudo poner en marcha «s»")).toMatch(/Creala de nuevo/);
+	});
+});
+
+describe("startCause (#1654)", () => {
+	it("says why in a few words, with no advice of its own", () => {
+		expect(startCause(new ApiError(500, null, "x"))).toBe("error del servidor");
+		expect(startCause(new ApiError(0, null, "x"))).toBe("sin conexión con el servidor");
+		expect(startCause(new Error("x"))).toBe("sin conexión con el servidor");
+		expect(startCause(new ApiError(409, null, "x"))).toBe("falló al prepararse (postCreate)");
+		expect(startCause(new ApiError(409, "busy", "x"))).toBe(
+			"otra operación tiene tomada la sesión",
+		);
+		expect(startCause(new ApiError(403, "forbidden", "x"))).toBe("forbidden");
 	});
 });

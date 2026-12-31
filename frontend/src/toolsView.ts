@@ -36,7 +36,9 @@ import { gitBranch, onGitStatus, requestGitStatus } from "./gitView.js";
 import { openPortsModalFor } from "./ports.js";
 import { onPorts, portsOf, previewPiece, sessionPorts } from "./previewPorts.js";
 import { projectName } from "./projectDirectory.js";
-import { onRailChange, railAgents, railWorks, topicTitle } from "./projectRail.js";
+import { onRailChange, railAgents, railWorks, recreateAgent, topicTitle } from "./projectRail.js";
+import { recreateBlocked } from "./recreateAgents.js";
+import { planRecreate } from "./recreateModel.js";
 import {
 	currentRoute,
 	depth,
@@ -173,8 +175,18 @@ export function openAgentMenu(
 	opener: HTMLElement,
 	opts: { terminal: boolean } = { terminal: true },
 ): void {
-	if (!readProjectRoute()) return;
+	const route = readProjectRoute();
+	if (!route) return;
 	const works = worksOf(name).filter((w) => w.state !== "cleaned");
+	// «Recrear…» only for this project's own agents (#1654); disabled, with its
+	// reason, while a chain runs or the agent is busy.
+	const agent = railAgents().find((a) => a.name === name && a.projectId === route.projectId);
+	const recreateWhy = agent
+		? (recreateBlocked() ??
+			planRecreate([agent], (sid) => sessions.find((s) => s.sessionId === sid)?.status).skip[0]
+				?.reason ??
+			null)
+		: null;
 	// Anchored to what was tapped, like the project selector; the title is
 	// the name alone (the row beside it already says the agent's state).
 	openActionMenu({
@@ -182,6 +194,7 @@ export function openAgentMenu(
 		opener,
 		anchor: opener,
 		anchorAlign: "end",
+		className: "menu-hint-below",
 		items: [
 			{ id: "files", label: "Files · principal" },
 			{ id: "git", label: "Git · principal" },
@@ -197,9 +210,21 @@ export function openAgentMenu(
 				hint: "modelo · esfuerzo · mensajes a la vez · cuenta",
 				sepBefore: true,
 			},
+			...(agent
+				? [
+						{
+							id: "recreate",
+							label: "Recrear…",
+							hint: "un contenedor nuevo con la imagen actual",
+							enabled: recreateWhy === null,
+							...(recreateWhy ? { reason: `No se puede ahora: ${recreateWhy}.` } : {}),
+						},
+					]
+				: []),
 		],
 		onPick: (id) => {
-			if (id === "settings") openAgentSettings(name, opener);
+			if (id === "recreate") recreateAgent(name);
+			else if (id === "settings") openAgentSettings(name, opener);
 			else if (id.startsWith("w:")) openTools({ agent: name, work: id.slice(2), tool: "git" });
 			else openTools({ agent: name, work: null, tool: id as ToolName });
 		},

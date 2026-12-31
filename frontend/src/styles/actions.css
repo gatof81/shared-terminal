@@ -342,14 +342,18 @@
   white-space: nowrap;
   text-align: right;
 }
-/* A topic's, a task's and a PR's ⋯ (openTopicMenu, openTaskMenu, the PR row
-   of a task's detail): why an action is off, or what it does, under its
-   label — a reason cut by «…» is not read. */
-.menu-hint-below .actions-menu-item {
+/* A topic's, a task's, a PR's and an agent's ⋯ (openTopicMenu,
+   openTaskMenu, the PR row of a task's detail, toolsView.openAgentMenu): why
+   an action is off, or what it does, under its label — a reason cut by «…»
+   is not read. In any other anchored menu (the project's, #1654) the same
+   holds for why an item is off. */
+.menu-hint-below .actions-menu-item,
+.action-menu-anchored .actions-menu-item:disabled {
   flex-wrap: wrap;
   row-gap: 0;
 }
-.menu-hint-below .actions-menu-item-hint {
+.menu-hint-below .actions-menu-item-hint,
+.action-menu-anchored .actions-menu-item:disabled .actions-menu-item-hint {
   flex: 1 0 100%;
   white-space: normal;
   text-align: left;

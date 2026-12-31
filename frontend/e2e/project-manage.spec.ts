@@ -99,6 +99,7 @@ test.describe("project management", () => {
 			"Renombrar…",
 			"Ajustes del proyecto",
 			"Métricas de los agentes",
+			"Recrear los agentes…",
 			"Archivar proyecto…",
 		]);
 		// Anchored, not a centred card: right under the head (wide) or the app's header (phone).

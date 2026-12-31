@@ -1007,6 +1007,9 @@ export class MockBackend {
 	 */
 	beforeTaskWrite = new Map<number, () => void>();
 
+	/** What `POST /sessions/:id/start` answers instead of starting it, by session id (#1654). */
+	startRefusals = new Map<string, { status: number; body: Record<string, unknown> }>();
+
 	/** What cancels and edits answer instead of doing it, by message id (one use each). */
 	pendingAnswers = new Map<number, { status: number; body: Record<string, unknown> }>();
 	/** A forced answer to the next requeue of a message (e.g. 409 work-not-active, #410). */
@@ -5995,6 +5998,8 @@ export class MockBackend {
 			if (!own && !me.isAdmin && !me.isLead) return json(404, { error: "Session not found" });
 			if (rest === "" && method === "GET") return json(200, this.serialize(s));
 			if (rest === "/start" && method === "POST") {
+				const refused = this.startRefusals.get(id);
+				if (refused) return json(refused.status, refused.body);
 				s.status = "running";
 				return json(200, this.serialize(s));
 			}
