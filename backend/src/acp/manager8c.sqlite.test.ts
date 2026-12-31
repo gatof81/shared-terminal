@@ -448,6 +448,13 @@ describe("8C · the Manager's send and what it may not do", () => {
 			root_id: turn.root,
 		});
 		expect(String(reply[0]?.body)).toContain("El release está verde");
+		// The person's card nests the team's answer (resultText) and says why it ended (note).
+		const card = (
+			(await call("GET", `/api/acp/conversations/${turn.t}/encargos`)).json.encargos as Array<
+				Record<string, unknown>
+			>
+		).find((e) => e.id === got.id);
+		expect(card).toMatchObject({ state: "done", resultText: "El release está verde", note: null });
 		expect(count("SELECT COUNT(*) AS n FROM agent_messages WHERE conversation_id = ?", x)).toBe(
 			inX,
 		);
@@ -473,6 +480,19 @@ describe("8C · the Manager's send and what it may not do", () => {
 			to_id: "manager",
 			conversation_id: turn.t,
 			task_id: null,
+		});
+		db.prepare("UPDATE agent_messages SET note = 'se cortó la conexión' WHERE id = ?").run(
+			Number(a.json.id),
+		);
+		const failed = (
+			(await call("GET", `/api/acp/conversations/${turn.t}/encargos`)).json.encargos as Array<
+				Record<string, unknown>
+			>
+		).find((e) => e.id === a.json.id);
+		expect(failed).toMatchObject({
+			state: "failed",
+			note: "se cortó la conexión",
+			resultText: "no pude",
 		});
 		drain();
 		// uncertain
