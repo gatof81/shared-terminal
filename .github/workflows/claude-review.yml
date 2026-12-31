@@ -146,6 +146,8 @@ jobs:
             ## Summary
             2-4 sentences: what the PR actually changes, and any material
             delta from the PR body's stated intent.
+            Do not describe an unresolved isolation/authorization defect
+            here; the finding says only where it is.
 
             ## Findings
 
@@ -179,10 +181,12 @@ jobs:
             - This comment is public. If a finding is an unresolved isolation
               or authorization defect (one user, session or project reaching
               another's, or an auth/permission check that can be bypassed),
-              its headline is `isolation/authorization defect`, its
-              **Where:** is file:line, its **What:** is `detail withheld from
-              the public comment`, and it has no **Why it matters:** or
-              **Fix:** text: no exploit path, no code quote (this overrides
-              the quoting rule), nothing on what it reaches. Its severity
-              label and the Verdict stay as they would be. The owner gets the
-              detail through an internal channel, not on GitHub.
+              describe it nowhere in the comment (Summary, findings, `needs
+              verification:`, any other text). Its finding has
+              headline `isolation/authorization defect`, **Where:** file:line,
+              **What:** `detail withheld from the public comment`, and no
+              **Why it matters:** or **Fix:** text: no exploit path, no code
+              quote (this overrides the quoting rule), nothing on what it
+              reaches. Its severity label and the Verdict stay as they would
+              be. The owner gets the detail through an internal channel, not
+              on GitHub.
