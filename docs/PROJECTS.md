@@ -15,8 +15,8 @@ workspace, context and history, and takes part in at most one project (`acp_agen
 | Method | Path | |
 | --- | --- | --- |
 | POST | `/api/projects` | `{name, clientRequestId}` → 201 `{projectId, …, replayed}`. Idempotent by `(owner, clientRequestId)`. At most 50 live projects per owner (409 `project-limit`); the same `clientRequestId` with another body is 409 `idempotency-conflict`. |
-| GET | `/api/projects` | The owner's live projects with `agentCount` and `instructions`. |
-| PATCH | `/api/projects/:pid` | `{name?, instructions?}` (the editable fields, at least one) — one `UPDATE … RETURNING`; archived or foreign ⇒ 404. `name`: same rules as create (trimmed, 1–80 characters, no control or bidi-override characters). `instructions`: see below. Returns the project with `agentCount` and `instructions`. Agents and messages reference the id, so nothing else changes. |
+| GET | `/api/projects` | The owner's live projects with `agentCount`, `instructions` and `referenceBranch`. |
+| PATCH | `/api/projects/:pid` | `{name?, instructions?, referenceBranch?}` (the editable fields, at least one) — one `UPDATE … RETURNING`; archived or foreign ⇒ 404. `name`: same rules as create (trimmed, 1–80 characters, no control or bidi-override characters). `instructions`, `referenceBranch`: see below. Returns the project with `agentCount`, `instructions` and `referenceBranch`. Agents and messages reference the id, so nothing else changes. |
 | DELETE | `/api/projects/:pid` | Archive: the project's agents leave it, the row stays (`archived_at`). No unarchive. |
 
 Archiving also, in the same statement (triggers): archives the project's topics (v36) and deletes its
@@ -33,6 +33,13 @@ bidi-override characters are refused except a line break and a tab (400 `invalid
 removes them. Only the person's cookie writes them. Agents read the ones of their own project only
 (`st instructions`); how they enter the protocol, are replaced and withdrawn:
 [ACP_AGENTS.md §4l](./ACP_AGENTS.md#4l-project-instructions-1709-v65).
+
+**Reference branch (#1710, v66).** `projects.reference_branch`: the branch on origin the project's
+agents' main checkouts follow and a new work starts from without `--base`, set in Ajustes del
+proyecto › Rama de referencia. `''` (every project of before) = the remote's default branch
+(`origin/HEAD`). A branch name as git takes it, narrowed to ASCII letters, digits and `._/-`, never
+`HEAD` (400 `invalid-reference-branch`); trimmed. A checkout on another branch is never switched; its
+reason names the reference: [ACP_AGENTS.md §3b](./ACP_AGENTS.md#3b-slots-and-session-keys-v24-v31).
 
 Agents join or leave a project with `PATCH /api/acp/agents/:name {projectId | null}`, or at creation
 with `acpAgent.projectId` on `POST /api/sessions`.

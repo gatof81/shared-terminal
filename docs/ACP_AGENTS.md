@@ -417,9 +417,9 @@ starts, the agent has another message running there (`sharedCheckout` in the cla
 conversación tuya está usando este checkout (#N): no cambies rama ni archivos»). Works keep their own
 isolation.
 
-**The main checkout follows the remote's default branch (#1706).** The runner
-(`acp-runtime/checkout.mjs`) moves the main checkout by `git merge --ff-only` to
-`refs/remotes/origin/HEAD` (the same base a work is made from), for a message in the main checkout
+**The main checkout follows the project's reference branch (#1706, #1710).** The runner
+(`acp-runtime/checkout.mjs`) moves the main checkout by `git merge --ff-only` to the reference (the
+same base a work is made from without `--base`), for a message in the main checkout
 only (a conversation's session, never a work's), before its session is opened: always when the slot is
 about to open or resume that session, else once the last check (any slot's) is older than
 `CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 120 git fetch --quiet origin`) runs at those points
@@ -432,11 +432,30 @@ repo's root; no operation in progress (`index.lock`, `MERGE_HEAD`, `rebase-merge
 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`); nothing changed in tracked files or the index; no
 untracked **or ignored** path on disk that the target adds (or a parent of one that is not a
 directory) — checked before the merge, since git overwrites an ignored file without a word; HEAD
-detached or on the default branch; HEAD an ancestor of the target; the fetch did not fail; and no
+detached or on the reference branch; HEAD an ancestor of the target; the fetch did not fail; and no
 other conversation of the agent has a turn in progress there. Nothing else: no reset, stash, rebase,
-forced checkout, clean or pull, the merge's hooks off; no branch moves but the default one when the
+forced checkout, clean or pull, the merge's hooks off; no branch moves but the reference one when the
 checkout is on it, and works' worktrees and branches are never touched; when git still refuses,
 everything stays and its words are the reason.
+
+**The reference branch (#1710, v66).** `projects.reference_branch`, set by the person in Ajustes del
+proyecto › Rama de referencia (`PATCH /api/projects/:pid {referenceBranch}`): a branch name on origin
+(ASCII letters, digits, `._/-`, git's ref rules, never `HEAD`; 400 `invalid-reference-branch`), `''`
+= none: `origin/HEAD`, the remote's default, as before. It is resolved ONCE, by
+`acp-runtime/reference.sh` (`reference <name>` → `refs/remotes/origin/<name>`, or `origin/HEAD` when
+empty), whose text both the sync (`checkout.mjs` SYNC) and a new work's base (`works.ts` PREFLIGHT)
+run; the backend gives the agent's own project's value with every claimed message
+(`referenceBranch`, read then — a change reaches the next message, and a change makes the sync check
+again at once) and reads it when a work is created. An agent outside a common project (the Manager)
+has none. A named branch not on origin is `unknown` with reason `no-reference` («la rama de referencia
+del proyecto, develop, no está en origin»), nothing touched, and `st work new` without `--base` is
+refused (409 `no-reference`) rather than started from another base.
+A checkout on another branch than the reference is never touched nor switched — after a change of
+reference some checkouts are on the old one — and it is said whether behind or not, naming both:
+«en otra rama: está en main, la referencia del proyecto es develop; no se toca ni se cambia de rama»
+(none named: «la referencia es main (la rama por defecto del remoto)»). That line is in the agent's
+settings and `st status`; the header carries it only when the checkout is also behind. Moving that
+checkout is the person's (or its agent's, by hand) decision.
 
 Two `flock` locks under `.st/acp`, shared by the slots: `checkout.sync.lock` covers the **whole**
 sync (state read, fetch, checks, advance, state written); a slot that finds it taken waits for it and
@@ -451,7 +470,7 @@ The outcome (`<state>/checkout.json`) is reported to the backend — `GET /agent
 its own name: `current` (al día: HEAD at the target or ahead), `updated` (actualizado), `behind`
 (atrasado, with the reason that blocks it), `fetch-error` (error de fetch: nothing touched, never
 «al día»), `unknown` (desconocido: never checked — `checkout: null` — or the check failed, or no
-`origin`/`origin/HEAD`) and `not-repo` (no es repo). The header tells a session only that the checkout
+`origin`/`origin/HEAD`, or the named reference is not on origin) and `not-repo` (no es repo). The header tells a session only that the checkout
 was **left behind** and why, or that its fetch failed (even with nothing behind as far as it knows:
 what was fetched last may be old), once per change of state per
 session (its file's `checkoutSeen`). Merge events are not used: the 10-minute bound is the only
@@ -539,14 +558,15 @@ work's first message — never by the runner, which fails a message whose direct
   `docker exec`, like the Git view; only `id` and `base` reach them, as positional arguments):
   refuse if `.st/ctx/<id>`, `.st/acp/ctx/<id>.json` or branch `work/<id>` exists (409
   `work-path-exists`, nothing replaced), then `git worktree add .st/ctx/<id> -b work/<id> <base>`
-  (base: the given ref, or the remote's default branch after a best-effort `git fetch`).
+  (base: the given ref, or the project's reference branch — #1710, `origin/<it>`; none named: the
+  remote's default — after a best-effort `git fetch`; a named one not on origin: 409 `no-reference`).
 - The row is `creating` before git and `active` after. An error or unknown outcome inspects the
   real state: the worktree on its branch ⇒ `active`; nothing ⇒ the same POST creates it; anything
   else stays `creating` with a `note` (409 `work-incomplete`). Repeating a POST returns the work.
 - Ports: `port_base` = 20000 + 100·k, the lowest block free among the agent's works not `cleaned`
   (a partial unique index), never past 60000 (409 `no-free-ports`). The answer to a creation names
-  the base it resolved (`base`, with `baseSha`): with no base and no `origin/HEAD` it is the main
-  checkout's `HEAD`. The work's session gets `ST_WORK` and `ST_PORT_BASE` in its environment
+  the base it resolved (`base`, with `baseSha`): with no base, no reference named and no
+  `origin/HEAD` it is the main checkout's `HEAD`. The work's session gets `ST_WORK` and `ST_PORT_BASE` in its environment
   (with its credential), and every message's header names the work, branch, directory and ports.
 - The free `context` field is gone: a message that still sends it is refused (400
   `context-removed`), never run in the default context.

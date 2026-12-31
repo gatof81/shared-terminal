@@ -28,6 +28,7 @@ interface State {
 	head: string | null;
 	target: string | null;
 	default: string | null;
+	named: string | null;
 	behind: number | null;
 	branch: string | null;
 	operation: string | null;
@@ -41,7 +42,7 @@ interface Checkout {
 	check: (
 		cwd: string,
 		stateDir: string,
-		o: { opening: boolean; everyMs: number; waitS?: number; fetchS?: number },
+		o: { opening: boolean; everyMs: number; waitS?: number; fetchS?: number; named?: string },
 	) => Promise<{ c: State; ran: boolean }>;
 	hold: (stateDir: string, file: string, o?: { shared?: boolean; waitS?: number }) => Promise<Lock>;
 	summary: (c: Record<string, unknown> | null) => string;
@@ -106,11 +107,23 @@ function fresh() {
 		git(seed, "push", "-q", "origin", "HEAD:main");
 		return git(seed, "rev-parse", "HEAD");
 	};
-	/** One check as when a session opens; `everyMs` 0: it fetches too. */
-	const sync = async (everyMs = 0) => (await m.check(ws, state, { opening: true, everyMs })).c;
+	/** One more commit on the remote's `branch` (born from main if it is new). */
+	const pushTo = (branch: string, text: string, file = "CLAUDE.md") => {
+		git(seed, "checkout", "-q", "-B", branch, `origin/${branch === "main" ? "main" : branch}`);
+		writeFileSync(path.join(seed, file), text);
+		git(seed, "add", ".");
+		git(seed, "commit", "-q", "-m", text.trim());
+		git(seed, "push", "-q", "origin", `HEAD:${branch}`);
+		const tip = git(seed, "rev-parse", "HEAD");
+		git(seed, "checkout", "-q", "-B", "main", "origin/main");
+		return tip;
+	};
+	/** One check as when a session opens; `everyMs` 0: it fetches too. `named`: the project's reference. */
+	const sync = async (everyMs = 0, named = "") =>
+		(await m.check(ws, state, { opening: true, everyMs, named })).c;
 	const head = () => git(ws, "rev-parse", "HEAD");
 	const branches = () => git(ws, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads");
-	return { dir, remote, seed, ws, state, push, sync, head, branches };
+	return { dir, remote, seed, ws, state, push, pushTo, sync, head, branches };
 }
 
 beforeAll(async () => {
@@ -252,6 +265,110 @@ describe("the main checkout's sync", () => {
 		});
 		expect([r.head(), git(r.ws, "symbolic-ref", "--short", "HEAD")]).toEqual([old, "feat/x"]);
 		expect(r.branches()).toBe(before);
+	});
+
+	describe("the project's reference branch (#1710)", () => {
+		/** A remote with develop (one commit past main) and the agent's clone, fetched. */
+		const withDevelop = () => {
+			const r = fresh();
+			git(r.seed, "push", "-q", "origin", "HEAD:develop");
+			const tip = r.pushTo("develop", "dev1\n");
+			git(r.ws, "fetch", "-q", "origin");
+			return { ...r, tip };
+		};
+
+		it("on the named branch: follows origin/<it> by fast-forward; main is never moved", async () => {
+			const r = withDevelop();
+			git(r.ws, "checkout", "-q", "-b", "develop", "origin/develop~1");
+			const main = git(r.ws, "rev-parse", "main");
+			const c = await r.sync(0, "develop");
+			expect(c).toMatchObject({
+				state: "updated",
+				default: "develop",
+				named: "develop",
+				head: r.tip,
+			});
+			expect(git(r.ws, "rev-parse", "main")).toBe(main);
+			expect(m.summary(c)).toContain("avanzó por fast-forward a origin/develop");
+			// Another commit on develop: atrasado and advanced again; on main, never.
+			const next = r.pushTo("develop", "dev2\n");
+			r.push("main2\n", "otro.txt");
+			expect(await r.sync(0, "develop")).toMatchObject({ state: "updated", head: next });
+			expect(git(r.ws, "rev-parse", "main")).toBe(main);
+		});
+
+		it("a checkout on main when the reference is develop: never touched nor switched, and the reason names both", async () => {
+			const r = withDevelop();
+			const old = r.head();
+			const before = r.branches();
+			const c = await r.sync(0, "develop");
+			expect(c).toMatchObject({
+				state: "behind",
+				reason: "other-branch",
+				branch: "main",
+				default: "develop",
+			});
+			expect([r.head(), git(r.ws, "symbolic-ref", "--short", "HEAD")]).toEqual([old, "main"]);
+			expect(r.branches()).toBe(before);
+			expect(m.summary(c)).toContain(
+				"no avanzó: en otra rama: está en main, la referencia del proyecto es develop; no se toca ni se cambia de rama",
+			);
+			expect(m.headerNote(c)).toContain("está en main, la referencia del proyecto es develop");
+			// Not behind (main has develop's commits): still said, never as «al nivel» alone.
+			git(r.ws, "merge", "-q", "--no-edit", "origin/develop");
+			const ahead = await r.sync(0, "develop");
+			expect(ahead).toMatchObject({ state: "current", reason: "other-branch", branch: "main" });
+			expect(m.summary(ahead)).toContain(
+				"en otra rama: está en main, la referencia del proyecto es develop",
+			);
+			expect(m.headerNote(ahead)).toBeNull();
+		});
+
+		it("none named: the remote's default, and the reason says so", async () => {
+			const r = withDevelop();
+			git(r.ws, "checkout", "-q", "-b", "develop", "origin/develop");
+			r.push("v2\n");
+			const c = await r.sync();
+			expect(c).toMatchObject({
+				state: "behind",
+				reason: "other-branch",
+				default: "main",
+				named: null,
+			});
+			expect(m.summary(c)).toContain(
+				"en otra rama: está en develop, la referencia es main (la rama por defecto del remoto); no se toca",
+			);
+		});
+
+		it("a named branch that is not on origin: desconocido, nothing touched, the name said", async () => {
+			const r = fresh();
+			const old = r.head();
+			r.push("v2\n");
+			const c = await r.sync(0, "develop");
+			expect(c).toMatchObject({ state: "unknown", reason: "no-reference", named: "develop" });
+			expect(r.head()).toBe(old);
+			expect(m.summary(c)).toContain(
+				"la rama de referencia del proyecto, develop, no está en origin",
+			);
+		});
+
+		it("a change of the reference checks again at once, within the bound", async () => {
+			const r = withDevelop();
+			expect((await r.sync(60_000)).state).toBe("current");
+			const again = await m.check(r.ws, r.state, {
+				opening: false,
+				everyMs: 60_000,
+				named: "develop",
+			});
+			expect(again.ran).toBe(true);
+			expect(again.c).toMatchObject({ reason: "other-branch", default: "develop" });
+			const same = await m.check(r.ws, r.state, {
+				opening: false,
+				everyMs: 60_000,
+				named: "develop",
+			});
+			expect(same.ran).toBe(false);
+		});
 	});
 
 	it.each([

@@ -45,6 +45,11 @@ export function replaceProject(p: ProjectSummary): void {
 	order = order.map((x) => (x.projectId === p.projectId ? p : x));
 }
 
+/** A project's reference branch as last read ('' when none — the remote's default — or unknown). */
+export function projectReferenceBranch(projectId: string): string {
+	return byId.get(projectId)?.referenceBranch ?? "";
+}
+
 /** A project's shared instructions as last read ('' when none or unknown). */
 export function projectInstructions(projectId: string): string {
 	return byId.get(projectId)?.instructions ?? "";

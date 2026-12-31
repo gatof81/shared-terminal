@@ -1,7 +1,9 @@
 // The main checkout's sync (#1706): the agent's workspace (AGENT_CWD), where
-// every conversation outside a work runs, follows the remote's default branch
-// by fast-forward only, and only when nothing can be lost. No branch moves but
-// the default one when the main checkout is on it (detached: none); a work's
+// every conversation outside a work runs, follows the project's reference
+// branch (#1710: the one named in Ajustes del proyecto, else the remote's
+// default) by fast-forward only, and only when nothing can be lost. No branch
+// moves but the reference one when the main checkout is on it (detached:
+// none); a checkout on another branch is never switched, and a work's
 // worktree and branch are never touched.
 // Apart from runner.mjs so a test can run it against real git repos.
 //
@@ -19,12 +21,16 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
+// The reference's one resolution (#1710), shared with the backend's works.ts.
+export const REFERENCE = readFileSync(new URL("./reference.sh", import.meta.url), "utf8");
+
 export const SYNC_LOCK = "checkout.sync.lock";
 export const TURN_LOCK = "checkout.turn.lock";
 export const STATE_FILE = "checkout.json";
 
 // $1 = state dir (the turn lock), $2 = 1 to fetch first (`failed`: no fetch,
-// the last one failed — #1734), $3 = the fetch's bound in seconds. Run with cwd = the
+// the last one failed — #1734), $3 = the fetch's bound in seconds, $4 = the
+// project's reference branch ('' = the remote's default). Run with cwd = the
 // main checkout, under SYNC_LOCK. Prints key=value lines; never changes
 // anything but HEAD's branch (and its files) by `git merge --ff-only`, and the
 // remote-tracking refs by the fetch. Hooks off for the merge: nobody is there
@@ -46,7 +52,7 @@ export const STATE_FILE = "checkout.json";
 // cut, the tmp_pack_* that were not there before it are removed; never gc or
 // prune. A git of the agent's own fetching in the same instant would lose its
 // temporary pack too and fail (it is retried); one that was there before stays.
-export const SYNC = String.raw`dir=$1 fetch=$2 fetch_s=$3
+const SYNC_BODY = String.raw`dir=$1 fetch=$2 fetch_s=$3 named=$4
 top=$(git rev-parse --show-toplevel 2>/dev/null)
 [ -n "$top" ] && [ "$top" = "$(pwd -P)" ] || { echo state=not-repo; exit 0; }
 if ! git remote get-url origin >/dev/null 2>&1; then echo state=unknown; echo reason=no-origin; exit 0; fi
@@ -66,10 +72,15 @@ if [ "$fetch" = 1 ]; then
 		fi
 	fi
 fi
-ref=$(git symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) || { echo state=unknown; echo reason=no-origin-head; exit 0; }
-default=$(printf '%s' "$ref" | sed 's#^refs/remotes/origin/##')
+[ -n "$named" ] && echo "named=$named"
+if ! reference "$named"; then
+	echo state=unknown
+	if [ -n "$named" ]; then echo "default=$named"; echo reason=no-reference; else echo reason=no-origin-head; fi
+	exit 0
+fi
+default=$reference
 echo "default=$default"
-target=$(git rev-parse --verify --quiet "$ref^{commit}") || { echo state=unknown; echo reason=no-origin-head; exit 0; }
+target=$(git rev-parse --verify --quiet "$ref^{commit}")
 echo "target=$target"
 head=$(git rev-parse --verify --quiet HEAD) || { echo state=unknown; echo reason=no-head; exit 0; }
 echo "head=$head"
@@ -77,10 +88,17 @@ behind=$(git rev-list --count "HEAD..$target")
 echo "behind=$behind"
 # A failed fetch keeps everything as it is, and is never "al día": the target may be stale.
 [ "$fetch" = failed ] && { echo state=fetch-error; exit 0; }
+# On another branch (#1710's inventory: a checkout on main in a project whose
+# reference is develop): never touched nor switched, and said even when it is
+# not behind, so the person knows which checkout to move by hand.
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
+if [ -n "$branch" ] && [ "$branch" != "$default" ]; then
+	echo "reason=other-branch"; echo "branch=$branch"
+	if [ "$behind" = 0 ]; then echo state=current; else echo state=behind; fi
+	exit 0
+fi
 [ "$behind" = 0 ] && { echo state=current; exit 0; }
 echo state=behind
-branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
-[ -z "$branch" ] || [ "$branch" = "$default" ] || { echo "reason=other-branch"; echo "branch=$branch"; exit 0; }
 git merge-base --is-ancestor HEAD "$target" || { echo reason=diverged; exit 0; }
 exec 8>"$dir/${TURN_LOCK}"
 flock -n 8 || { echo reason=turn; exit 0; }
@@ -109,6 +127,7 @@ else
 	echo reason=refused
 	printf 'detail=%s\n' "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"
 fi`;
+export const SYNC = REFERENCE + SYNC_BODY;
 
 /** The script's lines as an object (a key repeated: the last one). */
 export function parse(stdout) {
@@ -126,9 +145,9 @@ export function parse(stdout) {
 export const FETCH_S = 120;
 
 /** Runs the script in `cwd` (the caller holds SYNC_LOCK); resolves the parsed lines, never rejects. */
-export function runScript(cwd, stateDir, fetch, fetchS = FETCH_S) {
+export function runScript(cwd, stateDir, fetch, fetchS = FETCH_S, named = "") {
 	return new Promise((resolve) => {
-		execFile("sh", ["-c", SYNC, "sh", stateDir, String(fetch), String(fetchS)], { cwd, timeout: (fetchS + 60) * 1000 }, (err, stdout, stderr) => {
+		execFile("sh", ["-c", SYNC, "sh", stateDir, String(fetch), String(fetchS), named], { cwd, timeout: (fetchS + 60) * 1000 }, (err, stdout, stderr) => {
 			const r = parse(stdout);
 			if (err && !r.state) resolve({ state: "unknown", reason: "check-failed", detail: String(stderr || err.message).trim().slice(0, 300) });
 			else resolve(r);
@@ -199,9 +218,11 @@ function writeState(stateDir, c) {
  * than `everyMs`; the fetch only when its last attempt is older than that (a
  * network that is down is not waited on at every open). Resolves `{c, ran}`:
  * the state now, and whether THIS call checked — one that found another sync
- * running waited for it and takes its outcome.
+ * running waited for it and takes its outcome. `named`: the project's
+ * reference branch (#1710, '' = the remote's default); a change of it checks
+ * again at once.
  */
-export async function check(cwd, stateDir, { opening, everyMs, waitS = 240, fetchS = FETCH_S }) {
+export async function check(cwd, stateDir, { opening, everyMs, waitS = 240, fetchS = FETCH_S, named = "" }) {
 	const lock = await hold(stateDir, SYNC_LOCK);
 	if (!lock.held) {
 		if (!lock.busy)
@@ -213,14 +234,14 @@ export async function check(cwd, stateDir, { opening, everyMs, waitS = 240, fetc
 	try {
 		const prev = readState(stateDir);
 		const since = (iso) => (iso ? Date.now() - Date.parse(iso) : Number.POSITIVE_INFINITY);
-		if (!opening && since(prev?.checkedAt) < everyMs) return { c: prev, ran: false };
+		if (!opening && since(prev?.checkedAt) < everyMs && (prev?.named ?? "") === named) return { c: prev, ran: false };
 		const fetch = since(prev?.fetchTriedAt) >= everyMs;
 		// Within the bound after a failed fetch (#1734): no fetch, and still
 		// «error de fetch» (with its reason), never «al día» on refs that may be
 		// stale, until a fetch succeeds. A fetch that went well sets both times equal.
 		const failed = !fetch && prev?.fetchTriedAt != null && prev.fetchTriedAt !== prev.fetchedAt;
 		const at = new Date().toISOString();
-		const r = await runScript(cwd, stateDir, fetch ? 1 : failed ? "failed" : 0, fetchS);
+		const r = await runScript(cwd, stateDir, fetch ? 1 : failed ? "failed" : 0, fetchS, named);
 		const kept = failed && r.state === "fetch-error";
 		const c = {
 			state: r.state,
@@ -228,6 +249,8 @@ export async function check(cwd, stateDir, { opening, everyMs, waitS = 240, fetc
 			head: r.head ?? null,
 			target: r.target ?? null,
 			default: r.default ?? null,
+			// The branch the project names (#1710); null: none, the remote's default.
+			named: r.named ?? null,
 			behind: r.behind === undefined ? null : Number(r.behind),
 			branch: r.branch ?? null,
 			operation: r.operation ?? null,
@@ -268,10 +291,15 @@ export function reasonText(c) {
 			return `el fetch superó el tope (${FETCH_S} s)`;
 		case "check-failed":
 			return `la comprobación falló: ${c.detail ?? "?"}`;
+		case "no-reference":
+			return `la rama de referencia del proyecto, ${c.named ?? c.default ?? "?"}, no está en origin (se configura en Ajustes del proyecto)`;
 		case "other-branch":
-			return `está en la rama ${c.branch ?? "?"}, no en ${c.default ?? "la rama por defecto"}: no se toca`;
+			// Names the reference in force (#1710), so the person knows which checkout to move by hand.
+			return `en otra rama: está en ${c.branch ?? "?"}, ${
+				c.named ? `la referencia del proyecto es ${c.named}` : `la referencia es ${c.default ?? "?"} (la rama por defecto del remoto)`
+			}; no se toca ni se cambia de rama`;
 		case "diverged":
-			return "divergencia: HEAD tiene commits que la rama por defecto no tiene";
+			return "divergencia: HEAD tiene commits que la rama de referencia no tiene";
 		case "turn":
 			return "otra conversación tuya tenía un turno en curso en el checkout principal";
 		case "operation":
@@ -299,7 +327,7 @@ const hhmm = (iso) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "nunc
  */
 export function summary(c) {
 	if (!c?.state) return "desconocido · todavía no se comprobó";
-	const target = c.default ? `origin/${c.default}` : "la rama por defecto";
+	const target = c.default ? `origin/${c.default}` : "la rama de referencia";
 	const parts = [STATE_TEXT[c.state] ?? c.state];
 	if (c.state === "behind") parts.push(`${c.behind ?? "?"} commit${c.behind === 1 ? "" : "s"} detrás de ${target} (${sha(c.target)})`);
 	if (c.state === "updated") parts.push(`avanzó por fast-forward a ${target} (${sha(c.head)})`, "las conversaciones leen las instrucciones nuevas al reanudarse en reposo (inferido)");
@@ -319,13 +347,13 @@ export function headerNote(c) {
 		// Up to date with what was fetched last, but that may be old (#1734).
 		return (
 			`el fetch del checkout principal falló (comprobado con git ${hhmm(c.checkedAt)}, último fetch correcto ${hhmm(c.fetchedAt)}${c.reason ? `: ${reasonText(c)}` : ""}): ` +
-			`no se sabe si está al nivel de origin/${c.default ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama por defecto`
+			`no se sabe si está al nivel de origin/${c.default ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama de referencia`
 		);
 	if (c?.state !== "behind" && c?.state !== "fetch-error") return null;
 	const why = c.state === "behind" ? reasonText(c) : c.reason ? reasonText(c) : "el fetch falló";
 	return (
 		`el checkout principal quedó atrasado (comprobado con git ${hhmm(c.checkedAt)}): ${c.behind ?? "?"} commits detrás de origin/${c.default ?? "?"}; ` +
-		`no avanzó solo porque ${why ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama por defecto`
+		`no avanzó solo porque ${why ?? "?"}. Lo que leas ahí (código, CLAUDE.md del repo) puede ser viejo; para trabajar sobre lo último, un trabajo nace de la rama de referencia`
 	);
 }
 

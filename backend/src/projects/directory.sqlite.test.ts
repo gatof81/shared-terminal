@@ -2,7 +2,7 @@
  * projects/directory.sqlite.test.ts — projects on the real
  * database module (a throwaway SQLite file), through the real migrations and router: create (idempotent by
  * clientRequestId, per-owner limit), list (ACP agent counts, archived hidden),
- * rename, shared instructions (#1709), archive (its agents leave it), owner-only.
+ * rename, shared instructions (#1709), reference branch (#1710), archive (its agents leave it), owner-only.
  */
 
 import type http from "node:http";
@@ -139,6 +139,7 @@ describe("projects (ACP)", () => {
 			createdAt: p.createdAt,
 			agentCount: 1,
 			instructions: "",
+			referenceBranch: "",
 		});
 		expect(
 			(await call(OWNER, "GET", "/projects")).body.projects.find(
@@ -236,5 +237,59 @@ describe("projects (ACP)", () => {
 		// Emptied: «none» again.
 		expect((await set("   \n")).body.instructions).toBe("");
 		expect(stored()).toEqual({ name: "Guía 2", instructions: "" });
+	});
+	it("reference branch (#1710): a branch name or '' (the remote's default), the owner only; what the agents' sync and works read", async () => {
+		const { projectReferenceBranch } = await import("./directory.js");
+		const p = (await call(OWNER, "POST", "/projects", { name: "Ramas", clientRequestId: id(31) }))
+			.body;
+		expect(p.referenceBranch).toBe("");
+		const set = (referenceBranch: unknown, user: string | null = OWNER) =>
+			call(user, "PATCH", `/projects/${p.projectId}`, { referenceBranch });
+		const stored = () =>
+			(
+				db
+					.prepare("SELECT name, instructions, reference_branch FROM projects WHERE project_id = ?")
+					.get(p.projectId) as Record<string, string>
+			).reference_branch;
+
+		const r = await set("  develop ");
+		expect(r.status).toBe(200);
+		expect(r.body).toMatchObject({ name: "Ramas", instructions: "", referenceBranch: "develop" });
+		expect(stored()).toBe("develop");
+		expect(await projectReferenceBranch(OWNER, p.projectId)).toBe("develop");
+		expect((await set("release/2027.1")).body.referenceBranch).toBe("release/2027.1");
+		// Never an option, a range, a ref of another kind or origin/HEAD under another name.
+		for (const bad of [
+			7,
+			null,
+			"-x",
+			".x",
+			"a..b",
+			"a//b",
+			"a/.b",
+			"a@{1}",
+			"a/",
+			"a.",
+			"a.lock",
+			"a.lock/b",
+			"HEAD",
+			"a b",
+			"a;b",
+			"ñandú",
+			"x".repeat(201),
+		])
+			expect((await set(bad)).body.error, JSON.stringify(bad)).toBe("invalid-reference-branch");
+		expect(stored()).toBe("release/2027.1");
+		// Another person: the same 404, and their reads see nothing of it.
+		expect((await set("otra", OTHER)).status).toBe(404);
+		expect(await projectReferenceBranch(OTHER, p.projectId)).toBe("");
+		// Emptied: the remote's default again.
+		expect((await set("")).body.referenceBranch).toBe("");
+		expect(await projectReferenceBranch(OWNER, p.projectId)).toBe("");
+		// No project (the personal space, an agent outside one) and an archived one: ''.
+		await set("develop");
+		expect(await projectReferenceBranch(OWNER, null)).toBe("");
+		expect((await call(OWNER, "DELETE", `/projects/${p.projectId}`)).status).toBe(204);
+		expect(await projectReferenceBranch(OWNER, p.projectId)).toBe("");
 	});
 });

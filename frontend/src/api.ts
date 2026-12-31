@@ -351,6 +351,8 @@ export interface ProjectSummary {
 	agentCount: number;
 	/** Its shared instructions for its agents (#1709); '' = none. */
 	instructions: string;
+	/** The branch on origin its agents follow (#1710); '' = the remote's default. */
+	referenceBranch: string;
 }
 
 export interface ProjectsResponse {
@@ -443,6 +445,19 @@ export function setProjectInstructions(
 		{ method: "PATCH", body: JSON.stringify({ instructions }) },
 		(b): b is ProjectSummary =>
 			isObj(b) && typeof b.projectId === "string" && typeof b.instructions === "string",
+	);
+}
+
+/** Its reference branch (`PATCH /projects/:pid {referenceBranch}`, #1710): the updated summary. */
+export function setProjectReferenceBranch(
+	projectId: string,
+	referenceBranch: string,
+): Promise<ProjectAnswer<ProjectSummary>> {
+	return projectRequest(
+		`/projects/${encodeURIComponent(projectId)}`,
+		{ method: "PATCH", body: JSON.stringify({ referenceBranch }) },
+		(b): b is ProjectSummary =>
+			isObj(b) && typeof b.projectId === "string" && typeof b.referenceBranch === "string",
 	);
 }
 

@@ -1005,7 +1005,14 @@ describe("runner: one of another build never runs a message", () => {
 		mkdirSync(dir, { recursive: true });
 		const file = path.join(dir, "runner.mjs");
 		// What the runner imports goes beside it, as the package installs it.
-		for (const f of ["authWait.mjs", "checkout.mjs", "header.mjs", "manager.mjs", "prune.mjs"])
+		for (const f of [
+			"authWait.mjs",
+			"checkout.mjs",
+			"header.mjs",
+			"manager.mjs",
+			"prune.mjs",
+			"reference.sh",
+		])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		// The claim of before: no contract.
@@ -1223,6 +1230,7 @@ describe("runner: the Manager profile fails closed (8B, ajustes §2, #1084)", ()
 			"header.mjs",
 			"manager.mjs",
 			"prune.mjs",
+			"reference.sh",
 			"runner.mjs",
 		])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
@@ -1515,6 +1523,27 @@ describe("runner: the main checkout follows the remote's default branch (#1706)"
 		expect((await checkout())?.summary).toMatch(/^atrasado · 1 commit detrás de origin\/main/);
 		const again = await settled((await post("rg", "otra vez", A)).id);
 		expect(again.result_text).not.toContain("checkout atrasado");
+	}, 60_000);
+
+	it("the project's reference branch (#1710) reaches the sync with the message: a checkout on main is never switched, and the reason names it", async () => {
+		// The project names develop (Ajustes): the checkout, on main, is on another branch.
+		git(seed(), "push", "-q", "origin", "HEAD:develop");
+		const head = git(ws(), "rev-parse", "HEAD");
+		db.prepare("UPDATE projects SET reference_branch = 'develop' WHERE project_id = ?").run(PID);
+		try {
+			await settled((await post("rg", "con referencia", A)).id);
+			expect(await checkout()).toMatchObject({ state: "behind", reason: "other-branch" });
+			expect((await checkout())?.summary).toContain("1 commit detrás de origin/develop");
+			expect((await checkout())?.summary).toContain(
+				"en otra rama: está en main, la referencia del proyecto es develop; no se toca ni se cambia de rama",
+			);
+			expect([
+				git(ws(), "rev-parse", "HEAD"),
+				git(ws(), "symbolic-ref", "--short", "HEAD"),
+			]).toEqual([head, "main"]);
+		} finally {
+			db.prepare("UPDATE projects SET reference_branch = '' WHERE project_id = ?").run(PID);
+		}
 	}, 60_000);
 
 	it("an instructions file that changes on every turn: at most one reopen per message, none repeated, history kept, no loop", async () => {
@@ -1828,7 +1857,14 @@ describe("runner: the protocol of a resumed session after a deploy", () => {
 	const build = () => {
 		const dir = path.join(tmp, "ry-st");
 		mkdirSync(dir, { recursive: true });
-		for (const f of ["authWait.mjs", "checkout.mjs", "header.mjs", "manager.mjs", "prune.mjs"])
+		for (const f of [
+			"authWait.mjs",
+			"checkout.mjs",
+			"header.mjs",
+			"manager.mjs",
+			"prune.mjs",
+			"reference.sh",
+		])
 			writeFileSync(path.join(dir, f), readFileSync(path.join(RUNTIME, f)));
 		const now = readFileSync(path.join(RUNTIME, "runner.mjs"), "utf8");
 		const before = now.replace("de Shared Terminal.`,", `de Shared Terminal ${OLD}.\`,`);
