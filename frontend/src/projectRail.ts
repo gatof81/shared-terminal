@@ -49,6 +49,14 @@ import { paintProjectSignals, pillText, projectSignals } from "./projectSignals.
 import { offered, openRecent, recentItem } from "./recentsView.js";
 import { pruneRecents } from "./recentTopics.js";
 import {
+	dismissRecreate,
+	onRecreateChange,
+	recreateAgents,
+	recreateBlocked,
+	recreateProgress,
+} from "./recreateAgents.js";
+import { planRecreate, progressTitle, type RecreateStep, stepWords } from "./recreateModel.js";
+import {
 	MANAGER_PAGES,
 	type ManagerPage,
 	navigateMetrics,
@@ -360,6 +368,74 @@ const teamHead = sectionHead("Equipo", "team", "Sesión nueva con agente", () =>
 });
 const teamList = el("ul", "rail-list rail-team");
 const teamNote = el("p", "rail-note");
+// «Recrear los agentes…» (#1654, the project's menu): its progress shows under
+// the team while the chain runs and stays, with how it ended, until dismissed.
+const recreateBox = el("div", "rail-recreate");
+recreateBox.setAttribute("role", "status");
+const recreateTitle = el("p", "rail-recreate-title");
+const recreateList = el("ul", "rail-recreate-list");
+const recreateDismiss = el("button", "rail-more rail-recreate-dismiss", "Ocultar");
+recreateDismiss.type = "button";
+recreateDismiss.addEventListener("click", () => dismissRecreate());
+recreateBox.append(recreateTitle, recreateList, recreateDismiss);
+onRecreateChange(() => {
+	if (pid) render();
+});
+
+/** The shown project's team, in the Equipo's order (the Manager is no one's). */
+function projectTeam(p: string): AcpAgentInfo[] {
+	return agents.filter((a) => a.projectId === p);
+}
+
+/** Why «Recrear los agentes…» is off for project `p`, in words, or null. */
+function recreateAllBlocked(p: string): string | null {
+	const busy = recreateBlocked();
+	if (busy) return `No se puede ahora: ${busy}.`;
+	const team = projectTeam(p);
+	if (team.length === 0) return "No hay agentes en este proyecto.";
+	const plan = planRecreate(team, (sid) => sessions.find((s) => s.sessionId === sid)?.status);
+	if (plan.go.length > 0) return null;
+	return `Ningún agente se puede recrear ahora: ${plan.skip.map((s) => `@${s.agent} ${s.reason}`).join("; ")}.`;
+}
+
+/** Recreate the agent `name` of the shown project (its ⋯, toolsView.ts). */
+export function recreateAgent(name: string): void {
+	const p = pid;
+	if (!p) return;
+	const one = () => projectTeam(p).find((a) => a.name === name) ?? null;
+	const a = one();
+	if (a) void recreateAgents(p, [a], one);
+}
+
+function recreateStepRow(s: RecreateStep): HTMLElement {
+	const tone =
+		s.state === "failed"
+			? "err"
+			: s.state === "done"
+				? "ok"
+				: s.state === "running"
+					? "busy"
+					: "idle";
+	const li = el("li", `rail-recreate-step tone-${tone}`);
+	li.dataset.agent = s.agent;
+	li.dataset.state = s.state;
+	li.append(
+		el("span", "rail-recreate-name", `@${s.agent}`),
+		" ",
+		el("span", "rail-recreate-words", stepWords(s)),
+	);
+	return li;
+}
+
+function paintRecreate(p: string): void {
+	const pr = recreateProgress();
+	const mine = pr && pr.projectId === p ? pr : null;
+	recreateBox.hidden = mine === null;
+	if (!mine) return;
+	recreateTitle.textContent = progressTitle(mine.steps);
+	recreateList.replaceChildren(...mine.steps.map(recreateStepRow));
+	recreateDismiss.hidden = mine.running;
+}
 
 const worksHead = sectionHead("Trabajos", "works");
 const worksList = el("ul", "rail-list rail-works");
@@ -402,7 +478,7 @@ foot.append(settingsBtn);
 
 // Placed first on a phone while the project has no agent (rail.css): adding
 // one is then the only next step.
-const teamSection = section(teamHead, teamList, teamNote);
+const teamSection = section(teamHead, teamList, teamNote, recreateBox);
 teamSection.classList.add("rail-section-team");
 
 const worksSection = section(worksHead, worksList, worksNote, closedToggle);
@@ -949,13 +1025,14 @@ function paint(): void {
 	olderToggle.setAttribute("aria-expanded", String(showOlder));
 
 	// Equipo; folded, its heading says only what waits for the person or failed (STA-11).
-	const team = agents.filter((a) => a.projectId === p);
+	const team = projectTeam(p);
 	const states = team.map((a) => ({ a, st: agentState(a) }));
 	syncChildren(
 		teamList,
 		states.map(({ a, st }) => row(`a:${a.name}`, [a.name, a.sessionId, st], () => agentRow(a, st))),
 	);
 	teamNote.hidden = team.length > 0;
+	paintRecreate(p);
 	scroll.classList.toggle("is-team-empty", agentsRead && team.length === 0);
 	teamNote.textContent = agentsRead ? "Sin agentes en este proyecto." : "Cargando…";
 	const asking = states.filter(({ st }) => st.tone === "warn").length;
@@ -1473,6 +1550,7 @@ function openSelector(): void {
 	const a = actions;
 	// «Recientes» (revisión 2 §7): up to 3 other topics / Herramientas.
 	const recent = offered().slice(0, 3);
+	const recreateWhy = recreateAllBlocked(current);
 	openActionMenu({
 		title: "Proyectos",
 		caption: recent.length ? "Recientes" : "Cambiar de proyecto",
@@ -1503,6 +1581,12 @@ function openSelector(): void {
 			{ id: "rename", label: "Renombrar…" },
 			{ id: "settings", label: "Ajustes del proyecto" },
 			{ id: "metrics", label: "Métricas de los agentes" },
+			{
+				id: "recreate",
+				label: "Recrear los agentes…",
+				enabled: recreateWhy === null,
+				...(recreateWhy ? { reason: recreateWhy } : {}),
+			},
 			{ id: "archive", label: "Archivar proyecto…", kind: "danger", sepBefore: true },
 		],
 		onPick: (id) => {
@@ -1510,6 +1594,12 @@ function openSelector(): void {
 			else if (id === "rename") a.renameProject(current);
 			else if (id === "settings") a.projectSettings(current);
 			else if (id === "metrics") navigateMetrics({ period: "7d", project: current });
+			else if (id === "recreate")
+				void recreateAgents(
+					current,
+					projectTeam(current),
+					(name) => projectTeam(current).find((x) => x.name === name) ?? null,
+				);
 			else if (id === "archive") a.archiveProject(current);
 			else if (id.startsWith("r:")) {
 				const e = recent[Number(id.slice(2))];

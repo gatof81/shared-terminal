@@ -456,13 +456,24 @@ delete** followed by a start:
 3. **Verify:** `docker inspect st-… --format '{{.Image}}'` shows the new image
    id.
 
+A project agent's session goes through the same two calls from its project's
+Equipo: «Recrear…» in the agent's ⋯, or «Recrear los agentes…» in the
+project's menu — one agent at a time, only agents with nothing running or
+queued (#1654). The chain runs in the page: closing it stops the chain, and an
+agent it left terminated is restored from its Terminal. Afterwards git over
+https to GitHub may fail until `gh auth setup-git` runs again in the session
+(see the global git configuration below).
+
 **Kept:** everything under the workspace, including the HOME state symlinked
 into it (Claude CLI state, `~/.ssh`, `~/.npm-global`); the uploads; the session's row
 and config.
 
 **Lost — everything that lived only in the container layer:**
-- the **git identity** (`~/.gitconfig`). The bootstrap writes it only at
-  create, and a start doesn't re-run it;
+- the **global git configuration** (`~/.gitconfig`): the identity the
+  bootstrap writes at create (a start doesn't re-run it) and the gh credential
+  helper `gh auth setup-git` left for github.com — `git push`/`fetch` over
+  https can fail until it runs again. A repo's own `.git/config` (an agent's
+  identity) and the gh login (`~/.config/gh`) are in the workspace and stay;
 - whatever **dotfiles** installed outside the workspace. The dotfiles stage
   also runs only at create;
 - packages installed with `apt` or anywhere else outside the workspace;

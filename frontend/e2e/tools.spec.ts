@@ -425,6 +425,7 @@ test.describe("Herramientas", () => {
 			/^Files · principal/,
 			/^Git · principal/,
 			/^Ajustes del agente/,
+			/^Recrear…/,
 		]);
 		await expect(menu.locator(".action-menu-sep")).toHaveCount(1);
 		await menu.getByRole("menuitem", { name: /^Git · principal/ }).click();

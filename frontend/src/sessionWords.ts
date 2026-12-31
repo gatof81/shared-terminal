@@ -1,6 +1,7 @@
 // sessionWords.ts — what a refused session start, stop or delete says, for
 // the session menu (sessionCore.ts) and the admin dashboard (admin.ts).
 
+import { ApiError } from "./http.js";
 import { errorText } from "./ui.js";
 
 /**
@@ -25,4 +26,17 @@ export function sessionRefusal(err: unknown, failed: string): string {
 	return e.status === 409 && e.code === null
 		? `${failed}: falló al prepararse (postCreate). Creala de nuevo para reintentar; el registro de arranque sigue disponible.`
 		: text;
+}
+
+/**
+ * Why a start failed, in a few words for a sentence that already says what to
+ * do next («Recrear», #1654): sessionRefusal's own advice («Volvé a intentar…»)
+ * would contradict it.
+ */
+export function startCause(err: unknown): string {
+	if (!(err instanceof ApiError) || err.status === 0) return "sin conexión con el servidor";
+	if (err.status >= 500) return "error del servidor";
+	if (err.status === 409 && err.code === null) return "falló al prepararse (postCreate)";
+	if (err.code === "busy") return "otra operación tiene tomada la sesión";
+	return `${err.code ?? err.status}`;
 }

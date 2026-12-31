@@ -71,6 +71,7 @@ import {
 } from "./router.js";
 import { maybeInjectSelectionHint } from "./selectionHint.js";
 import {
+	type SessionStatus as LifecycleStatus,
 	type SessionActionContext,
 	type SessionActionId,
 	sessionActions,
@@ -90,7 +91,7 @@ import {
 	setSessions,
 	updateTerminalControls,
 } from "./sessionState.js";
-import { sessionRefusal } from "./sessionWords.js";
+import { sessionRefusal, startCause } from "./sessionWords.js";
 import { badgeFor, clearAllBadges, clearBadge, recordOutput } from "./tabActivity.js";
 import { openTerminalSession, type SessionStatus } from "./terminal.js";
 import {
@@ -318,6 +319,41 @@ export async function runSessionAction(s: SessionInfo, id: SessionActionId): Pro
 			return;
 		}
 	}
+}
+
+/**
+ * «Recrear» an agent's session (#1654): a soft delete and, once it answers, a
+ * start — DEPLOYMENT «Applying a new image to a session». A terminated one only
+ * starts. The failure in words, or null; one at the start leaves the session
+ * terminated, restored from its Terminal (#1638).
+ */
+export async function recreateSession(
+	sessionId: string,
+	status: LifecycleStatus,
+): Promise<string | null> {
+	if (status !== "terminated") {
+		try {
+			await deleteSession(sessionId, false);
+		} catch (err) {
+			return sessionRefusal(err, "No se pudo terminar su sesión");
+		}
+		// Its tabs died with the container: the open terminal lets them go and,
+		// marked Files-only, refreshSessions re-opens it once it runs again.
+		if (activeSessionId === sessionId) {
+			disposeAllCurrentTerminals();
+			disconnectedTabId = null;
+			filesOnlySessionId = sessionId;
+		}
+		await refreshSessions();
+	}
+	try {
+		await startSession(sessionId);
+	} catch (err) {
+		await refreshSessions();
+		return `No se pudo poner en marcha (${startCause(err)}). Quedó terminada: restaurala desde su Terminal.`;
+	}
+	await refreshSessions();
+	return null;
 }
 
 // ── The terminal's tab row on a phone ───────────────────────────────────────

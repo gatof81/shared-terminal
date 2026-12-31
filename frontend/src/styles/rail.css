@@ -506,6 +506,43 @@ a.rail-row:focus-visible,
 .rail-archive-row .rail-row-title {
   color: var(--c-text-2);
 }
+/* «Recrear todos» (#1654): where the chain is, one line per agent. */
+.rail-recreate {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  font-size: var(--fs-xs);
+  color: var(--c-text-2);
+}
+.rail-recreate[hidden] {
+  display: none;
+}
+.rail-recreate-title {
+  margin: 0 0 2px;
+  color: var(--c-text);
+}
+.rail-recreate-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rail-recreate-step {
+  overflow-wrap: anywhere;
+}
+.rail-recreate-name {
+  color: var(--c-text);
+}
+.rail-recreate-step.tone-busy .rail-recreate-words {
+  color: var(--c-accent);
+}
+.rail-recreate-step.tone-err .rail-recreate-words {
+  color: var(--c-err-text);
+}
+.rail-recreate-step.tone-idle .rail-recreate-words {
+  color: var(--c-muted);
+}
+.rail-recreate .rail-recreate-dismiss {
+  padding: 0;
+}
 .rail-foot {
   display: flex;
   align-items: center;
