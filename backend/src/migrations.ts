@@ -1343,6 +1343,70 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("agent_works", "base_ref TEXT");
 		},
 	},
+	{
+		// Etapa 8C (#1751): the base of the Manager's requests to its projects —
+		// see ACP_MANAGER_REQUESTS_DDL. No path writes the two columns yet.
+		version: 68,
+		description:
+			"8C: reply_conversation_id, origin_root_id, manager_projects.can_send, projects.lead, a goal per request and project (#1751)",
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "reply_conversation_id TEXT");
+			await addColumnIfMissing("conversations", "origin_root_id INTEGER");
+			// Reading and asking are separate (#14754): being on the list still
+			// authorises only reading; asking a project is this, off by default.
+			await addColumnIfMissing("manager_projects", "can_send INTEGER NOT NULL DEFAULT 0");
+			// The agent that gets by default what reaches the project; NULL = none.
+			// No FK: an agent's name is checked when sending (PR 2), and only a
+			// common project gets one (its route goes through ownsProject).
+			await addColumnIfMissing("projects", "lead TEXT");
+			for (const sql of ACP_MANAGER_REQUESTS_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v68 (Etapa 8C, #1751). A Manager's request lives in a topic of the project
+ * it goes to (X, `conversations.origin_root_id` = the person's message it came
+ * from, one live topic per root and project) and its reply goes back to the
+ * person's conversation with the Manager (T, `reply_conversation_id`).
+ *
+ * The reply trigger is v46's with `COALESCE(reply_conversation_id,
+ * conversation_id)`: with the column empty — every request but a Manager's —
+ * it writes exactly what v46 wrote. With it set, the reply goes to T in T's
+ * project, without the request's task (X's board is not T's), and only while
+ * the request's project is still on the Manager's list: revoked, the result
+ * stays on the request, in X, where the person reads it. That condition is
+ * the list (reading), not `can_send`: turning asking off does not cut the
+ * reply of a request already running.
+ *
+ * A goal is unique per request AND project: a person's request the Manager
+ * takes to two projects opens one goal in each.
+ */
+const ACP_MANAGER_REQUESTS_DDL: readonly string[] = [
+	`CREATE INDEX IF NOT EXISTS idx_agent_messages_reply_conv ON agent_messages(owner_user_id, reply_conversation_id)
+	WHERE reply_conversation_id IS NOT NULL`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_origin_root ON conversations(owner_user_id, origin_root_id, project_id)
+	WHERE origin_root_id IS NOT NULL AND archived_at IS NULL`,
+	"DROP INDEX IF EXISTS idx_tasks_origin",
+	"CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_origin ON tasks(owner_user_id, project_id, origin_key) WHERE origin_key IS NOT NULL",
+	"DROP TRIGGER IF EXISTS trg_agent_message_reply",
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_message_reply
+	AFTER UPDATE OF state ON agent_messages
+	WHEN OLD.state = 'running' AND NEW.state = 'done' AND NEW.kind = 'request' AND NEW.notice = 0
+		AND EXISTS (SELECT 1 FROM acp_agents WHERE owner_user_id = NEW.owner_user_id AND name = NEW.from_id)
+		AND (NEW.reply_conversation_id IS NULL OR EXISTS (SELECT 1 FROM manager_projects
+			WHERE owner_user_id = NEW.owner_user_id AND project_id = NEW.project_id))
+	BEGIN
+		INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, context, root_id, conversation_id, task_id)
+		VALUES (NEW.owner_user_id, NEW.to_id, NEW.from_id, 'reply', NEW.id,
+			'Respuesta de @' || NEW.to_id || ' a tu mensaje #' || NEW.id || ':' || char(10) || char(10) || COALESCE(NEW.result_text, '(sin texto)'),
+			'pending',
+			CASE WHEN NEW.reply_conversation_id IS NULL THEN NEW.project_id
+				ELSE (SELECT project_id FROM conversations WHERE id = NEW.reply_conversation_id AND owner_user_id = NEW.owner_user_id) END,
+			MAX(NEW.depth - 1, 0), NEW.from_context, NEW.root_id,
+			COALESCE(NEW.reply_conversation_id, NEW.conversation_id),
+			CASE WHEN NEW.reply_conversation_id IS NULL THEN NEW.task_id END);
+	END`,
 ];
 
 /**

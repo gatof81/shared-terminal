@@ -10019,6 +10019,246 @@ describe("indexed reads: the Manager's GET /changes goes by index (8B, #1082)", 
 	});
 });
 
+describe("8C base (v68): a Manager's request's way back, its topic, a goal per request and project", () => {
+	const PT8 = "p-8t";
+	const PA = "p-8a";
+	const PB = "p-8b";
+	const SIDS: Record<string, string> = {
+		mgr8: "8c000000-0000-4000-8000-000000000001",
+		arqa: "8c000000-0000-4000-8000-000000000002",
+		arqb: "8c000000-0000-4000-8000-000000000003",
+	};
+	let t: string;
+	let x: string;
+	let root: number;
+	/** A request running in `to`'s session, as the Manager's send of PR 2 will write it (by SQL here). */
+	const running = (m: {
+		to: string;
+		project: string;
+		conv: string | null;
+		reply?: string | null;
+		task?: number | null;
+	}) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, started_at, slot,
+						project_id, conversation_id, root_id, depth, reply_conversation_id, task_id)
+					 VALUES (?, 'mgr8', ?, 'request', 'encargo', 'running', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1, ?, ?, ?, 1, ?, ?)`,
+				)
+				.run(OWNER, m.to, m.project, m.conv, root, m.reply ?? null, m.task ?? null).lastInsertRowid,
+		);
+	const repliesOf = (id: number) =>
+		db
+			.prepare(
+				"SELECT to_id, project_id, conversation_id, task_id, root_id, note FROM agent_messages WHERE reply_to = ? AND kind = 'reply'",
+			)
+			.all(id);
+	const settle = (agent: string, id: number, state: string) =>
+		call(as(agent), "POST", `/runner/messages/${id}/result`, { state, text: "hecho" });
+
+	beforeAll(async () => {
+		for (const [p, name] of [
+			[PT8, "Personal"],
+			[PA, "Proyecto A"],
+			[PB, "Proyecto B"],
+		])
+			db.prepare(
+				"INSERT INTO projects (project_id, owner_user_id, name, client_request_id, request_hash) VALUES (?, ?, ?, ?, 'h')",
+			).run(p, OWNER, name, `c-${p}`);
+		for (const [name, sid] of Object.entries(SIDS)) {
+			db.prepare(
+				"INSERT INTO sessions (session_id, user_id, name, container_name, status) VALUES (?, ?, ?, ?, 'running')",
+			).run(sid, OWNER, name, `st-${sid.slice(0, 12)}`);
+			const projectId = { mgr8: PT8, arqa: PA, arqb: PB }[name];
+			const a = await acp.create(sid, OWNER, name, { projectId });
+			tokens[name] = acp.tokenFor(a.agent_id);
+		}
+		const topic = async (projectId: string, n: number) =>
+			(
+				await call(owner, "POST", "/conversations", {
+					projectId,
+					title: `t${n}`,
+					clientRequestId: `8c000000-0000-4000-8000-10000000000${n}`,
+				})
+			).body.id as string;
+		t = await topic(PT8, 1);
+		x = await topic(PA, 2);
+		root = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id) VALUES (?, 'owner', 'mgr8', 'request', 'pedile a A y a B', 'done', ?, ?)",
+				)
+				.run(OWNER, PT8, t).lastInsertRowid,
+		);
+		db.prepare("INSERT INTO manager_projects (owner_user_id, project_id) VALUES (?, ?)").run(
+			OWNER,
+			PA,
+		);
+	});
+
+	it("v68 is recorded with its indexes; a topic's origin root is unique while live", () => {
+		expect(db.prepare("SELECT 1 FROM schema_migrations WHERE version = 68").get()).toBeTruthy();
+		const idx = (name: string) =>
+			(db.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(name) as { sql: string }).sql;
+		expect(idx("idx_tasks_origin")).toMatch(/\(owner_user_id, project_id, origin_key\)/);
+		expect(idx("idx_agent_messages_reply_conv")).toMatch(/WHERE reply_conversation_id IS NOT NULL/);
+		// Asking is off by default (reading and asking are separate); no project has a lead yet.
+		expect(
+			db
+				.prepare("SELECT can_send FROM manager_projects WHERE owner_user_id = ? AND project_id = ?")
+				.get(OWNER, PA),
+		).toEqual({ can_send: 0 });
+		expect(db.prepare("SELECT lead FROM projects WHERE project_id = ?").get(PA)).toEqual({
+			lead: null,
+		});
+		db.prepare("UPDATE conversations SET origin_root_id = ? WHERE id = ?").run(root, x);
+		const dup = db.prepare(
+			"INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash, origin_root_id) VALUES (?, ?, ?, 'otro', ?, 'h', ?)",
+		);
+		expect(() => dup.run("8c-dup-1", OWNER, PA, "8c-dup-1", root)).toThrow(/UNIQUE/);
+		// Another project under the same root, or the first one archived: allowed.
+		dup.run("8c-dup-2", OWNER, PB, "8c-dup-2", root);
+		db.prepare(
+			"UPDATE conversations SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+		).run("8c-dup-2");
+		dup.run("8c-dup-3", OWNER, PB, "8c-dup-3", root);
+		db.prepare("DELETE FROM conversations WHERE id IN ('8c-dup-2', '8c-dup-3')").run();
+	});
+
+	it("the reply goes back to T, in T's project, without the task; only while the project is on the list (reading, not can_send)", async () => {
+		const task = Number(
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, title, conversation_id, created_by, updated_by) VALUES (?, ?, 'de A', ?, 'owner', 'owner')",
+				)
+				.run(OWNER, PA, x).lastInsertRowid,
+		);
+		const sent = running({ to: "arqa", project: PA, conv: x, reply: t, task });
+		expect((await settle("arqa", sent, "done")).status).toBe(200);
+		expect(repliesOf(sent)).toEqual([
+			{
+				to_id: "mgr8",
+				project_id: PT8,
+				conversation_id: t,
+				task_id: null,
+				root_id: root,
+				note: null,
+			},
+		]);
+		expect(
+			db
+				.prepare(
+					"SELECT COUNT(*) AS n FROM agent_messages WHERE conversation_id = ? AND kind = 'reply'",
+				)
+				.get(x),
+		).toEqual({ n: 0 });
+		// Revoked: no reply, the result stays on the request, in X.
+		db.prepare("DELETE FROM manager_projects WHERE owner_user_id = ? AND project_id = ?").run(
+			OWNER,
+			PA,
+		);
+		const late = running({ to: "arqa", project: PA, conv: x, reply: t });
+		expect((await settle("arqa", late, "done")).status).toBe(200);
+		expect(repliesOf(late)).toEqual([]);
+		expect(
+			db.prepare("SELECT state, result_text FROM agent_messages WHERE id = ?").get(late),
+		).toEqual({
+			state: "done",
+			result_text: "hecho",
+		});
+		db.prepare("INSERT INTO manager_projects (owner_user_id, project_id) VALUES (?, ?)").run(
+			OWNER,
+			PA,
+		);
+		db.prepare("UPDATE tasks SET status = 'done' WHERE id = ?").run(task);
+	});
+
+	it("an unfinished request tells the Manager in T, once", async () => {
+		const failing = running({ to: "arqa", project: PA, conv: x, reply: t });
+		await call(as("arqa"), "POST", `/runner/messages/${failing}/result`, {
+			state: "failed",
+			note: "boom",
+		});
+		expect(repliesOf(failing)).toEqual([
+			{
+				to_id: "mgr8",
+				project_id: PT8,
+				conversation_id: t,
+				task_id: null,
+				root_id: root,
+				note: "unfinished:failed",
+			},
+		]);
+	});
+
+	it("T with a request out is in use: archive and delete are 409 request-out until it ends", async () => {
+		const out = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id, root_id, depth, reply_conversation_id) VALUES (?, 'mgr8', 'arqa', 'request', 'encargo', 'pending', ?, ?, ?, 1, ?)",
+				)
+				.run(OWNER, PA, x, root, t).lastInsertRowid,
+		);
+		// The replies of the cases above, read by the Manager.
+		db.prepare(
+			"UPDATE agent_messages SET state = 'done' WHERE conversation_id = ? AND state = 'pending'",
+		).run(t);
+		const inUse = { error: "in-use", reasons: ["request-out"] };
+		const archive = await call(owner, "POST", `/conversations/${t}/archive`);
+		expect([archive.status, archive.body]).toEqual([409, inUse]);
+		db.prepare(
+			"UPDATE conversations SET archived_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
+		).run(t);
+		const del = await call(owner, "DELETE", `/conversations/${t}`);
+		expect([del.status, del.body]).toEqual([409, inUse]);
+		db.prepare("UPDATE agent_messages SET state = 'running' WHERE id = ?").run(out);
+		expect((await call(owner, "DELETE", `/conversations/${t}`)).status).toBe(409);
+		// X, where the request lives, is held by its own message as before.
+		expect((await call(owner, "POST", `/conversations/${x}/archive`)).body).toEqual({
+			error: "in-use",
+			reasons: ["message-active"],
+		});
+		// Ended (failed, so that no trigger reply lands in T meanwhile): T is free.
+		db.prepare("UPDATE agent_messages SET state = 'failed' WHERE id = ?").run(out);
+		db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(t);
+		expect((await call(owner, "POST", `/conversations/${t}/archive`)).status).toBe(200);
+		db.prepare("UPDATE conversations SET archived_at = NULL WHERE id = ?").run(t);
+	});
+
+	it("request-out reads by its partial index", () => {
+		const plan = (
+			db
+				.prepare(
+					`EXPLAIN QUERY PLAN SELECT 1 FROM conversations c WHERE c.owner_user_id = ? AND c.id = ? AND EXISTS (SELECT 1 FROM agent_messages a WHERE a.owner_user_id = c.owner_user_id AND a.reply_conversation_id = c.id
+						AND a.state IN ('pending', 'running'))`,
+				)
+				.all(OWNER, t) as Array<{ detail: string }>
+		).map((r) => r.detail);
+		expect(plan.join("\n")).toMatch(
+			/USING INDEX idx_agent_messages_reply_conv \(owner_user_id=\? AND reply_conversation_id=\?\)/,
+		);
+	});
+
+	it("one goal per request AND project: A and B under one root get one each; repeating in A gets A's", async () => {
+		const toA = running({ to: "arqa", project: PA, conv: x, reply: t });
+		const toB = running({ to: "arqb", project: PB, conv: null, reply: t });
+		const a = await call(as("arqa"), "POST", "/tasks", { goal: true, title: "Objetivo A" });
+		const b = await call(as("arqb"), "POST", "/tasks", { goal: true, title: "Objetivo B" });
+		expect([a.status, b.status]).toEqual([201, 201]);
+		expect(a.body).toMatchObject({ projectId: PA, originKey: `m:${root}`, coordinator: "arqa" });
+		expect(b.body).toMatchObject({ projectId: PB, originKey: `m:${root}`, coordinator: "arqb" });
+		const again = await call(as("arqa"), "POST", "/tasks", { goal: true, title: "otra vez" });
+		expect(again.status).toBe(200);
+		expect(again.body).toMatchObject({ id: a.body.id, existing: true });
+		for (const [agent, id] of [
+			["arqa", toA],
+			["arqb", toB],
+		] as const)
+			await settle(agent, id, "done");
+	});
+});
+
 describe("every write publishes: who writes agent_messages, agent_questions and acp_agents", () => {
 	// The check after each case sees only the paths these cases drive. This one
 	// sees the source: a module that starts writing one of the three tables

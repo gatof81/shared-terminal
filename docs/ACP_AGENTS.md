@@ -882,7 +882,8 @@ transaction across calls, and a requeue or a runner's write can land between two
   `pending`/`running`), `question-open` (a question of its messages `open`/`answered`), `work-open` (a work
   with that `conversation_id` not `cleaned`), `task-open` (a task with that `conversation_id` not `done`), `wait-open` (an external wait declared in it
   still `open`, or `met`/`expired` with its result not yet delivered — the delivery is written into the
-  wait's topic, #345).
+  wait's topic, #345), `request-out` (a Manager's request sent from it, `reply_conversation_id`, still
+  `pending`/`running`: its reply is written back into it).
   Deleted, in this order: the questions of its messages → its messages (every message, including
   unreviewed interruptions and recovery reports) → the topic's row, last, only once no message names it.
   The row is what a retry needs, so a failure half way is finished by the same verb; once the row is gone
@@ -1021,9 +1022,10 @@ The person may also start a root with `budgetLimit` (0–10000) instead of `ACP_
 `goal: true` from an agent creates THE goal of the person's request it is running. Its identity is
 computed by the backend from the running message — never an argument: the chain's root (through the
 interrupted message, for a recovery report), `c:<client_id>` when it has one (a post to several agents
-or to «Todo el equipo» shares it) or `m:<id>`. `UNIQUE (owner, origin_key)`: the second agent (or a
-concurrent one) gets the existing goal — 200, `existing: true`, with its `coordinator` — and nothing is
-created. The person reaches the same goal with `originMessageId` (any row of the request). The
+or to «Todo el equipo» shares it) or `m:<id>`. `UNIQUE (owner, project, origin_key)`: the second agent
+of the project (or a concurrent one) gets the existing goal — 200, `existing: true`, with its
+`coordinator` — and nothing is created. A request that reaches two projects (the Manager's, Etapa 8C)
+opens one goal in each. The person reaches the same goal with `originMessageId` (any row of the request). The
 coordinator of an agent's root is that agent; the person may name one, or none.
 
 ### Who may do what

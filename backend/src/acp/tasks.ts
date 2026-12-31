@@ -921,15 +921,13 @@ export class AcpTasks {
 			this.publish(created);
 			return { task: created, created: true };
 		}
-		// Only the origin key can conflict: the goal of that request exists.
+		// Only the origin key can conflict: the goal of that request in this project exists.
 		const prior = await dbQuery<TaskRow>(
-			"SELECT * FROM tasks WHERE owner_user_id = ? AND origin_key = ?",
-			[ownerUserId, origin?.key ?? null],
+			"SELECT * FROM tasks WHERE owner_user_id = ? AND project_id = ? AND origin_key = ?",
+			[ownerUserId, projectId, origin?.key ?? null],
 		);
 		const existing = prior.results[0];
 		if (!existing) throw new Error("task insert returned nothing");
-		if (existing.project_id !== projectId)
-			throw new TaskError(409, "origin-other-project", { id: existing.id });
 		return { task: existing, created: false };
 	}
 
