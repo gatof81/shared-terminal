@@ -18,7 +18,7 @@ Documentos de la etapa, en esta carpeta:
 | [`caracterizacion.md`](./caracterizacion.md) | Los 24 escenarios de la frontera actual y sus tests | 1 |
 | [`lab-memoria.md`](./lab-memoria.md) | Laboratorio de memoria y contexto, con la matriz de garantías | 2, 3 |
 | [`equipo-sin-repo.md`](./equipo-sin-repo.md) | Un equipo de servicios sin repositorio Git | 4 |
-| [`defecto-directo.md`](./defecto-directo.md) | El mensaje directo entre proyectos, evaluado como defecto | 5 |
+| registrado fuera del repo (#1689) | El mensaje directo entre proyectos, evaluado como defecto | 5 |
 | [`../decisiones.md`](../decisiones.md) | Decisiones de la persona (D1–D13) y análisis de sus cuatro observaciones | 6, 7 |
 
 ## 0. Resumen
@@ -33,8 +33,8 @@ Documentos de la etapa, en esta carpeta:
    específico de un producto va al conocimiento de Shared Terminal, no a la memoria del agente) y, si
    algún día hace falta, con un cambio chico en el runner. No recomiendo construirlo ahora (§6).
 4. **Hay un defecto de aislamiento entre sesiones simultáneas de un mismo agente** (bug #1696). Es
-   anterior a esta iniciativa y hoy tiene un solo camino de entrada, que es el mensaje directo sin tema.
-   Para la Etapa 1 es una condición de diseño. El detalle va en un anexo privado (§7).
+   anterior a esta iniciativa y existe con independencia de ella. Para la Etapa 1 es una condición de
+   diseño. El detalle va en un anexo privado (§7).
 5. **El mensaje directo entre proyectos conviene cerrarlo antes del resto de la Etapa 1**, en un cambio
    propio y chico (§5).
 6. **Cinco ajustes a la v3.1** (§8) y un plan de la Etapa 1 con el mismo tamaño, reordenado (§9).
@@ -50,10 +50,8 @@ Detalle: [`caracterizacion.md`](./caracterizacion.md). En `main` desde el PR #15
   - **«se conserva»** (4 casos): redacción de secretos de todos los proyectos en los dos sentidos, esperas
     externas solo del proyecto propio, agente sin proyecto sin tablero ni conocimiento, cancelar solo quien
     envió. Si uno falla en la Etapa 1, es una regresión.
-  - **«cambia en la Etapa 1»** (11 casos): el mensaje directo entre proyectos por sus cinco caminos y lo
-    que arrastra (sin alcance, sin tarea, sin presupuesto de tarea, sesión sin tema del destino). Está
-    fijado como es hoy **para que el cambio se vea en el diff; no es un requisito**. Incluye el atajo
-    desde un tema por el tablero, que antes era una deducción y ahora está probado **[C]**.
+  - **«cambia en la Etapa 1»** (11 casos): el mensaje directo entre proyectos. Está fijado como es hoy
+    **para que el cambio se vea en el diff; no es un requisito**.
 - **Lo que no se pudo escribir todavía:** las pruebas de la relación (revocar durante un envío, primer
   pedido simultáneo, lectura de archivos por relación). La tabla de relaciones no existe hasta la Etapa 1
   y crearla estaba fuera de lo autorizado. Quedan como especificación de los tests de la 1·1 a la 1·3
@@ -129,22 +127,14 @@ textos se arreglan antes de poner un equipo sin repo a trabajar, no antes.
 
 ## 5. El mensaje directo entre proyectos (entregable 5)
 
-Detalle: [`defecto-directo.md`](./defecto-directo.md).
+Detalle: registrado fuera del repo (#1689).
 
-- **Qué es [C]:** un agente que trabaja un mensaje **sin tema** puede escribirle a un agente de otro
-  proyecto. Sale sin tema, sin tablero y sin presupuesto de tarea; la persona solo lo ve en el Archivo.
-- **Por dónde se llega:** el chat individual, el Project Chat viejo, un agente sin proyecto, la
-  continuación de una tarea creada desde el tablero (un atajo desde un tema, probado en la Etapa 0) y la
-  cascada de un directo ya iniciado.
-- **Severidad: SHOULD-FIX.** No cruzan secretos ni archivos y no hay un tercero. Pero saca trabajo de la
-  vista de la persona, y es hoy la única puerta de entrada del defecto de §7.
-- **Nadie depende de él legítimamente** por diseño: ni el Manager, ni las conversaciones de la persona, ni
-  las respuestas. Queda una incógnita: hay un agente sin proyecto además del Manager y no se sabe si le
-  escribe a otros.
-- **[R] Cerrarlo en un cambio propio, antes de la 1·1.** Es una condición en una ruta y los tests de la
-  Etapa 0 invertidos; sin migración. El costo: hasta que exista la 1·2 no hay ningún camino entre
-  proyectos y la persona pasa esos pedidos a mano. **Es un cambio de comportamiento productivo: necesita
-  la autorización de la persona y un release.**
+- **Severidad: SHOULD-FIX.**
+- **[R] Cerrarlo en un cambio propio, antes de la 1·1.** Por qué: saca trabajo de la vista de la persona;
+  nadie depende de él por diseño; no tiene migración (es una condición en una ruta y los tests de la
+  Etapa 0 invertidos). El costo: hasta que exista la 1·2 no hay ningún camino entre proyectos y la
+  persona pasa esos pedidos a mano. **Es un cambio de comportamiento productivo: necesita la
+  autorización de la persona y un release.**
 - **La medición de uso no se corrió.** La persona la autorizó (solo conteos agregados), pero el operador
   no tiene una vía de lectura de la base. La consulta está preparada y probada sobre una base de juguete.
   Queda como una acción de la persona, opcional: sin ella la recomendación es la misma (§12).
@@ -194,8 +184,7 @@ biblioteca del proyecto, hasta que la persona decida su resolución.
   slot no aplica, salvo un borde sin probar.
 - **Cómo se sabe:** por lectura del código, eslabón por eslabón **[C]**. La cadena completa **no se
   ejecutó** **[S]**. No se expusieron credenciales reales.
-- **Hoy:** existe con independencia de esta iniciativa. Su único camino de entrada actual es el mensaje
-  directo sin tema: cerrarlo (§5) lo deja sin entrada.
+- **Hoy:** existe con independencia de esta iniciativa.
 - **Para la Etapa 1:** es una condición de diseño. La regla de «ejecución ajena» (un salto, publicación de
   conocimiento, y más adelante secretos por relación) **no puede apoyarse solo en saber qué sesión actúa**.
 - **[R]** No corregirlo antes de la Etapa 1. Aceptarlo como riesgo residual **con condiciones** que no
@@ -247,7 +236,7 @@ y 4 dentro de PR que ya existían. **Nada de esto está autorizado.**
 
 | PR | Contenido | Depende de | Criterios de aceptación |
 | --- | --- | --- | --- |
-| **1·0** (antes 1·6) Cierre del directo | Un agente no le escribe a otro proyecto sin tema; un agente sin proyecto cuenta como otro proyecto | — | Los casos «cambia en la Etapa 1» de la caracterización pasan a esperar el rechazo; los «se conserva», intactos; las respuestas de directos ya en cola siguen llegando. Release propio |
+| **1·0** (antes 1·6) Cierre del directo | Cierre del mensaje directo entre proyectos | — | Los casos «cambia en la Etapa 1» de la caracterización pasan a esperar el rechazo; los «se conserva», intactos; las respuestas de directos ya en cola siguen llegando. Release propio |
 | **1·1** Modelo | Migración única de la etapa (relación, las seis columnas), ruta de la persona para crear y borrar relaciones, origen de objetivo por mensaje y proyecto | 1·0 | Migración aditiva salvo el trigger de respuesta, que se comporta igual que hoy con la columna vacía; la imagen anterior corre sobre la base migrada; solo la persona escribe relaciones |
 | **1·2** Pedir | Tema derivado, relación comprobada en el propio envío, respuesta al tema de origen, aviso de «no terminó», un salto (también por el tablero), encabezado con origen, frase de memoria y conocimiento de §6.1 | 1·1 | Sin relación, rechazo sin escribir nada; un solo tema derivado con dos primeros pedidos simultáneos; la respuesta vuelve al tema de origen; un segundo salto se rechaza por mensaje y por tablero; toda escritura publica su evento |
 | **1·3** Revocar y leer | Revocar o archivar hace fallar lo pendiente en la misma transacción; aviso fijo tras revocar (ajuste 1); lectura de archivos por relación; origen en el conocimiento y exclusión de la oferta automática (ajuste 2) | 1·2 | Carrera «revocar mientras entra un envío»: o entra y falla con aviso, o se rechaza, nunca queda entregable; respuesta posterior a revocar: una sola fila en origen, con el aviso, y ninguna hacia quien pidió en el destino; archivos no incorporados dejan de leerse |
@@ -301,7 +290,7 @@ Al 2026-12-31:
 | #1546 | Pruebas de caracterización y `caracterizacion.md` | En `main` |
 | #1547, #1550 | `equipo-sin-repo.md` y su test | En `main` |
 | #1548 | `decisiones.md` | En `main` |
-| #1551 | `defecto-directo.md` | En `main` |
+| #1551 | Evaluación del mensaje directo, registrada fuera del repo (#1689) | Entró en `main` y salió con el #1569 |
 | #1553 | `lab-memoria.md` y los scripts del laboratorio | En `main` |
 | #1568 | `informe-etapa-0.md` | Este PR |
 
