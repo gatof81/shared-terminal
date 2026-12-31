@@ -300,10 +300,10 @@ Al 2026-12-31:
 | #1542, #1543, #1544, #1545 | Los seis documentos de la Fase 0 | En `main` |
 | #1546 | Pruebas de caracterización y `caracterizacion.md` | En `main` |
 | #1547, #1550 | `equipo-sin-repo.md` y su test | En `main` |
-| #1548 | `decisiones.md` | Abierto, revisado, CI en verde |
-| #1551 | `defecto-directo.md` | Abierto, revisado, CI en verde |
-| #1553 | `lab-memoria.md` y los scripts del laboratorio | Abierto, revisado; una corrida de CI por repetir |
-| (este) | `informe-etapa-0.md` | Por abrir |
+| #1548 | `decisiones.md` | En `main` |
+| #1551 | `defecto-directo.md` | En `main` |
+| #1553 | `lab-memoria.md` y los scripts del laboratorio | En `main` |
+| #1568 | `informe-etapa-0.md` | Este PR |
 
 Un PR anterior del laboratorio se cerró sin integrar y se reemplazó por el #1553, que no lleva el detalle
 del defecto de §7.
