@@ -358,17 +358,15 @@ La respuesta normal de un encargo en vuelo vuelve a T (el trigger vive en la bas
 - **El aviso de «no terminó» o cancelado lo escribe el código, no el trigger** (hallazgo de
   `@developer` en la revisión): con la imagen anterior copia el tema del pedido, así que un encargo
   en vuelo que falle o se cancele le avisaría al Manager en X, en una sesión con alcance del
-  proyecto. Por eso el rollback tiene **una compuerta**, en la puerta de operaciones del kit (la
-  comprobación de mensajes abiertos de `ops/kit/lib/common.sh`, que usan `rollback-check` y
-  `rollback`): **frena si hay un encargo abierto** —un mensaje con `reply_conversation_id` en
-  `pending` o `running`— y lo nombra como encargo. Dos cuidados (hallazgo de `@ops`): frena
-  **también con la pausa de tomas**, que hoy deja pasar lo que está en cola como informativo (un
-  encargo en cola correría después con la imagen anterior); y tiene guarda para una base anterior a
-  v67, donde la columna no existe. `st-ops` no lee la base por su cuenta: la comprobación vive en
-  el kit, con su test en `ops/kit/tests`, y se instala con la actualización del kit.
-  Para destrabarla, la persona apaga el permiso de encargar (lo que hace fallar lo que está en
-  cola, §4.6) y se espera a lo que corre. **Mientras el kit nuevo no esté instalado:** apagar el
-  permiso de encargar y que la persona confirme que no hay encargos abiertos antes de volver atrás.
+  proyecto. La respuesta normal vuelve bien y no se pierde ni se filtra nada: es un aviso fuera de
+  lugar, de una sola release. **No lleva compuerta en el kit**: exigiría excepciones (backend
+  caído, imagen destino que ya tiene 8C) para cubrir un efecto menor, y un rollback de emergencia
+  no puede quedar trabado por esto. Queda así:
+  - **Rollback planificado** a la imagen anterior a 8C: antes, la persona apaga «Puede encargarle
+    trabajo» en todos los proyectos (lo que está en cola falla y avisa en T, §4.6); `@ops` lo
+    recuerda en el pedido de rollback.
+  - **Rollback de emergencia o automático:** se acepta el efecto.
+  - Queda escrito en el procedimiento de rollback de `docs/DEPLOYMENT.md` con el PR 2.
 - Dos objetivos de proyectos distintos bajo una misma raíz, que el código viejo no esperaba: su
   relectura puede devolver `origin-other-project` en un reintento. Se acepta.
 
@@ -379,7 +377,7 @@ Se prueba antes del deploy con la imagen anterior sobre la base migrada.
 | PR | Contenido | Talla | Deploy |
 | --- | --- | --- | --- |
 | **1** | La base común: v67 completa; origen de objetivo por proyecto (§4.5) con su documentación; trigger y `noticeUnfinished` con `COALESCE`; `request-out` en `BUSY`. **Ningún camino escribe todavía las columnas nuevas** | S–M | Backend |
-| **2** | El envío del Manager (§4.1), el tema X (§4.3), la revocación (§4.6), el dato `encargo` del reclamo y el encabezado (§4.2), `again` y `--project` en `st send`, hook y protocolo (§4.8), las lecturas de §4.7 y `st encargos`, el permiso de encargar (§4.10) y el responsable (§4.11) en sus rutas, la línea de encargos hermanos (§4.12), la compuerta de rollback del kit con su test (§5); N2 reescrito; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md` | **M–L**, el delicado. Si crece, se parte en 2a (envío, tema, vuelta, revocación) y 2b (lecturas, responsable, permiso en rutas) | Backend + runner |
+| **2** | El envío del Manager (§4.1), el tema X (§4.3), la revocación (§4.6), el dato `encargo` del reclamo y el encabezado (§4.2), `again` y `--project` en `st send`, hook y protocolo (§4.8), las lecturas de §4.7 y `st encargos`, el permiso de encargar (§4.10) y el responsable (§4.11) en sus rutas, la línea de encargos hermanos (§4.12), la nota de rollback de §5 en `docs/DEPLOYMENT.md`; N2 reescrito; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md` | **M–L**, el delicado. Si crece, se parte en 2a (envío, tema, vuelta, revocación) y 2b (lecturas, responsable, permiso en rutas) | Backend + runner |
 | **3** | Interfaz (§4.9), el interruptor de §4.10 y el selector de §4.11, sobre el backend mock de e2e | M | Pages, al mergear |
 | **4** | Solo si hace falta: ajustes que salgan de la validación de `@qa` | S | — |
 
@@ -390,7 +388,7 @@ Se prueba antes del deploy con la imagen anterior sobre la base migrada.
   `manager-no-send`; el PR 2 ajusta ese caso.
 - **Una sola release de backend si coincide con otra migración en curso** (el PR #1562 lleva una):
   el que mergee segundo toma el número siguiente, y la actualización del kit de operación (#1749)
-  va antes de la release e incluye la compuerta de §5.
+  va antes de la release. 8C no agrega nada al kit.
 - Como el permiso de encargar nace apagado, el deploy no cambia nada hasta que la persona lo
   encienda en un proyecto: ese es el momento en que 8C empieza a existir en producción.
 
