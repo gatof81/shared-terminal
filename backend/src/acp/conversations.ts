@@ -90,7 +90,13 @@ export interface ConversationRow {
  * Why a topic cannot be deleted yet (409 `in-use`): something of it is still
  * being worked on, or waits for the person, or names it.
  */
-type InUseReason = "message-active" | "question-open" | "work-open" | "task-open" | "wait-open";
+type InUseReason =
+	| "message-active"
+	| "question-open"
+	| "work-open"
+	| "task-open"
+	| "wait-open"
+	| "request-out";
 
 /** Why a topic of a batch was left as it was (`{done, skipped}`). */
 type SkipReason = InUseReason | "not-found" | "not-archived" | "retry";
@@ -130,6 +136,11 @@ const BUSY: Record<InUseReason, string> = {
 	"wait-open": `EXISTS (SELECT 1 FROM external_waits w INDEXED BY idx_external_waits_conv_undelivered
 		WHERE w.owner_user_id = c.owner_user_id AND w.conversation_id = c.id AND w.delivery IS NULL
 		AND w.state IN ('open', 'met', 'expired'))`,
+	// A Manager's request sent from this topic (T) to a project's topic, not
+	// finished: its reply or notice is written back here (v68), so the topic
+	// must still exist when it lands.
+	"request-out": `EXISTS (SELECT 1 FROM agent_messages a WHERE a.owner_user_id = c.owner_user_id AND a.reply_conversation_id = c.id
+		AND a.state IN ('pending', 'running'))`,
 };
 const REASONS = Object.keys(BUSY) as InUseReason[];
 const FREE = `NOT (${REASONS.map((k) => BUSY[k]).join(" OR ")})`;

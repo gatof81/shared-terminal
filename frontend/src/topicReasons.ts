@@ -26,6 +26,8 @@ export function reasonText(r: SkipReason, n = 1): string {
 					: "tiene una tarea sin terminar";
 		case "wait-open":
 			return "tiene una espera de GitHub sin cumplir";
+		case "request-out":
+			return "tiene un encargo del Manager sin terminar";
 		case "not-archived":
 			return "no está archivado: archivalo antes de eliminarlo";
 		case "not-found":

@@ -2087,6 +2087,8 @@ export interface AcpMessage {
 	context?: string | null;
 	/** The topic (v27): null = the Archive (direct, or the old Project Chat). */
 	conversation_id?: string | null;
+	/** A Manager's request (v68): the person's conversation its reply goes back to. */
+	reply_conversation_id?: string | null;
 	/** Sent to the whole team ("Todo el equipo"): 1 on each row of that post. */
 	team?: number | null;
 	/** An `uncertain` run the person marked reviewed ("Dar por revisada"). */
@@ -2610,6 +2612,7 @@ export type SkipReason =
 	| "work-open"
 	| "task-open"
 	| "wait-open"
+	| "request-out"
 	| "not-found"
 	| "not-archived"
 	| "retry"

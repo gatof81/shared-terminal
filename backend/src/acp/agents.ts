@@ -280,6 +280,8 @@ export interface MessageRow {
 	root_id: number | null;
 	/** The conversation (v27) it belongs to; NULL = the Archive (before conversations). */
 	conversation_id: string | null;
+	/** A Manager's request (v68): the person's conversation (T) its reply goes back to; NULL = its own. */
+	reply_conversation_id: string | null;
 	/** 1 = the person sent it to "the whole team" (one row per agent, resolved at send). */
 	team: number;
 	/** The person reviewed this `uncertain` run without requeueing it (v27). */
@@ -2514,13 +2516,17 @@ export class AcpAgents {
 				'No lo repitas ni lo reenvíes por tu cuenta: puede haber tenido efectos, y si se reintenta lo decide la persona. ' ||
 				'Decí en tu respuesta que ese pedido no terminó y seguí solo con lo que no dependa de él.'
 				END,
-				'pending', m.project_id, MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END,
+				-- A Manager's request (v68) tells it in the person's conversation T, as its reply would.
+				'pending', CASE WHEN m.reply_conversation_id IS NULL THEN m.project_id
+					ELSE (SELECT t.project_id FROM conversations t WHERE t.id = m.reply_conversation_id AND t.owner_user_id = m.owner_user_id) END,
+				MAX(m.depth - 1, 0), CASE WHEN m.cancelled_at IS NOT NULL THEN 'unfinished:cancelled' ELSE 'unfinished:' || COALESCE(?3, m.state) END,
 				-- A notice does not keep its work open (#518, works.ts busy): sent from a
 				-- work closed since, what it says back goes to the sender's topic instead.
 				CASE WHEN m.notice = 1 AND NOT EXISTS (SELECT 1 FROM agent_works w
 					WHERE w.owner_user_id = m.owner_user_id AND w.id = m.from_context AND w.state = 'active') THEN NULL
 					ELSE m.from_context END,
-				m.root_id, m.conversation_id, m.task_id
+				m.root_id, COALESCE(m.reply_conversation_id, m.conversation_id),
+				CASE WHEN m.reply_conversation_id IS NULL THEN m.task_id END
 			 FROM agent_messages m
 			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND (m.state IN ('failed', 'uncertain') OR (?3 IS NOT NULL AND m.state = 'running'))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)

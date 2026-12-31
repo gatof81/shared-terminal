@@ -592,7 +592,7 @@ describe("cambia en la Etapa 1: comportamiento de hoy, fijado como está (no es 
 		await settle("a-dev", m.id);
 	});
 
-	it("hoy el agente que trabaja un directo de otro proyecto recibe 409 origin-other-project al abrir un objetivo (el de la raíz es de Producto A)", async () => {
+	it("8C (#1751): el agente que trabaja un directo de otro proyecto abre SU objetivo, en su proyecto, bajo la misma raíz", async () => {
 		const inMarketing = () =>
 			db.prepare("SELECT COUNT(*) AS n FROM tasks WHERE project_id = ?").get(PM) as { n: number };
 		const before = inMarketing();
@@ -609,9 +609,10 @@ describe("cambia en la Etapa 1: comportamiento de hoy, fijado como está (no es 
 			goal: true,
 			title: "Objetivo Marketing",
 		});
-		expect(theirs.status).toBe(409);
-		expect(theirs.body).toMatchObject({ error: "origin-other-project", id: goalId });
-		expect(inMarketing()).toEqual(before);
+		expect(theirs.status).toBe(201);
+		expect(theirs.body).toMatchObject({ projectId: PM, originKey: goal.body.originKey });
+		expect(theirs.body.id).not.toBe(goalId);
+		expect(inMarketing().n).toBe(before.n + 1);
 		await settle("m-svc", c.id);
 		await settle("a-lead", m.id);
 	});

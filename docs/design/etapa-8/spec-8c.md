@@ -41,7 +41,7 @@ Manager, X = el tema del proyecto destino).
 8. El Manager **consulta sus encargos** (pendientes, hechos, cancelados, fallidos) con una lectura
    del backend, no de memoria, y en cada turno ve el estado de los demás encargos del mismo
    pedido, para consolidar (§4.7, §4.12).
-9. Una migración (v67): cuatro columnas, dos índices nuevos, un índice reemplazado y el trigger de
+9. Una migración (v68; la v67 la tomó #1562): cuatro columnas, dos índices nuevos, un índice reemplazado y el trigger de
    respuesta reescrito de modo que, con la columna nueva vacía, es idéntico al actual.
 10. Cuatro PR: dos de backend (una sola release, con GO), uno de interfaz y uno eventual de
     ajustes.
@@ -333,7 +333,7 @@ Cómo funciona con lo que ya existe **[C]**, sin nada nuevo salvo el último pun
 Qué **no** hace 8C: esperar a que estén todas para despertar una sola vez, ni un plazo tras el cual
 avise que un proyecto no contestó. Ver §8.
 
-## 5. Migración v67
+## 5. Migración v68
 
 Una sola, con el backend del PR 1. Sin reconstruir tablas.
 
@@ -376,7 +376,7 @@ Se prueba antes del deploy con la imagen anterior sobre la base migrada.
 
 | PR | Contenido | Talla | Deploy |
 | --- | --- | --- | --- |
-| **1** | La base común: v67 completa; origen de objetivo por proyecto (§4.5) con su documentación; trigger y `noticeUnfinished` con `COALESCE`; `request-out` en `BUSY`. **Ningún camino escribe todavía las columnas nuevas** | S–M | Backend |
+| **1** | La base común: v68 completa; origen de objetivo por proyecto (§4.5) con su documentación; trigger y `noticeUnfinished` con `COALESCE`; `request-out` en `BUSY`. **Ningún camino escribe todavía las columnas nuevas** | S–M | Backend |
 | **2** | El envío del Manager (§4.1), el tema X (§4.3), la revocación (§4.6), el dato `encargo` del reclamo y el encabezado (§4.2), `again` y `--project` en `st send`, hook y protocolo (§4.8), las lecturas de §4.7 y `st encargos`, el permiso de encargar (§4.10) y el responsable (§4.11) en sus rutas, la línea de encargos hermanos (§4.12), la nota de rollback de §5 en `docs/DEPLOYMENT.md`; N2 reescrito; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md` | **M–L**, el delicado. Si crece, se parte en 2a (envío, tema, vuelta, revocación) y 2b (lecturas, responsable, permiso en rutas) | Backend + runner |
 | **3** | Interfaz (§4.9), el interruptor de §4.10 y el selector de §4.11, sobre el backend mock de e2e | M | Pages, al mergear |
 | **4** | Solo si hace falta: ajustes que salgan de la validación de `@qa` | S | — |
