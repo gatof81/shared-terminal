@@ -3,6 +3,7 @@
  * session reads, before every message, about the message and the agent's
  * other runs (inv-sesiones-slots §1.7).
  */
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -106,6 +107,29 @@ describe("the prompt's header", () => {
 		expect(h).toContain("…");
 		// What the task and the three other runs add, whatever their titles.
 		expect(h.length - plain.length).toBeLessThanOrEqual(500);
+	});
+
+	// E0·1 (#1686): today's header of a direct and how the runner joins it to the
+	// body. Pinned as it is, not as a requirement: Etapa 1 rewrites it.
+	it("cambia en la Etapa 1: hoy el encabezado de un directo dice «mensaje directo», no depende del cuerpo, y el runner pone el cuerpo debajo tal cual", async () => {
+		const { marker } = await load();
+		// As the claim leaves a direct (routes/acp.ts withContext): no topic, no project, no task.
+		const direct = {
+			id: 9001,
+			from_id: "fuera",
+			kind: "request",
+			conversation: null,
+			project: null,
+			context: null,
+			work: null,
+			task: null,
+			alsoRunning: [],
+			body: "hola",
+		};
+		expect(marker(direct, cwdOf, NOW)).toBe("[st-msg #9001 de @fuera · mensaje directo]");
+		expect(marker({ ...direct, body: "" }, cwdOf, NOW)).toBe(marker(direct, cwdOf, NOW));
+		const runner = readFileSync(path.resolve(__dirname, "../../../acp-runtime/runner.mjs"), "utf8");
+		expect(runner).toMatch(/text: `\$\{headerOf\(.*\)\}\\n\$\{msg\.body\}`/);
 	});
 });
 
