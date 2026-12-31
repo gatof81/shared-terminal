@@ -579,6 +579,15 @@ work's first message — never by the runner, which fails a message whose direct
   session runs (409 `execution-ended`); close/clean of a work outside its project is 404
   `work-not-found` (#295).
 - `GET /api/acp/works` (`st work list`): the person sees all; an agent its own and its project's.
+  Each work says where it started: `baseSha` and `baseRef`, the ref its creation resolved (v67,
+  #1716; null for a work of before). `?git=1` (what `st work list` and `st status` ask) adds `git`,
+  what its worktree is on now, read in its agent's container (`HEADS`: one exec per agent, 10 s,
+  **no fetch**, so the distance is to origin as last fetched): `head`, `headBranch` (null =
+  detached), `reference` (the project's reference branch through `reference.sh`; null when it does
+  not resolve) and `ahead`/`behind` against `origin/<reference>`. `git: null` = nothing could be
+  read (the agent's session stopped, no worktree: `cleaned`, `creating`); the list never fails for
+  it. `st work list` and the work of each line of `st status` print the base, the age («creado hace
+  …»), HEAD (its branch when it is not `work/<id>`) and the distance.
 - **Ports.** The protocol tells the agent to use only its range and to check with
   `st port check <port>` that the listener is its own process — an HTTP 200 proves nothing. From
   `/proc` (the socket's inode in `/proc/net/tcp{,6}`, then the process holding it): exit 0 when that

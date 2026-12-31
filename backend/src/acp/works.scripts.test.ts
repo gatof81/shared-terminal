@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CLEAN, CREATE, INSPECT, PREFLIGHT, WORKSPACE } from "./works.js";
+import { CLEAN, CREATE, HEADS, INSPECT, PREFLIGHT, WORKSPACE } from "./works.js";
 
 let root: string;
 let ws: string;
@@ -98,6 +98,30 @@ describe("works: container scripts", () => {
 		expect(run(INSPECT, "st-4").lines).toEqual(["state=other"]);
 		// The main checkout never sees any of it.
 		expect(git("-C", ws, "status", "--porcelain")).toBe("");
+	});
+});
+
+describe("works: what each worktree is on (#1716)", () => {
+	it("HEAD, its branch and the distance to the reference; detached, no reference, not a worktree", () => {
+		const base = git("-C", ws, "rev-parse", "origin/main");
+		run(CREATE, "cabeza", base);
+		run(CREATE, "suelta", base);
+		const dir = path.join(ws, ".st/ctx/cabeza");
+		git("-C", dir, "commit", "-q", "--allow-empty", "-m", "uno");
+		git("-C", dir, "commit", "-q", "--allow-empty", "-m", "dos");
+		git("-C", dir, "checkout", "-q", "-b", "fix/pr");
+		const head = git("-C", dir, "rev-parse", "HEAD");
+		git("-C", path.join(ws, ".st/ctx/suelta"), "checkout", "-q", "--detach");
+		mkdirSync(path.join(ws, ".st/ctx/hueco"), { recursive: true });
+		expect(run(HEADS, "", "cabeza", "suelta", "hueco", "no-hay").lines).toEqual([
+			"ref=main",
+			`work=cabeza ${head} fix/pr 0	2`,
+			`work=suelta ${base} - 0	0`,
+		]);
+		expect(run(HEADS, "no-esta", "cabeza").lines).toEqual([`work=cabeza ${head} fix/pr - -`]);
+		// Read only: nothing in the main checkout or the worktrees changed.
+		expect(git("-C", ws, "status", "--porcelain")).toBe("");
+		expect(git("-C", dir, "status", "--porcelain")).toBe("");
 	});
 });
 

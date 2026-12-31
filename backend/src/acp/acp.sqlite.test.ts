@@ -113,6 +113,15 @@ const container = {
 			if (mode === "throw") throw new Error("exec stream cut");
 			return out("created\n");
 		}
+		if (script.includes("rev-list --left-right")) {
+			// HEADS (#1716): $1 = the reference named, then the ids.
+			const ids = cmd.slice(5);
+			fx.calls.push(`heads ${id} ${ids.join(" ")}`);
+			const lines = ["ref=main"];
+			for (const w of ids)
+				if (d.dirs.has(w)) lines.push(`work=${w} ${"c".repeat(40)} work/${w} 3\t1`);
+			return out(`${lines.join("\n")}\n`);
+		}
 		fx.calls.push(`inspect ${id}`);
 		if (d.dirs.has(id))
 			return out(d.branches.has(id) ? `state=ok\nsha=${"b".repeat(40)}\n` : "state=other\n");
@@ -1928,6 +1937,47 @@ describe("ACP works: creation, delegation (v26)", () => {
 		expect(solo).toEqual([]);
 		const arq = (await call(as("arquitecto"), "GET", "/works")).body as Array<{ id: string }>;
 		expect(arq.map((w) => w.id)).toContain("st-42");
+	});
+
+	it("GET /works?git=1 (#1716): the base it started from, and what each worktree is on now, one exec per agent", async () => {
+		const plain = (await call(owner, "GET", "/works")).body as Array<Record<string, unknown>>;
+		const st42 = plain.find((w) => w.id === "st-42");
+		expect(st42).toMatchObject({ baseRef: "origin/main", baseSha: "b".repeat(40) });
+		expect(st42).not.toHaveProperty("git");
+		expect(fx.calls.some((c) => c.startsWith("heads"))).toBe(false);
+		fx.calls = [];
+		const live = (await call(as("arquitecto"), "GET", "/works?git=1")).body as Array<
+			Record<string, unknown>
+		>;
+		// st-42 is cleaned by now (no worktree: nothing asked); st-43 started from v1.
+		expect(live.find((w) => w.id === "st-42")?.git).toBeNull();
+		expect(live.find((w) => w.id === "st-43")).toMatchObject({ baseRef: "v1" });
+		expect(live.find((w) => w.id === "st-43")?.git).toEqual({
+			head: "c".repeat(40),
+			headBranch: "work/st-43",
+			reference: "main",
+			ahead: 1,
+			behind: 3,
+		});
+		const heads = fx.calls.filter((c) => c.startsWith("heads"));
+		expect(heads.length).toBe(
+			new Set(
+				live
+					.filter((w) => ["active", "closed", "cleanup-pending"].includes(String(w.state)))
+					.map((w) => w.agent),
+			).size,
+		);
+		expect(heads.join(" ")).not.toContain("st-42");
+		// The agent's container stopped: its works say nothing, the list still answers.
+		fx.running = false;
+		try {
+			const stopped = (await call(owner, "GET", "/works?git=1")).body as Array<
+				Record<string, unknown>
+			>;
+			expect(stopped.find((w) => w.id === "st-43")?.git).toBeNull();
+		} finally {
+			fx.running = true;
+		}
 	});
 });
 

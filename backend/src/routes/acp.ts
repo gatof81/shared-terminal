@@ -1037,12 +1037,18 @@ export function buildAcpRouter({
 		}),
 	);
 
-	// GET /works — the person: all of theirs; an agent: its own and its project's.
+	// GET /works[?git=1] — the person: all of theirs; an agent: its own and its
+	// project's. `git=1` (st work list, st status, #1716): what each worktree is
+	// on now, read in its agent's container (one exec per agent, no fetch).
 	router.get(
 		"/works",
-		wrap(async (_req, res) => {
+		wrap(async (req, res) => {
 			const c = caller(res);
-			res.json((await works.list(ownerOf(c), c.kind === "agent" ? c.agent : null)).map(workView));
+			const owner = ownerOf(c);
+			const rows = await works.list(owner, c.kind === "agent" ? c.agent : null);
+			if (req.query.git !== "1") return void res.json(rows.map((w) => workView(w)));
+			const heads = await works.heads(owner, rows, await acp.list(owner));
+			res.json(rows.map((w) => workView(w, heads.get(w.id) ?? null)));
 		}),
 	);
 

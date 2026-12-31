@@ -43,6 +43,8 @@ const PORT_SPAN = 100;
 /** The last block (…+99 = 59999): a work never gets a port past 60000. */
 const PORT_LAST_BLOCK = 59900;
 const EXEC_TIMEOUT_MS = 90_000;
+/** A list waits this long for each agent's container, not a creation's 90 s. */
+const HEADS_TIMEOUT_MS = 10_000;
 const SESSION_CLOSING =
 	"la sesión del agente en este trabajo se está cerrando; repetí st work clean en unos segundos";
 
@@ -57,6 +59,8 @@ export interface WorkRow {
 	conversation_id: string | null;
 	branch: string;
 	base_sha: string | null;
+	/** The ref it started from, as PREFLIGHT resolved it (v67, #1716); NULL = before v67, or unknown. */
+	base_ref: string | null;
 	port_base: number;
 	state: WorkState;
 	note: string | null;
@@ -65,6 +69,18 @@ export interface WorkRow {
 	created_at: string;
 	closed_at: string | null;
 	cleaned_at: string | null;
+}
+
+/** What a work's worktree is on now (HEADS, #1716). */
+export interface WorkGit {
+	head: string;
+	/** Its branch; null = detached. */
+	headBranch: string | null;
+	/** The project's reference branch on origin; null = it did not resolve. */
+	reference: string | null;
+	/** Commits of HEAD not in origin/<reference>, and the reverse; null = no reference. */
+	ahead: number | null;
+	behind: number | null;
 }
 
 /** A refusal with its HTTP status, error code and what the caller needs to act on it. */
@@ -123,6 +139,26 @@ fi
 top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
 br=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null)
 if [ "$top" = "$dir" ] && [ "$br" = "work/$id" ]; then echo state=ok; echo "sha=$(git -C "$dir" rev-parse HEAD)"; else echo state=other; fi`;
+// What each work's worktree is on now (#1716), for `st work list` and
+// `st status`: $1 = the project's reference branch (reference.sh, the same
+// resolution as PREFLIGHT), then the ids. One `work=<id> <HEAD sha> <branch|->
+// <behind|-> <ahead|->` line per worktree that is really there, and `ref=` when
+// the reference resolves. No fetch: the distance is to origin as last fetched
+// (a list must not hit the network on every call). A directory that is not the
+// work's own worktree would answer with the main checkout's HEAD: skipped.
+export const HEADS = `${REFERENCE}named=$1
+shift
+cd ${ws} || exit 3
+if reference "$named"; then echo "ref=$reference"; else ref=; fi
+for id; do
+	dir=${ws}/.st/ctx/$id
+	[ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" = "$dir" ] || continue
+	h=$(git -C "$dir" rev-parse --verify --quiet HEAD) || continue
+	b=$(git -C "$dir" symbolic-ref --quiet --short HEAD) || b=-
+	d="- -"
+	if [ -n "$ref" ]; then d=$(git -C "$dir" rev-list --left-right --count "$ref...$h" 2>/dev/null) || d="- -"; fi
+	echo "work=$id $h $b $d"
+done`;
 // Ignored paths a cleaning may lose: regenerable build output only. Fixed list
 // (D8): anything else ignored — a .env, test results, screenshots — holds it.
 const REGENERABLE = ["node_modules", "dist"];
@@ -312,7 +348,7 @@ export class AcpWorks {
 		// The ref the worktree started from, as resolved (with no base: the
 		// project's reference, origin/<it>; with none and no origin/HEAD, the
 		// main checkout's HEAD): said in the answer.
-		const resolved = pre.get("base")?.[0];
+		const resolved = pre.get("base")?.[0] ?? null;
 		if (!sha) throw new WorkError(500, "preflight-failed");
 
 		if (!row) {
@@ -332,15 +368,24 @@ export class AcpWorks {
 		} catch (err) {
 			logger.warn(`[acp] work ${id} of @${target.name}: worktree add: ${(err as Error).message}`);
 		}
-		if (ok) return { work: await this.activate(row, sha), created: true, base: resolved };
+		if (ok)
+			return {
+				work: await this.activate(row, sha, resolved),
+				created: true,
+				base: resolved ?? undefined,
+			};
 		const seen = await this.inspect(sh, id).catch(() => ({ state: "unknown", sha: null }));
 		if (seen.state === "ok")
-			return { work: await this.activate(row, seen.sha), created: true, base: resolved };
+			return {
+				work: await this.activate(row, seen.sha, resolved),
+				created: true,
+				base: resolved ?? undefined,
+			};
 		throw this.incomplete(row, seen.state);
 	}
 
 	/** Runs one of the fixed scripts in the agent's container; null if it is not running. */
-	private async shell(target: AgentRow): Promise<Shell | null> {
+	private async shell(target: AgentRow, timeoutMs = EXEC_TIMEOUT_MS): Promise<Shell | null> {
 		const containerId = await this.docker.runningContainerId(
 			`st-${target.session_id.slice(0, 12)}`,
 		);
@@ -349,7 +394,7 @@ export class AcpWorks {
 			this.docker.execCapture(target.session_id, ["sh", "-c", script, "sh", ...args], {
 				containerId,
 				maxBytes: 16 * 1024,
-				timeoutMs: EXEC_TIMEOUT_MS,
+				timeoutMs,
 				env: { GIT_TERMINAL_PROMPT: "0" },
 			});
 	}
@@ -470,6 +515,53 @@ export class AcpWorks {
 		throw new WorkError(409, closing ? "session-closing" : "cleanup-pending", { reasons: said });
 	}
 
+	/**
+	 * What each listed work's worktree is on now (HEADS), by agent, one exec per
+	 * agent's container — or nothing for a work whose agent is not running or
+	 * whose answer did not come (a list never fails for it). Only the states
+	 * that may still have a worktree are asked about.
+	 */
+	async heads(
+		ownerUserId: string,
+		rows: readonly WorkRow[],
+		agents: readonly AgentRow[],
+	): Promise<Map<string, WorkGit>> {
+		const found = new Map<string, WorkGit>();
+		const byAgent = new Map<string, string[]>();
+		for (const w of rows)
+			if (w.state === "active" || w.state === "closed" || w.state === "cleanup-pending")
+				byAgent.set(w.agent_id, [...(byAgent.get(w.agent_id) ?? []), w.id]);
+		const redact = await redactorFor(ownerUserId);
+		await Promise.all(
+			[...byAgent].map(async ([agentId, ids]) => {
+				const agent = agents.find((a) => a.agent_id === agentId);
+				if (!agent) return;
+				try {
+					const sh = await this.shell(agent, HEADS_TIMEOUT_MS);
+					if (!sh) return;
+					const named = await projectReferenceBranch(ownerUserId, agent.project_id);
+					const out = parse((await sh(HEADS, named, ...ids)).stdout);
+					const reference = out.get("ref")?.[0] ?? null;
+					for (const line of out.get("work") ?? []) {
+						const [id, head, branch, behind, ahead] = line.split(/\s+/);
+						if (!id || !head || !ids.includes(id)) continue;
+						const n = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : null);
+						found.set(id, {
+							head,
+							headBranch: branch && branch !== "-" ? redact(branch) : null,
+							reference,
+							ahead: n(ahead),
+							behind: n(behind),
+						});
+					}
+				} catch (err) {
+					logger.warn(`[acp] works of @${agent.name}: heads: ${(err as Error).message}`);
+				}
+			}),
+		);
+		return found;
+	}
+
 	private async inspect(sh: Shell, id: string): Promise<{ state: string; sha: string | null }> {
 		const r = await sh(INSPECT, id);
 		const out = parse(r.stdout);
@@ -495,11 +587,15 @@ export class AcpWorks {
 		return new WorkError(409, "work-incomplete", { state: "creating", found, note });
 	}
 
-	private async activate(row: WorkRow, sha: string | null): Promise<WorkRow> {
+	private async activate(
+		row: WorkRow,
+		sha: string | null,
+		baseRef: string | null = null,
+	): Promise<WorkRow> {
 		const r = await dbQuery<WorkRow>(
-			`UPDATE agent_works SET state = 'active', base_sha = COALESCE(base_sha, ?), note = NULL
+			`UPDATE agent_works SET state = 'active', base_sha = COALESCE(base_sha, ?), base_ref = COALESCE(base_ref, ?), note = NULL
 			 WHERE owner_user_id = ? AND id = ? AND state IN ('creating', 'active') RETURNING *`,
-			[sha, row.owner_user_id, row.id],
+			[sha, baseRef, row.owner_user_id, row.id],
 		);
 		const w = r.results[0];
 		if (!w)
@@ -560,8 +656,12 @@ export class AcpWorks {
 	}
 }
 
-/** What the API shows of a work. */
-export function workView(w: WorkRow & { agent?: string }) {
+/**
+ * What the API shows of a work. `git` (only when asked: GET /works?git=1):
+ * what HEADS found, or null when nothing could be read (its agent stopped, no
+ * worktree any more).
+ */
+export function workView(w: WorkRow & { agent?: string }, git?: WorkGit | null) {
 	return {
 		id: w.id,
 		agent: w.agent,
@@ -570,6 +670,7 @@ export function workView(w: WorkRow & { agent?: string }) {
 		branch: w.branch,
 		dir: workDir(w.id),
 		baseSha: w.base_sha,
+		baseRef: w.base_ref ?? null,
 		portBase: w.port_base,
 		state: w.state,
 		note: w.note,
@@ -577,5 +678,6 @@ export function workView(w: WorkRow & { agent?: string }) {
 		createdAt: w.created_at,
 		closedAt: w.closed_at,
 		cleanedAt: w.cleaned_at,
+		...(git !== undefined ? { git } : {}),
 	};
 }

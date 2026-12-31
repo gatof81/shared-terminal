@@ -1333,6 +1333,16 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("projects", "reference_branch TEXT NOT NULL DEFAULT ''");
 		},
 	},
+	{
+		// #1716: the ref a work started from, as its creation resolved it
+		// (origin/<the reference>, a --base, or HEAD), said by `st work list`
+		// next to base_sha. NULL is «not recorded», what every work of before is.
+		version: 67,
+		description: "agent_works.base_ref: the ref a work started from (#1716)",
+		apply: async () => {
+			await addColumnIfMissing("agent_works", "base_ref TEXT");
+		},
+	},
 ];
 
 /**
