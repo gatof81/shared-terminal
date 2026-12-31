@@ -209,6 +209,21 @@ describe("project routes", () => {
 			`#/projects/${PID}/settings`,
 		);
 		expect(parseProjectRoute(`#/projects/${PID}/settings/x`)).toBeNull();
+		// Its tabs (#1746): General has no segment of its own.
+		for (const settings of ["automatizacion", "esperas"] as const) {
+			expect(parseProjectRoute(`#/projects/${PID}/settings/${settings}`)).toEqual({
+				projectId: PID,
+				page: "settings",
+				settings,
+			});
+			expect(projectRouteHash({ projectId: PID, page: "settings", settings })).toBe(
+				`#/projects/${PID}/settings/${settings}`,
+			);
+		}
+		expect(projectRouteHash({ projectId: PID, page: "settings", settings: "general" })).toBe(
+			`#/projects/${PID}/settings`,
+		);
+		expect(parseProjectRoute(`#/projects/${PID}/settings/general`)).toBeNull();
 		// Saved messages (#147) and a link to one message of a topic.
 		expect(parseProjectRoute(`#/projects/${PID}/saved`)).toEqual({ projectId: PID, page: "saved" });
 		expect(projectRouteHash({ projectId: PID, page: "saved" })).toBe(`#/projects/${PID}/saved`);

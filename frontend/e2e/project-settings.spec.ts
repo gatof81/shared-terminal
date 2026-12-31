@@ -1,5 +1,6 @@
 // «Ajustes del proyecto» (#892 R-B, `#/projects/<pid>/settings`): the entry
-// from the selector, Rama de referencia (#1710), Instrucciones para los agentes (#1709), Secretos (add, the name's checks, replace, delete, the
+// from the selector, its three tabs (#1746: an address each, the arrows,
+// Back leaves the page), Rama de referencia (#1710), Instrucciones para los agentes (#1709), Secretos (add, the name's checks, replace, delete, the
 // limit), its states, the archive confirmation's line about secrets — and
 // that the page sends no resize to a terminal and keeps no secret value in
 // the DOM after saving.
@@ -62,11 +63,15 @@ test.describe("project settings", () => {
 		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
 		await expect(page.locator("#ps-settings-title")).toHaveText("Ajustes del proyecto");
 		await expect(page).toHaveTitle(/Ajustes del proyecto/);
-		await expect(page.locator(".pset-h")).toHaveText([
-			"Automatización",
-			"Rama de referencia",
+		// General (#1746): what is touched most, first.
+		await expect(page.getByRole("tab", { name: "General" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
+		await expect(page.locator("#pset-panel-general .pset-h")).toHaveText([
 			"Instrucciones para los agentes",
 			"Secretos",
+			"Rama de referencia",
 			"Biblioteca",
 			"Notificaciones",
 		]);
@@ -86,6 +91,58 @@ test.describe("project settings", () => {
 			await page.getByRole("link", { name: "Volver al proyecto" }).click();
 			await expect(page).toHaveURL(new RegExp(`#/projects/${WEB}$`));
 		} else {
+			await page.goBack();
+			await expect(page).not.toHaveURL(/settings/);
+		}
+		expect(resizes(backend) - r0, "no resize reached a terminal").toBe(0);
+		expect(app.errors).toEqual([]);
+	});
+
+	test("tabs (#1746): an address each, ←→ Inicio Fin, Tab enters the chosen one, Back leaves the page; no resize", async ({
+		page,
+		app,
+		backend,
+	}) => {
+		await app.login("alice", `#/projects/${WEB}`);
+		const r0 = resizes(backend);
+		await page.locator(".rail-project").click();
+		await page.getByRole("menuitem", { name: "Ajustes del proyecto" }).click();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
+		const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+		const panel = (name: string) => page.getByRole("tabpanel", { name, exact: true });
+		await expect(page.getByRole("tablist", { name: "Ajustes del proyecto" })).toBeVisible();
+		await expect(page.getByRole("tab")).toHaveText(["General", "Automatización", "Esperas"]);
+		await expect(panel("General")).toBeVisible();
+		await expect(panel("Automatización")).toBeHidden();
+		// Only the chosen tab is in the Tab order.
+		await expect(tab("General")).toHaveAttribute("tabindex", "0");
+		await expect(tab("Esperas")).toHaveAttribute("tabindex", "-1");
+		await tab("General").focus();
+		await page.keyboard.press("ArrowRight");
+		await expect(tab("Automatización")).toBeFocused();
+		await expect(tab("Automatización")).toHaveAttribute("aria-selected", "true");
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}/automatizacion$`));
+		await expect(panel("Automatización").getByRole("group", { name: "Estado" })).toBeVisible();
+		await expect(panel("General")).toBeHidden();
+		await page.keyboard.press("End");
+		await expect(tab("Esperas")).toBeFocused();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}/esperas$`));
+		await expect(panel("Esperas")).toContainText("Esperas abiertas (0)");
+		await page.keyboard.press("ArrowRight");
+		await expect(tab("General")).toBeFocused();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
+		await page.keyboard.press("ArrowLeft");
+		await expect(tab("Esperas")).toBeFocused();
+		await page.keyboard.press("Home");
+		await expect(tab("General")).toBeFocused();
+		await tab("Esperas").click();
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}/esperas$`));
+		// A reload opens the same tab.
+		await page.reload();
+		await expect(tab("Esperas")).toHaveAttribute("aria-selected", "true");
+		await expect(panel("Esperas")).toBeVisible();
+		// The tabs replace the address (NAV-1): Back leaves the page.
+		if (!app.mobile) {
 			await page.goBack();
 			await expect(page).not.toHaveURL(/settings/);
 		}
@@ -191,7 +248,10 @@ test.describe("project settings", () => {
 		await field.fill("");
 		await region.getByRole("button", { name: "Guardar" }).click();
 		await expect(
-			page.locator(".toast-item", { hasText: "Rama de referencia: la por defecto del remoto" }),
+			page.locator(".toast-item", {
+				hasText:
+					"Rama de referencia: la por defecto del remoto · rige desde el próximo mensaje de cada agente y para los trabajos nuevos.",
+			}),
 		).toBeVisible();
 		expect(web.referenceBranch).toBe("");
 		await expect(region.locator(".pset-auto-repo-line")).toContainText(

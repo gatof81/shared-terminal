@@ -1,8 +1,10 @@
 // projectAutomation.ts — Ajustes del proyecto › «Automatización» (Stage 5B,
 // #1019 UX spec A1, 5C B1): the server-wide stop (admin), the repo, the read
-// state, the mode (off / observe / active), the open waits and the record of
-// what closed without delivery (suppressed, stopped, held). One read (GET /projects/:pid/automation), then only the `wait`
-// and `automation` frames; a reconnect reads again. It loads on its own: a
+// state, the mode (off / observe / active); and its «Esperas» tab (#1746):
+// the open waits and the record of what closed without delivery
+// (suppressed, stopped, held), ten rows and «Ver 20 más». One read (GET
+// /projects/:pid/automation) feeds both sections, then only the `wait` and
+// `automation` frames; a reconnect reads again. It loads on its own: a
 // failure here leaves Secretos readable.
 //
 // Nothing is optimistic: the mode's radios wait for the PATCH's answer, a
@@ -96,7 +98,7 @@ const repoNone = el(
 const repoBtn = button("Cambiar", "btn sm", () => openRepo());
 const repoLine = el("div", "pset-auto-repo-line");
 const readEl = el("span", "chip bare");
-const tokenLink = button("Agregarlo en Secretos ↓", "tb-link", () =>
+const tokenLink = button("Agregarlo en Secretos ›", "tb-link", () =>
 	hooks?.addSecret("ST_GITHUB_TOKEN"),
 );
 const readRow = el("div", "pset-auto-read");
@@ -386,11 +388,21 @@ const stopActs = el("span", "pset-acts");
 stopActs.append(stopBtn);
 let stopping = false;
 
-const openHead = el("h4", "pset-sub");
+// Esperas (#1746): its own tab, from the same read.
+export const waitsSection = el("section", "pset-section");
+const openHead = el("h3", "pset-sub");
+openHead.id = "pset-waits-h";
+waitsSection.setAttribute("aria-labelledby", openHead.id);
+const waitsBody = el("div", "pset-auto");
+waitsSection.append(waitsBody);
 const openList = el("ul", "pset-list");
-const logHead = el("h4", "pset-sub", "Registro · últimos 30 días");
+const logHead = el("h3", "pset-sub", "Registro · últimos 30 días");
+logHead.tabIndex = -1;
 const logList = el("ul", "pset-list");
-const moreBtn = button("Ver más", "btn sm", () => void loadMore());
+const moreBtn = button("Ver 20 más", "btn sm", () => void showMore());
+/** The record's first rows; «Ver 20 más» adds from what was read, then reads the next page. */
+const LOG_FIRST = 10;
+const LOG_STEP = 20;
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -406,6 +418,8 @@ let choosing: AutomationMode | null = null;
 let deployChoosing: DeployChoice | null = null;
 let deployEditing = false;
 let loadingMore = false;
+/** How many of the record's rows are drawn. */
+let logShown = LOG_FIRST;
 let tick: ReturnType<typeof setInterval> | null = null;
 
 /** Ajustes shows this project (or another: everything is read again). */
@@ -416,6 +430,7 @@ export function showAutomation(projectId: string): void {
 	editing = false;
 	deployEditing = false;
 	deployChoosing = null;
+	logShown = LOG_FIRST;
 	if (page?.projectId !== projectId) {
 		page = null;
 		state = "loading";
@@ -451,6 +466,17 @@ async function load(): Promise<void> {
 		if (!page) state = "error";
 	}
 	render();
+}
+
+/** «Ver 20 más»: twenty more of what was read; past it, the next page first. */
+async function showMore(): Promise<void> {
+	if (!page || loadingMore) return;
+	if (page.log.length < logShown + LOG_STEP && page.nextBefore) await loadMore();
+	logShown += LOG_STEP;
+	render();
+	// The last rows took the button away: the focus stays in the record, not on <body>.
+	if (!moreBtn.isConnected && document.activeElement === document.body)
+		logHead.focus({ preventScroll: true });
 }
 
 async function loadMore(): Promise<void> {
@@ -523,20 +549,22 @@ function render(): void {
 	if (!pid) return;
 	if (state === "loading" && !page) {
 		syncChildren(body, [stateBox("loading", "Cargando…")]);
+		syncChildren(waitsBody, [stateBox("loading", "Cargando…")]);
 		return;
 	}
 	if (!page) {
-		syncChildren(body, [
+		const failed = (what: string) =>
 			stateBox(
 				"error",
-				{ title: "No se pudo cargar la automatización", text: "Probá de nuevo en un momento." },
+				{ title: `No se pudo cargar ${what}`, text: "Probá de nuevo en un momento." },
 				retryButton(() => {
 					state = "loading";
 					render();
 					void load();
 				}),
-			),
-		]);
+			);
+		syncChildren(body, [failed("la automatización")]);
+		syncChildren(waitsBody, [failed("las esperas")]);
 		return;
 	}
 	const p = page;
@@ -554,28 +582,34 @@ function render(): void {
 	renderDeploy(p);
 	parts.push(repoBox, renderAccess(p, nowMs), modeSet);
 	parts.push(renderContinuation(p.continuation));
-	parts.push(deploySet, openHead);
+	parts.push(deploySet);
+	syncChildren(body, parts);
+	const waits: HTMLElement[] = [openHead];
 	if (p.open.length) {
 		syncChildren(
 			openList,
 			p.open.map((w) => waitRow(w, words, nowMs, false)),
 		);
-		parts.push(openList);
-	} else parts.push(el("p", "pset-empty", "Ninguna espera abierta."));
-	parts.push(logHead);
+		waits.push(openList);
+	} else waits.push(el("p", "pset-empty", "Ninguna espera abierta."));
+	waits.push(logHead);
 	if (p.log.length) {
 		syncChildren(
 			logList,
-			p.log.map((w) => waitRow(w, words, nowMs, true)),
+			p.log.slice(0, logShown).map((w) => waitRow(w, words, nowMs, true)),
 		);
-		parts.push(logList);
-		if (p.nextBefore) {
+		waits.push(logList);
+		const left = p.log.length - logShown;
+		if (left > 0 || p.nextBefore) {
 			moreBtn.disabled = loadingMore;
-			moreBtn.textContent = loadingMore ? "Cargando…" : "Ver más";
-			parts.push(moreBtn);
+			// The last read rows say how many there are; a page still to read says 20.
+			moreBtn.textContent = loadingMore
+				? "Cargando…"
+				: `Ver ${p.nextBefore ? LOG_STEP : Math.min(left, LOG_STEP)} más`;
+			waits.push(moreBtn);
 		}
-	} else parts.push(el("p", "pset-empty", "Nada registrado en los últimos 30 días."));
-	syncChildren(body, parts);
+	} else waits.push(el("p", "pset-empty", "Nada registrado en los últimos 30 días."));
+	syncChildren(waitsBody, waits);
 }
 
 function renderRepo(p: AutomationPage, nowMs: number): void {

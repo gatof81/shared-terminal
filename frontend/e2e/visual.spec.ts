@@ -155,7 +155,7 @@ test.describe("visual", () => {
 		await shot(page, "project-settings");
 	});
 
-	test("project settings › Automatización observing, with waits (5B)", async ({
+	test("project settings › Automatización observing (5B, its tab #1746)", async ({
 		app,
 		backend,
 		page,
@@ -164,12 +164,12 @@ test.describe("visual", () => {
 		backend.enableTasks();
 		backend.enableWorks();
 		backend.enableWaits();
-		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
-		await expect(page.locator(".pset-wait")).toHaveCount(5);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings/automatizacion`);
+		await expect(page.locator(".pset-auto-access-head")).toContainText("6 de 6 disponibles");
 		await shot(page, "project-automation");
 	});
 
-	test("project settings › Esperas on a phone with «Grande» (#328)", async ({
+	test("project settings › Esperas on a phone with «Grande» (#328, its tab #1746)", async ({
 		app,
 		backend,
 		page,
@@ -180,12 +180,8 @@ test.describe("visual", () => {
 		backend.enableTasks();
 		backend.enableWorks();
 		backend.enableWaits();
-		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings/esperas`);
 		await expect(page.locator(".pset-wait")).toHaveCount(5);
-		await page
-			.locator(".pset-sub")
-			.first()
-			.evaluate((e) => e.scrollIntoView({ block: "start" }));
 		await shot(page, "project-automation-large");
 	});
 
@@ -486,7 +482,7 @@ test.describe("visual", () => {
 			lastReadAt: null,
 		};
 		// Over Ajustes: a still page behind the panel (a topic's scroll is timing).
-		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
+		await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings/esperas`);
 		await expect(page.locator(".pset-wait").first()).toBeVisible();
 		await page.locator("#inbox-btn").click();
 		const held = page.getByRole("dialog").locator(".acp-ib-item.is-held");
@@ -500,7 +496,7 @@ test.describe("visual", () => {
 		backend.automationStop = { stopped: true, since: "2026-10-31T09:02:00Z", by: "u-alice" };
 		USERS.alice!.isAdmin = true;
 		try {
-			await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings`);
+			await app.login("alice", `#/projects/${PROJECT_IDS.web}/settings/automatizacion`);
 			await expect(page.getByRole("button", { name: "Reanudar" })).toBeVisible();
 			await shot(page, "project-automation-stopped");
 		} finally {

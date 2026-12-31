@@ -173,6 +173,9 @@ test.describe("terminal invariant", () => {
 		await page.getByRole("button", { name: "Acciones de API_TOKEN" }).click();
 		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
 		await page.locator(".dialog-card .dialog-cancel").click();
+		// Its tabs (#1746) replace the address: the way back stays the same.
+		for (const name of ["Automatización", "Esperas", "General"])
+			await page.getByRole("tab", { name, exact: true }).click();
 		// Back to the session.
 		await page.goBack();
 		if (!app.mobile) await page.goBack();

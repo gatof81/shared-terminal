@@ -1,10 +1,13 @@
 // projectSettings.ts — «Ajustes del proyecto» (#892 R-B,
-// `#/projects/<pid>/settings`): a page of the project, the rail beside it
-// (a phone: a screen of its own with ‹). Automatización (5B,
-// projectAutomation.ts), Rama de referencia (#1710, projectReference.ts),
-// Instrucciones para los agentes (#1709, projectInstructions.ts), Secretos, Biblioteca, Notificaciones. Each section loads
-// on its own, so one that fails leaves the others readable; Notificaciones
-// is a bridge to the account's dialog (the notices are per device).
+// `#/projects/<pid>/settings[/automatizacion|/esperas]`): a page of the
+// project, the rail beside it (a phone: a screen of its own with ‹). Three
+// tabs (#1746, CMP-9), by how often they are touched: General — Instrucciones
+// para los agentes (#1709, projectInstructions.ts), Secretos, Rama de
+// referencia (#1710, projectReference.ts), Biblioteca, Notificaciones;
+// Automatización (5B, projectAutomation.ts); Esperas (its open waits and
+// record). Each section loads on its own, so one that fails leaves the others
+// readable; Notificaciones is a bridge to the account's dialog (the notices
+// are per device).
 //
 // A secret's value is never shown and never kept: it is typed into a
 // password field, sent once, and the field is emptied (and removed) as soon
@@ -28,6 +31,7 @@ import {
 	setAutomationHooks,
 	showAutomation,
 	suspendAutomation,
+	waitsSection,
 } from "./projectAutomation.js";
 import { projectName, projectState } from "./projectDirectory.js";
 import {
@@ -42,7 +46,7 @@ import {
 	showReference,
 	suspendReference,
 } from "./projectReference.js";
-import { navigateProject, projectRouteHash } from "./router.js";
+import { navigateProject, projectRouteHash, SETTINGS_TABS, type SettingsTab } from "./router.js";
 import { meterEl } from "./sharedMeter.js";
 import { button, el, retryButton, stateBox, syncChildren } from "./ui.js";
 
@@ -119,12 +123,81 @@ back.addEventListener("click", (e) => {
 	navigateProject({ projectId: pid }, { replace: true });
 });
 
-const root = el("div", "pset");
+// pset-project: this page only (Manager's pages reuse .pset and its classes).
+const root = el("div", "pset pset-project");
 root.setAttribute("role", "region");
 root.setAttribute("aria-labelledby", titleEl.id);
 const scroller = el("div", "pset-scroll");
 const column = el("div", "pset-col");
 scroller.append(column);
+
+// The tabs (CMP-9 / A11Y-12: tablist, ←→ Inicio Fin, Tab enters the chosen
+// one), sticky over the column so a tab is never a scroll to the top away.
+// A switch replaces the address (NAV-1): Back leaves the page, it does not
+// walk the tabs.
+const TAB_LABELS: Record<SettingsTab, string> = {
+	general: "General",
+	automatizacion: "Automatización",
+	esperas: "Esperas",
+};
+const tabBar = el("div", "pset-tabbar");
+const tabStrip = el("div", "acp-inbox-tabs pset-tabs");
+tabBar.append(tabStrip);
+tabStrip.setAttribute("role", "tablist");
+tabStrip.setAttribute("aria-label", "Ajustes del proyecto");
+const tabEls = {} as Record<SettingsTab, HTMLButtonElement>;
+const panels = {} as Record<SettingsTab, HTMLElement>;
+for (const t of SETTINGS_TABS) {
+	const b = el("button", "acp-inbox-tab", TAB_LABELS[t]);
+	b.type = "button";
+	b.id = `pset-tab-${t}`;
+	b.setAttribute("role", "tab");
+	b.setAttribute("aria-controls", `pset-panel-${t}`);
+	b.addEventListener("click", () => pickTab(t));
+	tabEls[t] = b;
+	tabStrip.append(b);
+	const panel = el("div", "pset-panel");
+	panel.id = `pset-panel-${t}`;
+	panel.setAttribute("role", "tabpanel");
+	panel.setAttribute("aria-labelledby", b.id);
+	panels[t] = panel;
+}
+tabStrip.addEventListener("keydown", (e) => {
+	if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+	e.preventDefault();
+	const i = SETTINGS_TABS.indexOf(tab);
+	const n = SETTINGS_TABS.length;
+	const next =
+		e.key === "Home"
+			? 0
+			: e.key === "End"
+				? n - 1
+				: e.key === "ArrowRight"
+					? (i + 1) % n
+					: (i - 1 + n) % n;
+	const t = SETTINGS_TABS[next]!;
+	pickTab(t);
+	tabEls[t].focus();
+});
+
+/** A tab chosen here: the address says it, and the route draws it (settingsPage). */
+function pickTab(t: SettingsTab): void {
+	if (!pid || t === tab) return;
+	showTab(t);
+	navigateProject({ projectId: pid, page: "settings", settings: t }, { replace: true });
+}
+
+function showTab(t: SettingsTab): void {
+	// Another tab starts at its top, not at the scroll the last one left.
+	if (t !== tab) scroller.scrollTop = 0;
+	tab = t;
+	for (const x of SETTINGS_TABS) {
+		const on = x === t;
+		tabEls[x].setAttribute("aria-selected", String(on));
+		tabEls[x].tabIndex = on ? 0 : -1;
+		panels[x].hidden = !on;
+	}
+}
 
 // Secretos
 const secSection = el("section", "pset-section");
@@ -226,6 +299,7 @@ const goneBox = stateBox("info", {
 
 /** The project on screen; null: the page is off screen. */
 let pid: string | null = null;
+let tab: SettingsTab = "general";
 let gen = 0;
 type Load = "loading" | "error" | "ready";
 let secLoad: Load = "loading";
@@ -241,9 +315,10 @@ let busy = false;
 
 // ── The page (projectsView.ts) ──────────────────────────────────────────────
 
-export function settingsPage(projectId: string): HTMLElement {
+export function settingsPage(projectId: string, t: SettingsTab): HTMLElement {
 	const changed = pid !== projectId;
 	pid = projectId;
+	showTab(t);
 	back.href = projectRouteHash({ projectId });
 	libLink.href = projectRouteHash({ projectId, page: "shared" });
 	if (changed) {
@@ -338,14 +413,16 @@ function render(): void {
 		renderReference();
 		renderInstructions();
 		renderAutomation();
-		syncChildren(column, [
-			automationSection,
-			referenceSection,
+		syncChildren(panels.general, [
 			instructionsSection,
 			secSection,
+			referenceSection,
 			libSection,
 			notifSection,
 		]);
+		syncChildren(panels.automatizacion, [automationSection]);
+		syncChildren(panels.esperas, [waitsSection]);
+		syncChildren(column, [tabBar, ...SETTINGS_TABS.map((x) => panels[x])]);
 	}
 	syncChildren(root, [...(headerInPage ? [settingsHeader] : []), scroller]);
 }
@@ -555,9 +632,11 @@ function openAdd(name = ""): void {
 	(name ? addForm.value.input : addForm.name.input).focus();
 }
 
-// «Agregarlo en Secretos ↓» (Automatización): the form, with the name written.
+// «Agregarlo en Secretos ›» (Automatización): General first, then the form
+// with the name written (a field in a hidden panel takes no focus).
 setAutomationHooks({
 	addSecret: (name) => {
+		pickTab("general");
 		openAdd(name);
 		addForm.el.scrollIntoView({ block: "nearest" });
 	},

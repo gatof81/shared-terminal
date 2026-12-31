@@ -1558,8 +1558,11 @@ export class MockBackend {
 		};
 	}
 
+	/** The record's page size (the backend's is 200); null: the whole record in one page. */
+	automationLogPage: number | null = null;
+
 	/** The automation page of `pid`, as GET /acp/projects/:pid/automation answers it. */
-	automationPage(pid: string): Record<string, unknown> {
+	automationPage(pid: string, before?: number): Record<string, unknown> {
 		const a = this.automation.get(pid) ?? {
 			automation: "off",
 			repo: null,
@@ -1575,12 +1578,23 @@ export class MockBackend {
 			continuation: this.continuationInfo(pid, a.automation, summary.stop.stopped),
 			access: this.accessOf(pid),
 			open: mine.filter((w) => w.state === "open"),
-			// As the backend (#526): every continuation is in the record, delivered too.
-			log: mine.filter(
-				(w) => w.state !== "open" && (w.delivery !== "delivered" || w.kind === "continuation"),
+			...this.logPageOf(
+				// As the backend (#526): every continuation is in the record, delivered too.
+				mine.filter(
+					(w) =>
+						w.state !== "open" &&
+						(w.delivery !== "delivered" || w.kind === "continuation") &&
+						(!before || w.id < before),
+				),
 			),
-			nextBefore: null,
 		};
+	}
+
+	private logPageOf(log: MockWait[]): { log: MockWait[]; nextBefore: number | null } {
+		const n = this.automationLogPage;
+		if (n === null || log.length <= n) return { log, nextBefore: null };
+		const page = log.slice(0, n);
+		return { log: page, nextBefore: page[page.length - 1]!.id };
 	}
 
 	/** #520: the continuity block of the automation page — the effective mode is the lowest of the three. */
@@ -4611,7 +4625,8 @@ export class MockBackend {
 			return true;
 		}
 		if (method === "GET") {
-			await json(200, this.automationPage(pid));
+			const before = Number(new URL(req.url()).searchParams.get("before") ?? 0);
+			await json(200, this.automationPage(pid, before || undefined));
 			return true;
 		}
 		if (method !== "PATCH") return false;

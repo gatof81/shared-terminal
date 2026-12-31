@@ -30,7 +30,7 @@ test.describe("5C: delivery", () => {
 		page,
 	}) => {
 		withDeliveries(backend);
-		await app.login("alice", SETTINGS);
+		await app.login("alice", `${SETTINGS}/automatizacion`);
 		const s = section(page);
 		const active = s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Activa/ });
 		await expect(active).toBeEnabled();
@@ -42,13 +42,16 @@ test.describe("5C: delivery", () => {
 		await expect(s).toContainText("Todo el servidor");
 		await expect(s).toContainText("activa en 1 proyecto");
 		await expect(s.getByRole("button", { name: "Detener todo" })).toHaveCount(0);
-		const log = s.locator(".pset-list").nth(1);
+		// The record, in its own tab (#1746).
+		await page.getByRole("tab", { name: "Esperas" }).click();
+		const log = page.getByRole("tabpanel", { name: "Esperas" }).locator(".pset-list").nth(1);
 		await expect(log).toContainText("retenida: te espera en Pendientes");
 		await expect(log).toContainText(
 			"se cumplió · no entregada: automatización detenida en todo el servidor",
 		);
 		// What was delivered lives in the topic, not in the record.
 		await expect(log).not.toContainText("checks del PR #418");
+		await page.getByRole("tab", { name: "Automatización" }).click();
 		await s
 			.getByRole("group", { name: "Estado" })
 			.getByRole("radio", { name: /Observando/ })
@@ -69,7 +72,7 @@ test.describe("5C: delivery", () => {
 	}) => {
 		withDeliveries(backend);
 		USERS.alice!.isAdmin = true;
-		await app.login("alice", SETTINGS);
+		await app.login("alice", `${SETTINGS}/automatizacion`);
 		const s = section(page);
 		await s.getByRole("button", { name: "Detener todo" }).click();
 		await expect(
@@ -145,7 +148,12 @@ test.describe("5C: delivery", () => {
 		if ((page.viewportSize()?.width ?? 0) <= 768)
 			expect((await go.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 		await go.click();
-		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
+		// #1746: straight to the tab that reads GitHub.
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}/automatizacion$`));
+		await expect(page.getByRole("tab", { name: "Automatización" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
 	});
 
 	test("the topic: the result as Shared Terminal's note, from its structured field", async ({

@@ -448,7 +448,7 @@ function syncSpace(r: ProjectRoute, prevPid: string | null, prevPage: ProjectPag
 		place(mainSlot, managerPage(mgrPage));
 	} else if (page === "settings") {
 		suspendTopic();
-		place(mainSlot, settingsPage(r.projectId));
+		place(mainSlot, settingsPage(r.projectId, r.settings ?? "general"));
 	} else if (page === "shared") {
 		suspendTopic();
 		place(mainSlot, libraryPage(r.projectId, r.library));

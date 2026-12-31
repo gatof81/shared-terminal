@@ -30,6 +30,32 @@
 .pset-section {
   padding-top: 1.5rem;
 }
+/* The three tabs (#1746, CMP-9): sticky over the column on the page's own
+   background, so what scrolls under them never shows; the strip as wide as
+   its words, at the column's left edge. */
+.pset-tabbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.75rem 0 0.25rem;
+  background: var(--c-bg);
+}
+.pset-tabs.acp-inbox-tabs {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+}
+/* Each tab as wide as its word (the Ajustes del agente's rule): no count in
+   the label, «Automatización» is the strip's longest word at 360 px and Grande. */
+.pset-tabs .acp-inbox-tab {
+  flex: 1 1 auto;
+  min-width: max-content;
+  padding-inline: var(--s-2);
+  font-size: var(--fs-m);
+}
+.pset-panel > .pset-section:first-child {
+  padding-top: 1rem;
+}
 .pset-h {
   margin: 0 0 0.5rem;
   font-size: var(--fs-xs, 0.8125rem);
@@ -341,6 +367,10 @@ p.pset-help {
   font-size: var(--fs-s, 0.875rem);
   font-weight: 600;
 }
+/* Esperas' first heading opens its tab: the section's padding is its space. */
+.pset-auto > .pset-sub:first-child {
+  margin-top: 0;
+}
 .pset-wait .pset-row-main {
   flex: 1 1 12rem;
   min-width: 0;
@@ -436,6 +466,12 @@ p.pset-help {
   .pset-scroll {
     padding: 0 1rem 2.5rem;
   }
+  .pset-tabs.acp-inbox-tabs {
+    width: auto;
+  }
+  .pset-tabs .acp-inbox-tab {
+    min-height: 44px;
+  }
   .pset-head .pv-title {
     font-size: var(--fs-l, 1.125rem);
   }
@@ -506,6 +542,21 @@ p.pset-help {
   }
   .pset-wait-detail dd + dt {
     margin-top: 0.375rem;
+  }
+}
+
+/* Reading on a phone (#1746): the help and each option's description one
+   step up, still muted; a block's label (Repositorio, Estado, Texto…) reads
+   as a subtitle, not as one more help. rem: «Tamaño del texto» scales them.
+   Scoped: the Manager's pages reuse these classes with their own sizes. */
+@media (max-width: 600px) {
+  .pset-project .pset-help {
+    font-size: var(--fs-m);
+  }
+  .pset-project .pset-label {
+    font-size: var(--fs-m);
+    font-weight: 600;
+    color: var(--c-text);
   }
 }
 
