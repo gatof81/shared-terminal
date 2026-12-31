@@ -124,34 +124,16 @@ load_host_release() {
 	release_coherent
 }
 
-# release_coherent — rules across keys that a per-key type can't express.
+# release_coherent — rules across keys that a per-key type can't express: the release's own (release_rules,
+# lib/conf.sh: st-ops propose applies the same ones) and those that also need host.conf.
 release_coherent() {
-	[ "${R[FROM]}" != "${R[TARGET]}" ] || usage "FROM and TARGET are the same commit"
-	if [ "${R[MIGRATION]}" != none ] && [ "${R[MIGRATION]}" -le "${R[LEDGER_VERSION]}" ]; then
-		usage "MIGRATION (${R[MIGRATION]}) must be above LEDGER_VERSION (${R[LEDGER_VERSION]})"
-	fi
-	if [ -n "$(lst R MIGRATION_DROPS)" ] && [ "${R[MIGRATION]}" = none ]; then
-		usage "MIGRATION_DROPS needs a MIGRATION"
-	fi
+	local why
+	why=$(release_rules R) || usage "$why"
 	if [ -n "${H[WORKTREE_EXCEPTION_PATH]-}" ]; then
 		[ -n "${H[WORKTREE_EXCEPTION_SHA256]-}" ] && [ -n "${H[WORKTREE_EXCEPTION_DIFF_SHA256]-}" ] ||
 			usage "WORKTREE_EXCEPTION_PATH needs both WORKTREE_EXCEPTION_SHA256 and WORKTREE_EXCEPTION_DIFF_SHA256"
 	fi
 	[[ ${H[NIGHTLY_WINDOW_UTC]:0:4} < ${H[NIGHTLY_WINDOW_UTC]:5:4} ]] || usage "NIGHTLY_WINDOW_UTC must not wrap midnight"
-	if [ -n "${R[ACP_DEFAULT_RUNTIME]-}" ]; then
-		lst R ACP_RUNTIME | grep -qxF -- "${R[ACP_DEFAULT_RUNTIME]}" || usage "ACP_DEFAULT_RUNTIME is not in ACP_RUNTIME"
-	fi
-	local k
-	for k in BUILD_FILE_CHANGED COMPOSE_ENV_REMOVED COMPOSE_ENV_ADDED; do
-		[ -z "$(lst R "$k" | sort | uniq -d)" ] || usage "$k lists the same value twice"
-	done
-	[ -z "$(comm -12 <(lst R COMPOSE_ENV_REMOVED | sort) <(lst R COMPOSE_ENV_ADDED | sort))" ] ||
-		usage "a key cannot be both COMPOSE_ENV_REMOVED and COMPOSE_ENV_ADDED"
-	# The app's compose environment can only change through docker-compose.yml.
-	if [ -n "$(lst R COMPOSE_ENV_REMOVED)$(lst R COMPOSE_ENV_ADDED)" ]; then
-		lst R BUILD_FILE_CHANGED | grep -qx docker-compose.yml ||
-			usage "COMPOSE_ENV_REMOVED/ADDED need BUILD_FILE_CHANGED=docker-compose.yml"
-	fi
 	return 0
 }
 

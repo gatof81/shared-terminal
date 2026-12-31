@@ -161,6 +161,8 @@ msg() { # $1 = id, $2 = TO, $3 = STATE, $4 = AGENT_EXISTS, $5 = OWNER_IS_TOKEN_O
 	printf 'MESSAGE_ID=%s\nTO=%s\nFROM=architect\nKIND=request\nSTATE=%s\nAGENT_EXISTS=%s\nOWNER_IS_TOKEN_OWNER=%s\nOPEN=yes\nRESULT message-info OK rc=0\n' "$@" >"$T/msg/$1"
 	rm -f "$T/msg/$1.rc"
 }
+# propose reads the data with the kit's own parser and rules: the real lib/conf.sh, committed with the fake kit.
+mkdir -p "$KITDIR/lib" && cp "$here/../kit/lib/conf.sh" "$KITDIR/lib/conf.sh"
 git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -q -m kit
 kit_move() { git -C "$KITDIR" -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved; }
 
@@ -235,7 +237,14 @@ st() {
 	)
 }
 DIST=/root/st-deploy-r12-0123abc-20261118T101010Z/new-image-dist-all.txt
-release() { printf '# r7\n\nRELEASE=7\nFROM=%s\nTARGET=%s\nP_DIST_FILE=%s\nIMAGE_NOTE=plain value\nMIGRATION=none\n' "$1" "$2" "${3:-$DIST}"; }
+# A complete release (every key RELEASE_SCHEMA requires, the runtimes 06 needs): propose refuses anything less.
+H64=$(printf 'e%.0s' {1..64})
+release() {
+	printf '# r7\n\nKIT_CONF_VERSION=1\nRELEASE=7\nFROM=%s\nTARGET=%s\nFROM_IMAGE=sha256:%s\nNEW_IMAGE=must-differ\n' "$1" "$2" "$H64"
+	printf 'P_DIST_FILE=%s\nP_DIST_LINES=10\nP_DIST_SHA256=%s\nLEDGER_VERSION=60\nMIGRATION=none\n' "${3:-$DIST}" "$H64"
+	printf 'PAGES_TEXT=plain value\nACP_RUNTIME=claude-acp-0.108.0\nACP_RUNTIME=st-test-agent\nACP_DEFAULT_RUNTIME=claude-acp-0.108.0\n'
+	printf 'PINS_EXCEPTIONS_SHA256=%s\nPINS_GATE=GO\nPINS_PROTECTION=enabled\nPINS_EXCEPTED=0\nPINS_STALE=none\n' "$H64"
+}
 propose() { release "$@" | st qa propose; }
 new_id() { grep -oE '^id: .*' "$T/out" | sed 's/^id: //'; }
 created_of() { st qa request-text "$1" | sed -n 's/^created-epoch: //p'; }
@@ -274,12 +283,14 @@ ci_fixture success success
 expect_rc 2 "propose: no TARGET" st qa propose <<<"FROM=$base"
 expect_rc 2 "propose: two TARGET lines" st qa propose < <(release "$base" "$two"; echo "TARGET=$two")
 expect_rc 2 "propose: control bytes" st qa propose < <(release "$base" "$two"; printf 'X=\033[1m\n')
-expect_out "non-ASCII or control byte at line 9" "control byte line"
+# The bad line comes right after the fixture's own lines.
+BADLINE=$(($(release "$base" "$two" | wc -l) + 1))
+expect_out "non-ASCII or control byte at line $BADLINE" "control byte line"
 # A NUL makes plain grep say "binary file matches" on stderr and print nothing: the check must still see it.
 expect_rc 2 "propose: a NUL byte" st qa propose < <(release "$base" "$two"; printf 'X=a\0b\n')
-expect_out "non-ASCII or control byte at line 9" "NUL line"
+expect_out "non-ASCII or control byte at line $BADLINE" "NUL line"
 expect_rc 2 "propose: UTF-8" st qa propose < <(release "$base" "$two"; echo 'PAGES_TEXT=Proyecto archivado · solo lectura')
-expect_out "non-ASCII or control byte at line 9 \(release data is ASCII\)" "non-ASCII line"
+expect_out "non-ASCII or control byte at line $BADLINE \(release data is ASCII\)" "non-ASCII line"
 expect_rc 2 "propose: oversized" st qa propose < <(release "$base" "$two"; head -c 17000 /dev/zero | tr '\0' a)
 expect_rc 2 "propose: P_DIST_FILE elsewhere" propose "$base" "$three" /etc/shadow
 expect_out "ERROR data: P_DIST_FILE" "P_DIST_FILE refused"
@@ -290,6 +301,26 @@ expect_rc 2 "propose: no RELEASE" st qa propose < <(release "$base" "$three" | g
 expect_rc 2 "propose: RELEASE 0013" st qa propose < <(release "$base" "$three" | sed 's/^RELEASE=7/RELEASE=0013/')
 expect_rc 2 "propose: two RELEASE" st qa propose < <(release "$base" "$three"; echo RELEASE=8)
 expect_rc 2 "propose: two FROM" st qa propose < <(release "$base" "$three"; echo "FROM=$base")
+# The whole data, read by the kit's parser at kit-head (RELEASE_SCHEMA and release_rules, #1742): what 01 would
+# refuse in the data alone is refused here, naming the key.
+expect_rc 2 "propose: a required key missing" st qa propose < <(release "$base" "$three" | grep -v '^P_DIST_SHA256=')
+expect_line "ERROR data: P_DIST_SHA256 missing" "propose names the missing key"
+expect_rc 2 "propose: no MIGRATION" st qa propose < <(release "$base" "$three" | grep -v '^MIGRATION=')
+expect_line "ERROR data: MIGRATION missing" "propose names MIGRATION"
+expect_rc 2 "propose: an unknown key" st qa propose < <(release "$base" "$three"; echo IMAGE_NOTE=x)
+expect_out "^ERROR data: line [0-9]+: unknown key IMAGE_NOTE$" "propose names the unknown key and its line"
+expect_rc 2 "propose: no runtime at all (R53, #1740)" st qa propose < <(release "$base" "$three" | grep -v '^ACP_')
+expect_line "ERROR data: ACP_RUNTIME=st-test-agent missing: the release does not declare the st-test-agent runtime" "propose: no runtime"
+expect_rc 2 "propose: runtimes without st-test-agent" st qa propose < <(release "$base" "$three" | grep -v '^ACP_RUNTIME=st-test-agent$')
+expect_out "^ERROR data: ACP_RUNTIME=st-test-agent missing" "propose: no st-test-agent"
+expect_rc 2 "propose: a default that is not declared" st qa propose < <(release "$base" "$three" | grep -v '^ACP_RUNTIME=claude-acp')
+expect_line "ERROR data: ACP_DEFAULT_RUNTIME is not in ACP_RUNTIME" "propose: undeclared default"
+# A kit older than release_rules (its conf.sh has no such function): propose says why instead of an empty error.
+cp "$KITDIR/lib/conf.sh" "$T/conf.sh.keep"
+sed -i 's/^release_rules() {/old_rules() {/' "$KITDIR/lib/conf.sh"
+expect_rc 2 "propose: a kit without release_rules" propose "$base" "$three"
+expect_line "ERROR data: the kit at kit-head predates release_rules: kit-update first" "propose: names the old kit"
+cp "$T/conf.sh.keep" "$KITDIR/lib/conf.sh"
 [[ -z $(ls "$ST_OPS_STATE/requests" 2>/dev/null) ]] && ok || ko "refused proposals leave no request"
 # The kit's own commit: on main's first parent and green, like the target (7P·1).
 git -C "$up" checkout -q -b kit-unmerged; kit_move
@@ -323,7 +354,7 @@ expect_out "^approval-valid-for: 21600s$" "text: approval window"
 expect_out "^approval-code: r7-${three:0:7}$" "text: approval code = release + sha7"
 expect_out "^created-epoch: [0-9]+$" "text: created-epoch"
 expect_out "^Owner: .*OK r7-${three:0:7}$" "propose tells what the owner writes"
-expect_out "^  IMAGE_NOTE=plain value$" "text: the data itself"
+expect_out "^  PAGES_TEXT=plain value$" "text: the data itself"
 [[ $(stat -c %a "$ST_OPS_STATE/requests/$id/r7.conf") == 600 ]] && ok || ko "r7.conf is 0600"
 [[ $(stat -c %a "$ST_OPS_STATE/requests/$id") == 700 ]] && ok || ko "request dir is 0700"
 expect_rc 2 "one active request at a time" propose "$base" "$two"
@@ -1161,12 +1192,12 @@ upto_rproof() { # $1 = request id: preflight … rollback-proof, all OK
 	st qa preflight "$1" >/dev/null 2>&1; approve "$1" >/dev/null 2>&1
 	for s in backup offhost rollback-proof; do st qa step "$1" "$s" >/dev/null 2>&1; done
 }
-# M1's data have no MIGRATION line: unreadable counts as a migration.
-release "$base" "$two" | grep -v '^MIGRATION=' | st qa propose >"$T/out" 2>&1
+# M1 migrates (data without a MIGRATION line never get a request: propose refuses them with the kit's parser).
+release "$base" "$two" | sed 's/^MIGRATION=none$/MIGRATION=62/' | st qa propose >"$T/out" 2>&1
 idM1=$(new_id)
 upto_rproof "$idM1"
 : >"$T/kit.log"
-expect_rc 2 "migration gate: no MIGRATION line, no restore-test" st qa step "$idM1" deploy
+expect_rc 2 "migration gate: a migration, no restore-test" st qa step "$idM1" deploy
 expect_line "ERROR order: the release migrates and restore-test has not finished OK for this request (not run): run restore-test $idM1 first" "migration gate: says what is missing"
 grep -q "^04-deploy" "$T/kit.log" && ko "migration gate: deploy ran" || ok
 expect_rc 0 "migration gate: M1's restore-test" st qa restore-test "$idM1"
@@ -2354,7 +2385,7 @@ NURL=https://ntfy.example.org/$SECRET_TOPIC
 nurl=$ST_OPS_ETC/notify-url
 notify_reset() { rm -f "$T/curl.argv" "$T/curl.k" "$T/curl.data" "$T/notify-rc" "$T/notify-code"; }
 IMGF=sha256:$(printf 'f%.0s' {1..64})
-release_ev() { release "$base" "$two"; printf 'FROM_IMAGE=%s\nLEDGER_VERSION=61\n' "$IMGF"; }
+release_ev() { release "$base" "$two" | sed "s/^FROM_IMAGE=.*/FROM_IMAGE=$IMGF/; s/^LEDGER_VERSION=.*/LEDGER_VERSION=61/"; }
 evidence() { echo "ROLLBACK_EVIDENCE=yes image=${1:-$IMGF} ledger=${2:-61} manager-gate=not-needed" >"$T/rt-evidence"; }
 upto_backup() { # $1 = request id: preflight, the owner's OK, backup
 	sleep 1

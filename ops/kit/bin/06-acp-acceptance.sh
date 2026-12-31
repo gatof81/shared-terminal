@@ -25,7 +25,6 @@ test -s "$LOG/deploy-started.txt" || stop "04 did not run for this LOG"
 ACC="$LOG/src/ops/kit/tools/acp-acceptance.mjs"
 test -f "$ACC" || stop "acceptance script not in the target tree ($ACC)"
 command -v node >/dev/null || stop "node not found on the host"
-lst R ACP_RUNTIME | grep -qx st-test-agent || stop "the release does not declare the st-test-agent runtime"
 APP=$(app_id)
 sessions_snapshot >"$LOG/sessions-before-acceptance.txt"
 # The acceptance mints its own short-lived tokens with MINT_CMD: lib/common.sh's MINT_JS, 120 s. The command is

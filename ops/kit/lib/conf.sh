@@ -254,6 +254,42 @@ RELEASE_SCHEMA=(
 	"COMPOSE_ENV_ADDED:envkey:*"
 )
 
+# release_rules <assoc-array-name> — what a release's data must say beyond each key's type and cardinality, read
+# from the data alone (no host.conf). One place for both readers: 01 (release_coherent, before it writes anything)
+# and st-ops propose (this file at kit-head, before a request exists). R53 (#1740) passed both without
+# st-test-agent and found out at 06, after the deploy. Prints the first problem and returns 1.
+release_rules() {
+	local -n _rr=$1
+	local k
+	[ "${_rr[FROM]}" != "${_rr[TARGET]}" ] || { echo "FROM and TARGET are the same commit"; return 1; }
+	if [ "${_rr[MIGRATION]}" != none ] && [ "${_rr[MIGRATION]}" -le "${_rr[LEDGER_VERSION]}" ]; then
+		echo "MIGRATION (${_rr[MIGRATION]}) must be above LEDGER_VERSION (${_rr[LEDGER_VERSION]})"
+		return 1
+	fi
+	if [ -n "${_rr[MIGRATION_DROPS]-}" ] && [ "${_rr[MIGRATION]}" = none ]; then
+		echo "MIGRATION_DROPS needs a MIGRATION"
+		return 1
+	fi
+	# 06 runs the acceptance with the deterministic runtime: a release that does not declare it cannot pass.
+	printf '%s\n' "${_rr[ACP_RUNTIME]-}" | grep -qx st-test-agent ||
+		{ echo "ACP_RUNTIME=st-test-agent missing: the release does not declare the st-test-agent runtime"; return 1; }
+	if [ -n "${_rr[ACP_DEFAULT_RUNTIME]-}" ]; then
+		printf '%s\n' "${_rr[ACP_RUNTIME]}" | grep -qxF -- "${_rr[ACP_DEFAULT_RUNTIME]}" ||
+			{ echo "ACP_DEFAULT_RUNTIME is not in ACP_RUNTIME"; return 1; }
+	fi
+	for k in BUILD_FILE_CHANGED COMPOSE_ENV_REMOVED COMPOSE_ENV_ADDED; do
+		[ -z "$(printf '%s\n' "${_rr[$k]-}" | sort | uniq -d)" ] || { echo "$k lists the same value twice"; return 1; }
+	done
+	[ -z "$(comm -12 <(printf '%s\n' "${_rr[COMPOSE_ENV_REMOVED]-}" | sort) <(printf '%s\n' "${_rr[COMPOSE_ENV_ADDED]-}" | sort))" ] ||
+		{ echo "a key cannot be both COMPOSE_ENV_REMOVED and COMPOSE_ENV_ADDED"; return 1; }
+	# The app's compose environment can only change through docker-compose.yml.
+	if [ -n "${_rr[COMPOSE_ENV_REMOVED]-}${_rr[COMPOSE_ENV_ADDED]-}" ]; then
+		printf '%s\n' "${_rr[BUILD_FILE_CHANGED]-}" | grep -qx docker-compose.yml ||
+			{ echo "COMPOSE_ENV_REMOVED/ADDED need BUILD_FILE_CHANGED=docker-compose.yml"; return 1; }
+	fi
+	return 0
+}
+
 # <LOG>/run.conf, written by 01 (same format, same parser): what later steps need from the preflight.
 # shellcheck disable=SC2034
 RUN_SCHEMA=(
