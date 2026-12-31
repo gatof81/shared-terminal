@@ -315,6 +315,12 @@ expect_rc 2 "propose: runtimes without st-test-agent" st qa propose < <(release 
 expect_out "^ERROR data: ACP_RUNTIME=st-test-agent missing" "propose: no st-test-agent"
 expect_rc 2 "propose: a default that is not declared" st qa propose < <(release "$base" "$three" | grep -v '^ACP_RUNTIME=claude-acp')
 expect_line "ERROR data: ACP_DEFAULT_RUNTIME is not in ACP_RUNTIME" "propose: undeclared default"
+# A kit older than release_rules (its conf.sh has no such function): propose says why instead of an empty error.
+cp "$KITDIR/lib/conf.sh" "$T/conf.sh.keep"
+sed -i 's/^release_rules() {/old_rules() {/' "$KITDIR/lib/conf.sh"
+expect_rc 2 "propose: a kit without release_rules" propose "$base" "$three"
+expect_line "ERROR data: the kit at kit-head predates release_rules: kit-update first" "propose: names the old kit"
+cp "$T/conf.sh.keep" "$KITDIR/lib/conf.sh"
 [[ -z $(ls "$ST_OPS_STATE/requests" 2>/dev/null) ]] && ok || ko "refused proposals leave no request"
 # The kit's own commit: on main's first parent and green, like the target (7P·1).
 git -C "$up" checkout -q -b kit-unmerged; kit_move

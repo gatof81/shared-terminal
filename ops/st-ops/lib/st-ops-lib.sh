@@ -297,6 +297,8 @@ release_data_check() { # $1 = file
 	out=$(
 		# shellcheck source=/dev/null # the kit's file at kit-head, not this tree's
 		source "$ST_OPS_KIT/lib/conf.sh" 2>/dev/null || { echo "cannot read the kit's lib/conf.sh"; exit 1; }
+		# st-ops and the kit move separately (reinstall vs kit-update): an older kit must say so, not fail empty (#1756).
+		declare -F release_rules >/dev/null || { echo "the kit at kit-head predates release_rules: kit-update first"; exit 1; }
 		conf_load "$1" RELEASE_SCHEMA 2>&1 || exit 1
 		release_rules CONF
 	) && return 0

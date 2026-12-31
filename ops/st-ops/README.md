@@ -517,6 +517,10 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    tiene que nombrar su agente (`<operador> SHA256:… <operador>`): la aprobación es un mensaje del owner a ESE agente. El kit
    instalado tiene que traer `bin/owner-approval.sh`.
 
+**Antes de `release_rules` (#1742):** este st-ops valida los datos de `propose` con `release_rules` del kit en `kit-head`.
+El orden es `kit-update` y después reinstalar st-ops. Al revés, `propose` se niega (`ERROR data: the kit at kit-head
+predates release_rules: kit-update first`) hasta el `kit-update`.
+
 **Desde el kit privado (antes de 7P·1, fuera de este repo):** reinstalar con `install.sh` y agregar `KIT_CLONE` a
 `st-ops.conf`; el `host.conf` pasa a `/etc/st-deploy-kit/`. Un pedido abierto con el kit viejo no pasa la comprobación
 de `kit-head`: se cierra con `cancel` y se propone de nuevo.
