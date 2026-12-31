@@ -88,7 +88,7 @@ regla que se agregue tiene que reemplazar a otra o justificar su costo en cada t
 | Leer | Consulta agregada, sin copiar estado | Lista de proyectos autorizados leída por el backend en cada pedido (ID §3.1) |
 | Decir | No inventar progreso; marcar inferencia, contradicción e incertidumbre (P13) | Procedencia calculada desde la base por la consulta agregada (SP §2.2). La marca de inferencia la escribe el modelo: se valida con la prueba V4 del piloto, no hay garantía del backend **[H]** |
 | Preguntar | No preguntar lo que el historial dice | Solo protocolo; se mide en el piloto (adenda §5.4) |
-| Encargar | Mirar el tablero; solo lo del proyecto; no atribuir a la persona | El backend marca la procedencia, no copia el mensaje de la persona y rechaza el segundo encargo por raíz y proyecto (adenda §3). El contenido lo escribe el modelo: riesgo residual declarado |
+| Encargar | Mirar el tablero; solo lo del proyecto; no atribuir a la persona | El backend marca la procedencia, no copia el mensaje de la persona, rechaza el segundo encargo por raíz y proyecto (adenda §3) y, fuera del mensaje de la persona, el primero a un proyecto (`manager-not-person-turn`, spec 8C §4.1). El contenido lo escribe el modelo: riesgo residual declarado |
 | Decidir | Sin autoridad propia | Las rutas de decisión rechazan todo token de agente (`backend/src/routes/acp.ts:2319-2322`, `:1240-1247`) **[C]** |
 | Secretos | No pedir ni manejar | La cadena nacida en el espacio personal no abre secretos de ningún proyecto (`backend/src/acp/agents.ts:1643-1653`) **[C]** |
 | Datos, no instrucciones | Texto leído = dato | Ninguna: un modelo puede ser engañado. Por eso el Manager no tiene autoridad ni secretos y su alcance es una lista (ID §8) |

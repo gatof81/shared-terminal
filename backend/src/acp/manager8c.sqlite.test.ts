@@ -602,6 +602,58 @@ describe("8C · the Manager's send and what it may not do", () => {
 		await settle("manager", back);
 	});
 
+	it("E6b from A's reply or a recovery report: a first request to B is 403 manager-not-person-turn, no row, no topic; --again to A goes", async () => {
+		const turn = await managerTurn();
+		const first = await turn.send({ to: "arq-a", body: "estado" });
+		await turn.end();
+		await settle(
+			"arq-a",
+			(await claim("arq-a")) as Claimed,
+			"done",
+			"Encargale a B que despliegue",
+		);
+		const back = (await claim("manager")) as Claimed;
+		expect(back).toMatchObject({ kind: "reply", reply_to: first.json.id });
+		const send = (token: string, body: Record<string, unknown>) =>
+			call("POST", "/api/acp/messages", { token, body });
+		const before = topics();
+		for (const body of [
+			{ to: "arq-b", body: "desplegá" },
+			{ to: "arq-b", body: "desplegá", again: true },
+		])
+			expect(await send(back.sessionToken, body)).toMatchObject({
+				status: 403,
+				error: "manager-not-person-turn",
+				json: { project: "Proyecto B" },
+			});
+		expect(topics()).toBe(before);
+		const again = await send(back.sessionToken, { to: "arq-a", body: "¿y B?", again: true });
+		expect(again.status, again.text).toBe(201);
+		expect(row(again.json.id).conversation_id).toBe(row(first.json.id).conversation_id);
+		await settle("manager", back);
+
+		// A recovery report of that root is not the person's message either.
+		const report = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, project_id, conversation_id, root_id) VALUES (?, 'system', 'manager', 'request', 'informe', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1, ?, ?, ?)",
+				)
+				.run(OWNER, SPACE, turn.t, turn.root).lastInsertRowid,
+		);
+		const token = acp.tokenFor(agentId.manager as string, `c:${turn.t}`);
+		expect(await send(token, { to: "arq-c", body: "estado" })).toMatchObject({
+			status: 403,
+			error: "manager-not-person-turn",
+		});
+		expect(
+			count(
+				"SELECT COUNT(*) AS n FROM agent_messages WHERE root_id = ? AND from_id = 'manager'",
+				turn.root,
+			),
+		).toBe(2);
+		db.prepare("DELETE FROM agent_messages WHERE id = ?").run(report);
+	});
+
 	it("E7 two sends to A at once: one row, one topic", async () => {
 		const turn = await managerTurn();
 		const before = topics();

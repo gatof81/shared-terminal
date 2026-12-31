@@ -73,7 +73,8 @@ export async function managerSend(
 	// Only a turn whose root is the person's own message, in a conversation: a
 	// digest, a reminder or anything else Shared Terminal starts is no request
 	// of hers (8D), and the request's mark must be true. A reply or a recovery
-	// report of such a turn carries its root, so it may send (with `again`).
+	// report of such a turn carries its root, so it may send — only `again` to a
+	// project already asked under that root (manager-not-person-turn below).
 	const rootId = cur.root_id ?? cur.id;
 	const root = rootId === cur.id ? cur : await acp.message(owner, rootId);
 	if (!root || root.from_id !== "owner" || !root.conversation_id || !cur.conversation_id)
@@ -183,6 +184,19 @@ export async function managerSend(
 		(m) => m.project_id === projectId,
 	);
 	const last = prior.at(-1);
+	// A reply of A or a recovery report runs under the person's root, but it is
+	// not her asking: what a project wrote must not open a request to another
+	// one (8C §4.1). From such a turn the Manager only insists (`--again`) where
+	// the person's message already sent it.
+	if (!last && cur.from_id !== "owner")
+		return {
+			status: 403,
+			body: {
+				error: "manager-not-person-turn",
+				project: project.name,
+				message: `este turno no es un mensaje de la persona: no podés encargarle algo nuevo a «${project.name}». Proponéselo a la persona; si te lo pide, lo encargás en ese turno. No se envió nada.`,
+			},
+		};
 	if (last && !input.again) return already(last);
 	if (prior.length >= MANAGER_REQUESTS_MAX) return tooMany;
 

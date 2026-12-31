@@ -228,7 +228,7 @@ function fail(res, text) {
 				`st: ya encargado: #${detail.id} a @${detail.to} (${detail.state}) por este pedido de la persona: no se mandó otro. Para ver cómo quedó: st encargos; para insistir a propósito, repetí con --again (manager-already-sent)`,
 			);
 		// A refusal that already says why and what to do instead (#335): one line, as is.
-		else if (["access-unavailable", "task-running-elsewhere", "manager-send-off", "manager-no-request", "manager-too-many", "manager-plain-send", "no-lead"].includes(error) && typeof detail.message === "string")
+		else if (["access-unavailable", "task-running-elsewhere", "manager-send-off", "manager-no-request", "manager-not-person-turn", "manager-too-many", "manager-plain-send", "no-lead"].includes(error) && typeof detail.message === "string")
 			console.error(`st: ${detail.message} (${error})`);
 		// Done with a dependency still open (#396): which ones, and the two ways out.
 		else if (error === "open-dependencies" && Array.isArray(detail.dependencies)) {

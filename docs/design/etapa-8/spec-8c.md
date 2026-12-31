@@ -132,6 +132,7 @@ La negación de `routes/acp.ts:636` se reemplaza por este camino, **solo** para 
 | El destinatario no existe, es el propio Manager, no tiene proyecto, o su proyecto no está en la lista | `400 unknown-recipient` (el código de hoy), con los nombres que sí puede usar (los de `GET /agents`). **La misma respuesta en los cuatro casos**: no dice si existe |
 | Vino `project` (id o nombre exacto de un proyecto de la lista) y el proyecto no tiene responsable, o el responsable ya no es un agente de ese proyecto | `409 no-lead` `{project, agents}`: el Manager elige un nombre |
 | El proyecto del destinatario está en la lista pero sin permiso de encargar | `403 manager-send-off` `{project}`. No oculta nada: el Manager ya lee ese proyecto |
+| El mensaje en curso no es de la persona (la respuesta de un proyecto, un informe de recuperación) y no hay mensaje del Manager bajo esa raíz hacia ese proyecto | `403 manager-not-person-turn` `{project}`: lo que escribió un proyecto nunca abre un encargo a otro; el Manager se lo propone a la persona. Desde ese turno solo insiste (`again`) donde ya encargó |
 | Ya hay un mensaje del Manager bajo esa raíz hacia ese proyecto y no vino `again: true` | `409 manager-already-sent` `{id, to, conversationId, state}` |
 | Ya hay 5 mensajes del Manager bajo esa raíz hacia ese proyecto (con los `--again`) | `409 manager-too-many`: corta un ida y vuelta sin fin entre el Manager y un equipo |
 | Profundidad y rondas por raíz | `409 depth-limit`, `409 chain-budget`, como hoy |
@@ -509,9 +510,12 @@ iPhone real lo valida la persona.
 | Encargos del Manager en `st overview` / `st changes` | El Manager ya tiene `st get` de sus mensajes |
 | Cerrar las sesiones del Manager al revocar | Requisito de 8.5 (AD §4) |
 
-**Riesgo residual declarado (AD §3.2):** el texto lo escribe un modelo que leyó varios proyectos.
-La tarjeta con el texto exacto es el control; un solo caso de fuga entre proyectos en el piloto
-pasa a confirmación previa.
+**Sin riesgo residual de envío:** que la respuesta de un proyecto provoque un primer encargo a otro lo
+rechaza el backend (`manager-not-person-turn`, §4.1), no el protocolo: «preguntale a A y con eso
+encargale a B» necesita un mensaje de la persona después de la respuesta de A. Lo que queda del AD §3.2
+es el texto de un encargo que la persona pidió, que escribe un modelo que leyó varios proyectos: la
+tarjeta con el texto exacto lo muestra, y un solo caso de fuga entre proyectos en el piloto pasa a
+confirmación previa.
 
 ## 9. Cómo no se cierra la Etapa 1 de Colaboración entre proyectos
 
