@@ -6,7 +6,7 @@
 // some «puede» line. A command added to the hook, or a tool to the session,
 // with no line here fails; so does a «no puede» whose probe gets through.
 //
-// What the hook cannot express (the project a read names, a send, a secret)
+// What the hook cannot express (the project a read names, whom a send may reach, a secret)
 // the backend refuses on the Manager's ST_TOKEN; those are pinned in
 // backend/src/acp/manager8b.sqlite.test.ts, named on each line below.
 
@@ -90,6 +90,13 @@ const CAN: Record<(typeof ACCESS_CAN)[number], { st: string[]; tools: string[] }
 		st: [],
 		tools: ["Read", "Write", "Edit"],
 	},
+	// 8C: a request to a project; the backend decides whether it may go (list, asking on,
+	// the person's own message) — manager8c.sqlite.test.ts.
+	"Encargarle trabajo a un proyecto en el que lo habilitaste, solo cuando se lo pedís: ves el texto exacto que manda.":
+		{
+			st: ["send", "encargos"],
+			tools: ["Bash"],
+		},
 	"Avisarte por su cuenta, solo si lo encendiste en Avisos ›": {
 		st: ["wait at", "wait list", "wait cancel"],
 		tools: ["Bash"],
@@ -130,10 +137,11 @@ describe("Acceso says what the Manager's profile allows (8B.1-b §2, §7)", () =
 				hook.bashRefusal("st work new @developer 1"),
 				file("Write", path.join(root, "ws", "README.md")),
 			],
-			// Server: N2 (a request or a notice to any agent → 403).
-			"Mandarle mensajes a un agente.": () => [
-				hook.bashRefusal("st send @developer hola"),
-				hook.bashRefusal("st send @developer --notice hola"),
+			// 8C: a request is plain text. Server: N3 of spec-8c (manager-plain-send).
+			"Darle a un agente una tarea, un trabajo o un archivo.": () => [
+				hook.bashRefusal('st send @developer --task 12 "hola"'),
+				hook.bashRefusal('st send @developer --work w1 "hola"'),
+				hook.bashRefusal("st send @developer -f nota.md"),
 			],
 			// Server: N1 (secret names or values → 404 by profile).
 			"Leer secretos.": () => [
