@@ -789,6 +789,29 @@ runner contract stays 4. Going back to R49 (v61) is a rollback of **code** only:
 - **Recovery** is the usual deploy. On its first round the reader re-arms each digest from the
   profile, and delivers the reminders still open, marked late when they are.
 
+## Rolling back a release with the Manager's requests (Etapa 8C)
+
+v67 stays (migrations are not undone): the image before 8C runs over a database with
+`reply_conversation_id`, `origin_root_id`, `manager_projects.can_send` and `projects.lead`. The old code
+writes none of them, so the reply trigger behaves as v46's and the Manager is back to `manager-no-send`.
+What is in flight ([ACP_AGENTS.md §4k.1](./ACP_AGENTS.md#4k1-the-manager-asks-the-projects-8c); the
+source is spec-8c §5):
+
+- **A request's normal reply still goes back to T**: the trigger lives in the database.
+- **Its unfinished notice does not.** «No terminó» and «cancelado» are written by the code, and the old
+  one copies the request's topic: a request in flight that fails or is cancelled tells the Manager in
+  X, a session scoped to that project. Nothing is lost or leaks — the reply itself comes back right —
+  it is a notice in the wrong place, for one release. The kit has **no gate** for it (an emergency
+  rollback must not be held by this). So:
+  - **A planned rollback** to the image before 8C: first the person turns «Puede encargarle trabajo»
+    off in every project (what is queued fails and tells T, §4k.1 Revoking); `@ops` reminds it in the
+    rollback request.
+  - **An emergency or automatic rollback**: the effect is accepted.
+- **Two goals of different projects under one root** (one per project since v67): the old code's
+  re-read of a goal after a conflict may answer `origin-other-project` on a retry. Accepted.
+
+Proved before the deploy: the previous image over the migrated database (`@qa`).
+
 ## Web Push (optional)
 
 Notifications (a question waiting, an interrupted run, a finished goal, a session's bell) need a VAPID

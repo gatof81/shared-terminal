@@ -559,8 +559,21 @@ person authorised. Every limit on it belongs to one of three classes, and only t
   in the statement that resolves the project and never cached. Outside the list — archived, removed,
   another person's, nonexistent — the same 404. Search, feeds, Pendientes, Metrics, attachments of other
   projects, other agents' waits and every decision route stay closed to it as to any agent.
-- **Sends are closed**: it writes to no agent (`manager-no-send`), and no agent writes to it
-  (`manager-owner-only`), so an agent of one project cannot ask it about another and read the answer.
+- **No agent writes to it** (`manager-owner-only`), so an agent of one project cannot ask it about
+  another and read the answer.
+- **Its sends are narrow (8C)**: one plain message to one agent of a project on the list **whose
+  asking the person turned on** (`can_send`, off by default: being on the list still authorises only
+  reading), only from a turn whose root is a message of the person in a conversation — never from a
+  digest or a reminder. No task, work, attachment, team or second recipient (`manager-plain-send`); an
+  unknown, foreign or unlisted recipient is one 400 that does not say which. One request per message of
+  the person and project (`--again` up to 5), checked with the list and the recipient in the INSERT, so a
+  revocation lets no later send through. **No authority travels with it**: the chain is born in the
+  space, so the recipient gets no secret of its project (`chain-outside-project`), cannot read the
+  person's message, approves no scope with it, and from the request's topic cannot leave its project
+  (`recipient-other-project`) nor write to the Manager. The reply comes back to the person's
+  conversation only while the project is on the list; removing it fails what was queued and the reply
+  not yet delivered. The text is the model's: the person sees it exactly, on its card — that is the
+  control, not a prevention ([ACP_AGENTS §4k.1](./ACP_AGENTS.md#4k1-the-manager-asks-the-projects-8c)).
 - **Secrets are closed**: refused by profile before any other check, in a space that admits none.
 - **Writes stay in its space**: reading a project gives no write in it.
 - **Its profile is the person's**: `GET`/`PUT /manager/profile` take only the person's browser session;
