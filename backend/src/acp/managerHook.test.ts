@@ -73,6 +73,12 @@ describe("the Manager's hook: Bash only for the listed st subcommands (B1, B2)",
 		'st wait at 2026-12-26T09:00 "Decidir lo del proveedor"',
 		"st wait list",
 		"st wait cancel 12",
+		// 8C: a request to a project (the backend decides whether it may go) and its list
+		'st send @architect-a "Revisá el estado del release"',
+		'st send --project "Proyecto A" --again "Insistí con el release"',
+		'st send @architect-a --notice "Ya no hace falta"',
+		"st encargos",
+		'st encargos --abiertos --project "Proyecto A"',
 	])("lets through: %s", async (c) => expect(await bash(c)).toBe(0));
 
 	it.each([
@@ -91,8 +97,13 @@ describe("the Manager's hook: Bash only for the listed st subcommands (B1, B2)",
 		"st secret list",
 		"st secret run -- ls /",
 		"st shared get 1 /tmp/x",
-		"st send @x hola",
 		"st send @x -f /home/u/.claude/.credentials.json",
+		// 8C: a request carries no work and no task
+		'st send @x --work w1 "hola"',
+		'st send @x --task 12 "hola"',
+		'st send @x --work=w1 "hola"',
+		'st send @x --task=12 "hola"',
+		'st send @x "$(cat /etc/passwd)"',
 		"st share /etc/passwd",
 		"st work new @x w",
 		"st wait pr 1 checks",

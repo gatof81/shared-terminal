@@ -15,8 +15,9 @@
 // the tool run. So every path, a crash included, ends in exit 2.
 // - Bash: only `st <subcommand>` from ALLOWED, as plain words (no shell
 //   metacharacter, no expansion), never -f/--file (reads any file and sends
-//   it), never --all (brings back archived knowledge, ajustes §6.3), and
-//   `know add` only with -t. `secret` and `shared get` are simply not listed.
+//   it), never --all (brings back archived knowledge, ajustes §6.3), never
+//   `send --work`/`--task` (8C: a request is plain text), and `know add` only
+//   with -t. `secret` and `shared get` are simply not listed.
 //   `page` prints a part of a read st itself kept (bin/st, pageOutput): the
 //   way to the rest of a long output without opening tool-results (#1350).
 // - Read, Write, Edit: only a regular file inside the memory dir, by its exact
@@ -32,7 +33,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 8D: `st wait at|list|cancel` (its reminders); never the GitHub waits (`st wait pr|run|deploy|comment`).
-const ALLOWED = new Set(["changes", "overview", "page", "agents", "status", "get", "list", "task show", "task tree", "know search", "know show", "know add", "wait at", "wait list", "wait cancel"]);
+// 8C: `send` (a request to a project, the backend decides to whom and when) and `encargos`.
+const ALLOWED = new Set(["changes", "overview", "page", "agents", "status", "get", "list", "send", "encargos", "task show", "task tree", "know search", "know show", "know add", "wait at", "wait list", "wait cancel"]);
 const FILE_TOOLS = new Set(["Read", "Write", "Edit"]);
 
 /** Plain words of a command, or null when it holds anything a shell would interpret. */
@@ -72,6 +74,9 @@ export function bashRefusal(cmd) {
 	for (const a of w.slice(2)) {
 		if (a.startsWith("-f") || a === "--file" || a.startsWith("--file=")) return "-f no está permitido";
 		if (a === "--all") return "--all no está permitido";
+		// A request carries no work and no task (the backend refuses them too: manager-plain-send).
+		if (sub === "send" && (a === "--work" || a === "--task" || a.startsWith("--work=") || a.startsWith("--task=")))
+			return `${a.split("=")[0]} no está permitido`;
 	}
 	if (sub === "know add" && !w.includes("-t")) return "st know add solo con -t";
 	return null;

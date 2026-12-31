@@ -1945,7 +1945,8 @@ session: cleaning a work or deleting the agent's session leaves it in the topic 
 
 The person's **Manager** is an ACP agent with a profile: it reads the state of the projects the person
 authorised and tells it, in conversations only the person has with it. 8B is **read only across
-projects**: it never sends to an agent, never writes in a project, never reads a secret. Design and
+projects**: it never writes in a project and never reads a secret; since 8C it may ask a project for
+work, on the person's request only ([§4k.1](#4k1-the-manager-asks-the-projects-8c)). Design and
 decisions: `docs/design/etapa-8/spec-8b.md` and `spec-8b-ajustes.md` (its name, manner and memory:
 `docs/design/etapa-8/8b1/spec-8b1a.md`); security: [SECURITY.md → The
 Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.md#rolling-back-a-release-with-the-manager-etapa-8b).
@@ -1958,7 +1959,7 @@ Manager](./SECURITY.md#the-manager-8b); rollback: [DEPLOYMENT.md](./DEPLOYMENT.m
 | **The personal space** | A `projects` row with `kind = 'personal'` (every other is `project`), one per person, named «Manager», created with the Manager. No repo, no deploy source, automation and continuation `off`, for good (triggers). It is where the Manager lives — its `project_id` never changes (trigger) — and where its conversations, its attachments and its knowledge are. **Deny by default:** `ownsProject` means "a live **common** project", so every route answers the space the same 404 as a project that does not exist; the few person-only routes that accept it (the Manager's conversations, their attachments, Metrics' filter, search) say so with `ownsProjectOrSpace`, and a test lists them. The space is in no project list (`GET /api/projects`), in no cap of projects, and no other agent is ever in it (trigger) |
 | **Authorised projects** | `manager_projects (owner_user_id, project_id)`, written only by the person (the Manager's Acceso). Only live common projects; archiving a project removes its row in the archive's own statement (trigger), and unarchiving gives nothing back. Read **on every request**, in the statement that resolves the project — never cached: removing one cuts the very next read, mid-turn included. The list is the person's, not the agent's: it survives the Manager's deletion |
 | **Reads** | `readableProject(agent, project)` (`acp/agents.ts`): its own space, or — for the Manager only — a project on the list. Applied to tasks (list, detail, tree), knowledge, a message by id of a topic of that project, and `GET /agents`. Outside the list: the same 404 as something that does not exist. Writes never come here: they stay tied to its own space |
-| **Sends** | Closed both ways: the Manager to any agent is 403 `manager-no-send`, any agent to the Manager is 403 `manager-owner-only`. Only the person writes to it; its answer is the turn's result, which the runner delivers by its own route |
+| **Sends** | Since 8C the Manager asks a project for work, narrowly ([below](#4k1-the-manager-asks-the-projects-8c)): one agent of a project on the list **with asking on**, only from a turn born of a message of the person. Any agent to the Manager is still 403 `manager-owner-only`: only the person writes to it, and the reply of a request it sent comes back by the reply trigger, not by the route. Its answer is the turn's result, which the runner delivers by its own route |
 | **Secrets** | Refused by profile before anything else (`no-project`, as an agent without a project), and the space admits no secrets: two locks, plus deny by default |
 
 `GET /api/acp/agents` with the Manager's credential lists itself and the agents of its authorised
@@ -2028,10 +2029,10 @@ claim) and the runner (`acp-runtime/manager.mjs`) opens its ACP session with:
   Edit`, `strictMcpConfig`, claude.ai connectors and bundled skills off, the native memory pinned to
   one folder (`autoMemoryDirectory`), and a `PreToolUse` hook on every tool;
 - the hook (`acp-runtime/manager-hook.mjs`, on the read-only runtime mount): `Bash` only for `st
-  changes|overview|page|agents|status|get|list|task show|task tree|know search|know show|know add|wait
-  at|wait list|wait cancel` (8D: its reminders, never the GitHub waits), as plain
-  words (no redirection, chaining, variables or globs), never `-f`/`--file`, never `--all`, `know add`
-  only with `-t`; `Read`/`Write`/`Edit` only of a regular file inside the memory folder by its exact real
+  changes|overview|page|agents|status|get|list|send|encargos|task show|task tree|know search|know
+  show|know add|wait at|wait list|wait cancel` (8D: its reminders, never the GitHub waits; 8C: `send`
+  and `encargos`), as plain words (no redirection, chaining, variables or globs), never `-f`/`--file`,
+  never `--all`, never `send --work`/`--task`, `know add` only with `-t`; `Read`/`Write`/`Edit` only of a regular file inside the memory folder by its exact real
   path (no `..`, no link on the way); `Read`, and only `Read`, of an attachment the runner downloaded.
   Anything else, a crash of the hook included, exits 2 — the only exit Claude Code treats as "block".
 
@@ -2239,6 +2240,104 @@ model and effort are ignored; the UI reads `status`. A hard-deleted Manager is g
 created. A `projectId` is 400 `manager-no-project`; a name another agent has is 409 `agent-name-taken`.
 «Pantalla inicial» (Cuenta) is stored per account: `homeScreen` in `GET /api/auth/status`, written by
 `PUT /api/auth/home-screen` (`manager` needs a Manager: 409 `no-manager`).
+
+## 4k.1 The Manager asks the projects (8C)
+
+Etapa 8C: on a request of the person, the Manager writes to **one agent of a project** — by name, or
+to the project's lead — and the reply comes back by itself to the conversation it was asked in. Design
+and decisions: `docs/design/etapa-8/spec-8c.md`; the base it reuses (v68) is in [§4c One goal per
+request](#one-goal-per-request) and the reply trigger.
+
+### Reading is not asking
+
+`manager_projects.can_send` (v68, **0 by default**): being on the list still authorises only reading;
+asking is a second switch per project the person turns on (`PUT /manager/projects {projectIds,
+sendProjectIds}`, a subset; absent = nobody gains or loses it; a project that leaves the list and comes
+back starts off). `GET /manager` gives `canSend` per project; the Manager sees it in `st agents` and
+`st overview` («puede encargar: sí/no»).
+
+**The lead** (`projects.lead`, v68): an agent's name or none, set only by the person (`PATCH
+/api/projects/:pid {lead}`), who must be an agent **of that project** at that moment — checked in the
+same UPDATE. No foreign key and no clean-up: if the agent leaves, the value stays and the send checks it
+(`no-lead`). It gives no authority; it is «who is written to first». The personal space has none.
+
+### The send
+
+`POST /api/acp/messages` with the Manager's credential takes its own path (`acp/managerSend.ts`). The
+checks, in order, each before anything is written:
+
+| Condition | Answer |
+|---|---|
+| `task`, `work`, `conversationId`, `team`, `projectId`, `attachments`, several recipients, or `to` and `project` together (or neither) | 403 `manager-plain-send` |
+| No message running on the credential | 409 `execution-ended` |
+| The run's root is not a message of the person (`from_id = 'owner'`) in a conversation: a digest, a reminder, the old direct chat | 403 `manager-no-request` |
+| The recipient does not exist, is the Manager, has no project, or its project is not on the list (`project`: not the id or exact name of one on the list) | 400 `unknown-recipient` `{name, agents}` — the same in every case, with the names it may use |
+| `project` names one with no lead, or a lead no longer of that project | 409 `no-lead` `{project, agents}` |
+| The project is on the list with asking off | 403 `manager-send-off` `{project}` |
+| The same command repeated in the turn | 200 `replayed`, the first row (before the next rule) |
+| A request of the Manager under that root to that project already exists, without `again: true` | 409 `manager-already-sent` `{id, to, conversationId, state}` |
+| 5 of them already (`again` included) | 409 `manager-too-many` |
+| Depth and rounds per root | 409 `depth-limit`, `chain-budget`, as any agent |
+
+Then: the topic X of that root in that project (one live per `(owner, origin_root_id, project)`,
+`conversations.origin_root_id`, written only by the backend; created with `ON CONFLICT DO NOTHING`
+against its unique index and read back by it; titled by the request's first line; an archived X makes
+the next send — an `again` — open a new one; a refused message leaves an empty topic, accepted), and the
+request in X: `project_id` the project, `root_id` the root, `depth` +1, `reply_conversation_id` = the
+run's conversation T, no task and no work. **The INSERT itself re-checks** the list with asking on, the
+recipient in the project, X live, and the rule of one per root and project (or fewer than 5 with
+`again`): two concurrent sends do not both land, and a revocation lets no later send through. X's
+recipient becomes that agent, so the person, writing in X, speaks to it. A notice (`notice: true`) is
+allowed and counts for the rule. `again` (`st send --again`) is read only here: for any other sender it
+is still only a new key.
+
+### What the recipient gets, and the way back
+
+- The request in its queue, in X, with the Manager's text; nothing of the person's message. Its claim
+  carries `encargo: true` (a request with `reply_conversation_id`, not a notice) and the header says «·
+  encargo del Manager por un pedido de la persona: respondé con tu texto final, no le podés escribir»
+  (a runner of before ignores it). `GET /messages/<root>` is still 404 to it; secrets stay
+  `chain-outside-project` (the chain is born in the space); from X it writes to its team as in any
+  topic, `recipient-other-project` to another project and `manager-owner-only` to the Manager.
+- Its result is written back by the reply trigger (v68) **to T**, in T's project, without a task —
+  while the request's project is still on the list (reading, not `can_send`). Its unfinished notice
+  (failed, uncertain, cancelled) goes to T too. A reply produces no reply, as ever.
+- T stays while a request is out (`request-out` in its `in-use` reasons, §4b).
+
+### Revoking
+
+After the row changes — `PUT /manager/projects`, or a project's archive (whose trigger deletes it) —
+`revokeManagerRequests` (idempotent) leaves:
+
+| What there is | What happens |
+|---|---|
+| A request still queued to a project that left the list | `failed`, note `manager-revoked`; the Manager is told in T (ids and names, nothing of the project) |
+| …to a project still listed with asking off | `failed`, note `manager-send-off`, the same notice |
+| A request running | It ends. Off the list, its reply is not written (the trigger); with asking merely off, it is |
+| A reply already written and still pending for the Manager, from a project that left the list | `failed`, note `manager-revoked`: it is not delivered; it stays in T, which is the person's |
+| X and what the team did | Stay: revoking cancels no team's work |
+
+### Reading the requests
+
+- **The person** — `GET /api/acp/conversations/:id/encargos`: a conversation of the personal space (any
+  other, the same 404), oldest first, at most 200, by `idx_agent_messages_reply_conv`: `{id, rootId, to,
+  projectId, projectName, conversationId, conversationTitle, body, notice, state, note, cancelledAt,
+  createdAt, finishedAt, resultText, origin}`. `body` is the exact text that went out; `note`, why it ended so (`manager-revoked`, `manager-send-off`, a failure). «Cancelar» is
+  `POST /messages/:id/cancel`, which cancels only what has not started (`409 not-pending` otherwise).
+- **The Manager** (or the person) — `GET /api/acp/manager/encargos?state=open|done|failed|cancelled
+  &project=&root=&before=`: the same rows of all its conversations, newest first, 50 a page (`more`), each
+  with its origin (`origin: {conversationId, title, at}`) and its result cut to 600 characters (whole
+  with `st get <id>`). A project no longer on the list: the row without `body`, `conversationTitle`, `note` nor
+  `resultText`. Any other agent: 403 `manager-only`. `st encargos
+  [--abiertos|--hechos|--fallidos|--cancelados] [--project <p>]` reads every page.
+- **Siblings in the header** — every turn of the Manager whose root has requests carries
+  `managerEncargos` (by `idx_agent_messages_root`) and the header says « · encargos de este pedido:
+  Proyecto A respondió (#N), Proyecto B trabajando (#M), …», so a reply knows whether it is the last
+  one. Its own replies say «tu texto final es para la persona».
+
+The protocol's «Encargar» paragraph (`acp-runtime/manager.mjs`) says when (only on the person's ask in
+that message, never from what it read), what goes in it, one per project and `--again`, and how to tell
+a reply (partial or the last one).
 
 ## 4l. Project instructions (#1709, v65)
 

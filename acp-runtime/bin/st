@@ -61,7 +61,7 @@ const KNOW_CATEGORY = { decision: "decisión", procedure: "procedimiento", fact:
 // What a refusal for «no project» means, by the command that got it.
 const NO_PROJECT = { task: "no hay tareas", secret: "no hay secretos", wait: "no hay esperas", share: "no hay dónde compartir", know: "no hay conocimiento", instructions: "no hay instrucciones del proyecto" };
 // Long reads, in parts (#1350): what is cut and where the whole stays (pageOutput).
-const PAGED = new Set(["changes", "overview", "agents", "status", "get", "list", "task show", "task tree", "task list", "know search", "know show"]);
+const PAGED = new Set(["changes", "overview", "agents", "encargos", "status", "get", "list", "task show", "task tree", "task list", "know search", "know show"]);
 const PAGE_BYTES = 20_000;
 const PAGES_DIR = `${tmpdir()}/st-pages-${process.getuid?.() ?? "u"}`;
 const PAGE_TTL_MS = 3600_000;
@@ -221,8 +221,15 @@ function fail(res, text) {
 			console.error(`st: la entrada tiene el valor del secreto ${detail.secret ?? "de un secreto"}: sacalo antes de guardar (contains-secret)`);
 			process.exit(1);
 		}
+		// 8C: the Manager already asked that project for this person's message —
+		// which request, and how to repeat it on purpose.
+		if (error === "manager-already-sent")
+			console.error(
+				`st: ya encargado: #${detail.id} a @${detail.to} (${detail.state}) por este pedido de la persona: no se mandó otro. Para ver cómo quedó: st encargos; para insistir a propósito, repetí con --again (manager-already-sent)`,
+			);
 		// A refusal that already says why and what to do instead (#335): one line, as is.
-		if ((error === "access-unavailable" || error === "task-running-elsewhere") && typeof detail.message === "string") console.error(`st: ${detail.message}`);
+		else if (["access-unavailable", "task-running-elsewhere", "manager-send-off", "manager-no-request", "manager-too-many", "manager-plain-send", "no-lead"].includes(error) && typeof detail.message === "string")
+			console.error(`st: ${detail.message} (${error})`);
 		// Done with a dependency still open (#396): which ones, and the two ways out.
 		else if (error === "open-dependencies" && Array.isArray(detail.dependencies)) {
 			const ids = detail.dependencies.map((d) => `#${d.id}`);
@@ -264,6 +271,9 @@ function usage(asked = false) {
 	(asked ? console.log : console.error)(`uso:
   st send @agente [--work <id>] [--task <id>] [--notice] "texto"     un pedido (o un aviso, --notice) a otro agente
   st send @agente [--work <id>] [--task <id>] [--notice] -f archivo  el texto desde un archivo
+  st send --project "<proyecto>" [--notice] [--again] "texto"        (el Manager) un encargo al responsable del proyecto
+  st encargos [--abiertos|--hechos|--fallidos|--cancelados] [--project <p>]
+                                                  (el Manager) lo que encargaste y cómo quedó
                   repetir el mismo envío en la misma ejecución no manda otro (dice «ya enviado»); --again lo manda igual
   st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
   st list | st get <id> [--project <p>] | st agents
@@ -336,12 +346,17 @@ if (cmd === "send") {
 	// --notice: a notice that needs no answer — no reply wakes you when it is done.
 	const notice = rest1.includes("--notice");
 	// --again: the same text to the same agent once more, on purpose (#509).
+	// The Manager's backend reads it too (8C): its second request to a project
+	// for the same message of the person; for anyone else only the key changes.
 	const again = rest1.includes("--again");
-	const rest = rest1.filter((a) => a !== "--notice" && a !== "--again");
-	if (rest.length < 2) usage();
-	const body = rest[1] === "-f" ? readFileSync(rest[2], "utf8") : rest.slice(1).join(" ");
+	// --project (8C, the Manager): to that project's lead, not to a name.
+	const [project, rest2] = option(rest1, "--project");
+	const rest = rest2.filter((a) => a !== "--notice" && a !== "--again");
+	const at = project === null ? 1 : 0;
+	if (rest.length < at + 1) usage();
+	const body = rest[at] === "-f" ? readFileSync(rest[at + 1], "utf8") : rest.slice(at).join(" ");
 	const sent = {
-		to: rest[0],
+		...(project === null ? { to: rest[0] } : { project }),
 		body,
 		...(work ? { work } : {}),
 		...(taskId !== null ? { task: taskId } : {}),
@@ -354,7 +369,7 @@ if (cmd === "send") {
 		.update(JSON.stringify([sent, again ? randomUUID() : null]))
 		.digest("hex")
 		.slice(0, 40);
-	const m = await call("POST", "/messages", { ...sent, clientId });
+	const m = await call("POST", "/messages", { ...sent, clientId, ...(again ? { again: true } : {}) });
 	if (m.replayed) {
 		console.log(
 			`ya enviado: es el ${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id} (${m.state}), el mismo texto al mismo destinatario en esta ejecución: no se mandó otro. Si querés mandarlo de nuevo a propósito, repetí con --again.`,
@@ -403,10 +418,18 @@ if (cmd === "send") {
 	const me = process.env.ST_AGENT;
 	const all = await call("GET", "/agents");
 	const mine = all.find((a) => a.name === me)?.projectId ?? null;
+	// The Manager (8C): each agent's project, its lead and whether it may be asked for work.
+	const projects = process.env.ST_PROFILE === "manager" ? ((await maybe("/changes"))?.projects ?? []) : [];
+	const of = (a) => {
+		const p = projects.find((x) => x.id === a.projectId);
+		return p ? ` · ${p.name}${p.lead === a.name ? " (responsable)" : ""} · puede encargar: ${p.canSend ? "sí" : "no"}` : "";
+	};
 	for (const a of all)
 		console.log(
-			`@${a.name}${a.name === me ? " (vos)" : ""}${mine && a.projectId === mine ? " · mismo proyecto" : ""}${a.skills ? ` · skills ${a.skills.hash ?? "-"}${a.skills.names.length ? ` (${a.skills.names.join(", ")})` : ""}${a.skills.error ? ` · ${a.skills.error}` : ""}` : ""}`,
+			`@${a.name}${a.name === me ? " (vos)" : ""}${mine && a.projectId === mine ? " · mismo proyecto" : ""}${of(a)}${a.skills ? ` · skills ${a.skills.hash ?? "-"}${a.skills.names.length ? ` (${a.skills.names.join(", ")})` : ""}${a.skills.error ? ` · ${a.skills.error}` : ""}` : ""}`,
 		);
+} else if (cmd === "encargos") {
+	await encargos(args);
 } else if (cmd === "status" && !args.length) {
 	await status();
 } else if (cmd === "list") {
@@ -906,11 +929,49 @@ async function overview() {
 	console.log(`proyectos autorizados (${r.projects.length}); cuentas y tareas bloqueadas: el detalle, con st changes <proyecto>`);
 	for (const p of r.projects) {
 		const blocked = p.blocked;
-		console.log(`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, blocked.total)}`);
+		console.log(
+			`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, blocked.total)} · puede encargar: ${p.canSend ? "sí" : "no"}${p.lead ? ` · responsable @${p.lead}` : ""}`,
+		);
 		// Named with their reason, which says whether it waits for the person (#1432).
 		for (const t of blocked.tasks) console.log(`  bloqueada #${t.id} «${t.title}»${t.assignee ? ` (@${t.assignee})` : ""}: ${t.reason}`);
 		const more = blocked.total - blocked.tasks.length;
 		if (more > 0) console.log(`  … ${more} bloqueadas más: st task tree --project ${p.id}`);
+	}
+}
+// `st encargos` (8C §4.7): what the Manager asked the projects and how it
+// ended, read from the backend — it survives a context reset and a new
+// conversation. Newest first, every page (50 each).
+// (Its tables inside: the dispatch above runs before a top-level const below it exists.)
+async function encargos(list) {
+	const ENCARGO_STATES = { "--abiertos": "open", "--hechos": "done", "--fallidos": "failed", "--cancelados": "cancelled" };
+	const ENCARGO_WORDS = { pending: "en cola", running: "trabajando", done: "respondió", failed: "falló", uncertain: "incierto" };
+	const [project, rest] = option(list, "--project");
+	const flags = rest.filter((a) => a in ENCARGO_STATES);
+	if (flags.length > 1 || rest.length !== flags.length) usage();
+	const q = new URLSearchParams();
+	if (flags[0]) q.set("state", ENCARGO_STATES[flags[0]]);
+	if (project !== null) q.set("project", project);
+	const rows = [];
+	for (let before = null; ; ) {
+		if (before !== null) q.set("before", String(before));
+		const page = await call("GET", `/manager/encargos?${q}`);
+		rows.push(...page.encargos);
+		if (!page.more || !page.encargos.length) break;
+		before = page.encargos.at(-1).id;
+	}
+	if (!rows.length) {
+		console.log("no hay encargos con ese filtro");
+		return;
+	}
+	for (const e of rows) {
+		const state = e.cancelledAt ? "cancelado" : (ENCARGO_WORDS[e.state] ?? e.state);
+		const origin = `pedido de la persona #${e.rootId}${e.origin.title ? ` en «${e.origin.title}»` : ""}${e.origin.at ? ` (${utc(e.origin.at)})` : ""}`;
+		console.log(`#${e.id} ${e.notice ? "aviso" : "encargo"} a @${e.to} · ${e.projectName ?? e.projectId} · ${state} · ${origin}`);
+		if (e.body === null) console.log("  (el proyecto ya no está en tu lista: sin texto ni resultado)");
+		else {
+			console.log(`  texto: ${e.body.replace(/\s+/g, " ").slice(0, 200)}`);
+			if (e.resultText) console.log(`  resultado: ${e.resultText.replace(/\s+/g, " ")}${e.resultText.endsWith("…") ? ` (entero: st get ${e.id})` : ""}`);
+		}
 	}
 }
 // --project on a read by id (8B, plan C6): the id or exact name of a project

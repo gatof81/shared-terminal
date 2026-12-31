@@ -683,8 +683,100 @@ const LAST_OF_SLOT = `last AS MATERIALIZED (SELECT h.slot, ${keySql("h")} AS key
 		ORDER BY x.started_at DESC, x.id DESC LIMIT 1)
 	WHERE k.value <= (SELECT max_concurrency FROM acp_agents WHERE owner_user_id = ?1 AND name = ?2))`;
 const ACTIVITY_MAX = 500;
+/**
+ * The Manager's requests under one person's message toward one project, its
+ * `--again`s included (8C §4.1): cuts an endless back-and-forth between the
+ * Manager and a team before the chain's round budget does.
+ */
+export const MANAGER_REQUESTS_MAX = 5;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
 const DEFAULT_MAX_DEPTH = 6;
+
+/** At most this many cards in one conversation T (8C §4.7). */
+const ENCARGOS_MAX = 200;
+/** A page of `st encargos`. */
+const MANAGER_ENCARGOS_PAGE = 50;
+/** A request's result as `st encargos` shows it; the whole of it, with `st get <id>`. */
+const ENCARGO_RESULT_MAX = 600;
+const ENCARGO_COLUMNS = `m.id, m.root_id, m.to_id, m.project_id, p.name AS project_name, m.conversation_id,
+	x.title AS conversation_title, m.body, m.notice, m.state, m.note, m.cancelled_at, m.created_at, m.finished_at,
+	m.result_text, m.reply_conversation_id, t.title AS origin_title, o.created_at AS origin_at`;
+// Each by its primary key: the project, X, T and the person's message.
+const ENCARGO_JOINS = `LEFT JOIN projects p ON p.project_id = m.project_id AND p.owner_user_id = m.owner_user_id
+	LEFT JOIN conversations x ON x.id = m.conversation_id AND x.owner_user_id = m.owner_user_id
+	LEFT JOIN conversations t ON t.id = m.reply_conversation_id AND t.owner_user_id = m.owner_user_id
+	LEFT JOIN agent_messages o ON o.id = m.root_id AND o.owner_user_id = m.owner_user_id`;
+interface EncargoRow {
+	id: number;
+	root_id: number | null;
+	to_id: string;
+	project_id: string | null;
+	project_name: string | null;
+	conversation_id: string | null;
+	conversation_title: string | null;
+	body: string;
+	notice: number;
+	state: string;
+	note: string | null;
+	cancelled_at: string | null;
+	created_at: string;
+	finished_at: string | null;
+	result_text: string | null;
+	reply_conversation_id: string;
+	origin_title: string | null;
+	origin_at: string | null;
+}
+/** A Manager's request as its card and `st encargos` read it (8C §4.7). */
+export interface EncargoView {
+	id: number;
+	rootId: number | null;
+	to: string;
+	projectId: string | null;
+	projectName: string | null;
+	conversationId: string | null;
+	conversationTitle: string | null;
+	/** The exact text that went out; null = its project left the Manager's list (its title too). */
+	body: string | null;
+	notice: boolean;
+	state: string;
+	/**
+	 * Why it ended as it did, as stored (`manager-revoked`, `manager-send-off`, a
+	 * run's failure); null = none, or its project left the list (it may be the team's text).
+	 */
+	note: string | null;
+	cancelledAt: string | null;
+	createdAt: string;
+	finishedAt: string | null;
+	/** Its result, cut to ENCARGO_RESULT_MAX; null = none yet, or its project left the list. */
+	resultText: string | null;
+	/** Where it came from: the person's conversation T and her message's time. */
+	origin: { conversationId: string; title: string | null; at: string | null };
+}
+function encargoView(x: EncargoRow, content: boolean): EncargoView {
+	const result = content ? x.result_text : null;
+	return {
+		id: x.id,
+		rootId: x.root_id,
+		to: x.to_id,
+		projectId: x.project_id,
+		projectName: x.project_name,
+		conversationId: x.conversation_id,
+		// X's title is the request's first line: content too.
+		conversationTitle: content ? x.conversation_title : null,
+		body: content ? x.body : null,
+		notice: x.notice === 1,
+		state: x.state,
+		note: content ? x.note : null,
+		cancelledAt: x.cancelled_at,
+		createdAt: x.created_at,
+		finishedAt: x.finished_at,
+		resultText:
+			result !== null && [...result].length > ENCARGO_RESULT_MAX
+				? `${[...result].slice(0, ENCARGO_RESULT_MAX - 1).join("")}…`
+				: result,
+		origin: { conversationId: x.reply_conversation_id, title: x.origin_title, at: x.origin_at },
+	};
+}
 
 export class AcpAgents {
 	private readonly tokenKey = deriveSubkey("st-acp-agent-token/v1");
@@ -1997,15 +2089,24 @@ export class AcpAgents {
 		return r.results[0]?.project_id ?? null;
 	}
 
-	/** The projects on the owner's Manager list that are still live and common, by name. */
-	async managerProjects(ownerUserId: string): Promise<Array<{ projectId: string; name: string }>> {
-		const r = await dbQuery<{ project_id: string; name: string }>(
-			`SELECT p.project_id, p.name FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+	/**
+	 * The projects on the owner's Manager list that are still live and common, by
+	 * name; `canSend`: the Manager may also ask it for work (8C §4.10, off by default).
+	 */
+	async managerProjects(
+		ownerUserId: string,
+	): Promise<Array<{ projectId: string; name: string; canSend: boolean }>> {
+		const r = await dbQuery<{ project_id: string; name: string; can_send: number }>(
+			`SELECT p.project_id, p.name, mp.can_send FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
 			 WHERE mp.owner_user_id = ?1 AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'
 			 ORDER BY p.name COLLATE NOCASE, p.project_id`,
 			[ownerUserId],
 		);
-		return r.results.map((x) => ({ projectId: x.project_id, name: x.name }));
+		return r.results.map((x) => ({
+			projectId: x.project_id,
+			name: x.name,
+			canSend: x.can_send === 1,
+		}));
 	}
 
 	/**
@@ -2020,7 +2121,12 @@ export class AcpAgents {
 	 * project itself, so one archived after the check never enters (its
 	 * archive's trigger would remove it anyway).
 	 */
-	async setManagerProjects(ownerUserId: string, ids: string[]): Promise<boolean> {
+	async setManagerProjects(
+		ownerUserId: string,
+		ids: string[],
+		/** 8C §4.10: who of `ids` may be asked for work; absent = nobody gains or loses it. */
+		sendIds: string[] | null = null,
+	): Promise<boolean> {
 		const want = JSON.stringify([...new Set(ids)]);
 		const live = `p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'`;
 		const ok = await dbQuery<{ n: number }>(
@@ -2039,8 +2145,276 @@ export class AcpAgents {
 			 WHERE ${live} ON CONFLICT DO NOTHING`,
 			[ownerUserId, want],
 		);
+		// A project that enters starts off (the column's default); one that left
+		// and came back is a new row, so it starts off too.
+		if (sendIds !== null)
+			await dbQuery(
+				`UPDATE manager_projects SET can_send = (project_id IN (SELECT value FROM json_each(?2)))
+				 WHERE owner_user_id = ?1 AND can_send IS NOT (project_id IN (SELECT value FROM json_each(?2)))`,
+				[ownerUserId, JSON.stringify([...new Set(sendIds)])],
+			);
+		// After the rows changed (CX §3.3): a send that lands from now on is refused
+		// by its own INSERT, and what landed before is failed here.
+		await this.revokeManagerRequests(ownerUserId);
 		this.publish(ownerUserId, { type: "agents" });
 		return true;
+	}
+
+	// ── The Manager's requests (8C) ────────────────────────────────────────
+
+	/**
+	 * What a project that left the Manager's list, or whose asking was turned
+	 * off, still had on its way (8C §4.6). Called after the row changed — by
+	 * PUT /manager/projects and by a project's archive, whose trigger deletes
+	 * the row — and idempotent: it only moves rows still `pending`.
+	 *
+	 * - A reply already written for the Manager from a project that LEFT the
+	 *   list fails (`manager-revoked`): the Manager must not read what the
+	 *   project said after the person took it away. The row stays in T, which
+	 *   is the person's. Only a reply proper (`note` NULL): an unfinished notice
+	 *   carries nothing of the project.
+	 * - A request still in the queue fails — `manager-revoked` off the list,
+	 *   `manager-send-off` with asking turned off — and tells the Manager in T
+	 *   (noticeUnfinished: ids and names, nothing of the project).
+	 * - A running one is left to end: revoking does not cancel a team's work.
+	 *   Off the list, its reply is not written (the reply trigger, v68); with
+	 *   asking merely off, it is.
+	 */
+	async revokeManagerRequests(ownerUserId: string): Promise<void> {
+		const listed = (col: string, extra = "") =>
+			`EXISTS (SELECT 1 FROM manager_projects mp WHERE mp.owner_user_id = ?1 AND mp.project_id = ${col}${extra})`;
+		const replies = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET state = 'failed', note = 'manager-revoked', finished_at = ${NOW}
+			 WHERE owner_user_id = ?1 AND kind = 'reply' AND state = 'pending' AND note IS NULL
+			 AND reply_to IN (SELECT r.id FROM agent_messages r INDEXED BY idx_agent_messages_reply_conv
+				WHERE r.owner_user_id = ?1 AND r.reply_conversation_id IS NOT NULL AND r.kind = 'request'
+				AND NOT ${listed("r.project_id")})
+			 RETURNING *`,
+			[ownerUserId],
+		);
+		for (const m of replies.results) this.published(m);
+		const queued = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET state = 'failed',
+				note = CASE WHEN ${listed("agent_messages.project_id")} THEN 'manager-send-off' ELSE 'manager-revoked' END,
+				finished_at = ${NOW}
+			 WHERE id IN (SELECT r.id FROM agent_messages r INDEXED BY idx_agent_messages_reply_conv
+				WHERE r.owner_user_id = ?1 AND r.reply_conversation_id IS NOT NULL AND r.kind = 'request'
+				AND r.state = 'pending' AND NOT ${listed("r.project_id", " AND mp.can_send = 1")})
+			 RETURNING *`,
+			[ownerUserId],
+		);
+		for (const m of queued.results) {
+			this.published(m);
+			await this.noticeUnfinished(ownerUserId, m.id);
+		}
+	}
+
+	/**
+	 * The Manager's requests under one root, oldest first (8C §4.1, §4.12): the
+	 * rule of one per root and project, and the header's line of sibling
+	 * requests. By idx_agent_messages_root; with each project's name.
+	 */
+	async managerRequestsOf(
+		ownerUserId: string,
+		manager: string,
+		rootId: number,
+	): Promise<Array<MessageRow & { project_name: string | null }>> {
+		const r = await dbQuery<MessageRow & { project_name: string | null }>(
+			`SELECT m.*, p.name AS project_name FROM agent_messages m INDEXED BY idx_agent_messages_root
+			 LEFT JOIN projects p ON p.project_id = m.project_id AND p.owner_user_id = m.owner_user_id
+			 WHERE m.owner_user_id = ? AND m.root_id = ? AND m.from_id = ? AND m.kind = 'request'
+				AND m.reply_conversation_id IS NOT NULL
+			 ORDER BY m.id`,
+			[ownerUserId, rootId, manager],
+		);
+		return r.results;
+	}
+
+	/**
+	 * A live common project's lead (8C §4.11): an agent's name, or null. Never
+	 * trusted as it is: the caller checks it is still an agent of the project.
+	 */
+	async projectLead(ownerUserId: string, projectId: string): Promise<string | null> {
+		const r = await dbQuery<{ lead: string | null }>(
+			"SELECT lead FROM projects WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'",
+			[projectId, ownerUserId],
+		);
+		return r.results[0]?.lead ?? null;
+	}
+
+	/**
+	 * The Manager's requests sent from the person's conversation T (8C §4.7):
+	 * the cards of T. Only a conversation of the personal space (null = the
+	 * same 404 as a missing one). Oldest first, at most ENCARGOS_MAX, by
+	 * idx_agent_messages_reply_conv; `body` is the exact text that went out.
+	 */
+	async encargosOf(ownerUserId: string, conversationId: string): Promise<EncargoView[] | null> {
+		const t = await dbQuery<{ id: string }>(
+			`SELECT c.id FROM conversations c CROSS JOIN projects p ON p.project_id = c.project_id
+			 WHERE c.id = ?1 AND c.owner_user_id = ?2 AND p.owner_user_id = ?2 AND p.kind = 'personal' AND p.archived_at IS NULL`,
+			[conversationId, ownerUserId],
+		);
+		if (!t.results.length) return null;
+		const r = await dbQuery<EncargoRow>(
+			`SELECT ${ENCARGO_COLUMNS} FROM agent_messages m ${ENCARGO_JOINS}
+			 WHERE m.owner_user_id = ?1 AND m.reply_conversation_id = ?2 AND m.kind = 'request'
+			 ORDER BY m.id LIMIT ${ENCARGOS_MAX}`,
+			[ownerUserId, conversationId],
+		);
+		return r.results.map((x) => encargoView(x, true));
+	}
+
+	/**
+	 * The Manager's requests from all of its conversations, newest first, a page
+	 * of MANAGER_ENCARGOS_PAGE (8C §4.7, `st encargos`): what it asked, of whom,
+	 * how it ended — read from the base, never from what the conversation
+	 * remembers. Each with its origin (the person's message and T) and its
+	 * result, cut. Of a project no longer on the list, the row without its text
+	 * nor its result: it knows it existed and how it ended, nothing new of it.
+	 * By idx_agent_messages_reply_conv (every row of it is a Manager's request).
+	 */
+	async managerEncargos(
+		ownerUserId: string,
+		manager: string,
+		f: {
+			state: "open" | "done" | "failed" | "cancelled" | null;
+			project: string | null;
+			root: number | null;
+			before: number | null;
+		},
+	): Promise<{ encargos: EncargoView[]; more: boolean }> {
+		const state = {
+			open: "m.state IN ('pending', 'running')",
+			done: "m.state = 'done'",
+			failed: "m.state IN ('failed', 'uncertain') AND m.cancelled_at IS NULL",
+			cancelled: "m.cancelled_at IS NOT NULL",
+		};
+		const r = await dbQuery<EncargoRow & { listed: number }>(
+			`SELECT ${ENCARGO_COLUMNS}, EXISTS (SELECT 1 FROM manager_projects mp
+				WHERE mp.owner_user_id = m.owner_user_id AND mp.project_id = m.project_id) AS listed
+			 FROM agent_messages m INDEXED BY idx_agent_messages_reply_conv ${ENCARGO_JOINS}
+			 WHERE m.owner_user_id = ?1 AND m.reply_conversation_id IS NOT NULL AND m.kind = 'request' AND m.from_id = ?2
+				AND (?3 IS NULL OR m.project_id = ?3 OR p.name = ?3)
+				AND (?4 IS NULL OR m.root_id = ?4)
+				AND (?5 IS NULL OR m.id < ?5)
+				${f.state ? `AND ${state[f.state]}` : ""}
+			 ORDER BY m.id DESC LIMIT ${MANAGER_ENCARGOS_PAGE + 1}`,
+			[ownerUserId, manager, f.project, f.root, f.before],
+		);
+		return {
+			encargos: r.results
+				.slice(0, MANAGER_ENCARGOS_PAGE)
+				.map((x) => encargoView(x, x.listed === 1)),
+			more: r.results.length > MANAGER_ENCARGOS_PAGE,
+		};
+	}
+
+	/** A message by its send key and recipient: what a retried send finds (`replayed`). */
+	async byClientId(ownerUserId: string, clientId: string, to: string): Promise<MessageRow | null> {
+		const r = await dbQuery<MessageRow>(
+			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
+			[ownerUserId, clientId, to],
+		);
+		return r.results[0] ?? null;
+	}
+
+	/**
+	 * Writes the Manager's request (8C §4.1) into topic X of the project it goes
+	 * to, its reply bound for the person's conversation T. Everything a
+	 * concurrent change could invalidate is checked IN the INSERT, not before:
+	 * the project still on the list with asking on, live and common; the
+	 * recipient still in it; X still live; and under this root, toward this
+	 * project, no request of the Manager yet — or, with `again`, fewer than
+	 * MANAGER_REQUESTS_MAX. So two sends at once do not both land and a
+	 * revocation lets no later send through. Null = refused (the caller reads
+	 * why: managerSendRefusal).
+	 */
+	async managerSend(m: {
+		ownerUserId: string;
+		from: string;
+		to: string;
+		projectId: string;
+		body: string;
+		depth: number;
+		clientId: string | null;
+		rootId: number;
+		conversationId: string;
+		replyConversationId: string;
+		notice: boolean;
+		again: boolean;
+	}): Promise<MessageRow | null> {
+		const body = await redactSecrets(m.ownerUserId, m.body);
+		const r = await dbQuery<MessageRow>(
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth,
+				client_id, root_id, conversation_id, notice, reply_conversation_id)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11
+			 WHERE EXISTS (SELECT 1 FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+				WHERE mp.owner_user_id = ?1 AND mp.project_id = ?5 AND mp.can_send = 1
+				AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project')
+			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?1 AND a.name = ?3 AND a.project_id = ?5)
+			 AND EXISTS (SELECT 1 FROM conversations cv WHERE cv.id = ?9 AND cv.owner_user_id = ?1
+				AND cv.project_id = ?5 AND cv.archived_at IS NULL)
+			 -- Every request of the Manager carries reply_conversation_id; by the root, not
+			 -- by that partial index (which would read all of the owner's requests).
+			 AND (SELECT COUNT(*) FROM agent_messages o INDEXED BY idx_agent_messages_root WHERE o.owner_user_id = ?1 AND o.root_id = ?8
+				AND o.from_id = ?2 AND o.kind = 'request' AND o.project_id = ?5)
+				< CASE WHEN ?12 = 1 THEN ?13 ELSE 1 END
+			 RETURNING *`,
+			[
+				m.ownerUserId,
+				m.from,
+				m.to,
+				body,
+				m.projectId,
+				m.depth,
+				m.clientId,
+				m.rootId,
+				m.conversationId,
+				m.notice ? 1 : 0,
+				m.replyConversationId,
+				m.again ? 1 : 0,
+				MANAGER_REQUESTS_MAX,
+			],
+		);
+		return this.published(r.results[0]);
+	}
+
+	/**
+	 * Why `managerSend` wrote nothing, in the order of 8C §4.1: `gone` (the
+	 * project left the list, or the recipient left the project — the caller
+	 * answers it like an unknown name), `send-off`, `already` (with the latest
+	 * request), `too-many`, `archived` (X was archived in between).
+	 */
+	async managerSendRefusal(m: {
+		ownerUserId: string;
+		from: string;
+		to: string;
+		projectId: string;
+		rootId: number;
+		conversationId: string;
+		again: boolean;
+	}): Promise<
+		| { reason: "gone" | "send-off" | "too-many" | "archived" }
+		| { reason: "already"; last: MessageRow }
+	> {
+		const r = await dbQuery<{ can_send: number | null; member: number; live: number }>(
+			`SELECT (SELECT mp.can_send FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+				WHERE mp.owner_user_id = ?1 AND mp.project_id = ?2 AND p.owner_user_id = ?1
+				AND p.archived_at IS NULL AND p.kind = 'project') AS can_send,
+				EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?1 AND a.name = ?3 AND a.project_id = ?2) AS member,
+				EXISTS (SELECT 1 FROM conversations cv WHERE cv.id = ?4 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL) AS live`,
+			[m.ownerUserId, m.projectId, m.to, m.conversationId],
+		);
+		const s = r.results[0];
+		if (!s || s.can_send === null || !s.member) return { reason: "gone" };
+		if (s.can_send !== 1) return { reason: "send-off" };
+		const prior = (await this.managerRequestsOf(m.ownerUserId, m.from, m.rootId)).filter(
+			(x) => x.project_id === m.projectId,
+		);
+		const last = prior.at(-1);
+		if (last && !m.again) return { reason: "already", last };
+		if (prior.length >= MANAGER_REQUESTS_MAX) return { reason: "too-many" };
+		return { reason: "archived" };
 	}
 
 	/** Whether the agent has a turn in course (any slot). */

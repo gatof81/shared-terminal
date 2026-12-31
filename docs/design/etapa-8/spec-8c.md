@@ -241,6 +241,10 @@ destinatario ya trabajando responde `409 not-pending`, la tarjeta no ofrece «Ca
 le escribe al equipo en X. La tarjeta se actualiza con los eventos de `/ws/acp` que ya publica cada
 cambio de un mensaje.
 
+La lectura de la persona trae además `resultText` (redactado, recortado a 600 caracteres) y
+`note` (`agent_messages.note` tal cual, o `null`); en la del Manager los dos son `null` si el
+proyecto ya no está en su lista.
+
 **Para el Manager:** `GET /api/acp/manager/encargos?state=&project=&root=&before=` — solo su
 credencial o la persona. La misma lectura, de todas sus conversaciones, por el mismo índice, de a
 50, del más nuevo al más viejo. `state`: `open` (en cola o corriendo), `done`, `failed`,

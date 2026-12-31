@@ -58,6 +58,8 @@ export function localNow(tz, now = new Date()) {
 	}
 }
 
+const ENCARGO_STATE = { pending: "en cola", running: "trabajando", done: "respondió", failed: "falló", uncertain: "incierto", cancelled: "cancelado" };
+
 export function marker(msg, cwdOf, now = new Date()) {
 	const who = msg.project ? ` (participantes: ${msg.project.agents.map((a) => `@${a}`).join(", ")})` : "";
 	const where = msg.conversation
@@ -96,12 +98,19 @@ export function marker(msg, cwdOf, now = new Date()) {
 	// protocol: an agent that answered a reply in its final text believed it was
 	// delivered (2026-11-19, @architect's approval to @developer was lost that way).
 	// A notice (v46): worked as usual, but nobody is woken by its result.
+	// The Manager's (8C): the reply of a request it sent; what it says is for the person.
 	const kind =
-		msg.kind === "reply"
+		msg.kind === "reply" && msg.managerProfile
+			? ` · respuesta a tu mensaje #${msg.reply_to}; tu texto final es para la persona y no se le entrega a @${msg.from_id}`
+			: msg.kind === "reply"
 			? ` · respuesta a tu mensaje #${msg.reply_to}; tu texto final no se le entrega a @${msg.from_id}: si tenés que decirle algo, usá st send @${msg.from_id}`
 			: msg.notice
 				? ` · aviso: no se espera respuesta; tu texto final queda en el mensaje y no se le entrega a @${msg.from_id}`
 				: "";
+	// 8C §4.2: a request the Manager sent for a message of the person. Its reply
+	// goes back to her conversation with the Manager by itself; the recipient
+	// cannot write to the Manager (manager-owner-only).
+	const encargo = msg.encargo ? " · encargo del Manager por un pedido de la persona: respondé con tu texto final, no le podés escribir" : "";
 	const files = msg.files?.length
 		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
 		: "";
@@ -111,7 +120,13 @@ export function marker(msg, cwdOf, now = new Date()) {
 	const rem = Array.isArray(msg.managerReminders) && msg.managerReminders.length
 		? ` · desde tu último turno acá, Shared Terminal le entregó a la persona ${msg.managerReminders.length === 1 ? "un recordatorio" : `${msg.managerReminders.length} recordatorios`} sin pasar por vos: ${msg.managerReminders.map((r) => `«${r.text}»${r.local ? ` (${r.local})` : ""}`).join(", ")}`
 		: "";
-	const head = `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${checkout}${also}${from}${kind}${files}${rem}]`;
+	// 8C §4.12: the Manager's turn under a message of the person it took to
+	// projects — every request of it as it stands now, so a reply knows whether
+	// it is the last one or one of several (no memory needed).
+	const sib = Array.isArray(msg.managerEncargos) && msg.managerEncargos.length
+		? ` · encargos de este pedido: ${msg.managerEncargos.map((e) => `${e.project ?? "un proyecto"} ${ENCARGO_STATE[e.state] ?? e.state} (#${e.id})`).join(", ")}`
+		: "";
+	const head = `[st-msg #${msg.id} de @${msg.from_id}${where}${clock}${task}${ctx}${shared}${checkout}${also}${from}${kind}${encargo}${files}${rem}${sib}]`;
 	return msg.managerProfile ? `${head}\n${MANAGER_RULES}` : head;
 }
 

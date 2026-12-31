@@ -18,6 +18,8 @@ const tunnelAuth: Array<string | undefined> = [];
 const seen: string[] = [];
 const closingTries = new Map<string, number>();
 const sentKeys = new Map<string, number>();
+/** Every body POST /messages got, in order (8C: `again`, `project`). */
+const sentBodies: Array<Record<string, unknown>> = [];
 // Answers by path for the tests that read state (st status); everything else as below.
 const fixtures = new Map<string, unknown>();
 
@@ -60,14 +62,26 @@ beforeAll(async () => {
 				raw += c;
 			});
 			req.on("end", () => {
-				const b = JSON.parse(raw) as { to: string; clientId: string };
+				const b = JSON.parse(raw) as { to?: string; body: string; clientId: string };
+				sentBodies.push(b);
+				// 8C: the Manager's second request to a project for the same message.
+				if (b.body === "ya encargado")
+					return void res.writeHead(409, { "content-type": "application/json" }).end(
+						JSON.stringify({
+							error: "manager-already-sent",
+							id: 88,
+							to: "arq-a",
+							conversationId: "c-x",
+							state: "running",
+						}),
+					);
 				const prior = sentKeys.get(b.clientId);
 				const id = prior ?? sentKeys.size + 1;
 				sentKeys.set(b.clientId, id);
 				res.writeHead(prior ? 200 : 201, { "content-type": "application/json" }).end(
 					JSON.stringify({
 						id,
-						to_id: b.to.replace(/^@/, ""),
+						to_id: (b.to ?? "@lead").replace(/^@/, ""),
 						state: "pending",
 						replayed: Boolean(prior),
 					}),
@@ -339,6 +353,81 @@ describe("st send's clientId", () => {
 		expect(again.out).toMatch(/^mensaje #/);
 		expect(sentKeys.size).toBe(before + 3);
 		for (const k of sentKeys.keys()) expect(k).toMatch(/^[0-9a-f]{40}$/);
+	});
+});
+
+// 8C §4.8: `again` reaches the backend; `--project` names a project instead of an agent.
+describe("st send and st encargos for the Manager (8C)", () => {
+	it("--again sends again: true; without it, nothing", async () => {
+		await st("send", "@arq-a", "revisá el release");
+		expect(sentBodies.at(-1)).not.toHaveProperty("again");
+		await st("send", "@arq-a", "--again", "revisá el release");
+		expect(sentBodies.at(-1)).toMatchObject({
+			to: "@arq-a",
+			body: "revisá el release",
+			again: true,
+		});
+	});
+
+	it("--project sends the project and no recipient", async () => {
+		const r = await st("send", "--project", "Proyecto A", "--notice", "mirá el CI");
+		expect(r.code).toBe(0);
+		const b = sentBodies.at(-1);
+		expect(b).toMatchObject({ project: "Proyecto A", body: "mirá el CI", notice: true });
+		expect(b).not.toHaveProperty("to");
+	});
+
+	it("manager-already-sent says which request and how to repeat it on purpose", async () => {
+		const r = await st("send", "@arq-a", "ya encargado");
+		expect(r.code).toBe(1);
+		expect(r.err).toContain("ya encargado: #88 a @arq-a (running)");
+		expect(r.err).toContain("st encargos");
+		expect(r.err).toContain("--again");
+	});
+
+	it("st encargos reads every page with its filter, and a revoked project's row says it has no text", async () => {
+		const row = (id: number, extra: Record<string, unknown> = {}) => ({
+			id,
+			rootId: 10,
+			to: "arq-a",
+			projectId: "p-a",
+			projectName: "Proyecto A",
+			conversationId: "c-x",
+			conversationTitle: "Release",
+			body: "Revisá el release",
+			notice: false,
+			state: "done",
+			cancelledAt: null,
+			createdAt: "2026-12-31T10:00:00.000Z",
+			finishedAt: "2026-12-31T10:05:00.000Z",
+			resultText: "Listo: verde",
+			origin: { conversationId: "c-t", title: "Mis proyectos", at: "2026-12-31T09:59:00.000Z" },
+			...extra,
+		});
+		fixtures.set("/api/acp/manager/encargos?state=done&project=Proyecto+A", {
+			encargos: [row(9)],
+			more: true,
+		});
+		fixtures.set("/api/acp/manager/encargos?state=done&project=Proyecto+A&before=9", {
+			encargos: [row(7, { body: null, resultText: null, projectName: "Proyecto B" })],
+			more: false,
+		});
+		const r = await st("encargos", "--hechos", "--project", "Proyecto A");
+		expect(r.code).toBe(0);
+		expect(r.out.split("\n")).toEqual([
+			"#9 encargo a @arq-a · Proyecto A · respondió · pedido de la persona #10 en «Mis proyectos» (2026-12-31 09:59 UTC)",
+			"  texto: Revisá el release",
+			"  resultado: Listo: verde",
+			"#7 encargo a @arq-a · Proyecto B · respondió · pedido de la persona #10 en «Mis proyectos» (2026-12-31 09:59 UTC)",
+			"  (el proyecto ya no está en tu lista: sin texto ni resultado)",
+			"",
+		]);
+	});
+
+	it("st encargos with two filters is a usage error and calls nothing", async () => {
+		const r = await st("encargos", "--hechos", "--fallidos");
+		expect(r.code).toBe(2);
+		expect(seen).toEqual([]);
 	});
 });
 

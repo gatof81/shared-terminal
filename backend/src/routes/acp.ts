@@ -61,6 +61,7 @@ import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
 import { purgeEntries } from "../acp/managerPurge.js";
 import { type ManagerMemoryFiles, resetManager } from "../acp/managerReset.js";
+import { managerSend, managerShapeRefusal } from "../acp/managerSend.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -320,6 +321,9 @@ export function buildAcpRouter({
 			project: msg.project_id
 				? await acp.projectContext(agent.owner_user_id, msg.project_id).catch(() => null)
 				: null,
+			// 8C §4.2: a Manager's request, for the header's mark. Not a notice:
+			// nobody waits for its text.
+			encargo: msg.kind === "request" && msg.reply_conversation_id !== null && !msg.notice,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
 			task: msg.task_id === null ? null : await acp.taskHeader(agent.owner_user_id, msg.task_id),
 			alsoRunning: running.others,
@@ -365,6 +369,15 @@ export function buildAcpRouter({
 					managerProfile: await acp.managerProfile(agent.owner_user_id),
 					// 8D: reminders delivered in this topic since its previous turn there.
 					managerReminders: await reminders.unseenIn(now, msg),
+					// 8C §4.12: every request of this person's message to the projects, as it
+					// stands now, so each reply says whether it is the last or one of several.
+					managerEncargos: (
+						await acp.managerRequestsOf(agent.owner_user_id, now.name, msg.root_id ?? msg.id)
+					).map((m) => ({
+						id: m.id,
+						project: m.project_name,
+						state: m.cancelled_at ? "cancelled" : m.state,
+					})),
 				}
 			: {}),
 	});
@@ -631,10 +644,32 @@ export function buildAcpRouter({
 						"el campo context ya no existe: usá work (un trabajo creado con POST /api/acp/works)",
 				});
 			const owner = ownerOf(c);
-			// 8B: the Manager writes to nobody (ajustes §9.3, N2). Its answer to the
-			// person is the turn's result, which the runner delivers by another route.
-			if (c.kind === "agent" && c.agent.profile === "manager")
-				return void res.status(403).json({ error: "manager-no-send" });
+			// 8C: the Manager asks a project for work by its own path (acp/managerSend.ts);
+			// its answer to the person is still the turn's result. `again` is read
+			// only there: for any other sender `--again` is just a new key.
+			if (c.kind === "agent" && acp.current(c.agent).profile === "manager") {
+				const raw = (req.body ?? {}) as Record<string, unknown>;
+				const shape = managerShapeRefusal(raw);
+				if (shape) return void res.status(shape.status).json(shape.body);
+				const text = bodyOf(req, res, false);
+				if (text === null) return;
+				if (
+					clientId !== undefined &&
+					(typeof clientId !== "string" || !CLIENT_ID_RE.test(clientId))
+				)
+					return void res.status(400).json({ error: "bad-client-id" });
+				if (notice !== undefined && notice !== null && typeof notice !== "boolean")
+					return void res.status(400).json({ error: "bad-notice" });
+				const r = await managerSend({ acp, conversations }, acp.current(c.agent), c.key, {
+					to,
+					project: raw.project,
+					body: text,
+					notice: notice === true,
+					again: raw.again === true,
+					clientId: typeof clientId === "string" ? clientId : null,
+				});
+				return void res.status(r.status).json(r.body);
+			}
 			// Attachments (#894): the person's own uploads; a message that carries
 			// some may have no text. An agent shares with `st share` and a reference.
 			const hasAttachments = attachments !== undefined && attachments !== null;
@@ -1581,24 +1616,65 @@ export function buildAcpRouter({
 		}),
 	);
 
-	// PUT /manager/projects {projectIds} — replaces the list, by difference
-	// (ajustes §5: a project that stays keeps its marker). Every id must be a
-	// live common project of the person, or nothing is written: the same 404 as
-	// one that does not exist for an archived, personal or foreign one.
+	// GET /manager/encargos?state=open|done|failed|cancelled&project=&root=&before=
+	// — what the Manager asked the projects and how it ended (8C §4.7, `st
+	// encargos`), newest first, a page at a time (`before` = the last id read).
+	// The Manager's credential or the person; any other agent 403.
+	router.get(
+		"/manager/encargos",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			if (c.kind === "agent" && acp.current(c.agent).profile !== "manager")
+				return void res.status(403).json({ error: "manager-only" });
+			const owner = ownerOf(c);
+			const manager = c.kind === "agent" ? acp.current(c.agent) : await acp.managerOf(owner);
+			if (!manager) return void res.status(404).json({ error: "no-manager" });
+			const q = req.query;
+			const state = q.state ?? null;
+			if (state !== null && !["open", "done", "failed", "cancelled"].includes(String(state)))
+				return void res.status(400).json({ error: "bad-state" });
+			const id = (v: unknown) =>
+				v === undefined ? null : /^\d{1,15}$/.test(String(v)) ? Number(v) : Number.NaN;
+			const root = id(q.root);
+			const before = id(q.before);
+			if (Number.isNaN(root) || Number.isNaN(before))
+				return void res.status(400).json({ error: "bad-id" });
+			const project = typeof q.project === "string" && q.project ? q.project : null;
+			res.setHeader("Cache-Control", "no-store");
+			res.json(
+				await acp.managerEncargos(owner, manager.name, {
+					state: state as "open" | "done" | "failed" | "cancelled" | null,
+					project,
+					root,
+					before,
+				}),
+			);
+		}),
+	);
+
+	// PUT /manager/projects {projectIds, sendProjectIds?} — replaces the list, by
+	// difference (ajustes §5: a project that stays keeps its marker). Every id
+	// must be a live common project of the person, or nothing is written: the
+	// same 404 as one that does not exist for an archived, personal or foreign
+	// one. `sendProjectIds` (8C §4.10): of those, the ones the Manager may also
+	// ask for work — a subset, absent = nobody gains or loses it; what turning
+	// it off leaves queued fails (AcpAgents.revokeManagerRequests).
 	router.put(
 		"/manager/projects",
 		wrap(async (req, res) => {
 			const owner = ownerOnly(res);
 			if (!owner) return;
-			const ids = (req.body as { projectIds?: unknown } | undefined)?.projectIds;
-			if (
-				!Array.isArray(ids) ||
-				ids.length > 200 ||
-				!ids.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64)
-			)
+			const b = (req.body ?? {}) as { projectIds?: unknown; sendProjectIds?: unknown };
+			const idList = (v: unknown): v is string[] =>
+				Array.isArray(v) &&
+				v.length <= 200 &&
+				v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64);
+			const ids = b.projectIds;
+			const send = b.sendProjectIds ?? null;
+			if (!idList(ids) || (send !== null && (!idList(send) || send.some((x) => !ids.includes(x)))))
 				return void res.status(400).json({ error: "bad-projects" });
 			if (!(await acp.managerOf(owner))) return void res.status(404).json({ error: "no-manager" });
-			if (!(await acp.setManagerProjects(owner, ids as string[])))
+			if (!(await acp.setManagerProjects(owner, ids, send)))
 				return void res.status(404).json({ error: "project-not-found" });
 			res.json({ projects: await acp.managerProjects(owner) });
 		}),
@@ -2293,6 +2369,18 @@ export function buildAcpRouter({
 		ownerRoute(async (owner, req, res) => {
 			const body = (req.body ?? {}) as { ids?: unknown; muted?: unknown };
 			res.json(await conversations.muteMany(owner, body.ids, body.muted));
+		}),
+	);
+
+	// GET /conversations/:id/encargos — the Manager's requests sent from this
+	// conversation of the personal space (8C §4.7): the cards of T, oldest
+	// first. The person's only; any other conversation is the same 404.
+	router.get(
+		"/conversations/:id/encargos",
+		ownerRoute(async (owner, req, res) => {
+			const rows = await acp.encargosOf(owner, req.params.id);
+			if (!rows) return void res.status(404).json({ error: "conversation-not-found" });
+			res.json({ encargos: rows });
 		}),
 	);
 
