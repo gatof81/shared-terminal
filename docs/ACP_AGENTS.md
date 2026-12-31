@@ -2275,6 +2275,7 @@ checks, in order, each before anything is written:
 | `project` names one with no lead, or a lead no longer of that project | 409 `no-lead` `{project, agents}` |
 | The project is on the list with asking off | 403 `manager-send-off` `{project}` |
 | The same command repeated in the turn | 200 `replayed`, the first row (before the next rule) |
+| The running message is not the person's (a reply of a project, a recovery report) and there is no request of the Manager under that root to that project: what a project wrote never opens a request to another | 403 `manager-not-person-turn` `{project}` — the Manager proposes it to the person |
 | A request of the Manager under that root to that project already exists, without `again: true` | 409 `manager-already-sent` `{id, to, conversationId, state}` |
 | 5 of them already (`again` included) | 409 `manager-too-many` |
 | Depth and rounds per root | 409 `depth-limit`, `chain-budget`, as any agent |
