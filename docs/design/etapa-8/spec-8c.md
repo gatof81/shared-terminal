@@ -381,8 +381,10 @@ Se prueba antes del deploy con la imagen anterior sobre la base migrada.
 | **3** | Interfaz (§4.9), el interruptor de §4.10 y el selector de §4.11, sobre el backend mock de e2e | M | Pages, al mergear |
 | **4** | Solo si hace falta: ajustes que salgan de la validación de `@qa` | S | — |
 
-- 1 y 2 salen en **una misma release**, que `@ops` propone y la persona aprueba. El PR 3 se mergea
-  antes o junto: sin encargos no dibuja nada.
+- 1 y 2 salen en **una misma release**, que `@ops` propone y la persona aprueba. **El PR 3 se mergea
+  después de que esa release esté en producción**: el frontend se publica solo al mergear, y contra
+  el backend anterior la casilla «Puede encargarle trabajo» y el selector «Responsable» no
+  guardarían nada y la lectura de encargos no existe.
 - Hasta la release, el Manager de producción sigue sin poder enviar.
 - **#1546 (caracterización de la frontera entre proyectos) entra antes del PR 1.** Fija
   `manager-no-send`; el PR 2 ajusta ese caso.
