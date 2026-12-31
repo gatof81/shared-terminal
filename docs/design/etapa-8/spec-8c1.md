@@ -17,9 +17,10 @@ persona que originó los encargos).
 
 1. **Tipo de encargo.** Cada encargo dice qué es: **consulta** (por defecto), **propuesta** o
    **ejecución**. El equipo lo lee en el encabezado y la persona en la tarjeta.
-2. **Una consulta o una propuesta no abren trabajo.** Bajo ellas el backend rechaza crear el
-   objetivo y crear un trabajo: sin objetivo no hay alcance que aprobar. No depende de que el
-   modelo se porte bien.
+2. **Bajo una consulta o una propuesta, el backend rechaza dos cosas:** crear el objetivo del
+   pedido y crear un trabajo nuevo. Sin objetivo no hay alcance que aprobar. El resto (no
+   implementar, no usar un trabajo que ya existía) lo pide el encabezado y queda en el protocolo
+   del equipo: el backend no lo impide (§2.3).
 3. **Ejecución, solo con dos llaves de la persona:** el proyecto en el modo «también encarga
    ejecución» (apagado por defecto) **y** la confirmación del texto exacto en la tarjeta, antes de
    que salga. Lo demás de 8C no cambia: el alcance lo sigue aprobando la persona en el proyecto.
@@ -92,9 +93,14 @@ El mensaje del 409: «esto es una consulta (o propuesta): respondé con tu texto
 implementar, decilo y lo decide la persona». Sin objetivo no hay alcance que aprobar ni tareas que
 cuelguen de ese pedido. Una lectura por `idx_agent_messages_root`, solo en esas dos rutas.
 
-No se impide que el equipo siga con trabajo que ya tenía autorizado por otro pedido: eso no nace
-del encargo. La diferencia entre consulta y propuesta es lo que se le pide al equipo, no un permiso
-distinto.
+**Qué no impide el backend, y queda en el encabezado y el protocolo del equipo:** en esa misma
+ejecución un agente todavía puede usar un trabajo que ya existía (`st send --work <id>`), crear
+una tarea bajo una épica que ya estaba, o escribir en el checkout principal. Nada de eso nace del
+encargo ni recibe de él una autorización, y cerrarlo exigiría marcar toda la ejecución como de
+solo lectura, que es otro tamaño de cambio. Por eso la documentación y la interfaz dicen
+exactamente esto — «no puede abrir un objetivo ni un trabajo nuevo» — y no «no puede implementar».
+
+La diferencia entre consulta y propuesta es lo que se le pide al equipo, no un permiso distinto.
 
 **Ejecución: modo del proyecto + confirmación del texto [D]** (resuelve #1759).
 
@@ -114,6 +120,14 @@ distinto.
   de 8C (`AcpAgents.managerSend`), con clave `draft:<id>`: confirmar dos veces devuelve la misma
   fila. Todas las condiciones se vuelven a comprobar ahí (lista, modo, destinatario, uno por raíz y
   proyecto, tope de 5). `…/discard` lo marca descartado.
+- Al confirmar no hay ejecución en curso, así que lo que 8C lee de ella sale del borrador o se
+  evalúa en uno de dos momentos:
+  - **Al escribir el borrador** (en el turno del Manager): `execution-ended`,
+    `manager-no-request`, la regla de #1773 (un primer encargo a un proyecto solo en el turno que
+    es el mensaje de la persona) y `depth-limit`. El borrador guarda la raíz, T y la profundidad
+    de ese turno; el encargo sale con esa profundidad + 1.
+  - **Al confirmar:** todo lo que va en el `INSERT`, más `chain-budget` con la cuenta de ese
+    momento y que T siga viva (`409 conversation-archived` si la persona la archivó después).
 - Un borrador vale 24 h (`409 draft-expired`) y hay uno vivo por raíz y proyecto: uno nuevo
   descarta el anterior. El Manager no puede confirmar: la ruta es de la persona.
 - Apagar el modo con un encargo de ejecución en cola lo falla con la nota `manager-execution-off`
@@ -173,11 +187,25 @@ todos los encargos de R (los avisos no cuentan: no tienen respuesta) entran en e
 | La persona tocó «Consolidar ahora» (`POST /api/acp/conversations/:cid/encargos/wake {rootId}`, que llama a esta misma pasada) | `met` | `owner` |
 | Lo mismo, y todos los encargos de R los canceló la persona o no llegó a salir ninguno (borradores descartados o vencidos incluidos) | `cancelled`, **sin despertar** | — |
 
-- El despertar es **un** pedido de Shared Terminal al Manager en T, con la raíz R (así el Manager
-  puede insistir con `--again`), escrito con la clave `encargos:<id de la espera>`: una ronda
-  cortada lo encuentra y no escribe otro. Después la espera se cierra con `delivery` puesto y el
-  mensaje entregado, en una sentencia y solo desde `open` — el patrón de los recordatorios. Con
-  `delivery` puesto, la entrega genérica de esperas no la ve.
+- **Orden: primero cerrar, después armar el bloque** (#1774). Con plazo o «Consolidar ahora»
+  quedan encargos en curso, y uno puede terminar en ese instante:
+  1. La espera se cierra en una sentencia, solo desde `open`, con `delivery` vacío: es la marca de
+     «falta el despertar». Desde ahí el trigger y `noticeUnfinished` vuelven a escribir de a una
+     lo que termine.
+  2. Se leen los encargos de R y se escribe el despertar: **un** pedido de Shared Terminal al
+     Manager en T, con la raíz R (así puede insistir con `--again`), `wait_id` y la clave
+     `encargos:<id de la espera>`. Un encargo que ya tiene su respuesta o su aviso escrito (terminó
+     después del cierre) va en el bloque como «llega aparte», sin su texto.
+  3. Se pone `delivery = delivered` y el mensaje entregado.
+
+  Así cada resultado le llega al Manager exactamente una vez: en el bloque o aparte. Una ronda
+  cortada entre 1 y 3 se retoma buscando esperas `encargos` cerradas con `delivery` vacío; la
+  clave impide un segundo despertar. La entrega genérica de esperas excluye el tipo, como el
+  vencimiento genérico; mientras `delivery` está vacío, T sigue ocupada (`wait-open`).
+- **El despertar gasta una ronda del presupuesto de R, a propósito:** es un pedido de Shared
+  Terminal con `wait_id`, que `chainRequests` cuenta (`acp/agents.ts:2592-2598`), y es un turno
+  del modelo. Se escribe siempre, aunque el presupuesto ya esté agotado: no es un envío de un
+  agente. Lo que el presupuesto corta es el `--again` siguiente (`chain-budget`).
 - Hasta 60 s entre el último resultado y el despertar (la ronda). Se acepta: es ruido frente a lo
   que tarda un equipo, y deja un solo camino.
 - No cuenta para el tope diario de activaciones propias ni mira la franja de silencio: es la
@@ -281,7 +309,8 @@ En `acp/manager8c.sqlite.test.ts`, con SQLite real.
 | T4 | `--type ejecucion` a un proyecto en «Consulta y pide propuestas» | `403 manager-execution-off`; ni fila ni borrador |
 | T5 | `--type ejecucion` con el modo | `202`, borrador en T; **ningún mensaje en el proyecto, ningún tema** |
 | T6 | La persona confirma; confirma dos veces; el Manager o un agente llaman a confirmar | Un encargo con el texto exacto; la misma fila; 403 |
-| T7 | Confirmar con el modo apagado después, con el proyecto fuera de la lista, y a las 25 h | Rechazado en cada caso, nada sale |
+| T7 | Confirmar con el modo apagado después, con el proyecto fuera de la lista, con T archivada, con el presupuesto de R agotado, y a las 25 h | Rechazado en cada caso, nada sale |
+| T9 | Borrador pedido desde un turno que no es el mensaje de la persona, a un proyecto sin encargo bajo R | Rechazado al escribirlo (#1773); el encargo confirmado sale con la profundidad del turno + 1 |
 | T8 | Tras migrar | `can_execute = 0` en todos; los encargos de 8C, sin tipo y sin cambios |
 | J1 | `--joint` a A, B y C; responden en orden C, A, B | Cero mensajes al Manager hasta el último; después **uno**, con los tres resultados |
 | J2 | A responde, B falla, C no contesta y vence el plazo | Un despertar: A con texto, B falló, C sin respuesta. C responde después: llega aparte |
@@ -294,6 +323,9 @@ En `acp/manager8c.sqlite.test.ts`, con SQLite real.
 | J11 | `--joint` con una consulta a A y un borrador de ejecución a B; A responde | No cierra con el borrador vivo. Confirmado y terminado B: un despertar con los dos. Descartado: cierra con A. Solo un borrador y se descarta: `cancelled`, sin turno |
 | J9 | Sin `--joint` | Los casos de 8C (V2, V3), sin tocarlos |
 | J10 | Archivar T con la espera abierta | `409 in-use` |
+| J12 | Vence el plazo (y «Consolidar ahora») y un encargo termina entre el cierre y la lectura del bloque, y entre la lectura y el `delivered` | Le llega al Manager **exactamente una vez**: en el bloque o aparte |
+| J13 | La ronda se corta después de cerrar y antes del despertar | La siguiente lo escribe; uno solo |
+| J14 | El despertar con el presupuesto de R agotado | Se escribe igual y cuenta una ronda; el `--again` siguiente, `409 chain-budget` |
 | Pl | Planes | Las lecturas nuevas van por sus índices (`acp.sqlite.test.ts`); `queue.sqlite.test.ts`, intacto |
 
 **Runner:** `header.test.ts` (las tres frases), `managerHook.test.ts` (`--type`, `--joint`,
@@ -309,8 +341,8 @@ base migrada antes del deploy. El iPhone real lo valida la persona.
 - Nada se corrió; las anclas son de lectura en `d2e601a3`.
 - Que ninguna vista de esperas (Pendientes, `st wait list`) muestre de más una espera `encargos`:
   se revisa en el PR 1 y se filtra como `at` y `digest` donde haga falta.
-- Que el vencimiento genérico (`expire`) se excluya bien para el tipo nuevo, como ya hace con `at`
-  y `digest` (`acp/externalWaits.ts:1918-1935`).
+- Que el vencimiento genérico (`expire`) y la entrega genérica (`deliverPending`) se excluyan bien
+  para el tipo nuevo, como ya pasa con `at` y `digest` (`acp/externalWaits.ts:1918-1935`).
 - Cómo dibuja hoy el hilo una fila terminada de Shared Terminal con `wait_json` desconocido (el
   borrador, contra el frontend anterior): se mira en el PR 2.
 - Si 2 h de plazo por defecto es lo que sirve: se ajusta con el piloto.
