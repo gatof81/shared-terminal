@@ -817,7 +817,12 @@ describe("8C · revoking", () => {
 		expect(r.id).toBe(running.json.id);
 		const b = (await claim("arq-b")) as Claimed;
 		await settle("arq-b", b, "done", "CONTENIDO-DE-B");
-		return { pending: Number(pending.json.id), running: r, replied: Number(replied.json.id) };
+		return {
+			pending: Number(pending.json.id),
+			running: r,
+			replied: Number(replied.json.id),
+			t1: t1.t,
+		};
 	}
 	const replyOf = (id: number) =>
 		rows("SELECT * FROM agent_messages WHERE reply_to = ? AND kind = 'reply' ORDER BY id", id);
@@ -827,6 +832,10 @@ describe("8C · revoking", () => {
 		expect(replyOf(s.replied)).toHaveLength(1);
 		expect((await setList([PC], [PC])).status).toBe(200);
 		expect(row(s.pending)).toMatchObject({ state: "failed", note: "manager-revoked" });
+		// The person's card says why it was not delivered.
+		const cards = (await call("GET", `/api/acp/conversations/${s.t1}/encargos`)).json
+			.encargos as Array<{ id: number; note: unknown }>;
+		expect(cards.find((c) => c.id === s.pending)?.note).toBe("manager-revoked");
 		const notice = replyOf(s.pending);
 		expect(notice).toHaveLength(1);
 		expect(notice[0]).toMatchObject({ to_id: "manager", state: "pending" });
@@ -861,6 +870,9 @@ describe("8C · revoking", () => {
 		expect(r.id).toBe(running.json.id);
 		expect((await setList([PA, PB, PC], [PB, PC])).status).toBe(200);
 		expect(row(queued.json.id)).toMatchObject({ state: "failed", note: "manager-send-off" });
+		const cards = (await call("GET", `/api/acp/conversations/${t1.t}/encargos`)).json
+			.encargos as Array<{ note: unknown }>;
+		expect(cards[0]?.note).toBe("manager-send-off");
 		expect(replyOf(Number(queued.json.id))).toHaveLength(1);
 		await settle("dev-a", r, "done", "terminé");
 		const back = replyOf(r.id);
@@ -978,6 +990,7 @@ describe("8C · reading the requests", () => {
 				body: "Texto exacto del encargo",
 				notice: false,
 				state: "pending",
+				note: null,
 				cancelledAt: null,
 				finishedAt: null,
 			}),
@@ -1049,7 +1062,13 @@ describe("8C · reading the requests", () => {
 			token: acp.tokenFor(agentId.manager as string, "c:"),
 		});
 		expect(r.json.encargos).toEqual([
-			expect.objectContaining({ to: "arq-a", state: "done", body: null, resultText: null }),
+			expect.objectContaining({
+				to: "arq-a",
+				state: "done",
+				body: null,
+				resultText: null,
+				note: null,
+			}),
 		]);
 		expect(r.text).not.toMatch(/SECRETO-DE-TEXTO|RESULTADO-DE-A/);
 	});

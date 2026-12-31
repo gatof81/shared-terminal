@@ -2321,13 +2321,13 @@ After the row changes — `PUT /manager/projects`, or a project's archive (whose
 
 - **The person** — `GET /api/acp/conversations/:id/encargos`: a conversation of the personal space (any
   other, the same 404), oldest first, at most 200, by `idx_agent_messages_reply_conv`: `{id, rootId, to,
-  projectId, projectName, conversationId, conversationTitle, body, notice, state, cancelledAt,
-  createdAt, finishedAt, resultText, origin}`. `body` is the exact text that went out. «Cancelar» is
+  projectId, projectName, conversationId, conversationTitle, body, notice, state, note, cancelledAt,
+  createdAt, finishedAt, resultText, origin}`. `body` is the exact text that went out; `note`, why it ended so (`manager-revoked`, `manager-send-off`, a failure). «Cancelar» is
   `POST /messages/:id/cancel`, which cancels only what has not started (`409 not-pending` otherwise).
 - **The Manager** (or the person) — `GET /api/acp/manager/encargos?state=open|done|failed|cancelled
   &project=&root=&before=`: the same rows of all its conversations, newest first, 50 a page (`more`), each
   with its origin (`origin: {conversationId, title, at}`) and its result cut to 600 characters (whole
-  with `st get <id>`). A project no longer on the list: the row without `body`, `conversationTitle` nor
+  with `st get <id>`). A project no longer on the list: the row without `body`, `conversationTitle`, `note` nor
   `resultText`. Any other agent: 403 `manager-only`. `st encargos
   [--abiertos|--hechos|--fallidos|--cancelados] [--project <p>]` reads every page.
 - **Siblings in the header** — every turn of the Manager whose root has requests carries

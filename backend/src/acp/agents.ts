@@ -699,7 +699,7 @@ const MANAGER_ENCARGOS_PAGE = 50;
 /** A request's result as `st encargos` shows it; the whole of it, with `st get <id>`. */
 const ENCARGO_RESULT_MAX = 600;
 const ENCARGO_COLUMNS = `m.id, m.root_id, m.to_id, m.project_id, p.name AS project_name, m.conversation_id,
-	x.title AS conversation_title, m.body, m.notice, m.state, m.cancelled_at, m.created_at, m.finished_at,
+	x.title AS conversation_title, m.body, m.notice, m.state, m.note, m.cancelled_at, m.created_at, m.finished_at,
 	m.result_text, m.reply_conversation_id, t.title AS origin_title, o.created_at AS origin_at`;
 // Each by its primary key: the project, X, T and the person's message.
 const ENCARGO_JOINS = `LEFT JOIN projects p ON p.project_id = m.project_id AND p.owner_user_id = m.owner_user_id
@@ -717,6 +717,7 @@ interface EncargoRow {
 	body: string;
 	notice: number;
 	state: string;
+	note: string | null;
 	cancelled_at: string | null;
 	created_at: string;
 	finished_at: string | null;
@@ -738,6 +739,11 @@ export interface EncargoView {
 	body: string | null;
 	notice: boolean;
 	state: string;
+	/**
+	 * Why it ended as it did, as stored (`manager-revoked`, `manager-send-off`, a
+	 * run's failure); null = none, or its project left the list (it may be the team's text).
+	 */
+	note: string | null;
 	cancelledAt: string | null;
 	createdAt: string;
 	finishedAt: string | null;
@@ -760,6 +766,7 @@ function encargoView(x: EncargoRow, content: boolean): EncargoView {
 		body: content ? x.body : null,
 		notice: x.notice === 1,
 		state: x.state,
+		note: content ? x.note : null,
 		cancelledAt: x.cancelled_at,
 		createdAt: x.created_at,
 		finishedAt: x.finished_at,
