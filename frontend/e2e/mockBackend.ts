@@ -179,7 +179,7 @@ export interface MockAcpMessage {
 	client_id: string | null;
 	/** v27: the topic (null: the Archive). */
 	conversation_id: string | null;
-	/** v67 (8C): a Manager's request — the person's conversation its reply goes back to. */
+	/** v68 (8C): a Manager's request — the person's conversation its reply goes back to. */
 	reply_conversation_id?: string | null;
 	/** The work it runs in (`st send --work`), if any. */
 	context?: string | null;
