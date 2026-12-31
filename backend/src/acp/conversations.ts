@@ -84,6 +84,8 @@ export interface ConversationRow {
 	muted_at: string | null;
 	/** Pinned by the person (v40): first in the rail, in pin order; archiving clears it. */
 	pinned_at: string | null;
+	/** A Manager's request opened it (8C, v67): the person's message it came from. */
+	origin_root_id: number | null;
 }
 
 /**
@@ -239,6 +241,7 @@ export function conversationView(c: SummaryRow) {
 		readAt: c.read_at,
 		mutedAt: c.muted_at ?? null,
 		pinnedAt: c.pinned_at ?? null,
+		originRootId: c.origin_root_id ?? null,
 		recipients,
 		...(c.unread === undefined ? {} : { unread: Number(c.unread) }),
 		...(c.needs_action === undefined ? {} : { needsAction: Boolean(c.needs_action) }),
@@ -251,6 +254,26 @@ function cleanTitle(v: unknown): string {
 	if (t.length === 0 || [...t].length > TITLE_MAX || UNSAFE_TEXT_RE.test(t))
 		throw new ConversationError(400, "invalid-title");
 	return t;
+}
+
+/**
+ * A request's first line as a topic's title: what `cleanTitle` accepts, made
+ * so instead of refused (controls and bidi marks become spaces, cut to the
+ * cap). A request with no visible text cannot be sent, but the fallback keeps
+ * the column's rule even so.
+ */
+function originTitle(text: string): string {
+	const line =
+		text
+			.normalize("NFC")
+			.split(/\r?\n/)
+			.map((l) =>
+				l.replace(new RegExp(UNSAFE_TEXT_RE.source, "g"), " ").replace(/\s+/g, " ").trim(),
+			)
+			.find((l) => l.length > 0) ?? "";
+	const chars = [...line];
+	if (!chars.length) return "Encargo del Manager";
+	return chars.length > TITLE_MAX ? `${chars.slice(0, TITLE_MAX - 1).join("")}…` : line;
 }
 
 /** A batch's ids: an array of topic ids, at most `BATCH_MAX`, duplicates dropped. */
@@ -379,6 +402,57 @@ export class AcpConversations {
 		const earlier = await readBack();
 		if (!earlier) throw new ConversationError(503, "outcome-unknown");
 		return earlier;
+	}
+
+	/**
+	 * Topic X of a Manager's request (8C §4.3): the one live topic of `rootId`
+	 * in `projectId`, or a new one titled by the request's first line. Only the
+	 * backend writes `origin_root_id`. The INSERT runs against the unique
+	 * partial index and the row is read back by it, so two sends at once share
+	 * one topic; its `client_request_id` is random (the person's route ties the
+	 * key to the title). Created apart from the message: if the message is then
+	 * refused the topic stays empty, which is accepted (RV §2.2).
+	 */
+	async originTopic(
+		ownerUserId: string,
+		rootId: number,
+		projectId: string,
+		firstLine: string,
+	): Promise<ConversationRow> {
+		const find = async () =>
+			(
+				await dbQuery<ConversationRow>(
+					`SELECT * FROM conversations WHERE owner_user_id = ? AND origin_root_id = ? AND project_id = ?
+					 AND archived_at IS NULL`,
+					[ownerUserId, rootId, projectId],
+				)
+			).results[0];
+		const found = await find();
+		if (found) return found;
+		const title = originTitle(firstLine);
+		const r = await dbQuery<ConversationRow>(
+			`INSERT INTO conversations (id, owner_user_id, project_id, title, client_request_id, request_hash, origin_root_id)
+			 VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING *`,
+			[
+				randomUUID(),
+				ownerUserId,
+				projectId,
+				title,
+				randomUUID(),
+				createHash("sha256")
+					.update(JSON.stringify([projectId, title]))
+					.digest("hex"),
+				rootId,
+			],
+		);
+		const inserted = r.results[0];
+		if (inserted) {
+			this.publish({ ...inserted, unread: 0, needs_action: 0 });
+			return inserted;
+		}
+		const raced = await find();
+		if (!raced) throw new Error("origin topic insert returned nothing");
+		return raced;
 	}
 
 	/** A project's conversations, most recently active first; archived ones only when asked. */

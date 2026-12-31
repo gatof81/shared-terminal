@@ -80,6 +80,12 @@ export function registerProjectRoutes(router: Router, ctx: RouteContext): void {
 				// After the refresh, so an open browser that reloads the agents on
 				// this event reads them already out of the project.
 				if (agentsLeft) ctx.acp?.emit(userId, { type: "agents" });
+				// Its row left the Manager's list with the archive (trigger): what the
+				// Manager still had queued toward it fails (8C §4.6). Idempotent, so a
+				// retried DELETE finishes it.
+				await ctx.acp?.revokeManagerRequests(userId).catch((err: Error) => {
+					logger.warn(`[projects] manager requests after archive failed: ${err.message}`);
+				});
 			}
 			res.status(204).send();
 		} catch (err) {

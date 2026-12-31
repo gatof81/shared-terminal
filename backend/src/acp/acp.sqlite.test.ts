@@ -167,7 +167,7 @@ vi.mock("../db.js", async (orig) => {
 		dbQuery: async (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
-				/^\s*(SELECT|WITH|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c)\b/i.test(
+				/^\s*(SELECT|WITH|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c|INSERT OR IGNORE INTO agent_messages \(owner_user_id, from_id, to_id, kind, body, state, project_id, depth,\s+client_id, root_id|UPDATE agent_messages SET state = 'failed',\s+note = (?:'manager-revoked'|CASE WHEN EXISTS \(SELECT 1 FROM manager_projects))/i.test(
 					sql,
 				)
 			)
@@ -10256,6 +10256,160 @@ describe("8C base (v68): a Manager's request's way back, its topic, a goal per r
 			["arqb", toB],
 		] as const)
 			await settle(agent, id, "done");
+	});
+
+	it("8C PR 2: the Manager's send and revocation publish their writes, and its new reads go by their indexes", async () => {
+		const { AcpConversations } = await import("./conversations.js");
+		const conversations = new AcpConversations(acp);
+		db.prepare(
+			"UPDATE manager_projects SET can_send = 1 WHERE owner_user_id = ? AND project_id = ?",
+		).run(OWNER, PA);
+		// A person's request of its own: the cases above already gave `root` a topic in A.
+		const root = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, conversation_id) VALUES (?, 'owner', 'mgr8', 'request', 'pedile a A', 'done', ?, ?)",
+				)
+				.run(OWNER, PT8, t).lastInsertRowid,
+		);
+		const got: Array<{ sql: string; params: unknown[] }> = [];
+		captured = got;
+		let sent: Awaited<ReturnType<typeof acp.managerSend>>;
+		try {
+			const topic = await conversations.originTopic(
+				OWNER,
+				root,
+				PA,
+				"Revisá el release\notra línea",
+			);
+			expect(topic).toMatchObject({
+				origin_root_id: root,
+				project_id: PA,
+				title: "Revisá el release",
+			});
+			expect((await conversations.originTopic(OWNER, root, PA, "otro título")).id).toBe(topic.id);
+			const m = {
+				ownerUserId: OWNER,
+				from: "mgr8",
+				to: "arqa",
+				projectId: PA,
+				rootId: root,
+				conversationId: topic.id,
+				again: false,
+			};
+			sent = await acp.managerSend({
+				...m,
+				body: "Revisá el release",
+				depth: 1,
+				clientId: null,
+				replyConversationId: t,
+				notice: false,
+			});
+			expect(sent).toMatchObject({
+				reply_conversation_id: t,
+				conversation_id: topic.id,
+				root_id: root,
+			});
+			// The rule of one per root and project, in the INSERT.
+			expect(
+				await acp.managerSend({
+					...m,
+					body: "otra vez",
+					depth: 1,
+					clientId: null,
+					replyConversationId: t,
+					notice: false,
+				}),
+			).toBeNull();
+			expect(await acp.managerSendRefusal(m)).toMatchObject({
+				reason: "already",
+				last: { id: sent?.id },
+			});
+			expect((await acp.managerRequestsOf(OWNER, "mgr8", root)).map((r) => r.id)).toEqual([
+				sent?.id,
+			]);
+			// This fixture's T is in a common project (a kind is fixed once written): the
+			// cards are only a space's, the same 404. Read in manager8c.sqlite.test.ts (E13).
+			expect(await acp.encargosOf(OWNER, t)).toBeNull();
+			expect(
+				(
+					await acp.managerEncargos(OWNER, "mgr8", {
+						state: "open",
+						project: null,
+						root: null,
+						before: null,
+					})
+				).encargos.map((e) => e.id),
+			).toEqual([sent?.id]);
+			db.prepare("DELETE FROM manager_projects WHERE owner_user_id = ? AND project_id = ?").run(
+				OWNER,
+				PA,
+			);
+			await acp.revokeManagerRequests(OWNER);
+		} finally {
+			captured = null;
+			db.prepare(
+				"INSERT OR IGNORE INTO manager_projects (owner_user_id, project_id) VALUES (?, ?)",
+			).run(OWNER, PA);
+		}
+		expect(
+			db.prepare("SELECT state, note FROM agent_messages WHERE id = ?").get(sent?.id as number),
+		).toEqual({
+			state: "failed",
+			note: "manager-revoked",
+		});
+		const plans = got.map((st) => ({
+			sql: st.sql.replace(/\s+/g, " ").trim(),
+			plan: (
+				db.prepare(`EXPLAIN QUERY PLAN ${st.sql}`).all(...bindOf(st.params)) as Array<{
+					detail: string;
+				}>
+			).map((r) => r.detail),
+		}));
+		if (process.env.PLAN_DUMP)
+			for (const p of plans) console.log(`${p.sql}\n  ${p.plan.join("\n  ")}\n`);
+		const touched = plans.filter((p) => /agent_messages|conversations/.test(p.sql));
+		expect(touched.length).toBeGreaterThan(5);
+		for (const p of touched)
+			for (const line of p.plan) {
+				// No scan of the messages, and no read bounded only by the owner — but the
+				// partial index of the Manager's requests, bounded by its own predicate.
+				expect(line, p.sql).not.toMatch(/^SCAN (?:agent_messages|[mor]|x|y|c)\b(?! USING)/);
+				// …nor every owner's rows in one state.
+				expect(line, p.sql).not.toMatch(/\(state=\?\)$/);
+				expect(line, p.sql).not.toMatch(
+					/USING (?:COVERING )?INDEX idx_agent_messages_(?!reply_conv)\w+ \(owner_user_id=\?\)$/,
+				);
+			}
+		// The INSERT and both UPDATEs of the revocation are among them (the capture's filter names them).
+		expect(
+			touched.filter((p) =>
+				/^(?:INSERT OR IGNORE INTO agent_messages|UPDATE agent_messages)/.test(p.sql),
+			),
+		).toHaveLength(4);
+		// The rule of one per root and project, in the INSERT, by the root.
+		expect(
+			touched
+				.find((p) => p.sql.startsWith("INSERT OR IGNORE INTO agent_messages"))
+				?.plan.join("\n"),
+		).toMatch(/SEARCH o USING INDEX idx_agent_messages_root \(owner_user_id=\? AND root_id=\?\)/);
+		const all = plans.flatMap((p) => p.plan).join("\n");
+		expect(all).toMatch(
+			/idx_conversations_origin_root \(owner_user_id=\? AND origin_root_id=\? AND project_id=\?\)/,
+		);
+		expect(all).toMatch(/idx_agent_messages_root \(owner_user_id=\? AND root_id=\?\)/);
+		// The cards of T (encargosOf, whose read the null above does not reach): by T.
+		expect(
+			(
+				db
+					.prepare(
+						"EXPLAIN QUERY PLAN SELECT m.id FROM agent_messages m WHERE m.owner_user_id = ?1 AND m.reply_conversation_id = ?2 AND m.kind = 'request' ORDER BY m.id LIMIT 200",
+					)
+					.all(OWNER, t) as Array<{ detail: string }>
+			)
+				.map((r) => r.detail)
+				.join("\n"),
+		).toMatch(/idx_agent_messages_reply_conv \(owner_user_id=\? AND reply_conversation_id=\?\)/);
 	});
 });
 

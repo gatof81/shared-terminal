@@ -347,6 +347,8 @@ export interface AcpConversation {
 	mutedAt: string | null;
 	/** Pinned (#147, v40): first in the rail, in this order; archiving clears it. */
 	pinnedAt: string | null;
+	/** A Manager's request opened it (8C): the person's message it came from; null = any other topic. */
+	originRootId: number | null;
 	recipients: AcpRecipients | null;
 	/** Only on the reads that count them (the rail's list). */
 	unread?: number;

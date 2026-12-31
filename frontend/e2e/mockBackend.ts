@@ -211,6 +211,7 @@ export interface MockConversation {
 	mutedAt?: string | null;
 	/** Pinned (v40, #147). */
 	pinnedAt?: string | null;
+	originRootId?: number | null;
 }
 
 /** A task as a read answers it (docs/ACP_AGENTS.md §4c), derived state included as data. */
@@ -2741,6 +2742,7 @@ export class MockBackend {
 			...c,
 			mutedAt: c.mutedAt ?? null,
 			pinnedAt: c.pinnedAt ?? null,
+			originRootId: c.originRootId ?? null,
 			lastActivityAt: times.filter(Boolean).sort().at(-1)!,
 			unread,
 			needsAction: false,

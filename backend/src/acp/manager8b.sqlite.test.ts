@@ -1451,8 +1451,19 @@ describe("8B · personal space and profile [#1081]", () => {
 		).toMatchObject({ status: 404, error: "project-not-found" });
 	});
 
-	it("N2 Manager sends a request or notice to any agent → 403 (AJ §9.3), no row", async () => {
-		const run = managerRun();
+	// 8C (spec-8c §7 N2) opened the Manager's send, narrowly: only from a turn
+	// whose root is a message of the person in a conversation. A turn Shared
+	// Terminal started (a digest, a reminder) or one outside any conversation
+	// sends nothing, whoever it names — before the recipient is even looked at.
+	// The rest of the new rule is in manager8c.sqlite.test.ts.
+	it("N2 (8C) the Manager sends from a turn whose root is not the person's message in a conversation → 403 manager-no-request, no row", async () => {
+		const fromSystem = Number(
+			db
+				.prepare(
+					"INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, attempts, profile_attempt, started_at, slot, project_id) VALUES (?, 'system', 'manager', 'request', '[Resumen programado]', 'running', 1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 4, ?)",
+				)
+				.run(OWNER, SPACE).lastInsertRowid,
+		);
 		try {
 			const n = messages();
 			for (const to of ["arq-a", "dev-b", "dev-x", "manager"])
@@ -1463,7 +1474,21 @@ describe("8B · personal space and profile [#1081]", () => {
 							body: { to, body: "resumen", notice },
 						}),
 						`${to} notice=${notice}`,
-					).toMatchObject({ status: 403, error: "manager-no-send" });
+					).toMatchObject({ status: 403, error: "manager-no-request" });
+			expect(messages()).toBe(n);
+		} finally {
+			endRun(fromSystem);
+		}
+		// The person's message outside any conversation (the old direct chat): the same.
+		const run = managerRun();
+		try {
+			const n = messages();
+			expect(
+				await call("POST", "/api/acp/messages", {
+					agent: "manager",
+					body: { to: "arq-a", body: "resumen" },
+				}),
+			).toMatchObject({ status: 403, error: "manager-no-request" });
 			expect(messages()).toBe(n);
 		} finally {
 			endRun(run);
@@ -1949,7 +1974,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		try {
 			const r = await setList([PA]);
 			expect(r).toMatchObject({ status: 200 });
-			expect(r.json.projects).toEqual([{ projectId: PA, name: `Proyecto ${PA}` }]);
+			expect(r.json.projects).toEqual([{ projectId: PA, name: `Proyecto ${PA}`, canSend: false }]);
 		} finally {
 			off();
 		}
@@ -1962,7 +1987,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			hue: 341,
 			sessionId: expect.any(String),
 			spaceId: SPACE,
-			projects: [{ projectId: PA, name: `Proyecto ${PA}` }],
+			projects: [{ projectId: PA, name: `Proyecto ${PA}`, canSend: false }],
 			contextEpoch: 0,
 			nativeMemory: true,
 		});

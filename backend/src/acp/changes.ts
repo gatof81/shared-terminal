@@ -711,13 +711,25 @@ export class ManagerChanges {
 				projects.map(async (p) => {
 					// Each by its project index: open tasks by `idx_tasks_open`, done ones by
 					// `idx_tasks_done` (a done task's last change is its close).
-					const [pending, unseenTopics, blocked, lastEventAt] = await Promise.all([
+					const [pending, unseenTopics, blocked, lastEventAt, lead] = await Promise.all([
 						this.pending(owner, p.projectId),
 						this.unseenTopics(owner, p.projectId),
 						this.blocked(owner, p.projectId),
 						this.lastEventAt(owner, p.projectId),
+						this.acp.projectLead(owner, p.projectId),
 					]);
-					return { id: p.projectId, name: p.name, pending, unseenTopics, blocked, lastEventAt };
+					// 8C: whether it may be asked for work, and its lead — so the Manager
+					// does not try in vain (§4.10) and can ask «the project» (§4.11).
+					return {
+						id: p.projectId,
+						name: p.name,
+						canSend: p.canSend,
+						lead,
+						pending,
+						unseenTopics,
+						blocked,
+						lastEventAt,
+					};
 				}),
 			),
 		};

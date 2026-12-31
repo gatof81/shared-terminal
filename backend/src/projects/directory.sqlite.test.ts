@@ -140,6 +140,7 @@ describe("projects (ACP)", () => {
 			agentCount: 1,
 			instructions: "",
 			referenceBranch: "",
+			lead: null,
 		});
 		expect(
 			(await call(OWNER, "GET", "/projects")).body.projects.find(

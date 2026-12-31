@@ -155,6 +155,50 @@ describe("the Manager's header (8B.1-a, amendment R1)", () => {
 		expect(marker(msg, cwdOf, at)).not.toContain("ahora");
 	});
 
+	it("8C: a Manager's request is marked for its recipient; any other request is not", async () => {
+		const { marker } = await load();
+		const mark =
+			" · encargo del Manager por un pedido de la persona: respondé con tu texto final, no le podés escribir";
+		expect(marker({ ...base, from_id: "manager", encargo: true }, cwdOf, NOW)).toContain(mark);
+		expect(marker({ ...base, from_id: "manager" }, cwdOf, NOW)).not.toContain(
+			"encargo del Manager",
+		);
+		expect(marker({ ...base, encargo: false }, cwdOf, NOW)).not.toContain("encargo del Manager");
+	});
+
+	it("8C: the Manager's turn names every request of the person's message and how it stands; its reply's text is for the person", async () => {
+		const { marker } = await load();
+		const h = marker(
+			{
+				id: 9001,
+				from_id: "arq-c",
+				kind: "reply",
+				reply_to: 9000,
+				conversation: { id: "t", title: "Mis proyectos" },
+				managerProfile: { timezone: "UTC" },
+				managerEncargos: [
+					{ id: 8998, project: "Proyecto A", state: "done" },
+					{ id: 8999, project: "Proyecto B", state: "running" },
+					{ id: 9000, project: "Proyecto C", state: "failed" },
+					{ id: 9002, project: null, state: "cancelled" },
+				],
+			},
+			cwdOf,
+			NOW,
+		).split("\n")[0];
+		expect(h).toContain(
+			" · encargos de este pedido: Proyecto A respondió (#8998), Proyecto B trabajando (#8999), Proyecto C falló (#9000), un proyecto cancelado (#9002)]",
+		);
+		expect(h).toContain(
+			" · respuesta a tu mensaje #9000; tu texto final es para la persona y no se le entrega a @arq-c",
+		);
+		expect(h).not.toContain("usá st send");
+		// None, no line.
+		expect(
+			marker({ ...base, managerProfile: { timezone: "UTC" }, managerEncargos: [] }, cwdOf, NOW),
+		).not.toContain("encargos de este pedido");
+	});
+
 	it("8D: names the reminders delivered in the topic since its last turn there, once per turn; nothing without them", async () => {
 		const { marker } = await load();
 		const msg = {

@@ -65,6 +65,11 @@ interface ProjectSummary {
 	instructions: string;
 	/** The branch its agents follow (#1710); '' = the remote's default. */
 	referenceBranch: string;
+	/**
+	 * Its lead (8C §4.11): the agent written to first, by name; null = none.
+	 * Checked only when set and when used: an agent that left keeps the value.
+	 */
+	lead: string | null;
 }
 
 type Allowed = { allowed: true } | { allowed: false; reason: string };
@@ -131,6 +136,14 @@ function cleanReferenceBranch(v: unknown): string {
 			"referenceBranch must be empty or a branch name (letters, digits, . _ / -)",
 		);
 	return t;
+}
+
+/** A lead's name (8C §4.11): an agent's name, or null / '' for none. */
+function cleanLead(v: unknown): string | null {
+	if (v === null || v === "") return null;
+	if (typeof v !== "string" || v.length > 64 || UNSAFE_TEXT_RE.test(v))
+		throw new ProjectError(400, "invalid-lead", "lead must be an agent of this project");
+	return v.replace(/^@/, "");
 }
 
 /**
@@ -246,6 +259,7 @@ export class ProjectDirectory {
 					agentCount: 0,
 					instructions: "",
 					referenceBranch: "",
+					lead: null,
 				},
 			};
 		}
@@ -268,8 +282,9 @@ export class ProjectDirectory {
 			agent_count: number;
 			instructions: string;
 			reference_branch: string;
+			lead: string | null;
 		}>(
-			`SELECT p.project_id, p.name, p.created_at, p.request_hash, p.instructions, p.reference_branch, ${AGENT_COUNT}
+			`SELECT p.project_id, p.name, p.created_at, p.request_hash, p.instructions, p.reference_branch, p.lead, ${AGENT_COUNT}
 			 FROM projects p WHERE p.owner_user_id = ? AND p.client_request_id = ? AND p.kind = 'project'`,
 			[ownerId, clientRequestId],
 		);
@@ -285,6 +300,7 @@ export class ProjectDirectory {
 				agentCount: row.agent_count,
 				instructions: row.instructions,
 				referenceBranch: row.reference_branch,
+				lead: row.lead,
 			},
 		};
 	}
@@ -299,8 +315,9 @@ export class ProjectDirectory {
 			agent_count: number;
 			instructions: string;
 			reference_branch: string;
+			lead: string | null;
 		}>(
-			`SELECT p.project_id, p.name, p.created_at, p.instructions, p.reference_branch, ${AGENT_COUNT}
+			`SELECT p.project_id, p.name, p.created_at, p.instructions, p.reference_branch, p.lead, ${AGENT_COUNT}
 			 FROM projects p
 			 WHERE p.owner_user_id = ? AND p.archived_at IS NULL AND p.kind = 'project'
 			 ORDER BY p.created_at, p.project_id`,
@@ -313,6 +330,7 @@ export class ProjectDirectory {
 			agentCount: row.agent_count,
 			instructions: row.instructions,
 			referenceBranch: row.reference_branch,
+			lead: row.lead,
 		}));
 		return {
 			projects,
@@ -326,13 +344,19 @@ export class ProjectDirectory {
 	}
 
 	/**
-	 * Change a live project's name, its shared instructions (#1709) and/or its
-	 * reference branch (#1710): ONE statement, owner-only, archived or foreign
-	 * ⇒ the same 404. The id is what agents (`acp_agents.project_id`) and
-	 * messages (their scope) reference, so nothing else moves. Setting a value
-	 * is idempotent: after a lost answer the client simply repeats it. Nothing
-	 * is published: the runner reads the instructions and the reference branch
-	 * on every claim (routes/acp.ts `runnerMessage`), a new work at its creation.
+	 * Change a live project's name, its shared instructions (#1709), its
+	 * reference branch (#1710) and/or its lead (8C §4.11): ONE statement,
+	 * owner-only, archived or foreign ⇒ the same 404. The id is what agents
+	 * (`acp_agents.project_id`) and messages (their scope) reference, so nothing
+	 * else moves. Setting a value is idempotent: after a lost answer the client
+	 * simply repeats it. Nothing is published: the runner reads the
+	 * instructions and the reference branch on every claim (routes/acp.ts
+	 * `runnerMessage`), a new work at its creation, the Manager's send the lead.
+	 *
+	 * A lead must be an agent OF THIS project now — checked in the same UPDATE,
+	 * so an agent that moves out in between is not set; null (or '') clears it.
+	 * No foreign key and no clean-up after: if the agent leaves, the value
+	 * stays and the send checks it (`no-lead`).
 	 */
 	async updateProject(
 		ownerId: string,
@@ -340,7 +364,7 @@ export class ProjectDirectory {
 		rawBody: unknown,
 	): Promise<ProjectSummary> {
 		const b = requireObject(rawBody);
-		const FIELDS = ["name", "instructions", "referenceBranch"];
+		const FIELDS = ["name", "instructions", "referenceBranch", "lead"];
 		const extra = Object.keys(b).find((k) => !FIELDS.includes(k));
 		if (extra !== undefined)
 			throw new ProjectError(400, "invalid-body", `${extra} is not an editable field`);
@@ -348,11 +372,13 @@ export class ProjectDirectory {
 			throw new ProjectError(
 				400,
 				"invalid-body",
-				"name, instructions or referenceBranch is required",
+				"name, instructions, referenceBranch or lead is required",
 			);
 		const name = "name" in b ? cleanName(b.name) : null;
 		const instructions = "instructions" in b ? cleanInstructions(b.instructions) : null;
 		const reference = "referenceBranch" in b ? cleanReferenceBranch(b.referenceBranch) : null;
+		const setLead = "lead" in b;
+		const lead = setLead ? cleanLead(b.lead) : null;
 		if (!isDirectoryId(projectId)) throw new ProjectError(404, "project-not-found");
 		const r = await dbQuery<{
 			project_id: string;
@@ -361,16 +387,23 @@ export class ProjectDirectory {
 			agent_count: number;
 			instructions: string;
 			reference_branch: string;
+			lead: string | null;
 		}>(
-			`UPDATE projects SET name = COALESCE(?, name), instructions = COALESCE(?, instructions),
-			   reference_branch = COALESCE(?, reference_branch)
-			 WHERE project_id = ? AND owner_user_id = ? AND archived_at IS NULL AND kind = 'project'
-			 RETURNING project_id, name, created_at, instructions, reference_branch,
+			`UPDATE projects SET name = COALESCE(?1, name), instructions = COALESCE(?2, instructions),
+			   reference_branch = COALESCE(?3, reference_branch), lead = CASE WHEN ?6 = 1 THEN ?7 ELSE lead END
+			 WHERE project_id = ?4 AND owner_user_id = ?5 AND archived_at IS NULL AND kind = 'project'
+			   AND (?7 IS NULL OR EXISTS (SELECT 1 FROM acp_agents a
+				WHERE a.owner_user_id = ?5 AND a.name = ?7 AND a.project_id = ?4))
+			 RETURNING project_id, name, created_at, instructions, reference_branch, lead,
 			   (SELECT COUNT(*) FROM acp_agents a WHERE a.project_id = projects.project_id) AS agent_count`,
-			[name, instructions, reference, projectId, ownerId],
+			[name, instructions, reference, projectId, ownerId, setLead ? 1 : 0, lead],
 		);
 		const row = r.results[0];
-		if (!row) throw new ProjectError(404, "project-not-found");
+		if (!row) {
+			if (lead !== null && (await this.ownsProject(ownerId, projectId)))
+				throw new ProjectError(400, "invalid-lead", "lead must be an agent of this project");
+			throw new ProjectError(404, "project-not-found");
+		}
 		return {
 			projectId: row.project_id,
 			name: row.name,
@@ -378,6 +411,7 @@ export class ProjectDirectory {
 			agentCount: row.agent_count,
 			instructions: row.instructions,
 			referenceBranch: row.reference_branch,
+			lead: row.lead,
 		};
 	}
 
