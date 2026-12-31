@@ -317,8 +317,8 @@ test.describe("project settings", () => {
 			Array.from({ length: 64 }, (_, i) => `S_${String(i).padStart(2, "0")}`),
 		);
 		await app.login("alice", SETTINGS);
-		await expect(page.locator(".pset .files-state-error")).toContainText(
-			"No se pudieron cargar los secretos.",
+		await expect(page.locator(".pset .state-card-error")).toContainText(
+			"No se pudieron cargar los secretos",
 		);
 		await page.getByRole("button", { name: "Reintentar" }).click();
 		await expect(page.getByRole("region", { name: "Secretos" }).locator(".pset-row")).toHaveCount(
@@ -333,7 +333,7 @@ test.describe("project settings", () => {
 		await row(page, "S_00").getByRole("button", { name: "Acciones de S_00" }).click();
 		await page.getByRole("menuitem", { name: "Eliminar…" }).click();
 		await page.locator(".dialog-card .modal-primary-action").click();
-		await expect(page.locator(".pset .tb-empty h3")).toHaveText("Proyecto no encontrado");
+		await expect(page.locator(".pset .state-card h3")).toHaveText("Proyecto no encontrado");
 		await expect(page.locator(".pset-h")).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});

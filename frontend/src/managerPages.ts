@@ -84,7 +84,7 @@ import { projects } from "./projectDirectory.js";
 import { type ManagerPage, navigateProject, projectRouteHash, routeHash } from "./router.js";
 import { refreshSessions } from "./sessionCore.js";
 import { sessions } from "./sessionState.js";
-import { button, el, errorState, errorText, stateBox } from "./ui.js";
+import { button, el, errorText, retryButton, stateBox } from "./ui.js";
 
 // ── Elements ────────────────────────────────────────────────────────────────
 
@@ -254,9 +254,13 @@ function render(): void {
 	else if (!info)
 		parts = managerInfoFailed()
 			? [
-					errorState(`No se pudo leer ${managerLabel()}`, "Probá de nuevo en un momento.", () => {
-						void readManagerInfo();
-					}),
+					stateBox(
+						"error",
+						{ title: `No se pudo leer ${managerLabel()}`, text: "Probá de nuevo en un momento." },
+						retryButton(() => {
+							void readManagerInfo();
+						}),
+					),
 				]
 			: [stateBox("loading", "Cargando…")];
 	else if (shown === "profile") parts = [profileEl];
@@ -577,7 +581,13 @@ function prefsSection(): HTMLElement {
 	let body: HTMLElement[];
 	if (memLoad === "loading" && !memory) body = [stateBox("loading", "Leyendo…")];
 	else if (memLoad === "error" || !memory)
-		body = [errorState("No se pudo leer su memoria", "Probá de nuevo en un momento.", retry)];
+		body = [
+			stateBox(
+				"error",
+				{ title: "No se pudo leer su memoria", text: "Probá de nuevo en un momento." },
+				retryButton(retry),
+			),
+		];
 	else {
 		const files = memoryFiles();
 		// A deleted memory is no longer listed: its note stays at the end of its group.
@@ -869,9 +879,13 @@ function notesSection(): HTMLElement {
 	if (notesLoad === "loading" && !notes.length) body = [stateBox("loading", "Leyendo…")];
 	else if (notesLoad === "error")
 		body = [
-			errorState("No se pudo leer lo que anotó", "Probá de nuevo en un momento.", () => {
-				void readMemory();
-			}),
+			stateBox(
+				"error",
+				{ title: "No se pudo leer lo que anotó", text: "Probá de nuevo en un momento." },
+				retryButton(() => {
+					void readMemory();
+				}),
+			),
 		];
 	else body = notes.length ? notes.map(noteRow) : [el("p", "pset-note", "Todavía no anotó nada.")];
 	return section("Lo que anotó", "mp-mem-notes-h", ...body);

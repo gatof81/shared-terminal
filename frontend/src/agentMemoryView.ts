@@ -16,7 +16,7 @@ import { type AgentMemory, type AgentMemoryFile, acpAgentMemory } from "./api.js
 import { fileIcon } from "./fileIcons.js";
 import { clockTime } from "./format.js";
 import { renderMarkdown } from "./markdown.js";
-import { button, el, errorState, stateBox } from "./ui.js";
+import { button, el, retryButton, stateBox } from "./ui.js";
 
 interface MemState {
 	read: "idle" | "loading" | "ready" | "error";
@@ -146,16 +146,19 @@ export function memoryView(name: string, back: () => void, reload: () => void): 
 	root.append(backBtn, head, fixed);
 	if (s.read === "error" || (!d && s.read !== "loading")) {
 		root.append(
-			errorState(
-				"No se pudo leer la memoria",
-				readFailText({
-					code: null,
-					status: s.err?.status ?? 0,
-					body: {},
-					message: s.err?.message ?? "",
-				}),
-				reload,
-				s.err?.message,
+			stateBox(
+				"error",
+				{
+					title: "No se pudo leer la memoria",
+					text: readFailText({
+						code: null,
+						status: s.err?.status ?? 0,
+						body: {},
+						message: s.err?.message ?? "",
+					}),
+					detail: s.err?.message,
+				},
+				retryButton(reload),
 			),
 		);
 		return root;

@@ -444,3 +444,52 @@ a.rail-row:active,
   overflow: hidden;
   white-space: nowrap;
 }
+
+/* ── View state (DESIGN.md CMP-7, ui.stateBox) ─────────────────
+   Loading, empty, info or error of a whole view, in one shape: an optional
+   title, one sentence, at most one action. It grows to fill a flex parent
+   and centres itself there; in a block parent it takes the width. Its
+   sentence never goes under --fs-s (the owner reads with presbyopia); the
+   title, in --c-text, is what an error says first. */
+.state-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 2.5rem 1.5rem;
+  text-align: center;
+  color: var(--c-muted);
+  font-size: var(--fs-s);
+  line-height: 1.5;
+}
+.state-card > h3,
+.state-card > p {
+  margin: 0;
+  max-width: 34rem;
+}
+.state-card > h3 {
+  font-size: var(--fs-base);
+  color: var(--c-text);
+}
+.state-card > :not(h3, p) {
+  margin-top: 0.5rem;
+}
+.state-card-loading > p::before {
+  content: "";
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.5em;
+  border: 2px solid var(--c-border);
+  border-top-color: var(--c-accent);
+  border-radius: 50%;
+  vertical-align: -0.1em;
+  animation: btn-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .state-card-loading > p::before {
+    animation: none;
+  }
+}

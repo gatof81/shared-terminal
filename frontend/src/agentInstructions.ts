@@ -59,7 +59,7 @@ import { codeView, MARKDOWN_RENDER_MAX_CHARS } from "./filesView.js";
 import { formatBytes } from "./format.js";
 import { renderMarkdown } from "./markdown.js";
 import { routeHash } from "./router.js";
-import { button, el, errorState, segmentedKeys, setPressed, stateBox } from "./ui.js";
+import { button, el, retryButton, segmentedKeys, setPressed, stateBox } from "./ui.js";
 
 const FILE = "CLAUDE.md";
 const PATH_LABEL = "~/.claude/CLAUDE.md";
@@ -275,11 +275,14 @@ function viewBody(a: AcpAgentInfo, s: AgentState, stopped: boolean): HTMLElement
 	const r = s.read;
 	if (r.state === "error") {
 		if (r.err.code === "session-not-running") return el("div");
-		return errorState(
-			"No se pudieron leer las instrucciones.",
-			readFailText(r.err),
-			() => void load(a.name),
-			r.err.message,
+		return stateBox(
+			"error",
+			{
+				title: "No se pudieron leer las instrucciones",
+				text: readFailText(r.err),
+				detail: r.err.message,
+			},
+			retryButton(() => void load(a.name)),
 		);
 	}
 	const data = r.state === "ready" ? r.data : r.state === "loading" ? r.prev : null;

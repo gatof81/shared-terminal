@@ -139,10 +139,6 @@
 	flex-direction: column;
 	gap: 18px;
 }
-.acp-chat-empty {
-	color: var(--c-muted);
-	font-size: var(--fs-s);
-}
 .acp-chat-error {
 	font-size: var(--fs-s);
 	color: var(--c-err-text);

@@ -43,7 +43,7 @@ import {
 } from "./continuationModel.js";
 import { navigateProject } from "./router.js";
 import { when } from "./taskModel.js";
-import { button, el, stateBox, syncChildren } from "./ui.js";
+import { button, el, retryButton, stateBox, syncChildren } from "./ui.js";
 import { openWaitMenu } from "./waitActions.js";
 import {
 	clock,
@@ -529,8 +529,8 @@ function render(): void {
 		syncChildren(body, [
 			stateBox(
 				"error",
-				"No se pudo cargar la automatización.",
-				button("Reintentar", "btn sm", () => {
+				{ title: "No se pudo cargar la automatización", text: "Probá de nuevo en un momento." },
+				retryButton(() => {
 					state = "loading";
 					render();
 					void load();

@@ -44,7 +44,7 @@ import {
 	projectRouteHash,
 } from "./router.js";
 import { snippetNodes } from "./searchResults.js";
-import { button, el, errorState, serverErrorText, stateBox, syncChildren } from "./ui.js";
+import { button, el, retryButton, serverErrorText, stateBox, syncChildren } from "./ui.js";
 
 /** The line no one can close (4.5, R2 of the research). */
 export const INFORMS_LINE =
@@ -547,14 +547,13 @@ function render(): void {
 					: serverErrorText(status);
 		column.replaceChildren(
 			informs,
-			errorState(
-				"No se pudo leer el conocimiento",
-				text,
-				() => {
+			stateBox(
+				"error",
+				{ title: "No se pudo leer el conocimiento", text: text, detail: loadErr?.message },
+				retryButton(() => {
 					load = "loading";
 					void read(false);
-				},
-				loadErr?.message,
+				}),
 			),
 		);
 		return;

@@ -1,6 +1,6 @@
 /* ── Git Changes view ───────────────────────────────────────────────
    Same overlay shape as Files (#files-view); shares the .files-btn /
-   .files-state / .files-preview-* building blocks. */
+   .state-card / .files-preview-* building blocks. */
 #git-view {
   position: absolute;
   left: 0;

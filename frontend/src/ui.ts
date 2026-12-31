@@ -103,7 +103,7 @@ export function swallowFollowUpPress(e: MouseEvent): void {
 /**
  * What a failed read says, in Spanish, whatever the transport said (#907
  * mejora 4): never «Request failed (502)» on screen — that goes to the
- * box's tooltip (errorState's `detail`).
+ * box's tooltip (stateBox's `detail`).
  */
 export function serverErrorText(httpStatus: number): string {
 	return httpStatus > 0
@@ -146,35 +146,51 @@ export function errorText(err: unknown, words: ErrorWords): string {
 	return `${failed} (${err.code ?? err.status}).`;
 }
 
+export type StateKind = "loading" | "empty" | "error" | "info";
+
+/** A state's words: a title (what is missing or what failed), one sentence, and the raw cause for the tooltip. */
+export interface StateWords {
+	title: string;
+	text: string;
+	/** The raw message of the server or of `fetch` («Request failed (502)»): only in `title`. */
+	detail?: string;
+}
+
 /**
- * The one error state (the Board's, #907 mejora 4): a title, one sentence
- * and «Reintentar». `detail` (the raw message) only in the tooltip.
+ * The state of a view (DESIGN.md CMP-7): loading, empty, info or error, in
+ * one shape — an optional title, one sentence and at most one action. An
+ * error always carries a title (the Board's, #907 mejora 4) and, when it can
+ * be retried, «Reintentar» (`retryButton`).
  */
-export function errorState(
-	title: string,
-	text: string,
-	retry: () => void,
-	detail?: string,
+export function stateBox(
+	kind: StateKind,
+	words: StateWords,
+	...actions: HTMLElement[]
+): HTMLElement;
+export function stateBox(
+	kind: "loading" | "empty" | "info",
+	words: string | StateWords,
+	...actions: HTMLElement[]
+): HTMLElement;
+export function stateBox(
+	kind: StateKind,
+	words: string | StateWords,
+	...actions: HTMLElement[]
 ): HTMLElement {
-	const box = el("div", "state-card");
-	// status, not alert: the views rebuild this box on every repaint, and an
-	// alert is announced again each time it is inserted.
+	const box = el("div", `state-card state-card-${kind}`);
+	// status, not alert, for an error too: the views rebuild this box on every
+	// repaint, and an alert is announced again each time it is inserted.
 	box.setAttribute("role", "status");
-	if (detail) box.title = detail;
-	box.append(el("h3", undefined, title), el("p", undefined, text));
-	box.append(button("Reintentar", "btn sm primary", retry));
+	if (typeof words === "string") box.append(el("p", undefined, words));
+	else {
+		if (words.detail) box.title = words.detail;
+		box.append(el("h3", undefined, words.title), el("p", undefined, words.text));
+	}
+	box.append(...actions);
 	return box;
 }
 
-/** A centred status panel: loading spinner, empty hint, error or info. */
-export function stateBox(
-	kind: "loading" | "empty" | "error" | "info",
-	message: string,
-	...actions: HTMLElement[]
-): HTMLElement {
-	const box = el("div", `files-state files-state-${kind}`);
-	box.setAttribute("role", kind === "error" ? "alert" : "status");
-	box.appendChild(el("p", undefined, message));
-	for (const a of actions) box.appendChild(a);
-	return box;
+/** A state's «Reintentar» (CMP-7). */
+export function retryButton(retry: () => void): HTMLButtonElement {
+	return button("Reintentar", "btn sm primary", retry);
 }

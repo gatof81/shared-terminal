@@ -41,7 +41,7 @@ import {
 } from "./router.js";
 import { setTitlePage } from "./tabTitle.js";
 import { TEXT_SIZE_EVENT } from "./textSize.js";
-import { button, el, serverErrorText, stateBox, syncChildren } from "./ui.js";
+import { button, el, retryButton, serverErrorText, stateBox, syncChildren } from "./ui.js";
 
 const host = document.getElementById("metrics-view");
 const terminalArea = document.getElementById("terminal-area");
@@ -275,12 +275,15 @@ function paintNow(): void {
 			body.replaceChildren(
 				stateBox(
 					"error",
-					"No se pudieron calcular las métricas.",
-					button("Reintentar", "btn sm", () => read()),
+					{
+						title: "No se pudieron calcular las métricas",
+						text: "Probá de nuevo en un momento.",
+						detail: failed.detail,
+					},
+					retryButton(() => read()),
 				),
 			);
 		else body.replaceChildren(stateBox("loading", "Calculando métricas…"));
-		if (failed) body.firstElementChild?.setAttribute("title", failed.detail);
 		return;
 	}
 	const stale = dataFor !== key;
