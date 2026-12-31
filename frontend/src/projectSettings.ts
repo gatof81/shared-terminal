@@ -123,7 +123,8 @@ back.addEventListener("click", (e) => {
 	navigateProject({ projectId: pid }, { replace: true });
 });
 
-const root = el("div", "pset");
+// pset-project: this page only (Manager's pages reuse .pset and its classes).
+const root = el("div", "pset pset-project");
 root.setAttribute("role", "region");
 root.setAttribute("aria-labelledby", titleEl.id);
 const scroller = el("div", "pset-scroll");

@@ -547,12 +547,13 @@ p.pset-help {
 
 /* Reading on a phone (#1746): the help and each option's description one
    step up, still muted; a block's label (Repositorio, Estado, Texto…) reads
-   as a subtitle, not as one more help. rem: «Tamaño del texto» scales them. */
+   as a subtitle, not as one more help. rem: «Tamaño del texto» scales them.
+   Scoped: the Manager's pages reuse these classes with their own sizes. */
 @media (max-width: 600px) {
-  .pset-help {
+  .pset-project .pset-help {
     font-size: var(--fs-m);
   }
-  .pset-label {
+  .pset-project .pset-label {
     font-size: var(--fs-m);
     font-weight: 600;
     color: var(--c-text);
