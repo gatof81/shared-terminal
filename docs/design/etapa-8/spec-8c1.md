@@ -149,7 +149,9 @@ todos los encargos de R (los avisos no cuentan: no tienen respuesta) entran en e
   = R, `ref` = el id de R, `message_id` = el turno del Manager que la abrió, `expires_at` = el
   plazo. El índice único existente garantiza una sola abierta por raíz.
 - La elige el Manager: `st send … --joint [--within 90m]`. El primer envío con `--joint` bajo R la
-  abre; los siguientes se suman y no mueven el plazo (la respuesta del envío dice cuál rige). El
+  abre, **en la misma escritura que el encargo** (o que el borrador, §2.3): un envío rechazado no
+  deja una espera suelta. Los siguientes se suman y no mueven el plazo (la respuesta del envío dice
+  cuál rige). El
   protocolo le indica usarla cuando la persona pide una conclusión conjunta de varios proyectos, y
   no usarla para un solo proyecto o para preguntas independientes.
 - **Plazo:** por defecto 2 h; mínimo 5 min, tope 24 h. Fuera de rango, `400 bad-within`.
@@ -166,10 +168,10 @@ todos los encargos de R (los avisos no cuentan: no tienen respuesta) entran en e
 
 | Condición | Cierra como | Motivo |
 | --- | --- | --- |
-| El turno que la abrió terminó y ningún encargo de R está en cola o corriendo | `met` | `all` |
+| El turno que la abrió terminó, ningún encargo de R está en cola o corriendo y R no tiene un borrador vivo | `met` | `all` |
 | Pasó `expires_at` | `expired` | `deadline` |
 | La persona tocó «Consolidar ahora» (`POST /api/acp/conversations/:cid/encargos/wake {rootId}`, que llama a esta misma pasada) | `met` | `owner` |
-| Todos los encargos de R los canceló la persona, o no llegó a salir ninguno | `cancelled`, **sin despertar** | — |
+| Lo mismo, y todos los encargos de R los canceló la persona o no llegó a salir ninguno (borradores descartados o vencidos incluidos) | `cancelled`, **sin despertar** | — |
 
 - El despertar es **un** pedido de Shared Terminal al Manager en T, con la raíz R (así el Manager
   puede insistir con `--again`), escrito con la clave `encargos:<id de la espera>`: una ronda
@@ -199,7 +201,8 @@ Espera conjunta de tu pedido #R: venció el plazo (2 de 3).
 
 - La primera línea dice el motivo (`todos terminaron`, `venció el plazo`, `lo pidió la persona`).
 - Estados posibles por línea: respondió, falló, incierto, cancelado, sin respuesta (en cola o
-  trabajando), y «salió de tu lista» — sin texto ni nota del proyecto (8C §4.6).
+  trabajando), sin confirmar (un borrador), y «salió de tu lista» — sin texto ni nota del proyecto
+  (8C §4.6).
 - Tope del bloque: 32 000 caracteres; si no entra, cada resultado se recorta por igual.
 - El encabezado del turno sigue trayendo la línea de encargos hermanos de 8C, leída al reclamar.
 
@@ -213,7 +216,7 @@ Espera conjunta de tu pedido #R: venció el plazo (2 de 3).
 | **Cancelar un encargo en cola** | Cuenta como terminado; si era el último, cierra |
 | **Quitar un proyecto de la lista** | Su encargo en cola falla (`manager-revoked`) y cuenta como terminado; el que corre termina y entra al bloque **sin** su texto |
 | **Apagar el permiso de encargar** | El de la cola falla; el que corre termina y su resultado sí entra |
-| **Borrador de ejecución sin confirmar** | No es un encargo: no retiene la espera. Confirmado con la espera abierta, se suma |
+| **Borrador de ejecución en un pedido con espera** | Un borrador vivo de R mantiene la espera abierta hasta que se confirma (pasa a ser un encargo más), se descarta o vence a las 24 h. El plazo de la espera corre igual: si vence antes, despierta y el bloque lo nombra «sin confirmar»; confirmado después, vuelve de a uno |
 | **`--again` con la espera ya cerrada** | Con `--joint` abre una nueva; sin él, individual |
 | **Archivar o borrar T** | `409 in-use`: `request-out` (8C) y `wait-open` |
 | **El turno del Manager se corta entre dos envíos** | La espera no cierra mientras ese turno corre; el reintento envía lo que falta (8C V5) |
@@ -288,6 +291,7 @@ En `acp/manager8c.sqlite.test.ts`, con SQLite real.
 | J6 | Quitar A de la lista con su encargo corriendo | A entra al bloque sin texto; el Manager no recibe contenido de A |
 | J7 | La persona cancela todos antes de empezar | Espera `cancelled`, ningún turno del Manager |
 | J8 | «Consolidar ahora»; lo llama un agente | Despertar con lo que hay, motivo `owner`; 403 |
+| J11 | `--joint` con una consulta a A y un borrador de ejecución a B; A responde | No cierra con el borrador vivo. Confirmado y terminado B: un despertar con los dos. Descartado: cierra con A. Solo un borrador y se descarta: `cancelled`, sin turno |
 | J9 | Sin `--joint` | Los casos de 8C (V2, V3), sin tocarlos |
 | J10 | Archivar T con la espera abierta | `409 in-use` |
 | Pl | Planes | Las lecturas nuevas van por sus índices (`acp.sqlite.test.ts`); `queue.sqlite.test.ts`, intacto |
@@ -303,8 +307,6 @@ base migrada antes del deploy. El iPhone real lo valida la persona.
 ## 8. Qué no se verificó
 
 - Nada se corrió; las anclas son de lectura en `d2e601a3`.
-- Que `POST /works` y la creación del objetivo tengan a mano la raíz de la ejecución en curso para
-  la comprobación de §2.3 (el objetivo la calcula en `originOf`; el trabajo se comprueba en el PR 1).
 - Que ninguna vista de esperas (Pendientes, `st wait list`) muestre de más una espera `encargos`:
   se revisa en el PR 1 y se filtra como `at` y `digest` donde haga falta.
 - Que el vencimiento genérico (`expire`) se excluya bien para el tipo nuevo, como ya hace con `at`
