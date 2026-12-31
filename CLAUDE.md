@@ -10,7 +10,6 @@ Shared Terminal is a personal application with exactly one user (the owner). Tha
 - No giant test matrices: one interface, tested on one desktop and one phone project.
 - KISS and YAGNI: delete before adding. A thing nobody uses is removed, not kept "just in case".
 - What IS preserved: data, sessions, repos, the configuration actually needed, backups, security and message integrity.
-- A change that would lose any of those needs the owner's explicit sign-off; a backend deploy always does.
 
 ## Commands
 
@@ -107,7 +106,7 @@ Each one breaks silently; the pointer has the why.
 - Why a message waits (`acp/waitReason.ts`) mirrors the claim's conditions: a change to one is a change to both (`queue.sqlite.test.ts` compares them) — same.
 - Agent text passes through `redactSecrets` before it is stored or shown (ACP_AGENTS §4d); content from outside (GitHub) through `externalText` (ACP_AGENTS §4h).
 - DOM is built with `textContent` (`ui.ts` builders, `el()`), never `innerHTML` — ARCHITECTURE → Workspace Explorer.
-- A backend deploy, and any change that could lose data, sessions, repos, backups or secrets, needs the owner's explicit GO.
+- Who approves what (deploys, data, production) is project policy, not repo guidance: `st instructions` shows it — [ACP_AGENTS → Instruction layers](./docs/ACP_AGENTS.md#4m-instruction-layers-what-belongs-where-1712).
 
 ## Code style
 
