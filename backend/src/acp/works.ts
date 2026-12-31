@@ -159,16 +159,24 @@ for id; do
 	if [ -n "$ref" ]; then d=$(git -C "$dir" rev-list --left-right --count "$ref...$h" 2>/dev/null) || d="- -"; fi
 	echo "work=$id $h $b $d"
 done`;
-// Ignored paths a cleaning may lose: regenerable build output only. Fixed list
-// (D8): anything else ignored — a .env, test results, screenshots — holds it.
-const REGENERABLE = ["node_modules", "dist"];
-// Every check of a cleaning ($3 = "remove": and, with no reason, the removal).
-// One `reason=` line per doubt; any doubt ⇒ nothing is removed. Processes: one
-// with its cwd in the worktree or ST_WORK=<id> in its environment (the work's
-// ACP session, a server it left) — and one that cannot be read is a doubt too.
-// Commits: the branch tip reachable from a local remote-tracking ref, or listed
-// by `git ls-remote origin` (refs/pull/N/head survives a squash merge whose
-// branch was deleted), or still the base. Ignored paths with --ignored=matching:
+// Ignored paths a cleaning may lose: regenerable output only — the build's and
+// Playwright's (a run makes them again, #1720). Fixed list (D8): anything else
+// ignored — a .env, coverage/, screenshots — holds it.
+const REGENERABLE = ["node_modules", "dist", "test-results", "playwright-report"];
+// Every check of a cleaning ($3 = "remove": and, with no reason, the removal;
+// $4 = the project's reference branch, for reference.sh). One `reason=` line
+// per doubt; any doubt ⇒ nothing is removed. Processes: one with its cwd in the
+// worktree or ST_WORK=<id> in its environment (the work's ACP session, a
+// server it left) — and one that cannot be read is a doubt too.
+// Commits (#1720): the tip of work/<id>, and HEAD's commit when HEAD is
+// anywhere else, must each be safe — still the base, reachable from a local
+// remote-tracking ref, listed by `git ls-remote origin` (refs/pull/N/head
+// survives a squash merge whose branch was deleted), or integrated: merging it
+// into origin/<reference> changes nothing (`merge-tree --write-tree` exits 0
+// AND its tree is the reference's own) — a work/<id> never pushed whose
+// content went in by squash. Only that exact result counts: a conflict, an
+// error or a reference that does not resolve is «does not apply», never
+// «safe». No fetch: a stale reference can only refuse. Ignored paths with --ignored=matching:
 // each ignored path itself, never a parent directory that only holds ignored
 // content (the default mode would report `web/` for `web/dist/`).
 // The agent's own ACP session in the work (#507) is told apart: its Claude
@@ -179,7 +187,7 @@ const REGENERABLE = ["node_modules", "dist"];
 // one that ends by itself once the slot closes the session of a closed work.
 // `git worktree remove` WITHOUT --force;
 // branch, ACP session file and transcript stay.
-export const CLEAN = String.raw`id=$1 base=$2 mode=$3 dir=${ws}/.st/ctx/$1
+export const CLEAN = String.raw`${REFERENCE}id=$1 base=$2 mode=$3 named=$4 dir=${ws}/.st/ctx/$1
 cd ${ws} || exit 3
 [ -e "$dir" ] || { echo absent; exit 0; }
 bad=0
@@ -213,19 +221,33 @@ for p in /proc/[0-9]*; do
 done
 st=$(git -C "$dir" status --porcelain 2>/dev/null) || r "git status falló"
 [ -n "$st" ] && r "cambios sin commitear: $(printf '%s\n' "$st" | head -5 | tr '\n' ' ')"
-if tip=$(git rev-parse --verify --quiet "refs/heads/work/$id"); then
-	if [ "$tip" != "$base" ] && [ -z "$(git for-each-ref --count=1 --contains "$tip" refs/remotes)" ]; then
-		if ls=$(timeout 30 git ls-remote origin 2>/dev/null); then
-			printf '%s\n' "$ls" | grep -q "^$tip[[:space:]]" || r "commits sin publicar: la punta de work/$id ($tip) no está en ninguna ref remota"
-		else r "git ls-remote origin falló: no se puede comprobar que los commits estén publicados"; fi
-	fi
+if reference "$named"; then rtree=$(git rev-parse --verify --quiet "$ref^{tree}") rname=origin/$reference
+else rtree= rname="la rama de referencia (no se resolvió)"; fi
+lsok=
+# safe <sha> <what>: 0, or a reason naming what is neither published nor integrated.
+safe() {
+	[ "$1" = "$base" ] && return 0
+	[ -n "$(git for-each-ref --count=1 --contains "$1" refs/remotes)" ] && return 0
+	if [ -n "$rtree" ] && t=$(git merge-tree --write-tree "$ref" "$1" 2>/dev/null) && [ "$t" = "$rtree" ]; then return 0; fi
+	if [ -z "$lsok" ]; then if ls=$(timeout 30 git ls-remote origin 2>/dev/null); then lsok=yes; else lsok=no; fi; fi
+	if [ "$lsok" = no ]; then r "git ls-remote origin falló: no se puede comprobar que $2 ($1) esté publicada"; return 1; fi
+	printf '%s\n' "$ls" | grep -q "^$1[[:space:]]" && return 0
+	r "commits sin publicar ni integrar: $2 ($1) no está en ninguna ref remota ni su contenido en $rname"
+	return 1
+}
+if tip=$(git rev-parse --verify --quiet "refs/heads/work/$id"); then safe "$tip" "la punta de work/$id"
 else r "no existe la rama work/$id"; fi
 # HEAD and the in-progress operations live in the worktree's own git dir, which
-# the remove deletes: a detached HEAD (or another branch) with commits of its
-# own, or a rebase/merge stopped half-way, passes every check above (the status
-# is clean, the branch tip untouched) and would lose them with no ref left.
-hd=$(git -C "$dir" symbolic-ref --quiet HEAD 2>/dev/null)
-[ "$hd" = "refs/heads/work/$id" ] || r "HEAD no está en work/$id: $( [ -n "$hd" ] && echo "$hd" || echo "detached en $(git -C "$dir" rev-parse --short HEAD 2>/dev/null)")"
+# the remove deletes. HEAD elsewhere — the PR's branch the agent moved to, or
+# detached — passes only when its commit is safe too (a detached one would
+# lose its only ref). A rebase/merge stopped half-way passes every check above
+# (the status is clean, the branch tip untouched) and would lose its state.
+hd=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null)
+if [ "$hd" != "work/$id" ]; then
+	if h=$(git -C "$dir" rev-parse --verify --quiet HEAD); then
+		if [ -n "$hd" ]; then safe "$h" "la punta de $hd, donde está HEAD"; else safe "$h" "HEAD detached"; fi
+	else r "HEAD no está en work/$id y no se puede leer"; fi
+fi
 if gd=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null); then
 	for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
 		[ -e "$gd/$f" ] && r "operación de git a medias en el trabajo: $f"
@@ -469,7 +491,9 @@ export class AcpWorks {
 		if (!sh) reasons.push("la sesión del agente no está corriendo: no se puede comprobar");
 		else {
 			try {
-				const res = await sh(CLEAN, w.id, w.base_sha ?? "", reasons.length ? "check" : "remove");
+				const named = await projectReferenceBranch(w.owner_user_id, target.project_id);
+				const mode = reasons.length ? "check" : "remove";
+				const res = await sh(CLEAN, w.id, w.base_sha ?? "", mode, named);
 				const out = parse(res.stdout);
 				reasons.push(...(out.get("reason") ?? []));
 				session = out.get("session") ?? [];
