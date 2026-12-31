@@ -14,11 +14,11 @@
 // every step leaves NN-<step>.png in <shots>. The last line is ALL PASS or
 // "N FAILED"; exit code 0 / 1.
 //
-// In the lab (as run for OPS-RESULT 7): inside CI's Playwright image
-// (mcr.microsoft.com/playwright:v1.52.0-noble, --network host), after
+// In the lab (as run for OPS-RESULT 7): inside CI's Playwright image (the
+// `image:` of ci.yml's e2e job, --network host), after
 // `cd frontend && npm ci && VITE_API_URL=http://localhost:3101 npm run build`
 // and the build served by `lab-st.sh web dist` on :5174:
-//   WEB=http://localhost:5174 API=http://localhost:3101 node experiments/acp-agents/acp-ui-check.mjs <shots>
+//   WEB=http://localhost:5174 API=http://localhost:3101 node ops/kit/tools/acp-ui-check.mjs <shots>
 // (@playwright/test is resolved from frontend/node_modules, whatever the cwd.)
 // KEEP=1 keeps the sessions and the project it creates.
 import { mkdirSync } from "node:fs";
@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 // @playwright/test is frontend/'s dependency: resolved from there, so the
 // script runs as it is from any cwd (Node resolves bare imports from the
 // file's own directory, not the cwd).
-const require = createRequire(new URL("../../frontend/package.json", import.meta.url));
+const require = createRequire(new URL("../../../frontend/package.json", import.meta.url));
 const { chromium, devices } = require("@playwright/test");
 
 const shots = process.argv[2] ?? "./ui-check-shots";

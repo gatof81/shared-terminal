@@ -102,6 +102,7 @@ import type { BrowserManager } from "../browser/manager.js";
 import { registerBrowserRoutes } from "../browser/routes.js";
 import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
+import { projectReferenceBranch } from "../projects/directory.js";
 import type { AcpAgentInfo, ExternalWait } from "../wire.js";
 import { WRITE_MAX_BYTES } from "../workspaceWrite.js";
 
@@ -345,9 +346,20 @@ export function buildAcpRouter({
 	// context, the epoch and — contract 4, the Manager's only — the person's
 	// profile in force, read now and never cached, so a change in Ajustes
 	// reaches the very next message.
+	//
+	// The shared instructions of the agent's OWN project (#1709) — its row now,
+	// never the message's scope: a message of another project, or one written
+	// before the agent moved, does not bring that project's text. The runner
+	// adds them to the protocol, whose hash covers them (ACP_AGENTS §4l).
 	const runnerMessage = async (agent: AgentRow, now: AgentRow, msg: MessageRow) => ({
 		...(await withContext(agent, msg)),
 		contextEpoch: now.context_epoch,
+		projectInstructions: await acp
+			.projectInstructions(agent.owner_user_id, now.project_id)
+			.then((p) => (p?.text ? { name: p.name, text: p.text } : null)),
+		// The branch the main checkout follows (#1710, checkout.mjs): of the
+		// agent's own project now, like the instructions; '' = the remote's default.
+		referenceBranch: await projectReferenceBranch(agent.owner_user_id, now.project_id),
 		...(now.profile === "manager"
 			? {
 					managerProfile: await acp.managerProfile(agent.owner_user_id),
@@ -2156,6 +2168,21 @@ export function buildAcpRouter({
 					.map((s) => s.name)
 					.filter((n) => !RESERVED_SECRETS.has(n)),
 			);
+		}),
+	);
+	// GET /project/instructions — the shared instructions of the calling agent's
+	// own project (`st instructions`, #1709): what its protocol carries, read
+	// now. An agent outside a project — the Manager included — gets `no-project`.
+	router.get(
+		"/project/instructions",
+		wrap(async (_req, res) => {
+			const c = caller(res);
+			if (c.kind !== "agent") return void res.status(403).json({ error: "agent-only" });
+			res.setHeader("Cache-Control", "no-store");
+			const now = acp.current(c.agent);
+			const p = await acp.projectInstructions(now.owner_user_id, now.project_id);
+			if (!p) return void res.status(404).json({ error: "no-project" });
+			res.json({ project: { id: p.projectId, name: p.name }, text: p.text });
 		}),
 	);
 	// GET /secrets/values[?only=A,B] — the values (st secret run). One log line

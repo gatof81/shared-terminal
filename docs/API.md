@@ -148,8 +148,8 @@ Web Push needs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (see 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | POST   | /api/projects | `{name, clientRequestId}` — idempotent create (409 `project-limit`, 503 `outcome-unknown`: retry with the same id) |
-| GET    | /api/projects | Live projects with `agentCount` (never the person's personal space, 8B) |
-| PATCH  | /api/projects/:pid | `{name}` — rename a live project (same rules as create; archived or foreign ⇒ 404); returns the project with `agentCount`. Agents and messages reference the id, so nothing else changes |
+| GET    | /api/projects | Live projects with `agentCount`, `instructions` and `referenceBranch` (never the person's personal space, 8B) |
+| PATCH  | /api/projects/:pid | `{name?, instructions?, referenceBranch?}` (at least one) — rename a live project (same rules as create), set its shared instructions for its agents (#1709: up to 4 000 characters, `''` removes them; 400 `invalid-instructions`) and/or its reference branch (#1710: a branch name on origin, `''` = the remote's default; 400 `invalid-reference-branch`); archived or foreign ⇒ 404; returns the project with `agentCount`, `instructions` and `referenceBranch`. Agents and messages reference the id, so nothing else changes |
 | DELETE | /api/projects/:pid | Archive (its agents leave it) |
 
 See [PROJECTS.md](./PROJECTS.md).
@@ -191,6 +191,7 @@ Mounted at `/api/acp`. Two callers share it: the person (cookie) and an agent's 
 | GET/PUT | /api/acp/agents/:name/instructions | person | The agent's `~/.claude/CLAUDE.md`; `PUT {content, baseHash}` (409 `stale`; 413 `too-large` `{max}`: 1 MiB, the Manager's 4 096 bytes) — [ACP_AGENTS.md §2a](./ACP_AGENTS.md#2a-shared-skills-and-the-protocol-4a) |
 | GET/POST/DELETE | /api/acp/agents/:name/skills[/:skill] | person | List, read, install from a pinned GitHub commit (`dryRun` = the review), remove an own skill — §2a. The Manager: 403 `manager-no-skills`, every method |
 | *      | /api/acp/projects/:pid/secrets[/:name] | person | Project secrets: list names, create, replace, delete — never a value ([ACP_AGENTS.md §4d](./ACP_AGENTS.md#4d-project-secrets-892-v34)) |
+| GET    | /api/acp/project/instructions | agent | `{project: {id, name}, text}` — the shared instructions of the agent's own project (`st instructions`, ACP_AGENTS §4l); outside a live project 404 `no-project`; the person 403 |
 | GET    | /api/acp/secrets · /api/acp/secrets/values[?only=] | agent | Names / values for `st secret`, only while a message of that session runs (never `ST_GITHUB_TOKEN`; the Manager: always 404 `no-project`) |
 | *      | /api/acp/waits[/:id/cancel\|review] | both | External waits: `POST /waits {kind, ref}` and `GET /waits` (agent), cancel (its agent or the person), review a held one (person) — [ACP_AGENTS.md §4h](./ACP_AGENTS.md#4h-external-waits--github-state-stage-5b5c-1019-spec-v1--adendas-12-v44-v47) |
 | GET/PATCH | /api/acp/projects/:pid/automation | person | `{automation: off\|observe\|active, repo}` (only `active` delivers results), read state, open waits, the record — §4h |

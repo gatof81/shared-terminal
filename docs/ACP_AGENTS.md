@@ -78,7 +78,21 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   (`session.json`, `conv/<id>.json`, `ctx/<id>.json`) records `protocol` (the hash of the runner's
   `PROTOCOL`), and a resumed session whose file names another one (or none: a session from before
   4A) gets the current text once, as a second `[st-protocolo]` block of its next prompt; the mark is
-  written when that prompt is answered.
+  written when that prompt is answered. The block replaces what the session got before (at its
+  start or in an earlier block); it does not add to it.
+- **After a compaction (#1709)**: the system prompt survives a compaction, a block of the history
+  may not. So the file also records `born` (the hash of the protocol the session was created with):
+  when the adapter compacts a session whose `born` is not the protocol in force (or unknown: a file
+  of before #1709), the runner clears `protocol` and the next prompt gets the block again, once. A
+  compaction during the turn that carried the block leaves it due. A session born with the current
+  protocol gets nothing after a compaction.
+- **After a deploy (#1709, verified in `runner.conversations.test.ts`)**: an idle runner restarts
+  into the new build and its next message resumes the session and gets the new protocol once; a
+  runner whose session holds an open task keeps the old build — and the old session, untouched —
+  until the task ends, then restarts and gives it once. It is the same mechanism for every adapter
+  the runner accepts; today that is claude-agent-acp (and the test adapter). The protocol reaches a
+  NEW session through `systemPrompt` of `session/new`, a field claude-agent-acp reads: an adapter
+  added later must be checked for it in its battery (§2).
 - **No prompt suggestions (#1171)**: every `session/new` and `session/resume` sends
   `_meta.claudeCode.options.promptSuggestions: false`. The adapter has them on by default, and each
   turn then ends with one more model call that rereads the whole context to guess the next prompt —
@@ -156,6 +170,15 @@ bind-mounted **read-only** at `/opt/st-acp` only into agent sessions:
   chat shows that paragraph and folds the rest); a turn that ends waiting on GitHub declares it with
   `st wait` in that same work; and each work/conversation is a separate session, so the real state
   of a PR or task is checked (`st status`) before asking about it or fixing it.
+- **Currency rule (#1717).** `PROTOCOL` says that memory, knowledge, another agent's word and what
+  was read in earlier turns orient but do not prove how something is today: an answer about the
+  current state that comes from one of them, or from a checkout the header marked behind, is checked
+  against the right source in proportion to what is at stake, or says where it comes from and that it
+  may have changed. Checkout, reference branch, a work, a PR and what is deployed are different
+  sources; main is not production, and the deployed state is named only when the question is about
+  it. Trimmed after @qa's lab (#1715, shared 2230): the longer V6 wording held where the checkout
+  could not advance, but closed almost every answer with «no comprobé producción» and added
+  `st status` / `st know search` nobody needed. It asks for no fetch per question.
 
 ## 3. Messages
 
@@ -394,22 +417,45 @@ starts, the agent has another message running there (`sharedCheckout` in the cla
 conversación tuya está usando este checkout (#N): no cambies rama ni archivos»). Works keep their own
 isolation.
 
-**The main checkout follows the remote's default branch (#1706).** The runner
-(`acp-runtime/checkout.mjs`) moves the main checkout by `git merge --ff-only` to
-`refs/remotes/origin/HEAD` (the same base a work is made from), for a message in the main checkout
+**The main checkout follows the project's reference branch (#1706, #1710).** The runner
+(`acp-runtime/checkout.mjs`) moves the main checkout by `git merge --ff-only` to the reference (the
+same base a work is made from without `--base`), for a message in the main checkout
 only (a conversation's session, never a work's), before its session is opened: always when the slot is
 about to open or resume that session, else once the last check (any slot's) is older than
-`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 20 git fetch --quiet origin`) runs at those points
-only, when its last attempt is older than that bound. It advances only if ALL hold: the workspace is a
+`CHECKOUT_EVERY_MS` (10 min). The fetch (`timeout 120 git fetch --quiet origin`) runs at those points
+only, when its last attempt is older than that bound; a fetch cut by it is `fetch-error` with its own
+reason (`fetch-timeout`, «el fetch superó el tope (120 s)») and the `objects/pack/tmp_pack_*` that were
+not there before it are removed (its half-received pack; never `gc` or `prune`) (#1735). Within the
+bound after a failed fetch the state stays `fetch-error` (behind counted against the refs fetched
+last) until a fetch succeeds, never «al día» (#1734). It advances only if ALL hold: the workspace is a
 repo's root; no operation in progress (`index.lock`, `MERGE_HEAD`, `rebase-merge`, `rebase-apply`,
 `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG`); nothing changed in tracked files or the index; no
 untracked **or ignored** path on disk that the target adds (or a parent of one that is not a
 directory) — checked before the merge, since git overwrites an ignored file without a word; HEAD
-detached or on the default branch; HEAD an ancestor of the target; the fetch did not fail; and no
+detached or on the reference branch; HEAD an ancestor of the target; the fetch did not fail; and no
 other conversation of the agent has a turn in progress there. Nothing else: no reset, stash, rebase,
-forced checkout, clean or pull, the merge's hooks off; no branch moves but the default one when the
+forced checkout, clean or pull, the merge's hooks off; no branch moves but the reference one when the
 checkout is on it, and works' worktrees and branches are never touched; when git still refuses,
 everything stays and its words are the reason.
+
+**The reference branch (#1710, v66).** `projects.reference_branch`, set by the person in Ajustes del
+proyecto › Rama de referencia (`PATCH /api/projects/:pid {referenceBranch}`): a branch name on origin
+(ASCII letters, digits, `._/-`, git's ref rules, never `HEAD`; 400 `invalid-reference-branch`), `''`
+= none: `origin/HEAD`, the remote's default, as before. It is resolved ONCE, by
+`acp-runtime/reference.sh` (`reference <name>` → `refs/remotes/origin/<name>`, or `origin/HEAD` when
+empty), whose text both the sync (`checkout.mjs` SYNC) and a new work's base (`works.ts` PREFLIGHT)
+run; the backend gives the agent's own project's value with every claimed message
+(`referenceBranch`, read then — a change reaches the next message, and a change makes the sync check
+again at once) and reads it when a work is created. An agent outside a common project (the Manager)
+has none. A named branch not on origin is `unknown` with reason `no-reference` («la rama de referencia
+del proyecto, develop, no está en origin»), nothing touched, and `st work new` without `--base` is
+refused (409 `no-reference`) rather than started from another base.
+A checkout on another branch than the reference is never touched nor switched — after a change of
+reference some checkouts are on the old one — and it is said whether behind or not, naming both:
+«en otra rama: está en main, la referencia del proyecto es develop; no se toca ni se cambia de rama»
+(none named: «la referencia es main (la rama por defecto del remoto)»). That line is in the agent's
+settings and `st status`; the header carries it only when the checkout is also behind. Moving that
+checkout is the person's (or its agent's, by hand) decision.
 
 Two `flock` locks under `.st/acp`, shared by the slots: `checkout.sync.lock` covers the **whole**
 sync (state read, fetch, checks, advance, state written); a slot that finds it taken waits for it and
@@ -424,10 +470,28 @@ The outcome (`<state>/checkout.json`) is reported to the backend — `GET /agent
 its own name: `current` (al día: HEAD at the target or ahead), `updated` (actualizado), `behind`
 (atrasado, with the reason that blocks it), `fetch-error` (error de fetch: nothing touched, never
 «al día»), `unknown` (desconocido: never checked — `checkout: null` — or the check failed, or no
-`origin`/`origin/HEAD`) and `not-repo` (no es repo). The header tells a session only that the checkout
-was **left behind** and why (a failed fetch with it behind included), once per change of state per
+`origin`/`origin/HEAD`, or the named reference is not on origin) and `not-repo` (no es repo). The header tells a session only that the checkout
+was **left behind** and why, or that its fetch failed (even with nothing behind as far as it knows:
+what was fetched last may be old), once per change of state per
 session (its file's `checkoutSeen`). Merge events are not used: the 10-minute bound is the only
 trigger besides opening a session.
+
+**What moved under a session between its turns (#1721).** Every session — the main checkout's and a
+work's — keeps in its file the HEAD its last turn ended on (`lastHead`, written once the prompt is
+answered, so the agent's own commits are not news to it and a note never answered is said again).
+The next turn compares it with HEAD now (`checkout.mjs` `moved`, read-only git, no fetch) and the
+header says it once, in generic words: from what to what, the commits (an advance:
+`desde tu último turno tu checkout avanzó de <a> a <b> (N commits)`), the number of files changed,
+the first five and `y N más`, and the dependency lockfiles among them (`package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lockb`, `Cargo.lock`, `poetry.lock`,
+`uv.lock`, `Pipfile.lock`, `go.sum`, `Gemfile.lock`, `composer.lock`, at any depth: `lo instalado
+puede no corresponder`). A change that is no advance (a rebase, a reset, another branch) says
+`cambió … sin avanzar`; a previous commit no longer in the repo, that it is gone. The runner sees no
+reads, so the line never says which of those files the agent had read. A file name with a control
+character is counted, never shown. A new session's file is born with `lastHead: null` and its first
+turn only records; a resumed session from before #1721 (no `lastHead` key) is told once, without a
+diff, `esta sesión es anterior al registro de su commit: tu checkout está ahora en <sha> y pudo haber
+cambiado desde tu último turno`.
 
 **What the other sessions run (inv-sesiones-slots §1.7).** Each session sees only its own transcript;
 what its siblings run is in the backend, and reaches it two ways, both read-only:
@@ -494,14 +558,15 @@ work's first message — never by the runner, which fails a message whose direct
   `docker exec`, like the Git view; only `id` and `base` reach them, as positional arguments):
   refuse if `.st/ctx/<id>`, `.st/acp/ctx/<id>.json` or branch `work/<id>` exists (409
   `work-path-exists`, nothing replaced), then `git worktree add .st/ctx/<id> -b work/<id> <base>`
-  (base: the given ref, or the remote's default branch after a best-effort `git fetch`).
+  (base: the given ref, or the project's reference branch — #1710, `origin/<it>`; none named: the
+  remote's default — after a best-effort `git fetch`; a named one not on origin: 409 `no-reference`).
 - The row is `creating` before git and `active` after. An error or unknown outcome inspects the
   real state: the worktree on its branch ⇒ `active`; nothing ⇒ the same POST creates it; anything
   else stays `creating` with a `note` (409 `work-incomplete`). Repeating a POST returns the work.
 - Ports: `port_base` = 20000 + 100·k, the lowest block free among the agent's works not `cleaned`
   (a partial unique index), never past 60000 (409 `no-free-ports`). The answer to a creation names
-  the base it resolved (`base`, with `baseSha`): with no base and no `origin/HEAD` it is the main
-  checkout's `HEAD`. The work's session gets `ST_WORK` and `ST_PORT_BASE` in its environment
+  the base it resolved (`base`, with `baseSha`): with no base, no reference named and no
+  `origin/HEAD` it is the main checkout's `HEAD`. The work's session gets `ST_WORK` and `ST_PORT_BASE` in its environment
   (with its credential), and every message's header names the work, branch, directory and ports.
 - The free `context` field is gone: a message that still sends it is refused (400
   `context-removed`), never run in the default context.
@@ -2159,6 +2224,84 @@ created. A `projectId` is 400 `manager-no-project`; a name another agent has is 
 «Pantalla inicial» (Cuenta) is stored per account: `homeScreen` in `GET /api/auth/status`, written by
 `PUT /api/auth/home-screen` (`manager` needs a Manager: 409 `no-manager`).
 
+## 4l. Project instructions (#1709, v65)
+
+One optional text per project, written by the person in **Ajustes del proyecto › Instrucciones
+para los agentes**, that reaches every agent of that project without depending on the repo, a
+checkout or a work: a main conversation, an existing or new work, an agent with no repo alike.
+
+- **Storage and limits**: `projects.instructions` (v65, `''` = none). Markdown as plain text, up to
+  4 000 characters (code points); line ends normalized to LF, trailing blanks dropped, control
+  characters refused except line break and tab (`projects/directory.ts`). Written only through
+  `PATCH /api/projects/:pid {instructions}` with the person's cookie (API.md); an agent's token
+  cannot reach that route. No templates, inheritance, profiles or versions: one field.
+- **Who reads it**: only the agents whose `acp_agents.project_id` is that project, and only while it
+  is a live common project (not archived, not the Manager's personal space — so a Manager has none).
+  Read on every claim from the agent's row, never from the message's scope: the claim's answer
+  carries `projectInstructions: {name, text} | null` of the agent's own project. The text passes
+  through `redactSecrets` before it leaves the backend, so a project secret's value reaches no model
+  (`[secreto:NOMBRE]`). `st instructions` (`GET /api/acp/project/instructions`) prints the text in
+  force; outside a project it answers `no-project`.
+- **In the protocol**: the runner appends, for the developer profile, a labelled section to its
+  `PROTOCOL` — `[st-proyecto] Instrucciones del proyecto «<name>».` + the text + `[fin de las
+  instrucciones del proyecto]`. The section says they were written by the person, that they replace
+  any project instructions received before in the session (of this or another project), and that
+  Shared Terminal's rules above prevail when they clash. The protocol's hash covers the section, so a
+  change travels like a change of the protocol (§2a): a new session gets it in its system prompt; a
+  resumed one with another hash gets the whole protocol once, as its `[st-protocolo]` block, at the
+  next safe point — the slot reopens the session only idle, never with an open task, and never cuts a
+  message in progress. The same text sends nothing again.
+- **Withdrawn**: a resumed session keeps the old text in its history. The session file records the
+  hash of the section it was last given (`project`, `''` = none); when the protocol in force has no
+  section and the session had one (the person emptied the field, the agent left the project or moved
+  to one without instructions), its `[st-protocolo]` block says explicitly that the project
+  instructions it received before no longer apply (and that this does not touch the repo's
+  CLAUDE.md). Moving to another project with instructions: the new section replaces the old one.
+- **After a compaction**: a session whose system prompt is not the protocol in force gets the block
+  again (§2a), so it is left with the text in force — the changed one, or, when they were withdrawn
+  and its system prompt still carries a section (`bornProject`), the notice that they no longer
+  apply. Verified with the test adapter (`runner.conversations.test.ts`); with the real adapter it is
+  part of the validation with real sessions (#1711).
+- The Manager's own preferences (§4k, «Instrucciones» of its profile) are a different text, of the
+  person for their Manager; nothing here changes them.
+
+## 4m. Instruction layers: what belongs where (#1712)
+
+Seven places shape what an agent does. Each has one job; a rule lives in exactly one of them.
+
+| Layer | Owns | Lives in | Reaches the agent |
+| --- | --- | --- | --- |
+| **Backend** | Effective permissions and mandatory restrictions: what a token may read or write, project isolation, budgets, secrets | Code and database | Always: it is enforcement, not text |
+| **Protocol** | Behaviour every agent of every project follows: messages, tasks, works, waits, disk, secrets by name | The runner (`acp-runtime/runner.mjs`) | Every session; a changed text arrives once on resume |
+| **Project** | Operating policies shared by one team: review circuit, who merges, release rules, standing authorizations, reporting format | `projects.instructions` (§4l), edited in Ajustes del proyecto › Instrucciones para los agentes; agents read it with `st instructions` | Every session of that project's agents, checkout or not, as the `[st-proyecto]` section of the protocol; a changed or withdrawn text arrives once |
+| **Agent** | Identity, specialisation and responsibilities of one agent | `~/.claude/CLAUDE.md` (edited in Shared Terminal) | Sessions of that agent; a change resumes the session |
+| **Repository** | Technical conventions of the code: commands, architecture, invariants, style | `CLAUDE.md` and `.claude/rules/` in the repo | Sessions whose working directory is a checkout of it, at that checkout's commit |
+| **Skills** | Procedures: how to do a recurring kind of task | Runtime, repo, or the agent's own | On demand, when invoked |
+| **Memory** | Knowledge and experience: facts, preferences, lessons | The agent's memory, project knowledge (`st know`) | Recalled by relevance |
+
+Rules of precedence:
+
+- **Instructions never replace backend controls.** A restriction that must hold is enforced by the backend or by the runner's session options; text only explains it. If a text and the backend disagree, the backend is what happens.
+- **Memory informs; it does not authorize.** A memory entry never widens a permission or lifts a restriction because it is more recent. An authorization the person gave is formalised in the layer that owns it (project policy, or the agent's instructions) — memory may point to it, with its date and scope.
+- **The narrower layer specialises, it does not contradict.** Agent instructions refine project policy for one role; they do not override it. A conflict is a defect to fix in the text, not something the agent resolves by picking the newest.
+- **One home per rule.** A rule repeated in two layers drifts. The other layers link to it or say nothing.
+- **Operating policy does not live in the repository.** What depends on the team rather than on the code belongs to the project layer: a repo file reaches only agents with an up-to-date checkout, and a team without a repo never sees it.
+
+### Common to every adapter, or specific to Claude
+
+| Mechanism | Scope |
+| --- | --- |
+| Backend enforcement (tokens, project isolation, budgets, secrets) | Every adapter |
+| Protocol and project instructions, delivered by the runner with the session and once more when their hash changes (§2a, §4l) | Every adapter the runner drives — a new session gets them through `systemPrompt` of `session/new`, which each adapter is checked for in its battery (§2a) |
+| Project knowledge (`st know`), tasks, shared files | Every adapter: they are Shared Terminal's |
+| Agent instructions as `~/.claude/CLAUDE.md`, repository `CLAUDE.md` and `.claude/rules/`, and their reload on resume or after a compaction | Claude Code only. Another adapter reads its own files (or none): a rule that must reach every agent goes in the protocol or the project layer |
+| Skills (`~/.claude/skills`, the `Skill` tool) and the native memory folder | Claude Code only |
+| Session options the runner sets (tool lists, hooks, connector switch) | Per adapter: each one is verified on the adapter it is used with |
+
+### Explaining an enforced restriction
+
+Enforcement and explanation are different jobs, and a mandatory restriction usually needs both. The backend (or the runner's session options) makes it hold; the layer that owns the topic tells the agent that it exists and why, so the agent plans around it instead of discovering it by failing. The text is never the control: removing the sentence must not remove the restriction.
+
 ## 5. Agent ↔ agent: the `st` CLI
 
 Inside an agent session, `st` is on the runner's `PATH` and calls the same API with the agent's token
@@ -2172,6 +2315,7 @@ st cancel <id>             (a request of its own that still waits, §3a)
 st task goal|new|list|show|move|assign|prio|block|unblock|link|done|note|handoff …   (§4c)
 st secret list             st secret run [--only A,B] -- <command>                (§4d)
 st know search|show|add|verify|supersede|invalidate …                            (§4i)
+st instructions            (the shared instructions of its project, in force now)  (§4l)
 st share <file> [--alt "text"]   st shared get <id> [dir]                         (§4e)
 st browser open [--ports P,Q] [--ttl 30m] | list | close <id> | pull <id> [dir]  (§4j)
 ```

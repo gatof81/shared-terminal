@@ -20,9 +20,12 @@
  * by replacing a directory. There is no background reconciler.
  */
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { dbQuery } from "../db.js";
 import type { DockerManager } from "../dockerManager.js";
 import { logger } from "../logger.js";
+import { projectReferenceBranch } from "../projects/directory.js";
 import { type AcpConfig, type AgentRow, CONTEXT_RE } from "./agents.js";
 import { redactorFor } from "./projectSecrets.js";
 import { AcpRefusal } from "./refusal.js";
@@ -69,11 +72,26 @@ export class WorkError extends AcpRefusal {}
 
 // ── Container scripts ($1 = id, $2 = base ref or sha) ──────────────────────
 
+// The project's reference branch, resolved once for everyone (#1710): the
+// same shell text the main checkout's sync runs (acp-runtime/checkout.mjs),
+// read from the runner package — the repo's in dev, /acp-runtime in the image
+// (agents.ts `runnerSrc`), where .dockerignore lets it in (runnerFiles.ts).
+export const REFERENCE = readFileSync(
+	path.join(
+		process.env.ACP_RUNNER_SRC ?? path.resolve(__dirname, "../../../acp-runtime"),
+		"reference.sh",
+	),
+	"utf8",
+);
+
 const ws = WORKSPACE;
 // What is in the way, the free space and the base, without changing anything.
 // `exists=` lines: the worktree dir, an old ACP session of that context (it
-// would be resumed), the branch — any of them refuses the work.
-export const PREFLIGHT = `id=$1 base=$2
+// would be resumed), the branch — any of them refuses the work. $3 = the
+// project's reference branch, used only without a base: '' and no origin/HEAD
+// ⇒ the main checkout's HEAD, as before #1710; a named one not on origin ⇒
+// `no-reference=`, refused (never another base the person did not choose).
+export const PREFLIGHT = `${REFERENCE}id=$1 base=$2 named=$3
 cd ${ws} || exit 3
 [ "$(git rev-parse --show-toplevel 2>/dev/null)" = ${ws} ] || { echo not-a-repo; exit 0; }
 echo "free_kb=$(df -Pk . | awk 'NR==2 {print $4}')"
@@ -81,7 +99,11 @@ echo "free_kb=$(df -Pk . | awk 'NR==2 {print $4}')"
 [ -e ".st/acp/ctx/$id.json" ] && echo exists=session
 git show-ref --verify --quiet "refs/heads/work/$id" && echo exists=branch
 timeout 20 git fetch --quiet origin >/dev/null 2>&1 || echo fetch=failed
-if [ -z "$base" ]; then base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null) || base=HEAD; fi
+if [ -z "$base" ]; then
+	if reference "$named"; then base=origin/$reference
+	elif [ -n "$named" ]; then echo "no-reference=$named"; exit 0
+	else base=HEAD; fi
+fi
 sha=$(git rev-parse --verify --quiet --end-of-options "$base^{commit}") || { echo "bad-base=$base"; exit 0; }
 echo "base=$base"
 echo "sha=$sha"`;
@@ -224,7 +246,8 @@ export class AcpWorks {
 	 * Creates work `id` for `target` (or returns it: repeating the same POST is
 	 * idempotent). `createdBy`: "owner" or the creating agent's name — whose
 	 * permission the route has already checked. `base`: ref or sha; absent = the
-	 * remote's default branch after a best-effort fetch.
+	 * project's reference branch (#1710; none named: the remote's default)
+	 * after a best-effort fetch.
 	 */
 	async create(m: {
 		ownerUserId: string;
@@ -260,7 +283,8 @@ export class AcpWorks {
 			if (seen.state !== "none") throw this.incomplete(row, seen.state);
 		}
 
-		const pre = parse((await sh(PREFLIGHT, id, base)).stdout);
+		const named = base === "" ? await projectReferenceBranch(ownerUserId, target.project_id) : "";
+		const pre = parse((await sh(PREFLIGHT, id, base, named)).stdout);
 		if (pre.has("not-a-repo"))
 			throw new WorkError(409, "not-a-repo", { reason: `${WORKSPACE} no es un repositorio git` });
 		const found = pre.get("exists") ?? [];
@@ -269,6 +293,12 @@ export class AcpWorks {
 				found,
 				reason:
 					"ya hay algo de ese id en el workspace (directorio, sesión ACP vieja o rama): no se reemplaza",
+			});
+		if (pre.has("no-reference"))
+			throw new WorkError(409, "no-reference", {
+				reference: pre.get("no-reference")?.[0],
+				reason:
+					"la rama de referencia del proyecto no está en origin: corregila en Ajustes del proyecto o pasá --base",
 			});
 		if (pre.has("bad-base"))
 			throw new WorkError(400, "bad-base", { base: pre.get("bad-base")?.[0] });
@@ -279,8 +309,9 @@ export class AcpWorks {
 				minFreeMb: this.config.workMinFreeMb,
 			});
 		const sha = pre.get("sha")?.[0];
-		// The ref the worktree started from, as resolved (with no base and no
-		// origin/HEAD it is the main checkout's HEAD): said in the answer.
+		// The ref the worktree started from, as resolved (with no base: the
+		// project's reference, origin/<it>; with none and no origin/HEAD, the
+		// main checkout's HEAD): said in the answer.
 		const resolved = pre.get("base")?.[0];
 		if (!sha) throw new WorkError(500, "preflight-failed");
 

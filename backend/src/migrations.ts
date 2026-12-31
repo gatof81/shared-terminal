@@ -1307,6 +1307,32 @@ export const MIGRATIONS: readonly Migration[] = [
 			await addColumnIfMissing("acp_agents", "account_connectors INTEGER NOT NULL DEFAULT 0");
 		},
 	},
+	{
+		// #1709: the project's shared instructions — a text the person writes in
+		// Ajustes del proyecto and the runner adds to every agent's protocol of
+		// that project (ACP_AGENTS §4l). '' is «none», what every project of before
+		// meant. The limit (4 000 characters) and what a character may be live in
+		// code (projects/directory.ts), the route being the only writer.
+		version: 65,
+		description: "projects.instructions: the project's shared instructions for its agents (#1709)",
+		apply: async () => {
+			await addColumnIfMissing("projects", "instructions TEXT NOT NULL DEFAULT ''");
+		},
+	},
+	{
+		// #1710: the project's reference branch — the one on origin its agents'
+		// main checkouts follow and a new work starts from without --base
+		// (acp-runtime/reference.sh, its one resolution). '' is «the remote's
+		// default branch» (origin/HEAD), what every project of before meant.
+		// What a name may be lives in code (projects/directory.ts), the route
+		// being the only writer.
+		version: 66,
+		description:
+			"projects.reference_branch: the branch its agents follow; '' = the remote's default (#1710)",
+		apply: async () => {
+			await addColumnIfMissing("projects", "reference_branch TEXT NOT NULL DEFAULT ''");
+		},
+	},
 ];
 
 /**

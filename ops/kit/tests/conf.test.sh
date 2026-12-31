@@ -23,14 +23,14 @@ good() { printf '%s\n' "# comment" "" "A=$(printf 'a%.0s' {1..40})" "P=/srv/k/x/
 good
 ok "minimal file loads" 'conf_load "$T/c" S 2>/dev/null'
 ok "scalar read" '[ "${CONF[P]}" = /srv/k/x/y.txt ]'
-ok "list read in order" '[ "$(conf_list R | tr "\n" ,)" = "one,two," ]'
-ok "empty optional list prints nothing" '[ -z "$(conf_list L)" ]'
+ok "list read in order" '[ "${CONF[R]}" = $'"'"'one\ntwo'"'"' ]'
+ok "empty optional list is absent" '[ -z "${CONF[L]-}" ]'
 
 good "B=7"
 ok "optional scalar" 'conf_load "$T/c" S 2>/dev/null && [ "${CONF[B]}" = 7 ]'
 
 good 'L=/app/dist/acp/agents.js|isBootstrapPending' 'L=/acp-runtime/runner.mjs|tu texto final no se le entrega' 'L=/app/dist/x.js|a|b $(id) `id`'
-ok "text markers keep spaces, pipes and shell metacharacters verbatim" 'conf_load "$T/c" S 2>/dev/null && [ "$(conf_list L | sed -n 3p)" = "/app/dist/x.js|a|b \$(id) \`id\`" ]'
+ok "text markers keep spaces, pipes and shell metacharacters verbatim" 'conf_load "$T/c" S 2>/dev/null && [ "$(sed -n 3p <<<"${CONF[L]}")" = "/app/dist/x.js|a|b \$(id) \`id\`" ]'
 
 # Refusals: each must make conf_load fail.
 refuse() {
@@ -65,7 +65,7 @@ ok "missing file" '! conf_load "$T/nope" S 2>/dev/null'
 # Nothing executes: a value that would create a file if evaluated, in a text type, loads and creates nothing.
 good "L=/app/dist/x.js|\$(touch $T/pwned)" "L=/app/dist/x.js|\`touch $T/pwned2\`"
 conf_load "$T/c" S 2>/dev/null
-conf_list L >/dev/null
+: "${CONF[L]}"
 ok "no evaluation of values" '[ ! -e "$T/pwned" ] && [ ! -e "$T/pwned2" ]'
 
 # Problems are reported with file:line.

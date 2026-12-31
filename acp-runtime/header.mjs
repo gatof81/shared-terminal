@@ -81,8 +81,9 @@ export function marker(msg, cwdOf, now = new Date()) {
 	const shared = msg.sharedCheckout?.length
 		? ` · otra conversación tuya está usando este checkout (${msg.sharedCheckout.map((id) => `#${id}`).join(", ")}): no cambies rama ni archivos`
 		: "";
-	// The main checkout left behind by its sync (#1706): said once per change of
-	// its state, by the runner (checkout.mjs headerNote), never on every turn.
+	// The main checkout left behind by its sync (#1706), and what moved under the
+	// session since its last turn (#1721): each said once per change, by the
+	// runner (checkout.mjs headerNote, movedNote), never on every turn.
 	const checkout = msg.checkoutNote ? ` · ${msg.checkoutNote}` : "";
 	// Every session of the agent is apart and knows nothing of the others: this is
 	// what they run now, so two of them do not take the same task unknowingly

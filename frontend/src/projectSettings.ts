@@ -1,7 +1,8 @@
 // projectSettings.ts — «Ajustes del proyecto» (#892 R-B,
 // `#/projects/<pid>/settings`): a page of the project, the rail beside it
 // (a phone: a screen of its own with ‹). Automatización (5B,
-// projectAutomation.ts), Secretos, Biblioteca, Notificaciones. Each section loads
+// projectAutomation.ts), Rama de referencia (#1710, projectReference.ts),
+// Instrucciones para los agentes (#1709, projectInstructions.ts), Secretos, Biblioteca, Notificaciones. Each section loads
 // on its own, so one that fails leaves the others readable; Notificaciones
 // is a bridge to the account's dialog (the notices are per device).
 //
@@ -29,6 +30,18 @@ import {
 	suspendAutomation,
 } from "./projectAutomation.js";
 import { projectName, projectState } from "./projectDirectory.js";
+import {
+	instructionsSection,
+	renderInstructions,
+	showInstructions,
+	suspendInstructions,
+} from "./projectInstructions.js";
+import {
+	referenceSection,
+	renderReference,
+	showReference,
+	suspendReference,
+} from "./projectReference.js";
 import { navigateProject, projectRouteHash } from "./router.js";
 import { meterEl } from "./sharedMeter.js";
 import { button, el, retryButton, stateBox, syncChildren } from "./ui.js";
@@ -237,6 +250,8 @@ export function settingsPage(projectId: string): HTMLElement {
 		adding = false;
 		replacing = null;
 		void loadMeter(projectId);
+		showReference(projectId);
+		showInstructions(projectId);
 		showAutomation(projectId);
 		if (readFor !== projectId) {
 			secrets = [];
@@ -256,6 +271,8 @@ export function suspendSettings(): void {
 	adding = false;
 	replacing = null;
 	clearForms();
+	suspendReference();
+	suspendInstructions();
 	suspendAutomation();
 }
 
@@ -318,8 +335,17 @@ function render(): void {
 		syncChildren(column, [goneBox]);
 	} else {
 		renderSecrets();
+		renderReference();
+		renderInstructions();
 		renderAutomation();
-		syncChildren(column, [automationSection, secSection, libSection, notifSection]);
+		syncChildren(column, [
+			automationSection,
+			referenceSection,
+			instructionsSection,
+			secSection,
+			libSection,
+			notifSection,
+		]);
 	}
 	syncChildren(root, [...(headerInPage ? [settingsHeader] : []), scroller]);
 }

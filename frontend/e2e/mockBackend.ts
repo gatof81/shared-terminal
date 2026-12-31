@@ -275,6 +275,10 @@ export interface MockProject {
 	archivedAt?: string | null;
 	/** Etapa 8B: the Manager's personal space — never in `GET /projects` (spec-8b-ajustes §9.3). */
 	personal?: boolean;
+	/** #1709: the shared instructions for its agents; absent = ''. */
+	instructions?: string;
+	/** #1710: the branch its agents follow; absent = '' (the remote's default). */
+	referenceBranch?: string;
 }
 
 /** Etapa 8B (`enableManager()`): alice's Manager, its personal space and topics. */
@@ -710,6 +714,10 @@ export class MockBackend {
 		],
 	]);
 	instructionsWrites: Array<{ agent: string; content: string; baseHash: string | null }> = [];
+	/** Every `referenceBranch` a `PATCH /projects/:pid` sent (#1710), in order. */
+	projectReferenceWrites: unknown[] = [];
+	/** Every `instructions` a `PATCH /projects/:pid` sent (#1709), in order. */
+	projectInstructionWrites: unknown[] = [];
 	/** An agent's native memory (#525), as `GET /acp/agents/:name/memory` gives its files. */
 	agentMemory = new Map<string, Array<Record<string, unknown>>>();
 	/** A status that read answers instead (0: normal). */
@@ -4007,6 +4015,8 @@ export class MockBackend {
 			name: p.name,
 			createdAt: p.createdAt,
 			agentCount: 0,
+			instructions: p.instructions ?? "",
+			referenceBranch: p.referenceBranch ?? "",
 		};
 	}
 
@@ -4477,6 +4487,43 @@ export class MockBackend {
 				for (const a of this.acpAgents) if (a.projectId === live.projectId) a.projectId = null;
 				await route.fulfill({ status: 204 });
 			}
+			return true;
+		}
+		if (one && method === "PATCH" && "referenceBranch" in ((req.postDataJSON() ?? {}) as object)) {
+			// #1710, like projects/directory.ts (its rule, simplified): '' or a branch name.
+			const v = (req.postDataJSON() as { referenceBranch: unknown }).referenceBranch;
+			this.projectReferenceWrites.push(v);
+			const name = typeof v === "string" ? v.trim() : null;
+			if (
+				name === null ||
+				(name !== "" && !/^(?!-)(?!\.)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$/.test(name))
+			) {
+				await json(400, { error: "invalid-reference-branch" });
+				return true;
+			}
+			if (!live) {
+				await json(404, { error: "project-not-found" });
+				return true;
+			}
+			live.referenceBranch = name;
+			await json(200, this.projectSummary(live));
+			return true;
+		}
+		if (one && method === "PATCH" && "instructions" in ((req.postDataJSON() ?? {}) as object)) {
+			// #1709, like projects/directory.ts: LF, no trailing blanks, 4 000 characters.
+			const v = (req.postDataJSON() as { instructions: unknown }).instructions;
+			this.projectInstructionWrites.push(v);
+			const text = typeof v === "string" ? v.replace(/\r\n?/g, "\n").trimEnd() : null;
+			if (text === null || [...text].length > 4000) {
+				await json(400, { error: "invalid-instructions" });
+				return true;
+			}
+			if (!live) {
+				await json(404, { error: "project-not-found" });
+				return true;
+			}
+			live.instructions = text;
+			await json(200, this.projectSummary(live));
 			return true;
 		}
 		if (one && method === "PATCH") {

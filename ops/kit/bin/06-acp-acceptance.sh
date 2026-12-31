@@ -22,7 +22,7 @@ kit_begin 06-acp-acceptance
 [ $# = 1 ] || usage "06-acp-acceptance.sh <LOG>"
 load_run "$1"
 test -s "$LOG/deploy-started.txt" || stop "04 did not run for this LOG"
-ACC="$LOG/src/experiments/acp-agents/acp-acceptance.mjs"
+ACC="$LOG/src/ops/kit/tools/acp-acceptance.mjs"
 test -f "$ACC" || stop "acceptance script not in the target tree ($ACC)"
 command -v node >/dev/null || stop "node not found on the host"
 lst R ACP_RUNTIME | grep -qx st-test-agent || stop "the release does not declare the st-test-agent runtime"

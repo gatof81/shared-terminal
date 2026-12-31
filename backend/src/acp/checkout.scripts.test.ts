@@ -7,7 +7,17 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,6 +28,7 @@ interface State {
 	head: string | null;
 	target: string | null;
 	default: string | null;
+	named: string | null;
 	behind: number | null;
 	branch: string | null;
 	operation: string | null;
@@ -31,13 +42,26 @@ interface Checkout {
 	check: (
 		cwd: string,
 		stateDir: string,
-		o: { opening: boolean; everyMs: number; waitS?: number },
+		o: { opening: boolean; everyMs: number; waitS?: number; fetchS?: number; named?: string },
 	) => Promise<{ c: State; ran: boolean }>;
 	hold: (stateDir: string, file: string, o?: { shared?: boolean; waitS?: number }) => Promise<Lock>;
 	summary: (c: Record<string, unknown> | null) => string;
 	headerNote: (c: Record<string, unknown>) => string | null;
+	headOf: (cwd: string) => string | null;
+	moved: (cwd: string, from: string | null, to: string | null) => Promise<Moved | null>;
+	movedNote: (mv: Moved | null) => string | null;
+	legacyNote: (head: string | null) => string | null;
 	SYNC_LOCK: string;
 	TURN_LOCK: string;
+}
+interface Moved {
+	advanced: boolean;
+	gone: boolean;
+	from: string;
+	to: string;
+	commits: number | null;
+	files: string[];
+	lockfiles: string[];
 }
 // A path in a variable: the module is the runner's plain JS, with no types.
 const MODULE = path.resolve(__dirname, "../../../acp-runtime/checkout.mjs");
@@ -83,11 +107,23 @@ function fresh() {
 		git(seed, "push", "-q", "origin", "HEAD:main");
 		return git(seed, "rev-parse", "HEAD");
 	};
-	/** One check as when a session opens; `everyMs` 0: it fetches too. */
-	const sync = async (everyMs = 0) => (await m.check(ws, state, { opening: true, everyMs })).c;
+	/** One more commit on the remote's `branch` (born from main if it is new). */
+	const pushTo = (branch: string, text: string, file = "CLAUDE.md") => {
+		git(seed, "checkout", "-q", "-B", branch, `origin/${branch === "main" ? "main" : branch}`);
+		writeFileSync(path.join(seed, file), text);
+		git(seed, "add", ".");
+		git(seed, "commit", "-q", "-m", text.trim());
+		git(seed, "push", "-q", "origin", `HEAD:${branch}`);
+		const tip = git(seed, "rev-parse", "HEAD");
+		git(seed, "checkout", "-q", "-B", "main", "origin/main");
+		return tip;
+	};
+	/** One check as when a session opens; `everyMs` 0: it fetches too. `named`: the project's reference. */
+	const sync = async (everyMs = 0, named = "") =>
+		(await m.check(ws, state, { opening: true, everyMs, named })).c;
 	const head = () => git(ws, "rev-parse", "HEAD");
 	const branches = () => git(ws, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads");
-	return { dir, remote, seed, ws, state, push, sync, head, branches };
+	return { dir, remote, seed, ws, state, push, pushTo, sync, head, branches };
 }
 
 beforeAll(async () => {
@@ -231,6 +267,110 @@ describe("the main checkout's sync", () => {
 		expect(r.branches()).toBe(before);
 	});
 
+	describe("the project's reference branch (#1710)", () => {
+		/** A remote with develop (one commit past main) and the agent's clone, fetched. */
+		const withDevelop = () => {
+			const r = fresh();
+			git(r.seed, "push", "-q", "origin", "HEAD:develop");
+			const tip = r.pushTo("develop", "dev1\n");
+			git(r.ws, "fetch", "-q", "origin");
+			return { ...r, tip };
+		};
+
+		it("on the named branch: follows origin/<it> by fast-forward; main is never moved", async () => {
+			const r = withDevelop();
+			git(r.ws, "checkout", "-q", "-b", "develop", "origin/develop~1");
+			const main = git(r.ws, "rev-parse", "main");
+			const c = await r.sync(0, "develop");
+			expect(c).toMatchObject({
+				state: "updated",
+				default: "develop",
+				named: "develop",
+				head: r.tip,
+			});
+			expect(git(r.ws, "rev-parse", "main")).toBe(main);
+			expect(m.summary(c)).toContain("avanzó por fast-forward a origin/develop");
+			// Another commit on develop: atrasado and advanced again; on main, never.
+			const next = r.pushTo("develop", "dev2\n");
+			r.push("main2\n", "otro.txt");
+			expect(await r.sync(0, "develop")).toMatchObject({ state: "updated", head: next });
+			expect(git(r.ws, "rev-parse", "main")).toBe(main);
+		});
+
+		it("a checkout on main when the reference is develop: never touched nor switched, and the reason names both", async () => {
+			const r = withDevelop();
+			const old = r.head();
+			const before = r.branches();
+			const c = await r.sync(0, "develop");
+			expect(c).toMatchObject({
+				state: "behind",
+				reason: "other-branch",
+				branch: "main",
+				default: "develop",
+			});
+			expect([r.head(), git(r.ws, "symbolic-ref", "--short", "HEAD")]).toEqual([old, "main"]);
+			expect(r.branches()).toBe(before);
+			expect(m.summary(c)).toContain(
+				"no avanzó: en otra rama: está en main, la referencia del proyecto es develop; no se toca ni se cambia de rama",
+			);
+			expect(m.headerNote(c)).toContain("está en main, la referencia del proyecto es develop");
+			// Not behind (main has develop's commits): still said, never as «al nivel» alone.
+			git(r.ws, "merge", "-q", "--no-edit", "origin/develop");
+			const ahead = await r.sync(0, "develop");
+			expect(ahead).toMatchObject({ state: "current", reason: "other-branch", branch: "main" });
+			expect(m.summary(ahead)).toContain(
+				"en otra rama: está en main, la referencia del proyecto es develop",
+			);
+			expect(m.headerNote(ahead)).toBeNull();
+		});
+
+		it("none named: the remote's default, and the reason says so", async () => {
+			const r = withDevelop();
+			git(r.ws, "checkout", "-q", "-b", "develop", "origin/develop");
+			r.push("v2\n");
+			const c = await r.sync();
+			expect(c).toMatchObject({
+				state: "behind",
+				reason: "other-branch",
+				default: "main",
+				named: null,
+			});
+			expect(m.summary(c)).toContain(
+				"en otra rama: está en develop, la referencia es main (la rama por defecto del remoto); no se toca",
+			);
+		});
+
+		it("a named branch that is not on origin: desconocido, nothing touched, the name said", async () => {
+			const r = fresh();
+			const old = r.head();
+			r.push("v2\n");
+			const c = await r.sync(0, "develop");
+			expect(c).toMatchObject({ state: "unknown", reason: "no-reference", named: "develop" });
+			expect(r.head()).toBe(old);
+			expect(m.summary(c)).toContain(
+				"la rama de referencia del proyecto, develop, no está en origin",
+			);
+		});
+
+		it("a change of the reference checks again at once, within the bound", async () => {
+			const r = withDevelop();
+			expect((await r.sync(60_000)).state).toBe("current");
+			const again = await m.check(r.ws, r.state, {
+				opening: false,
+				everyMs: 60_000,
+				named: "develop",
+			});
+			expect(again.ran).toBe(true);
+			expect(again.c).toMatchObject({ reason: "other-branch", default: "develop" });
+			const same = await m.check(r.ws, r.state, {
+				opening: false,
+				everyMs: 60_000,
+				named: "develop",
+			});
+			expect(same.ran).toBe(false);
+		});
+	});
+
 	it.each([
 		"MERGE_HEAD",
 		"CHERRY_PICK_HEAD",
@@ -266,6 +406,55 @@ describe("the main checkout's sync", () => {
 		const s = fresh();
 		rmSync(s.remote, { recursive: true, force: true });
 		expect(await s.sync()).toMatchObject({ state: "fetch-error", behind: 0 });
+	});
+
+	it("within the bound after a failed fetch: still «error de fetch», never «al día», until a fetch succeeds (#1734)", async () => {
+		const r = fresh();
+		const away = `${r.remote}.away`;
+		renameSync(r.remote, away);
+		const first = await r.sync();
+		expect(first).toMatchObject({ state: "fetch-error", behind: 0, fetchedAt: null });
+		// Opened again within the bound: no fetch, the failure stands.
+		const again = (await m.check(r.ws, r.state, { opening: true, everyMs: 3_600_000 })).c;
+		expect(again).toMatchObject({ state: "fetch-error", behind: 0, fetchedAt: null });
+		expect(m.summary({ ...again })).toMatch(/^error de fetch · .*último fetch correcto nunca$/);
+		// The header says it even when what was fetched last shows nothing behind.
+		expect(m.headerNote({ ...again })).toMatch(
+			/^el fetch del checkout principal falló .*no se sabe si está al nivel de origin\/main/,
+		);
+		renameSync(away, r.remote);
+		r.push("v2\n");
+		const ok = await r.sync();
+		expect(ok).toMatchObject({ state: "updated", behind: 0, fetchedAt: ok.checkedAt });
+		expect((await m.check(r.ws, r.state, { opening: true, everyMs: 3_600_000 })).c).toMatchObject({
+			state: "current",
+		});
+	});
+
+	it("a fetch cut by its bound: its own reason, and only the tmp_pack_* it left are removed (#1735)", async () => {
+		const r = fresh();
+		r.push("v2\n");
+		const packs = path.join(r.ws, ".git", "objects", "pack");
+		writeFileSync(path.join(packs, "tmp_pack_before"), "x");
+		// An upload-pack that hangs once the fetch has started writing its pack, as
+		// a slow link does: the half-received pack is what timeout leaves.
+		const slow = path.join(r.dir, "slow-upload-pack");
+		writeFileSync(slow, `#!/bin/sh\n: > '${path.join(packs, "tmp_pack_cut")}'\nsleep 30\n`);
+		chmodSync(slow, 0o755);
+		git(r.ws, "config", "remote.origin.uploadpack", slow);
+		const t0 = Date.now();
+		const c = (await m.check(r.ws, r.state, { opening: true, everyMs: 0, fetchS: 1 })).c;
+		expect(Date.now() - t0).toBeLessThan(15_000);
+		expect(c).toMatchObject({ state: "fetch-error", reason: "fetch-timeout", fetchedAt: null });
+		expect(m.summary({ ...c })).toContain("el fetch superó el tope (120 s)");
+		expect(readdirSync(packs).filter((f) => f.startsWith("tmp_pack_"))).toEqual([
+			"tmp_pack_before",
+		]);
+		// Within the bound, the reason stays with the failure.
+		expect((await m.check(r.ws, r.state, { opening: true, everyMs: 3_600_000 })).c).toMatchObject({
+			state: "fetch-error",
+			reason: "fetch-timeout",
+		});
 	});
 
 	it("without origin: desconocido; not a repo (or a subdirectory of one): no es repo", async () => {
@@ -377,9 +566,73 @@ describe("the main checkout's sync", () => {
 		expect(m.summary(updated)).toContain("último fetch correcto nunca");
 		expect(m.headerNote(updated)).toBeNull();
 		expect(m.headerNote({ state: "current" })).toBeNull();
-		expect(m.headerNote({ state: "fetch-error", behind: 0 })).toBeNull();
+		expect(m.headerNote({ state: "fetch-error", behind: 0, default: "main" })).toMatch(
+			/^el fetch del checkout principal falló/,
+		);
 		expect(m.headerNote({ state: "fetch-error", behind: 2, default: "main" })).toMatch(
 			/porque el fetch falló/,
 		);
+	});
+});
+
+describe("what moved under a session between its turns (#1721)", () => {
+	it("an advance: from what to what, its commits, a few files and how many more, the lockfiles among them", async () => {
+		const r = fresh();
+		const from = r.head();
+		r.push("x\n", "backend/package-lock.json");
+		for (const f of ["a", "b", "c", "d", "e", "f"]) r.push(`${f}\n`, `docs/${f}.md`);
+		const tip = r.push("y\n", "go.sum");
+		git(r.ws, "pull", "-q", "--ff-only");
+		expect(m.headOf(r.ws)).toBe(tip);
+		const mv = await m.moved(r.ws, from, tip);
+		expect(mv).toMatchObject({ advanced: true, gone: false, commits: 8 });
+		expect(mv?.files).toHaveLength(8);
+		expect(mv?.lockfiles).toEqual(["backend/package-lock.json", "go.sum"]);
+		expect(m.movedNote(mv)).toBe(
+			`desde tu último turno tu checkout avanzó de ${from.slice(0, 8)} a ${tip.slice(0, 8)} (8 commits); ` +
+				"cambiaron 8 archivos: backend/package-lock.json, docs/a.md, docs/b.md, docs/c.md, docs/d.md y 3 más; " +
+				"entre ellos archivos de dependencias (backend/package-lock.json, go.sum): lo instalado puede no corresponder",
+		);
+		expect(await m.moved(r.ws, tip, tip)).toBeNull();
+		expect(await m.moved(r.ws, null, tip)).toBeNull();
+		expect(m.movedNote(null)).toBeNull();
+	});
+
+	it("no advance (a reset back, another branch) and a commit that is gone: said in other words", async () => {
+		const r = fresh();
+		const from = r.head();
+		const tip = r.push("v2\n");
+		git(r.ws, "pull", "-q", "--ff-only");
+		const back = await m.moved(r.ws, tip, from);
+		expect(back).toMatchObject({
+			advanced: false,
+			gone: false,
+			commits: null,
+			files: ["CLAUDE.md"],
+		});
+		expect(m.movedNote(back)).toBe(
+			`desde tu último turno tu checkout cambió de ${tip.slice(0, 8)} a ${from.slice(0, 8)} sin avanzar (un rebase, un reset u otra rama); cambiaron 1 archivo: CLAUDE.md`,
+		);
+		const gone = await m.moved(r.ws, "0".repeat(40), tip);
+		expect(gone).toMatchObject({ advanced: false, gone: true, files: [] });
+		expect(m.movedNote(gone)).toBe(
+			`desde tu último turno tu checkout cambió de 00000000 a ${tip.slice(0, 8)}, y el commit anterior ya no está en el repo`,
+		);
+		expect(m.headOf(path.join(r.dir))).toBeNull(); // not a repo
+		expect(m.legacyNote(tip)).toBe(
+			`esta sesión es anterior al registro de su commit: tu checkout está ahora en ${tip.slice(0, 8)} y pudo haber cambiado desde tu último turno`,
+		);
+		expect(m.legacyNote(null)).toBeNull();
+	});
+
+	it("file names: non-ASCII as they are; one with a control character never shown, only counted", async () => {
+		const r = fresh();
+		const from = r.head();
+		r.push("a\n", "docs/año.md");
+		const tip = r.push("b\n", "x\ny.txt");
+		git(r.ws, "pull", "-q", "--ff-only");
+		const mv = await m.moved(r.ws, from, tip);
+		expect(mv?.files).toEqual(["docs/año.md", "(un nombre con caracteres de control)"]);
+		expect(m.movedNote(mv)).not.toMatch(/\n/);
 	});
 });

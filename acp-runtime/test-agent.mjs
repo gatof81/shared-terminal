@@ -47,8 +47,8 @@
 // The st ones answer with the output and `exit <code>`. Every answer ends with
 // the session's context: prompts, model, effort, cwd, `trabajo <ST_WORK|->`, whether
 // the account's connectors are on (ENABLE_CLAUDEAI_MCP_SERVERS of its env, #1705) and,
-// when the header says so, `desde el trabajo <id>`, `checkout compartido con <ids>` and
-// `checkout atrasado <n>: <motivo>`.
+// when the header says so, `desde el trabajo <id>`, `checkout compartido con <ids>`,
+// `checkout atrasado <n>: <motivo>` and `checkout movido: <the header's words>`.
 //   compartí <nombre>: <t>   → writes <t> to /tmp/st-test-share/<nombre> and runs
 //                              `st share` on it (the answer carries the reference)
 //   preguntá: <q> | a | b    → asks the person (ACP elicitation/create, the form
@@ -88,8 +88,10 @@
 // read it counts one delivery in the session's file (`instructionsDelivered`);
 // an open session reads nothing.
 // A prompt block starting with "[st-protocolo]" (the runner's protocol update
-// for a resumed session) is counted in the session's file (`protocolUpdates`)
-// and left out of the message.
+// for a resumed session) is counted in the session's file (`protocolUpdates`),
+// its text kept (`protocolTexts`), and left out of the message. The system
+// prompt a session was created with is kept too (`system`): like Claude Code,
+// a resume keeps that one.
 // A reply from another agent ("Respuesta de @x a tu mensaje #n: …") is
 // acknowledged. Every answer carries how many prompts this ACP session has
 // seen and the session's model and effort — the session (count, model, effort)
@@ -326,6 +328,7 @@ async function prompt(sessionId, text) {
 	const fromWork = /desde el trabajo «([^»]+)»/.exec(header)?.[1];
 	const shared = /está usando este checkout \(([^)]+)\)/.exec(header)?.[1];
 	const behind = /el checkout principal quedó atrasado \([^)]*\): (\d+) commits[^;]*; no avanzó solo porque ([^.]+)\./.exec(header);
+	const movedNote = / · ((?:desde tu último turno tu checkout|esta sesión es anterior al registro de su commit)[^·\]]+?)(?= · |\])/.exec(header)?.[1];
 	// The runner's downloaded attachments: each path and its size on disk (or «falta»).
 	const attached = / · adjuntos: (.+)\]$/.exec(header)?.[1]?.split(", ").map((p) => {
 		try {
@@ -334,7 +337,7 @@ async function prompt(sessionId, text) {
 			return `${p} falta`;
 		}
 	});
-	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${behind ? ` · checkout atrasado ${behind[1]}: ${behind[2]}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
+	const ctx = `(sesión ACP: ${s.prompts} mensajes · modelo ${modelOf(s) ?? "default"} · effort ${s.effort ?? "default"} · cwd ${loaded.get(sessionId)?.cwd ?? "?"} · trabajo ${loaded.get(sessionId)?.env?.ST_WORK ?? "-"}${fromWork ? ` · desde el trabajo ${fromWork}` : ""}${shared ? ` · checkout compartido con ${shared}` : ""}${behind ? ` · checkout atrasado ${behind[1]}: ${behind[2]}` : ""}${movedNote ? ` · checkout movido: ${movedNote}` : ""}${attached ? ` · adjuntos ${attached.join(", ")}` : ""}${loaded.get(sessionId)?.suggestions ? " · sugerencias de prompt activas" : ""} · conectores de la cuenta ${loaded.get(sessionId)?.connectors}${loaded.get(sessionId)?.profile ? ` · perfil: ${loaded.get(sessionId).profile}` : ""})`;
 	/** `st <args>` as a tool call; the answer carries its output and exit code. */
 	const stTool = async (args) => {
 		const id = `t${++tool}`;
@@ -606,7 +609,7 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 		else if (method === "session/new") {
 			const sessionId = randomUUID();
 			load(params, sessionId);
-			sessions[sessionId] = { prompts: 0, instructions: instructionsHash(params.cwd) };
+			sessions[sessionId] = { prompts: 0, instructions: instructionsHash(params.cwd), system: String(params.systemPrompt?.content?.[0]?.text ?? "") };
 			save();
 			result = { sessionId, configOptions: configOptions(sessions[sessionId]) };
 		} else if (method === "session/resume") {
@@ -661,7 +664,11 @@ createInterface({ input: process.stdin }).on("close", quit).on("line", async (li
 			// The runner's protocol update for a resumed session: counted (the
 			// tests read it from the session's file), never part of the message.
 			const update = params.prompt.filter((b) => b.text?.startsWith("[st-protocolo]"));
-			if (update.length) sessions[params.sessionId].protocolUpdates = (sessions[params.sessionId].protocolUpdates ?? 0) + update.length;
+			if (update.length) {
+				const s = sessions[params.sessionId];
+				s.protocolUpdates = (s.protocolUpdates ?? 0) + update.length;
+				s.protocolTexts = [...(s.protocolTexts ?? []), ...update.map((b) => b.text)];
+			}
 			// The runner's [st-contexto] blocks: kept in the session's file, in order, never part of the message.
 			const context = params.prompt.filter((b) => b.text?.startsWith("[st-contexto]"));
 			if (context.length) sessions[params.sessionId].contextBlocks = [...(sessions[params.sessionId].contextBlocks ?? []), ...context.map((b) => b.text)];

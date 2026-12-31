@@ -134,7 +134,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(19);
-		expect(r.schemaTo).toBe(64);
+		expect(r.schemaTo).toBe(66);
 		const by = Object.fromEntries(r.tables.map((t) => [t.name, t]));
 		expect(by.users).toMatchObject({
 			rowsBefore: 2,
@@ -266,7 +266,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(20);
-		expect(r.schemaTo).toBe(64);
+		expect(r.schemaTo).toBe(66);
 		expect(r.newTables).toEqual(
 			expect.arrayContaining([
 				{ name: "acp_agents", rows: 0 },
@@ -287,7 +287,7 @@ describe("db:migrate-check (release gate)", () => {
 					Object.entries(r).filter(([k]) => !retired.has(k)),
 				) as (typeof f.sessions)[number],
 		);
-		await writeBackup(f, 64);
+		await writeBackup(f, 66);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(RefusedError);
 		await expect(runMigrateCheck(dir)).rejects.toThrow(/BEFORE deploying/);
 		await fs.appendFile(path.join(dir, "db.sqlite"), "x");
@@ -339,7 +339,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
 		expect(r.schemaFrom).toBe(21);
-		expect(r.schemaTo).toBe(64);
+		expect(r.schemaTo).toBe(66);
 		const acp = r.tables.filter((x) => x.name === "acp_agents" || x.name === "agent_messages");
 		expect(
 			acp.map((x) => [x.name, x.rowsBefore, x.rowsAfter, x.hashBefore === x.hashAfter]),
@@ -389,7 +389,7 @@ describe("db:migrate-check (release gate)", () => {
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
 		expect(r.ok).toBe(true);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([42, 66]);
 		const of = (n: string) => r.tables.find((x) => x.name === n);
 		for (const n of ["tasks", "task_links", "task_events"])
 			expect([
@@ -431,7 +431,7 @@ describe("db:migrate-check (release gate)", () => {
 		await writeBackup(t, 46);
 		const r = await runMigrateCheck(dir);
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([46, 66]);
 		const w = r.tables.find((x) => x.name === "external_waits");
 		expect([w?.rowsBefore, w?.rowsAfter, w?.hashBefore === w?.hashAfter]).toEqual([2, 2, true]);
 		expect(r.newTables.map((x) => x.name)).toContain("automation_stop");
@@ -539,7 +539,7 @@ describe("db:migrate-check (release gate)", () => {
 		expect(r.migrateMs).toBeGreaterThanOrEqual(0);
 		const text = formatReport(dir, r);
 		expect(text).toContain("derived OK");
-		expect(text).toMatch(/schema v39 → v64 in \d+ ms/);
+		expect(text).toMatch(/schema v39 → v66 in \d+ ms/);
 		expect(text).not.toContain(SECRET);
 
 		// An index entry for a message that is not there: only the content check sees it.
@@ -657,7 +657,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([58, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([58, 66]);
 		for (const name of ["projects", "acp_agents", "agent_messages", "users"])
 			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
 		expect(r.newTables.find((t) => t.name === "manager_projects")).toEqual({
@@ -677,6 +677,8 @@ describe("db:migrate-check (release gate)", () => {
 				{ version: 62 },
 				{ version: 63 },
 				{ version: 64 },
+				{ version: 65 },
+				{ version: 66 },
 			],
 		});
 	});
@@ -740,7 +742,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([60, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([60, 66]);
 		for (const name of ["projects", "acp_agents", "users", "sessions"])
 			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
 		expect(r.newTables).toEqual([{ name: "manager_profile", rows: 0 }]);
@@ -765,7 +767,14 @@ describe("db:migrate-check (release gate)", () => {
 				quietTo: "08:00",
 				updatedAt: null,
 			},
-			applied: [{ version: 61 }, { version: 62 }, { version: 63 }, { version: 64 }],
+			applied: [
+				{ version: 61 },
+				{ version: 62 },
+				{ version: 63 },
+				{ version: 64 },
+				{ version: 65 },
+				{ version: 66 },
+			],
 		});
 	});
 
@@ -864,7 +873,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([61, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([61, 66]);
 		for (const name of ["manager_profile", "external_waits", "acp_agents", "projects"])
 			expect(r.tables.find((t) => t.name === name)).toMatchObject({ ok: true, rowsChanged: null });
 		expect(r.newTables).toEqual([]);
@@ -891,7 +900,13 @@ describe("db:migrate-check (release gate)", () => {
 				updatedAt: "2026-12-20T10:00:00.000Z",
 			},
 			digestIndex: [{ name: "idx_external_waits_one_digest" }],
-			applied: [{ version: 62 }, { version: 63 }, { version: 64 }],
+			applied: [
+				{ version: 62 },
+				{ version: 63 },
+				{ version: 64 },
+				{ version: 65 },
+				{ version: 66 },
+			],
 		});
 	});
 
@@ -915,7 +930,7 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([62, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([62, 66]);
 		expect(r.tables.find((t) => t.name === "users")).toMatchObject({ ok: true, rowsChanged: null });
 		expect(after).toEqual([{ token_version: 0 }]);
 	});
@@ -954,13 +969,97 @@ describe("db:migrate-check (release gate)", () => {
 			},
 		});
 		expect(r.failures).toEqual([]);
-		expect([r.schemaFrom, r.schemaTo]).toEqual([63, 64]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([63, 66]);
 		expect(r.tables.find((t) => t.name === "acp_agents")).toMatchObject({
 			ok: true,
 			rowsBefore: 1,
 			rowsChanged: null,
 		});
 		expect(after).toEqual([{ name: "arq", account_connectors: 0 }]);
+	});
+
+	it("v65 (#1709): a v64 backup's projects get empty instructions, every row intact", async () => {
+		const f = fixture();
+		const { RETIRED_SESSION_COLUMNS } = await import("./db.js");
+		const retired = new Set<string>(RETIRED_SESSION_COLUMNS);
+		f.sessions = f.sessions.map(
+			(r) =>
+				Object.fromEntries(
+					Object.entries(r).filter(([k]) => !retired.has(k)),
+				) as (typeof f.sessions)[number],
+		);
+		await writeBackup(
+			{
+				...f,
+				projects: [
+					{
+						project_id: "p-1",
+						owner_user_id: U1,
+						name: "Proyecto A",
+						client_request_id: "c-1",
+						request_hash: "h",
+					},
+				],
+			} as typeof f,
+			64,
+		);
+		let after: unknown[] = [];
+		const { migrateDb, dbQuery } = await import("./db.js");
+		const r = await runMigrateCheck(dir, {
+			migrate: async () => {
+				await migrateDb();
+				after = (await dbQuery("SELECT DISTINCT instructions FROM projects")).results;
+			},
+		});
+		expect(r.failures).toEqual([]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([64, 66]);
+		expect(r.tables.find((t) => t.name === "projects")).toMatchObject({
+			ok: true,
+			rowsChanged: null,
+		});
+		expect(after).toEqual([{ instructions: "" }]);
+	});
+
+	it("v66 (#1710): a v65 backup's projects get an empty reference branch, every row intact", async () => {
+		const f = fixture();
+		const { RETIRED_SESSION_COLUMNS } = await import("./db.js");
+		const retired = new Set<string>(RETIRED_SESSION_COLUMNS);
+		f.sessions = f.sessions.map(
+			(r) =>
+				Object.fromEntries(
+					Object.entries(r).filter(([k]) => !retired.has(k)),
+				) as (typeof f.sessions)[number],
+		);
+		await writeBackup(
+			{
+				...f,
+				projects: [
+					{
+						project_id: "p-1",
+						owner_user_id: U1,
+						name: "Proyecto A",
+						client_request_id: "c-1",
+						request_hash: "h",
+					},
+				],
+			} as typeof f,
+			65,
+		);
+		let after: unknown[] = [];
+		const { migrateDb, dbQuery } = await import("./db.js");
+		const r = await runMigrateCheck(dir, {
+			migrate: async () => {
+				await migrateDb();
+				after = (await dbQuery("SELECT DISTINCT reference_branch FROM projects")).results;
+			},
+		});
+		expect(r.failures).toEqual([]);
+		expect([r.schemaFrom, r.schemaTo]).toEqual([65, 66]);
+		expect(r.tables.find((t) => t.name === "projects")).toMatchObject({
+			ok: true,
+			rowsChanged: null,
+		});
+		expect(after).toEqual([{ reference_branch: "" }]);
 	});
 
 	it("a declaration of an already-applied migration exempts nothing", async () => {

@@ -622,6 +622,7 @@ expect_out "^state: closed done$" "the chain closes the request"
 expect_out "^step verify: OK$" "verify recorded"
 expect_out "^step acceptance: OK$" "acceptance recorded"
 expect_out "^chain: done" "chain done"
+expect_no "later by hand" "a chain that ended adds nothing"
 expect_rc 0 "result F acceptance shows its output" st qa result "$idF" acceptance
 expect_out "^RESULT 06-acp-acceptance OK rc=0$" "acceptance's output"
 expect_rc 2 "chain on a closed request" st qa chain "$idF"
@@ -656,10 +657,14 @@ expect_out "^RESULT 05-verify FAIL rc=1$" "verify's output"
 [[ $(stepsum "$idG") == "$stepsG" ]] && ok || ko "result verify changed the steps' records"
 expect_rc 2 "result G acceptance before it ran" st qa result "$idG" acceptance
 expect_out "no output of acceptance yet" "acceptance has no output yet"
-expect_out "^chain: stopped: verify FAIL rc=1$" "chain says where it stopped"
+expect_out "^chain: stopped: verify FAIL rc=1 · at [0-9T:-]+Z$" "chain says where it stopped, and when"
+expect_no "later by hand" "a stop with nothing run after it adds nothing"
 expect_out "^state: active$" "the request waits for the operator"
 expect_rc 0 "verify G by hand" st qa verify "$idG"
 expect_rc 0 "acceptance G by hand" st qa step "$idG" acceptance
+# #1619: the stop stays as the chain wrote it, and the steps run by hand after it say their outcome now.
+expect_rc 0 "result G after the steps by hand" st qa result "$idG"
+expect_out "^chain: stopped: verify FAIL rc=1 · at [0-9T:-]+Z · later by hand: verify OK, acceptance OK$" "result: what ran after the stop"
 
 # A deploy whose outcome is still unknown: the chain waits CHAIN_WAIT, then stops without touching anything.
 expect_rc 0 "propose H" propose "$base" "$two"
@@ -706,7 +711,7 @@ grep -q "05-verify.sh $logI" "$T/kit.log" && ko "verify ran after a failed deplo
 grep -q "^rollback.sh" "$T/kit.log" && ko "a deploy that restarted nothing was rolled back" || ok
 expect_rc 0 "result I" st qa result "$idI"
 expect_out "^state: closed failed deploy$" "I closed by the deploy"
-expect_out "^chain: stopped: deploy FAIL$" "chain stopped on deploy"
+expect_out "^chain: stopped: deploy FAIL · at [0-9T:-]+Z$" "chain stopped on deploy"
 expect_line "notify: not sent: no notify-url on this host" "no notify-url: nothing sent, and result says so"
 
 # ── Accepting a failed verify (7P·2): the classification of steps/verify.out ──
@@ -984,7 +989,7 @@ expect_out "^state: closed accepted-with-failure verify$" "the new final state"
 expect_out "^step verify: FAIL rc=1$" "verify still FAIL"
 expect_out "^step acceptance: OK$" "acceptance OK"
 expect_out "^accepted: verify FAIL rc=1 · firmado por la persona \(mensaje 6001\) · [0-9T:-]+Z · bug #546$" "result: the accepted line"
-expect_out "^chain: done: deploy OK, verify FAIL rc=1 accepted by the owner \(bug #546\), acceptance OK$" "chain note"
+expect_out "^chain: done: deploy OK, verify FAIL rc=1 accepted by the owner \(bug #546\), acceptance OK · at [0-9T:-]+Z$" "chain note"
 expect_no "done$|verify: OK|step verify: OK|closed done" "result K never says done or verify OK"
 expect_rc 0 "result K accept" st qa result "$idK" accept
 expect_out "^record: accepted" "result accept: the record"
@@ -2057,6 +2062,107 @@ expect_rc 2 "diag log: no such request" st ro diag log 20261227T130000Z-abcdef01
 expect_rc 2 "diag log: a path, not a request id" st ro diag log "$LOG40" 04-deploy.out
 [[ $(rosnap) == "$before" ]] && ok || ko "diag wrote something: $(diff <(echo "$before") <(rosnap) | head -5)"
 
+# diag lab-log: the open lab's files (up's, or its newest run's), only with one open, only the list, never a link.
+LB=$T/labbase
+echo "ST_LAB_BASE=$LB" >>"$T/st-extra.sh"
+expect_rc 2 "diag lab-log without a lab" st ro diag lab-log up-boot.log
+expect_out "^ERROR lab: no lab is open$" "diag lab-log: needs an open lab"
+expect_rc 2 "diag lab-log without a file" st ro diag lab-log
+expect_out "^ERROR usage: diag lab-log <file> +\(files: up-restore.log up-boot.log backup.log .* restored-boot.log\)$" "diag lab-log: its list"
+for f in manifest-rows.txt snap-migrated.txt schema-before.jsonl db.sqlite .stlab base-image run-20261227T110000Z; do
+	expect_rc 2 "diag lab-log: $f is not on the list" st ro diag lab-log "$f"
+	expect_out "^ERROR usage: diag lab-log: $f is not one of" "diag lab-log: $f refusal"
+done
+expect_rc 2 "diag lab-log: a path" st ro diag lab-log ../up-boot.log
+expect_rc 2 "diag lab-result without a lab" st ro diag lab-result
+expect_out "^ERROR lab: no lab is open$" "diag lab-result: needs an open lab"
+expect_rc 2 "diag lab-result takes no argument" st ro diag lab-result out
+mkdir -p "$ROS/labs/ab"
+expect_rc 2 "diag lab-log: the lab has no directory" st ro diag lab-log up-boot.log
+expect_out "^ERROR diag: lab ab has no directory of the kit's in $LB$" "diag lab-log: no directory"
+mkdir -p "$LB" "$T/labelsewhere"
+ln -s "$T/labelsewhere" "$LB/stlab-ab"
+expect_rc 2 "diag lab-log: the lab's directory is a link" st ro diag lab-log up-boot.log
+rm "$LB/stlab-ab"
+mkdir -m 0755 "$LB/stlab-ab"
+echo ab >"$LB/stlab-ab/.stlab"
+printf 'boot %s\n' 1 2 3 4 5 6 >"$LB/stlab-ab/up-boot.log"
+echo 'JWT_SECRET=leakedvalue2' >>"$LB/stlab-ab/up-boot.log"
+expect_rc 2 "diag lab-log: a directory that is not 0700" st ro diag lab-log up-boot.log
+chmod 0700 "$LB/stlab-ab"
+echo cd >"$LB/stlab-ab/.stlab"
+expect_rc 2 "diag lab-log: a directory marked for another lab" st ro diag lab-log up-boot.log
+echo ab >"$LB/stlab-ab/.stlab"
+expect_rc 0 "diag lab-log up-boot.log" st ro diag lab-log up-boot.log
+expect_line "diag: $LB/stlab-ab/up-boot.log, last 5 lines" "diag lab-log: which file"
+expect_line "JWT_SECRET=[redacted]" "diag lab-log: through the filter"
+expect_no "boot 1|leakedvalue2" "diag lab-log: within the cap, no secret"
+ln -s /etc/hostname "$LB/stlab-ab/up-restore.log"
+expect_rc 2 "diag lab-log: a file on the list that is a link" st ro diag lab-log up-restore.log
+expect_out "^ERROR diag: no up-restore.log in $LB/stlab-ab$" "diag lab-log: link refused"
+expect_rc 2 "diag lab-log: a run's file before any run" st ro diag lab-log backup.log
+expect_out "^ERROR diag: lab ab has no run yet$" "diag lab-log: no run yet"
+mkdir "$LB/stlab-ab/run-20261227T100000Z" "$LB/stlab-ab/run-20261227T110000Z" "$T/labrun"
+echo 'old run' >"$LB/stlab-ab/run-20261227T100000Z/backup.log"
+echo 'new run' >"$LB/stlab-ab/run-20261227T110000Z/backup.log"
+echo 'linked run' >"$T/labrun/backup.log"
+ln -s "$T/labrun" "$LB/stlab-ab/run-20261227T120000Z"
+mkdir "$LB/stlab-ab/run-x"; echo 'odd run' >"$LB/stlab-ab/run-x/backup.log"
+ln -s /etc/hostname "$LB/stlab-ab/run-20261227T110000Z/restore.log"
+expect_rc 0 "diag lab-log backup.log" st ro diag lab-log backup.log
+expect_line "new run" "diag lab-log: the newest run's"
+expect_no "old run|linked run|odd run" "diag lab-log: no older, linked or misnamed run"
+expect_rc 2 "diag lab-log: a run's file that is a link" st ro diag lab-log restore.log
+expect_rc 2 "diag lab-log: a run's file not written yet" st ro diag lab-log invariants.txt
+expect_out "^ERROR diag: no invariants.txt in $LB/stlab-ab/run-20261227T110000Z$" "diag lab-log: names the run"
+# diag lab-result: st-ops's record of the newest `lab run` (labs/<name>/<UTC>-run/): outcome, then the end of out.
+expect_rc 2 "diag lab-result before any run" st ro diag lab-result
+expect_out "^ERROR diag: lab ab has no run yet$" "diag lab-result: no run yet"
+LR=$ROS/labs/ab
+mkdir "$LR/20261227T100000Z-up" "$LR/20261227T100100Z-run" "$LR/20261227T110000Z-run" "$T/labrec"
+echo OK >"$LR/20261227T100000Z-up/outcome"; echo 'up out' >"$LR/20261227T100000Z-up/out"
+echo OK >"$LR/20261227T100100Z-run/outcome"; echo 'old run out' >"$LR/20261227T100100Z-run/out"
+echo 'FAIL rc=1' >"$LR/20261227T110000Z-run/outcome"
+printf 'kit line %s\n' 1 2 3 4 5 >"$LR/20261227T110000Z-run/out"
+printf '%s\n' 'token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'RESULT lab FAIL rc=1' >>"$LR/20261227T110000Z-run/out"
+echo 'linked out' >"$T/labrec/out"; echo OK >"$T/labrec/outcome"
+ln -s "$T/labrec" "$LR/20261227T120000Z-run"
+expect_rc 0 "diag lab-result" st ro diag lab-result
+expect_line "diag: $LR/20261227T110000Z-run/outcome" "diag lab-result: the newest run's record"
+expect_line "FAIL rc=1" "diag lab-result: the outcome, whole"
+expect_line "diag: $LR/20261227T110000Z-run/out, last 5 lines" "diag lab-result: which out"
+expect_line "RESULT lab FAIL rc=1" "diag lab-result: the end of out"
+expect_line "token [redacted]" "diag lab-result: out through the filter"
+expect_out "^diag: cut at 5 lines|^kit line 3$" "diag lab-result: out within the cap"
+expect_no "kit line 1|ghp_|old run out|up out|linked out" "diag lab-result: within the cap, no older, up or linked record"
+rm "$LR/20261227T110000Z-run/outcome"
+expect_rc 0 "diag lab-result of a run not ended" st ro diag lab-result
+expect_line "diag: $LR/20261227T110000Z-run: no outcome (the run has not ended)" "diag lab-result: a run still going"
+ln -s /etc/hostname "$LR/20261227T110000Z-run/outcome"
+expect_rc 2 "diag lab-result: an outcome that is a link" st ro diag lab-result
+rm "$LR/20261227T110000Z-run/outcome"
+mv "$LR/20261227T110000Z-run/out" "$T/labrec/out2"; ln -s "$T/labrec/out2" "$LR/20261227T110000Z-run/out"
+expect_rc 2 "diag lab-result: an out that is a link" st ro diag lab-result
+expect_out "^ERROR diag: no out in $LR/20261227T110000Z-run$" "diag lab-result: link refused"
+rm -r "$ROS/labs" "$LB" "$T/labelsewhere" "$T/labrun" "$T/labrec"
+echo "ST_OPS_STATE=$ROS" >"$T/st-extra.sh"
+
+# status: the newest release deployed and whether it may still go back (release_state, as kit-update reads it).
+expect_rc 0 "status without a deployed release" st ro status
+expect_line "last-deployed: none" "status: no release deployed"
+mkdir "$ROS/requests/$ID40/steps" "$ROS/requests/$ID40/steps/deploy.started"
+echo OK >"$ROS/requests/$ID40/steps/deploy"
+expect_rc 0 "status with an open release" st ro status
+expect_line "last-deployed: $ID40 open" "status: the newest deployed (not the newest request), open"
+mkdir "$ROS/requests/$ID40/release-closed"
+expect_rc 0 "status with a closed release" st ro status
+expect_line "last-deployed: $ID40 closed" "status: closed by the owner"
+rmdir "$ROS/requests/$ID40/release-closed"
+mkdir "$ROS/requests/$ID40/rollback"
+expect_rc 0 "status with a rolled-back release" st ro status
+expect_line "last-deployed: $ID40 rolled-back" "status: rolled back"
+rm -r "$ROS/requests/$ID40/steps" "$ROS/requests/$ID40/rollback"
+
 # ── nightly-status ──
 expect_rc 2 "nightly-status without its keys" st ro nightly-status
 expect_out "^ERROR conf: nightly-status needs NIGHTLY_SCRIPT, NIGHTLY_STATUS and NIGHTLY_MAX_AGE" "nightly-status: the host's values"
@@ -2335,7 +2441,7 @@ run 1 "chain A: the backend did not come back" st qa chain "$idA"
 [[ $(grep '^rollback.sh' "$T/kit.log") == "rollback.sh --auto $logA" ]] && ok || ko "the chain runs rollback.sh --auto on the LOG: $(cat "$T/kit.log")"
 run 0 "result A" st qa result "$idA"
 expect_out "^rollback: OK · automática \(backend caído\) · firmado por la persona \(mensaje $mA\)" "the automatic rollback is recorded, signed by the enabling OK"
-expect_line "chain: stopped: the backend did not come back; automatically rolled back: OK" "chain note"
+expect_out "^chain: stopped: the backend did not come back; automatically rolled back: OK · at [0-9T:-]+Z$" "chain note"
 expect_out "^notify: sent \(HTTP 200\)" "the notice was sent"
 [[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; vuelta automática hecha" ]] && ok || ko "notice text: $(cat "$T/curl.data")"
 [[ $(cat "$T/curl.k") == "url = \"$NURL\"" ]] && ok || ko "the URL reaches curl as its config: $(cat "$T/curl.k")"
@@ -2355,7 +2461,7 @@ deploy_fails "$idB" "deploy-started.txt backend-down.txt"
 run 1 "chain B: the backend did not come back, automatic rollback not enabled" st qa chain "$idB"
 grep -q '^rollback.sh' "$T/kit.log" && ko "an OK that did not enable it rolled back" || ok
 run 0 "result B" st qa result "$idB"
-expect_line "chain: stopped: the backend did not come back; no automatic rollback (not enabled)" "not enabled"
+expect_out "^chain: stopped: the backend did not come back; no automatic rollback \(not enabled\) · at [0-9T:-]+Z$" "not enabled"
 [[ $(cat "$T/curl.data") == "Shared Terminal r7: el backend no volvió; sin vuelta automática (no habilitada): decide la persona" ]] && ok || ko "notice B: $(cat "$T/curl.data")"
 # Enabled, then a later restore-test without the evidence: disabled.
 release_ev | st qa propose >"$T/out" 2>&1
@@ -2372,7 +2478,7 @@ deploy_fails "$idC" "deploy-started.txt backend-down.txt"
 run 1 "chain C: enabled on an evidence that is gone" st qa chain "$idC"
 grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back without the evidence" || ok
 run 0 "result C" st qa result "$idC"
-expect_line "chain: stopped: the backend did not come back; no automatic rollback (the evidence it was enabled on is gone)" "evidence gone"
+expect_out "^chain: stopped: the backend did not come back; no automatic rollback \(the evidence it was enabled on is gone\) · at [0-9T:-]+Z$" "evidence gone"
 # Enabled, but 04 restarted nothing, or the backend came back: not the case the automatic rollback is for.
 for files in "" "deploy-started.txt"; do
 	release_ev | st qa propose >"$T/out" 2>&1
@@ -2388,7 +2494,7 @@ for files in "" "deploy-started.txt"; do
 	grep -q '^rollback.sh' "$T/kit.log" && ko "rolled back a backend not reported down [$files]" || ok
 done
 run 0 "result D" st qa result "$idD"
-expect_line "chain: stopped: deploy FAIL after the restart" "the backend came back: the owner decides"
+expect_out "^chain: stopped: deploy FAIL after the restart · at [0-9T:-]+Z$" "the backend came back: the owner decides"
 # A chain that ends: its notice. The notify-url as the host keeps it, or refused without curl (on A: a stopped chain
 # is repeatable).
 release_ev | st qa propose >"$T/out" 2>&1
