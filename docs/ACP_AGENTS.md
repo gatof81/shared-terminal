@@ -579,6 +579,15 @@ work's first message — never by the runner, which fails a message whose direct
   session runs (409 `execution-ended`); close/clean of a work outside its project is 404
   `work-not-found` (#295).
 - `GET /api/acp/works` (`st work list`): the person sees all; an agent its own and its project's.
+  Each work says where it started: `baseSha` and `baseRef`, the ref its creation resolved (v67,
+  #1716; null for a work of before). `?git=1` (what `st work list` and `st status` ask) adds `git`,
+  what its worktree is on now, read in its agent's container (`HEADS`: one exec per agent, 10 s,
+  **no fetch**, so the distance is to origin as last fetched): `head`, `headBranch` (null =
+  detached), `reference` (the project's reference branch through `reference.sh`; null when it does
+  not resolve) and `ahead`/`behind` against `origin/<reference>`. `git: null` = nothing could be
+  read (the agent's session stopped, no worktree: `cleaned`, `creating`); the list never fails for
+  it. `st work list` and the work of each line of `st status` print the base, the age («creado hace
+  …»), HEAD (its branch when it is not `work/<id>`) and the distance.
 - **Ports.** The protocol tells the agent to use only its range and to check with
   `st port check <port>` that the listener is its own process — an HTTP 200 proves nothing. From
   `/proc` (the socket's inode in `/proc/net/tcp{,6}`, then the process holding it): exit 0 when that
@@ -614,12 +623,17 @@ work's first message — never by the runner, which fails a message whose direct
   `cleanup-pending`; explicit only, never automatic). Any doubt ⇒ nothing removed, state
   `cleanup-pending` with the reasons in `note` and a 409 listing them all: a message of it pending
   or running; a process with its cwd in the worktree or `ST_WORK=<id>` in its environment (an
-  unreadable one counts); `git status --porcelain` not empty; the branch tip neither reachable from a
-  remote-tracking ref, nor listed by `git ls-remote origin` (a squash-merged PR's `refs/pull/N/head`),
-  nor still the base (a failing `ls-remote` is a doubt); the worktree's HEAD not on `work/<id>`
-  (detached or another branch: its commits would lose their only ref); a rebase, merge, cherry-pick
-  or revert stopped half-way in the worktree's git dir; an ignored path that is not a
-  `node_modules/` or `dist/` directory (`--ignored=matching`; the list is fixed). Then
+  unreadable one counts); `git status --porcelain` not empty; a commit that is not safe — the tip of `work/<id>`, and
+  HEAD's commit when HEAD is anywhere else (the PR's branch the agent moved to, or detached) — where
+  safe (#1720) is: still the base, reachable from a remote-tracking ref, listed by
+  `git ls-remote origin` (a squash-merged PR's `refs/pull/N/head`; a failing `ls-remote` is a
+  doubt), or **integrated**: `git merge-tree --write-tree origin/<reference> <commit>` exits 0 with
+  exactly the reference's tree (a `work/<id>` never pushed whose content went in by squash; the
+  reference through `reference.sh`, no fetch; a conflict, an error or a reference that does not
+  resolve is «does not apply», never «safe»), and the reason names the commit and the branch that is
+  neither; a rebase, merge, cherry-pick or revert stopped half-way in the worktree's git dir; an
+  ignored path that is not a `node_modules/`, `dist/`, `test-results/` or `playwright-report/`
+  directory (`--ignored=matching`; the list is fixed: a `.env` or `coverage/` holds it). Then
   `git worktree remove` WITHOUT `--force` ⇒ `cleaned`. A process that is the agent's own ACP session
   in the work — its Claude process and the MCP servers it started, in the runner's process group up
   to `…/st/runner.mjs` (a shell the agent started leads a group of its own and never is) — is a doubt

@@ -409,7 +409,23 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 			// Another project's agent: a name only, left out.
 			{ name: "otro", projectId: "p2" },
 		]);
-		fixtures.set("/api/acp/works", [{ id: "e6-status", branch: "work/e6-status" }]);
+		fixtures.set("/api/acp/works?git=1", [
+			{
+				id: "e6-status",
+				branch: "work/e6-status",
+				state: "active",
+				baseSha: "14e61e83aaaa",
+				baseRef: "origin/main",
+				createdAt: new Date(Date.now() - 3 * 3600_000).toISOString(),
+				git: {
+					head: "bbbbbbbb1234",
+					headBranch: "work/e6-status",
+					reference: "main",
+					ahead: 2,
+					behind: 0,
+				},
+			},
+		]);
 		fixtures.set("/api/acp/tasks", {
 			open: [
 				{
@@ -435,7 +451,7 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 		expect(r.out.split("\n")).toEqual([
 			"@dev (vos)",
 			"  checkout principal: atrasado · 3 commits detrás de origin/main (aaaaaaaa)",
-			"  corre #7543 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · trabajo e6-status · rama work/e6-status · desde 2026-12-14 22:40 UTC",
+			"  corre #7543 · tarea #508 «Estado visible entre sesiones» · PRs #1181 · trabajo e6-status · rama work/e6-status · base origin/main @ 14e61e83 · creado hace 3 h · HEAD bbbbbbbb · 2 adelante y 0 atrás de origin/main · desde 2026-12-14 22:40 UTC",
 			"    nota del agente, sin verificar (@dev, mensaje #7540, 2026-12-14 22:30 UTC):",
 			"      Decisiones: a",
 			"      Descartado: b",
@@ -462,12 +478,67 @@ describe("st status (inv-sesiones-slots §1.7)", () => {
 				],
 			},
 		]);
-		fixtures.set("/api/acp/works", []);
+		fixtures.set("/api/acp/works?git=1", []);
 		const r = await st("status");
 		expect(r.code).toBe(0);
 		expect(r.out).toBe(
 			"@dev (vos)\n  checkout principal: desconocido · todavía no se comprobó\n  corre #1 · tarea #9 · checkout principal · desde 2026-12-14 22:40 UTC\n",
 		);
+	});
+});
+
+describe("st work list (#1716)", () => {
+	it("each work: its base and age, its HEAD and the distance to the reference; without data, said", async () => {
+		const at = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+		const w = { agent: "dev", portBase: 20000, note: null, baseSha: "14e61e83aaaa" };
+		fixtures.set("/api/acp/works?git=1", [
+			{
+				...w,
+				id: "pr",
+				state: "closed",
+				branch: "work/pr",
+				baseRef: "origin/main",
+				createdAt: at(50),
+				git: { head: "cccccccc1234", headBranch: "fix/x", reference: "main", ahead: 1, behind: 4 },
+			},
+			{
+				...w,
+				id: "suelto",
+				state: "active",
+				branch: "work/suelto",
+				baseRef: null,
+				createdAt: at(0),
+				git: { head: "dddddddd1234", headBranch: null, reference: null, ahead: null, behind: null },
+			},
+			{
+				...w,
+				id: "parado",
+				state: "active",
+				branch: "work/parado",
+				baseRef: "v1",
+				createdAt: at(1),
+				git: null,
+			},
+			{
+				...w,
+				id: "viejo",
+				state: "cleaned",
+				branch: "work/viejo",
+				baseRef: null,
+				createdAt: at(1),
+				git: null,
+			},
+		]);
+		const r = await st("work", "list");
+		expect(r.code).toBe(0);
+		expect(seen).toContain("GET /api/acp/works?git=1");
+		expect(r.out.split("\n")).toEqual([
+			"pr · @dev · closed · rama work/pr · puertos 20000–20099 · base origin/main @ 14e61e83 · creado hace 2 d · HEAD fix/x @ cccccccc · 1 adelante y 4 atrás de origin/main",
+			"suelto · @dev · active · rama work/suelto · puertos 20000–20099 · base 14e61e83 · creado hace 0 min · HEAD detached @ dddddddd · sin rama de referencia",
+			"parado · @dev · active · rama work/parado · puertos 20000–20099 · base v1 @ 14e61e83 · creado hace 1 h · HEAD sin datos (sesión del agente parada o sin worktree)",
+			"viejo · @dev · cleaned · rama work/viejo · puertos 20000–20099 · base 14e61e83 · creado hace 1 h",
+			"",
+		]);
 	});
 });
 

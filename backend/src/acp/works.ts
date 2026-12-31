@@ -43,6 +43,8 @@ const PORT_SPAN = 100;
 /** The last block (…+99 = 59999): a work never gets a port past 60000. */
 const PORT_LAST_BLOCK = 59900;
 const EXEC_TIMEOUT_MS = 90_000;
+/** A list waits this long for each agent's container, not a creation's 90 s. */
+const HEADS_TIMEOUT_MS = 10_000;
 const SESSION_CLOSING =
 	"la sesión del agente en este trabajo se está cerrando; repetí st work clean en unos segundos";
 
@@ -57,6 +59,8 @@ export interface WorkRow {
 	conversation_id: string | null;
 	branch: string;
 	base_sha: string | null;
+	/** The ref it started from, as PREFLIGHT resolved it (v67, #1716); NULL = before v67, or unknown. */
+	base_ref: string | null;
 	port_base: number;
 	state: WorkState;
 	note: string | null;
@@ -65,6 +69,18 @@ export interface WorkRow {
 	created_at: string;
 	closed_at: string | null;
 	cleaned_at: string | null;
+}
+
+/** What a work's worktree is on now (HEADS, #1716). */
+export interface WorkGit {
+	head: string;
+	/** Its branch; null = detached. */
+	headBranch: string | null;
+	/** The project's reference branch on origin; null = it did not resolve. */
+	reference: string | null;
+	/** Commits of HEAD not in origin/<reference>, and the reverse; null = no reference. */
+	ahead: number | null;
+	behind: number | null;
 }
 
 /** A refusal with its HTTP status, error code and what the caller needs to act on it. */
@@ -123,16 +139,44 @@ fi
 top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
 br=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null)
 if [ "$top" = "$dir" ] && [ "$br" = "work/$id" ]; then echo state=ok; echo "sha=$(git -C "$dir" rev-parse HEAD)"; else echo state=other; fi`;
-// Ignored paths a cleaning may lose: regenerable build output only. Fixed list
-// (D8): anything else ignored — a .env, test results, screenshots — holds it.
-const REGENERABLE = ["node_modules", "dist"];
-// Every check of a cleaning ($3 = "remove": and, with no reason, the removal).
-// One `reason=` line per doubt; any doubt ⇒ nothing is removed. Processes: one
-// with its cwd in the worktree or ST_WORK=<id> in its environment (the work's
-// ACP session, a server it left) — and one that cannot be read is a doubt too.
-// Commits: the branch tip reachable from a local remote-tracking ref, or listed
-// by `git ls-remote origin` (refs/pull/N/head survives a squash merge whose
-// branch was deleted), or still the base. Ignored paths with --ignored=matching:
+// What each work's worktree is on now (#1716), for `st work list` and
+// `st status`: $1 = the project's reference branch (reference.sh, the same
+// resolution as PREFLIGHT), then the ids. One `work=<id> <HEAD sha> <branch|->
+// <behind|-> <ahead|->` line per worktree that is really there, and `ref=` when
+// the reference resolves. No fetch: the distance is to origin as last fetched
+// (a list must not hit the network on every call). A directory that is not the
+// work's own worktree would answer with the main checkout's HEAD: skipped.
+export const HEADS = `${REFERENCE}named=$1
+shift
+cd ${ws} || exit 3
+if reference "$named"; then echo "ref=$reference"; else ref=; fi
+for id; do
+	dir=${ws}/.st/ctx/$id
+	[ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" = "$dir" ] || continue
+	h=$(git -C "$dir" rev-parse --verify --quiet HEAD) || continue
+	b=$(git -C "$dir" symbolic-ref --quiet --short HEAD) || b=-
+	d="- -"
+	if [ -n "$ref" ]; then d=$(git -C "$dir" rev-list --left-right --count "$ref...$h" 2>/dev/null) || d="- -"; fi
+	echo "work=$id $h $b $d"
+done`;
+// Ignored paths a cleaning may lose: regenerable output only — the build's and
+// Playwright's (a run makes them again, #1720). Fixed list (D8): anything else
+// ignored — a .env, coverage/, screenshots — holds it.
+const REGENERABLE = ["node_modules", "dist", "test-results", "playwright-report"];
+// Every check of a cleaning ($3 = "remove": and, with no reason, the removal;
+// $4 = the project's reference branch, for reference.sh). One `reason=` line
+// per doubt; any doubt ⇒ nothing is removed. Processes: one with its cwd in the
+// worktree or ST_WORK=<id> in its environment (the work's ACP session, a
+// server it left) — and one that cannot be read is a doubt too.
+// Commits (#1720): the tip of work/<id>, and HEAD's commit when HEAD is
+// anywhere else, must each be safe — still the base, reachable from a local
+// remote-tracking ref, listed by `git ls-remote origin` (refs/pull/N/head
+// survives a squash merge whose branch was deleted), or integrated: merging it
+// into origin/<reference> changes nothing (`merge-tree --write-tree` exits 0
+// AND its tree is the reference's own) — a work/<id> never pushed whose
+// content went in by squash. Only that exact result counts: a conflict, an
+// error or a reference that does not resolve is «does not apply», never
+// «safe». No fetch: a stale reference can only refuse. Ignored paths with --ignored=matching:
 // each ignored path itself, never a parent directory that only holds ignored
 // content (the default mode would report `web/` for `web/dist/`).
 // The agent's own ACP session in the work (#507) is told apart: its Claude
@@ -143,7 +187,7 @@ const REGENERABLE = ["node_modules", "dist"];
 // one that ends by itself once the slot closes the session of a closed work.
 // `git worktree remove` WITHOUT --force;
 // branch, ACP session file and transcript stay.
-export const CLEAN = String.raw`id=$1 base=$2 mode=$3 dir=${ws}/.st/ctx/$1
+export const CLEAN = String.raw`${REFERENCE}id=$1 base=$2 mode=$3 named=$4 dir=${ws}/.st/ctx/$1
 cd ${ws} || exit 3
 [ -e "$dir" ] || { echo absent; exit 0; }
 bad=0
@@ -177,19 +221,33 @@ for p in /proc/[0-9]*; do
 done
 st=$(git -C "$dir" status --porcelain 2>/dev/null) || r "git status falló"
 [ -n "$st" ] && r "cambios sin commitear: $(printf '%s\n' "$st" | head -5 | tr '\n' ' ')"
-if tip=$(git rev-parse --verify --quiet "refs/heads/work/$id"); then
-	if [ "$tip" != "$base" ] && [ -z "$(git for-each-ref --count=1 --contains "$tip" refs/remotes)" ]; then
-		if ls=$(timeout 30 git ls-remote origin 2>/dev/null); then
-			printf '%s\n' "$ls" | grep -q "^$tip[[:space:]]" || r "commits sin publicar: la punta de work/$id ($tip) no está en ninguna ref remota"
-		else r "git ls-remote origin falló: no se puede comprobar que los commits estén publicados"; fi
-	fi
+if reference "$named"; then rtree=$(git rev-parse --verify --quiet "$ref^{tree}") rname=origin/$reference
+else rtree= rname="la rama de referencia (no se resolvió)"; fi
+lsok=
+# safe <sha> <what>: 0, or a reason naming what is neither published nor integrated.
+safe() {
+	[ "$1" = "$base" ] && return 0
+	[ -n "$(git for-each-ref --count=1 --contains "$1" refs/remotes)" ] && return 0
+	if [ -n "$rtree" ] && t=$(git merge-tree --write-tree "$ref" "$1" 2>/dev/null) && [ "$t" = "$rtree" ]; then return 0; fi
+	if [ -z "$lsok" ]; then if ls=$(timeout 30 git ls-remote origin 2>/dev/null); then lsok=yes; else lsok=no; fi; fi
+	if [ "$lsok" = no ]; then r "git ls-remote origin falló: no se puede comprobar que $2 ($1) esté publicada"; return 1; fi
+	printf '%s\n' "$ls" | grep -q "^$1[[:space:]]" && return 0
+	r "commits sin publicar ni integrar: $2 ($1) no está en ninguna ref remota ni su contenido en $rname"
+	return 1
+}
+if tip=$(git rev-parse --verify --quiet "refs/heads/work/$id"); then safe "$tip" "la punta de work/$id"
 else r "no existe la rama work/$id"; fi
 # HEAD and the in-progress operations live in the worktree's own git dir, which
-# the remove deletes: a detached HEAD (or another branch) with commits of its
-# own, or a rebase/merge stopped half-way, passes every check above (the status
-# is clean, the branch tip untouched) and would lose them with no ref left.
-hd=$(git -C "$dir" symbolic-ref --quiet HEAD 2>/dev/null)
-[ "$hd" = "refs/heads/work/$id" ] || r "HEAD no está en work/$id: $( [ -n "$hd" ] && echo "$hd" || echo "detached en $(git -C "$dir" rev-parse --short HEAD 2>/dev/null)")"
+# the remove deletes. HEAD elsewhere — the PR's branch the agent moved to, or
+# detached — passes only when its commit is safe too (a detached one would
+# lose its only ref). A rebase/merge stopped half-way passes every check above
+# (the status is clean, the branch tip untouched) and would lose its state.
+hd=$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null)
+if [ "$hd" != "work/$id" ]; then
+	if h=$(git -C "$dir" rev-parse --verify --quiet HEAD); then
+		if [ -n "$hd" ]; then safe "$h" "la punta de $hd, donde está HEAD"; else safe "$h" "HEAD detached"; fi
+	else r "HEAD no está en work/$id y no se puede leer"; fi
+fi
 if gd=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null); then
 	for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
 		[ -e "$gd/$f" ] && r "operación de git a medias en el trabajo: $f"
@@ -312,7 +370,7 @@ export class AcpWorks {
 		// The ref the worktree started from, as resolved (with no base: the
 		// project's reference, origin/<it>; with none and no origin/HEAD, the
 		// main checkout's HEAD): said in the answer.
-		const resolved = pre.get("base")?.[0];
+		const resolved = pre.get("base")?.[0] ?? null;
 		if (!sha) throw new WorkError(500, "preflight-failed");
 
 		if (!row) {
@@ -332,15 +390,24 @@ export class AcpWorks {
 		} catch (err) {
 			logger.warn(`[acp] work ${id} of @${target.name}: worktree add: ${(err as Error).message}`);
 		}
-		if (ok) return { work: await this.activate(row, sha), created: true, base: resolved };
+		if (ok)
+			return {
+				work: await this.activate(row, sha, resolved),
+				created: true,
+				base: resolved ?? undefined,
+			};
 		const seen = await this.inspect(sh, id).catch(() => ({ state: "unknown", sha: null }));
 		if (seen.state === "ok")
-			return { work: await this.activate(row, seen.sha), created: true, base: resolved };
+			return {
+				work: await this.activate(row, seen.sha, resolved),
+				created: true,
+				base: resolved ?? undefined,
+			};
 		throw this.incomplete(row, seen.state);
 	}
 
 	/** Runs one of the fixed scripts in the agent's container; null if it is not running. */
-	private async shell(target: AgentRow): Promise<Shell | null> {
+	private async shell(target: AgentRow, timeoutMs = EXEC_TIMEOUT_MS): Promise<Shell | null> {
 		const containerId = await this.docker.runningContainerId(
 			`st-${target.session_id.slice(0, 12)}`,
 		);
@@ -349,7 +416,7 @@ export class AcpWorks {
 			this.docker.execCapture(target.session_id, ["sh", "-c", script, "sh", ...args], {
 				containerId,
 				maxBytes: 16 * 1024,
-				timeoutMs: EXEC_TIMEOUT_MS,
+				timeoutMs,
 				env: { GIT_TERMINAL_PROMPT: "0" },
 			});
 	}
@@ -424,7 +491,9 @@ export class AcpWorks {
 		if (!sh) reasons.push("la sesión del agente no está corriendo: no se puede comprobar");
 		else {
 			try {
-				const res = await sh(CLEAN, w.id, w.base_sha ?? "", reasons.length ? "check" : "remove");
+				const named = await projectReferenceBranch(w.owner_user_id, target.project_id);
+				const mode = reasons.length ? "check" : "remove";
+				const res = await sh(CLEAN, w.id, w.base_sha ?? "", mode, named);
 				const out = parse(res.stdout);
 				reasons.push(...(out.get("reason") ?? []));
 				session = out.get("session") ?? [];
@@ -470,6 +539,57 @@ export class AcpWorks {
 		throw new WorkError(409, closing ? "session-closing" : "cleanup-pending", { reasons: said });
 	}
 
+	/**
+	 * What each listed work's worktree is on now (HEADS), by agent, one exec per
+	 * agent's container — or nothing for a work whose agent is not running or
+	 * whose answer did not come (a list never fails for it). Only the states
+	 * that may still have a worktree are asked about.
+	 */
+	async heads(
+		ownerUserId: string,
+		rows: readonly WorkRow[],
+		agents: readonly AgentRow[],
+	): Promise<Map<string, WorkGit>> {
+		const found = new Map<string, WorkGit>();
+		const byAgent = new Map<string, string[]>();
+		for (const w of rows)
+			if (w.state === "active" || w.state === "closed" || w.state === "cleanup-pending")
+				byAgent.set(w.agent_id, [...(byAgent.get(w.agent_id) ?? []), w.id]);
+		const redact = await redactorFor(ownerUserId);
+		await Promise.all(
+			[...byAgent].map(async ([agentId, ids]) => {
+				const agent = agents.find((a) => a.agent_id === agentId);
+				if (!agent) return;
+				try {
+					const sh = await this.shell(agent, HEADS_TIMEOUT_MS);
+					if (!sh) return;
+					const named = await projectReferenceBranch(ownerUserId, agent.project_id);
+					const out = parse((await sh(HEADS, named, ...ids)).stdout);
+					// What the agent's container says is shown to agents: a HEAD that is
+					// not a full sha is not one (the line is skipped), and names pass
+					// through the redactor like any text from there.
+					const ref = out.get("ref")?.[0];
+					const reference = ref ? redact(ref) : null;
+					for (const line of out.get("work") ?? []) {
+						const [id, head, branch, behind, ahead] = line.split(/\s+/);
+						if (!id || !head || !ids.includes(id) || !/^[0-9a-f]{40}$/.test(head)) continue;
+						const n = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : null);
+						found.set(id, {
+							head,
+							headBranch: branch && branch !== "-" ? redact(branch) : null,
+							reference,
+							ahead: n(ahead),
+							behind: n(behind),
+						});
+					}
+				} catch (err) {
+					logger.warn(`[acp] works of @${agent.name}: heads: ${(err as Error).message}`);
+				}
+			}),
+		);
+		return found;
+	}
+
 	private async inspect(sh: Shell, id: string): Promise<{ state: string; sha: string | null }> {
 		const r = await sh(INSPECT, id);
 		const out = parse(r.stdout);
@@ -495,11 +615,15 @@ export class AcpWorks {
 		return new WorkError(409, "work-incomplete", { state: "creating", found, note });
 	}
 
-	private async activate(row: WorkRow, sha: string | null): Promise<WorkRow> {
+	private async activate(
+		row: WorkRow,
+		sha: string | null,
+		baseRef: string | null = null,
+	): Promise<WorkRow> {
 		const r = await dbQuery<WorkRow>(
-			`UPDATE agent_works SET state = 'active', base_sha = COALESCE(base_sha, ?), note = NULL
+			`UPDATE agent_works SET state = 'active', base_sha = COALESCE(base_sha, ?), base_ref = COALESCE(base_ref, ?), note = NULL
 			 WHERE owner_user_id = ? AND id = ? AND state IN ('creating', 'active') RETURNING *`,
-			[sha, row.owner_user_id, row.id],
+			[sha, baseRef, row.owner_user_id, row.id],
 		);
 		const w = r.results[0];
 		if (!w)
@@ -560,8 +684,12 @@ export class AcpWorks {
 	}
 }
 
-/** What the API shows of a work. */
-export function workView(w: WorkRow & { agent?: string }) {
+/**
+ * What the API shows of a work. `git` (only when asked: GET /works?git=1):
+ * what HEADS found, or null when nothing could be read (its agent stopped, no
+ * worktree any more).
+ */
+export function workView(w: WorkRow & { agent?: string }, git?: WorkGit | null) {
 	return {
 		id: w.id,
 		agent: w.agent,
@@ -570,6 +698,7 @@ export function workView(w: WorkRow & { agent?: string }) {
 		branch: w.branch,
 		dir: workDir(w.id),
 		baseSha: w.base_sha,
+		baseRef: w.base_ref ?? null,
 		portBase: w.port_base,
 		state: w.state,
 		note: w.note,
@@ -577,5 +706,6 @@ export function workView(w: WorkRow & { agent?: string }) {
 		createdAt: w.created_at,
 		closedAt: w.closed_at,
 		cleanedAt: w.cleaned_at,
+		...(git !== undefined ? { git } : {}),
 	};
 }

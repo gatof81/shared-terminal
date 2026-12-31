@@ -308,8 +308,26 @@ if ([cmd, ...beforeSep].some((a) => a === "--help" || a === "-h")) {
 if (process.env.ST_PROFILE === "manager" && PAGED.has(cmd === "task" || cmd === "know" ? `${cmd} ${args[0]}` : cmd)) pageOutput();
 
 const workLine = (w) =>
-
-	`${w.id} · @${w.agent} · ${w.state} · rama ${w.branch} · puertos ${w.portBase}–${w.portBase + 99}${w.note ? ` · ${w.note}` : ""}`;
+	`${w.id} · @${w.agent} · ${w.state} · rama ${w.branch} · puertos ${w.portBase}–${w.portBase + 99}${workGit(w)}${w.note ? ` · ${w.note}` : ""}`;
+// Where a work started and where it is now (#1716): the base (the ref it was
+// created from and its commit) and its age, from the database; HEAD and the
+// distance to the project's reference branch, read by the backend in the
+// agent's container (GET /works?git=1, no fetch: origin as last fetched).
+const ago = (iso) => {
+	const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+	return min < 60 ? `hace ${min} min` : min < 48 * 60 ? `hace ${Math.round(min / 60)} h` : `hace ${Math.round(min / 1440)} d`;
+};
+function workGit(w) {
+	const parts = [];
+	if (w.baseSha) parts.push(`base ${w.baseRef ? `${w.baseRef} @ ` : ""}${w.baseSha.slice(0, 8)}`);
+	if (w.createdAt) parts.push(`creado ${ago(w.createdAt)}`);
+	const g = w.git;
+	if (g) {
+		parts.push(`HEAD ${g.headBranch ? (g.headBranch === w.branch ? "" : `${g.headBranch} @ `) : "detached @ "}${g.head.slice(0, 8)}`);
+		parts.push(g.reference && g.ahead !== null ? `${g.ahead} adelante y ${g.behind} atrás de origin/${g.reference}` : "sin rama de referencia");
+	} else if (g === null && ["active", "closed", "cleanup-pending"].includes(w.state)) parts.push("HEAD sin datos (sesión del agente parada o sin worktree)");
+	return parts.length ? ` · ${parts.join(" · ")}` : "";
+}
 
 if (cmd === "send") {
 	const [work, rest0] = option(args, "--work");
@@ -350,9 +368,9 @@ if (cmd === "send") {
 	const [base, rest] = option(args.slice(1), "--base");
 	if (rest.length !== 2) usage();
 	const w = await call("POST", "/works", { agent: rest[0], id: rest[1], ...(base ? { base } : {}) });
-	console.log(`trabajo ${workLine(w)} · base ${w.base ? `${w.base} @ ` : ""}${w.baseSha}`);
+	console.log(`trabajo ${workLine({ ...w, baseRef: w.baseRef ?? w.base })}`);
 } else if (cmd === "work" && args[0] === "list") {
-	const all = await call("GET", "/works");
+	const all = await call("GET", "/works?git=1");
 	if (!all.length) console.log("no hay trabajos");
 	for (const w of all) console.log(workLine(w));
 } else if (cmd === "work" && (args[0] === "close" || args[0] === "clean") && args[1]) {
@@ -723,8 +741,8 @@ async function maybe(path) {
 }
 async function status() {
 	const me = process.env.ST_AGENT;
-	const [all, works, board] = await Promise.all([call("GET", "/agents"), call("GET", "/works"), maybe("/tasks")]);
-	const branchOf = new Map(works.map((w) => [w.id, w.branch]));
+	const [all, works, board] = await Promise.all([call("GET", "/agents"), call("GET", "/works?git=1"), maybe("/tasks")]);
+	const workOf = new Map(works.map((w) => [w.id, w]));
 	const tasks = new Map([...(board?.open ?? []), ...(board?.done ?? [])].map((t) => [t.id, t]));
 	const at = (iso) => (iso ? ` · desde ${iso.slice(0, 16).replace("T", " ")} UTC` : "");
 	const taskText = (id) => {
@@ -734,7 +752,7 @@ async function status() {
 		return ` · tarea #${id}${t ? ` «${t.title}»` : ""}${prs.length ? ` · PRs ${prs.join(", ")}` : ""}`;
 	};
 	const where = (r) =>
-		r.work ? ` · trabajo ${r.work} · rama ${branchOf.get(r.work) ?? `work/${r.work}`}` : r.conversationId ? ` · conversación ${r.conversationId.slice(0, 8)}` : " · checkout principal";
+		r.work ? ` · trabajo ${r.work} · rama ${workOf.get(r.work)?.branch ?? `work/${r.work}`}${workOf.has(r.work) ? workGit(workOf.get(r.work)) : ""}` : r.conversationId ? ` · conversación ${r.conversationId.slice(0, 8)}` : " · checkout principal";
 	const ref = (r) => `#${r.id}${taskText(r.taskId)}${where(r)}${at(r.since)}`;
 	const full = all.filter((a) => Array.isArray(a.runningIn));
 	// You first, then your project's agents.

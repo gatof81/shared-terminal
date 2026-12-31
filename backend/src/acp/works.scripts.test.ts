@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CLEAN, CREATE, INSPECT, PREFLIGHT, WORKSPACE } from "./works.js";
+import { CLEAN, CREATE, HEADS, INSPECT, PREFLIGHT, WORKSPACE } from "./works.js";
 
 let root: string;
 let ws: string;
@@ -101,11 +101,42 @@ describe("works: container scripts", () => {
 	});
 });
 
+describe("works: what each worktree is on (#1716)", () => {
+	it("HEAD, its branch and the distance to the reference; detached, no reference, not a worktree", () => {
+		const base = git("-C", ws, "rev-parse", "origin/main");
+		run(CREATE, "cabeza", base);
+		run(CREATE, "suelta", base);
+		const dir = path.join(ws, ".st/ctx/cabeza");
+		git("-C", dir, "commit", "-q", "--allow-empty", "-m", "uno");
+		git("-C", dir, "commit", "-q", "--allow-empty", "-m", "dos");
+		git("-C", dir, "checkout", "-q", "-b", "fix/pr");
+		const head = git("-C", dir, "rev-parse", "HEAD");
+		git("-C", path.join(ws, ".st/ctx/suelta"), "checkout", "-q", "--detach");
+		mkdirSync(path.join(ws, ".st/ctx/hueco"), { recursive: true });
+		expect(run(HEADS, "", "cabeza", "suelta", "hueco", "no-hay").lines).toEqual([
+			"ref=main",
+			`work=cabeza ${head} fix/pr 0	2`,
+			`work=suelta ${base} - 0	0`,
+		]);
+		expect(run(HEADS, "no-esta", "cabeza").lines).toEqual([`work=cabeza ${head} fix/pr - -`]);
+		// Read only: nothing in the main checkout or the worktrees changed.
+		expect(git("-C", ws, "status", "--porcelain")).toBe("");
+		expect(git("-C", dir, "status", "--porcelain")).toBe("");
+	});
+});
+
 describe("works: the cleaning's checks", () => {
 	let sha = "";
 	const wt = (id: string) => path.join(ws, ".st/ctx", id);
-	const clean = (id: string, mode = "remove") => run(CLEAN, id, sha, mode).lines;
-	const reasons = (id: string) => clean(id, "check").filter((l) => l.startsWith("reason="));
+	const clean = (id: string, mode = "remove", named = "") => run(CLEAN, id, sha, mode, named).lines;
+	const reasons = (id: string, named = "") =>
+		clean(id, "check", named).filter((l) => l.startsWith("reason="));
+	const commitFile = (id: string, file: string, text: string) => {
+		writeFileSync(path.join(wt(id), file), text);
+		git("-C", wt(id), "add", file);
+		git("-C", wt(id), "commit", "-q", "-m", file);
+		return git("-C", wt(id), "rev-parse", "HEAD");
+	};
 	beforeAll(() => {
 		sha = git("-C", ws, "rev-parse", "origin/main");
 	});
@@ -117,7 +148,7 @@ describe("works: the cleaning's checks", () => {
 		expect(clean("limpio")).toEqual(["absent"]);
 	});
 
-	it("uncommitted changes, unpublished commits and ignored files other than node_modules/ and dist/ hold it", () => {
+	it("uncommitted changes, unpublished commits and ignored files other than node_modules/, dist/, test-results/ and playwright-report/ hold it", () => {
 		run(CREATE, "sucio", sha);
 		writeFileSync(path.join(wt("sucio"), "nuevo.txt"), "x");
 		expect(reasons("sucio")).toEqual([
@@ -129,14 +160,25 @@ describe("works: the cleaning's checks", () => {
 		// Published (any remote ref — here a PR-style one, no branch): preserved.
 		git("-C", wt("sucio"), "push", "-q", "origin", "HEAD:refs/pull/1/head");
 		expect(reasons("sucio")).toEqual([]);
-		writeFileSync(path.join(wt("sucio"), ".gitignore"), "node_modules/\ndist/\n.env\n");
+		writeFileSync(
+			path.join(wt("sucio"), ".gitignore"),
+			"node_modules/\ndist/\ntest-results/\nplaywright-report/\n.env\n",
+		);
 		git("-C", wt("sucio"), "add", ".gitignore");
 		git("-C", wt("sucio"), "commit", "-q", "-m", "ignores");
 		git("-C", wt("sucio"), "push", "-q", "origin", "HEAD:refs/pull/1/head");
-		for (const d of ["node_modules/a", "web/dist", "web/node_modules/b"])
+		for (const d of [
+			"node_modules/a",
+			"web/dist",
+			"web/node_modules/b",
+			"frontend/test-results/run-1",
+			"frontend/playwright-report",
+		])
 			mkdirSync(path.join(wt("sucio"), d), { recursive: true });
 		writeFileSync(path.join(wt("sucio"), "web/dist/x.js"), "x");
 		writeFileSync(path.join(wt("sucio"), "node_modules/a/i.js"), "x");
+		writeFileSync(path.join(wt("sucio"), "frontend/test-results/run-1/trace.zip"), "x");
+		writeFileSync(path.join(wt("sucio"), "frontend/playwright-report/index.html"), "x");
 		expect(reasons("sucio")).toEqual([]);
 		writeFileSync(path.join(wt("sucio"), ".env"), "SECRET=1");
 		expect(reasons("sucio")).toEqual([
@@ -147,14 +189,67 @@ describe("works: the cleaning's checks", () => {
 		expect(execFileSync("ls", ["-a", wt("sucio")]).toString()).toContain(".env");
 	});
 
-	it("a detached HEAD with a commit of its own holds it; the commit keeps its ref", () => {
+	it("a detached HEAD on a commit neither published nor integrated holds it; the commit keeps its ref", () => {
 		run(CREATE, "suelto", sha);
 		git("-C", wt("suelto"), "checkout", "-q", "--detach");
-		git("-C", wt("suelto"), "commit", "-q", "--allow-empty", "-m", "fuera de la rama");
-		const head = git("-C", wt("suelto"), "rev-parse", "--short", "HEAD");
-		expect(reasons("suelto")).toEqual([`reason=HEAD no está en work/suelto: detached en ${head}`]);
+		const head = commitFile("suelto", "fuera.txt", "fuera de la rama\n");
+		expect(reasons("suelto")).toEqual([
+			`reason=commits sin publicar ni integrar: HEAD detached (${head}) no está en ninguna ref remota ni su contenido en origin/main`,
+		]);
 		expect(clean("suelto")).not.toContain("removed");
-		expect(git("-C", wt("suelto"), "rev-parse", "--short", "HEAD")).toBe(head);
+		expect(git("-C", wt("suelto"), "rev-parse", "HEAD")).toBe(head);
+	});
+
+	// #1720: where a finished work's worktree really ends up.
+	it("HEAD on the PR's branch, published: removed; both branches stay", () => {
+		run(CREATE, "con-pr", sha);
+		git("-C", wt("con-pr"), "checkout", "-q", "-b", "fix/con-pr");
+		const head = commitFile("con-pr", "pr.txt", "pr\n");
+		git("-C", wt("con-pr"), "push", "-q", "origin", "fix/con-pr");
+		expect(clean("con-pr")).toEqual(["removed"]);
+		expect(git("-C", ws, "rev-parse", "fix/con-pr")).toBe(head);
+		expect(git("-C", ws, "rev-parse", "work/con-pr")).toBe(sha);
+	});
+
+	it("HEAD on a local branch neither published nor integrated: refused, naming the branch and its commit", () => {
+		run(CREATE, "local", sha);
+		git("-C", wt("local"), "checkout", "-q", "-b", "feat/solo-local");
+		const head = commitFile("local", "local.txt", "local\n");
+		expect(reasons("local")).toEqual([
+			`reason=commits sin publicar ni integrar: la punta de feat/solo-local, donde está HEAD (${head}) no está en ninguna ref remota ni su contenido en origin/main`,
+		]);
+		expect(clean("local")).not.toContain("removed");
+	});
+
+	it("work/<id> never pushed whose content went in by squash: removed — not with a reference that does not resolve", () => {
+		run(CREATE, "squash", sha);
+		const tip = commitFile("squash", "squash.txt", "por squash\n");
+		expect(reasons("squash")).toEqual([
+			`reason=commits sin publicar ni integrar: la punta de work/squash (${tip}) no está en ninguna ref remota ni su contenido en origin/main`,
+		]);
+		// The same content lands on main as another commit (a squash merge).
+		const seed = path.join(root, "seed");
+		git("-C", seed, "pull", "-q", "--ff-only", "origin", "main");
+		writeFileSync(path.join(seed, "squash.txt"), "por squash\n");
+		git("-C", seed, "add", "squash.txt");
+		git("-C", seed, "commit", "-q", "-m", "squash (#1)");
+		git("-C", seed, "push", "-q", "origin", "HEAD:main");
+		git("-C", ws, "fetch", "-q", "origin");
+		// A reference named that is not on origin: that criterion does not apply.
+		expect(reasons("squash", "no-esta")).toEqual([
+			`reason=commits sin publicar ni integrar: la punta de work/squash (${tip}) no está en ninguna ref remota ni su contenido en la rama de referencia (no se resolvió)`,
+		]);
+		expect(clean("squash", "remove", "no-esta")).not.toContain("removed");
+		expect(clean("squash")).toEqual(["removed"]);
+		expect(git("-C", ws, "rev-parse", "work/squash")).toBe(tip);
+	});
+
+	it("content that conflicts with the reference is never «integrated»", () => {
+		run(CREATE, "choca", sha);
+		const tip = commitFile("choca", "squash.txt", "otra cosa\n");
+		expect(reasons("choca")).toEqual([
+			`reason=commits sin publicar ni integrar: la punta de work/choca (${tip}) no está en ninguna ref remota ni su contenido en origin/main`,
+		]);
 	});
 
 	it("a rebase stopped half-way holds it", () => {
@@ -175,7 +270,7 @@ describe("works: the cleaning's checks", () => {
 		writeFileSync(path.join(wt("rebase"), "f.txt"), "b\n");
 		git("-C", wt("rebase"), "add", "f.txt");
 		expect(reasons("rebase")).toEqual([
-			expect.stringMatching(/^reason=HEAD no está en work\/rebase: detached en /),
+			expect.stringMatching(/^reason=commits sin publicar ni integrar: HEAD detached /),
 			"reason=operación de git a medias en el trabajo: rebase-merge",
 		]);
 		expect(clean("rebase")).not.toContain("removed");
