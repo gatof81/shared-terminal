@@ -59,7 +59,7 @@ if ! step "lab A up" "$HERE/lab-st.sh" up ||
 	echo "a lab did not come up: see $LOG" >&2
 	exit 1
 fi
-step "acp-acceptance" env ST="$ST_A" LAB_LOGIN=1 RESTART_CMD="docker restart $NAME_A-backend" node "$HERE/acp-acceptance.mjs"
+step "acp-acceptance" env ST="$ST_A" LAB_LOGIN=1 RESTART_CMD="docker restart $NAME_A-backend" node "$HERE/../../ops/kit/tools/acp-acceptance.mjs"
 step "tasks-acceptance" env ST="$ST_A" LAB_LOGIN=1 LAB_B_ST="http://127.0.0.1:$PORT_B" LAB_A_CONTAINER="$NAME_A-backend" LAB_B_CONTAINER=acplab2-backend node "$HERE/tasks-acceptance.mjs"
 step "slots-pilot" env ST="$ST_A" node "$HERE/slots-pilot.mjs"
 if [ -f "$HERE/../terminal/terminal-check.mjs" ]; then

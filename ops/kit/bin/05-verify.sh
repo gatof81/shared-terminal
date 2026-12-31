@@ -201,7 +201,7 @@ echo "── projects and ACP agents ──"
 chk "projects: list answers" "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: st_token=$T" "$API/api/projects")" 200 projects-list
 code=$(curl -s -o "$LOG/proj-del.txt" -w '%{http_code}' -X DELETE -H "Cookie: st_token=$T" "$API/api/projects/00000000-0000-4000-8000-000000000000")
 chk "projects: archive route mounted (unknown id ⇒ 404 project-not-found)" "$code $(grep -c 'project-not-found' "$LOG/proj-del.txt")" "404 1" projects-archive-route
-chk "/api/acp/agents = the agents in D1" "$(curl -s -H "Cookie: st_token=$T" "$API/api/acp/agents" | python3 -I -c 'import json,sys; print(sorted(a["name"] for a in json.load(sys.stdin)))')" "$(python3 -I -c 'import json,sys; print(sorted(r["name"] for r in json.loads(sys.argv[1])))' "$(cat "$LOG/acp-agents-before.txt")")" acp-agents-api
+chk "/api/acp/agents = the agents in the database" "$(curl -s -H "Cookie: st_token=$T" "$API/api/acp/agents" | python3 -I -c 'import json,sys; print(sorted(a["name"] for a in json.load(sys.stdin)))')" "$(python3 -I -c 'import json,sys; print(sorted(r["name"] for r in json.loads(sys.argv[1])))' "$(cat "$LOG/acp-agents-before.txt")")" acp-agents-api
 if [ -n "${R[ACP_DEFAULT_RUNTIME]-}" ]; then
 	chk "/api/acp/runtimes: default and available" "$(curl -s -H "Cookie: st_token=$T" "$API/api/acp/runtimes" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["default"], ",".join(sorted(d["available"])))')" "${R[ACP_DEFAULT_RUNTIME]} $(lst R ACP_RUNTIME | LC_ALL=C sort | tr '\n' ',' | sed 's/,$//')" acp-runtimes
 fi

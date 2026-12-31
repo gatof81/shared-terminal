@@ -59,43 +59,12 @@ stop() {
 	exit 1
 }
 
-# ── Identifiers ──────────────────────────────────────────────────────────────
-
-# is_uuid <value> — true for a lowercase canonical UUID (what the database stores).
-is_uuid() {
-	[[ "$1" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
-}
-
-# require_uuid <label> <value> — stop unless value is a UUID. Use it on every ID a later check
-# interpolates into a URL or path: an empty ID turns those checks into vacuous passes.
-require_uuid() {
-	is_uuid "$2" || stop "$1 is not a valid id [$2] — the checks that use it would be vacuous"
-}
-
-# ── .env and flags (values never printed) ────────────────────────────────────
+# ── .env (values never printed) ──────────────────────────────────────────────
 
 # env_key_names <file> — the KEY names of a dotenv file, sorted (values are never read out).
 # Accepts what Compose's .env parser accepts: leading spaces, an `export ` prefix, spaces around `=`.
 env_key_names() {
 	sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\2/p' "$1" | LC_ALL=C sort
-}
-
-# env_key_delta <before> <after> — only the changed key-name lines ("< K" removed, "> K" added),
-# never diff's hunk headers. Empty output = same key set. STOPS if either file can't be read: an
-# unreadable snapshot must never pass as "nothing changed".
-env_key_delta() {
-	if [ ! -r "$1" ] || [ ! -r "$2" ]; then stop "env_key_delta: cannot read [$1] / [$2]"; fi
-	diff <(env_key_names "$1") <(env_key_names "$2") | grep -E '^[<>] ' || true
-}
-
-# flag_transition <before> <after> <KEY> <value> — for two "KEY=value" listings (e.g. a container's
-# env), succeed iff the ONLY difference is KEY going from absent or empty to exactly <value>.
-flag_transition() {
-	local d want_absent want_empty
-	d=$(diff <(LC_ALL=C sort "$1") <(LC_ALL=C sort "$2") | grep -E '^[<>] ' | tr '\n' ';' || true)
-	want_absent="> $3=$4;"
-	want_empty="< $3=;> $3=$4;"
-	[ "$d" = "$want_absent" ] || [ "$d" = "$want_empty" ]
 }
 
 # ── Logs ─────────────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 #!/bin/bash
 # 07-mint-ui-token.sh — prints, to stdout, a 15-minute owner token (TOKEN_OWNER_USER_ID) for the browser acceptance
-# (experiments/acp-agents/acp-ui-check.mjs), signed inside the backend with its own JWT secret. Refuses to print to
+# (ops/kit/tools/acp-ui-check.mjs), signed inside the backend with its own JWT secret. Refuses to print to
 # a terminal: stdout must be a pipe into the check. Everything else, the RESULT line included, goes to stderr.
 #
 # Usage: bash bin/07-mint-ui-token.sh <LOG> | <browser check reading the token on stdin>
