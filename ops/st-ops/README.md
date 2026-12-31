@@ -35,7 +35,7 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | --- | --- | --- |
 | `help`, `status` | commit del kit, qué st-ops corre (`st-ops-version`, abajo), `app` desplegado, el laboratorio abierto (`lab:`), último pedido y su estado, y la última release desplegada (`last-deployed: <id> open\|closed\|rolled-back`, o `none`: si todavía tiene vuelta atrás, como la lee `kit-update`) | no |
 | `release-data` | el bloque `CLAVE=valor` de los datos de una release, leído del host (ver abajo); no escribe nada | no |
-| `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; el commit del kit (`kit-head`) también en la cadena first-parent de `main` y con CI verde (si no, `ERROR kit`); imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
+| `propose` (stdin: datos de la release, ≤ 16 KiB, sin bytes de control salvo `\n`) | UN pedido: guarda los datos en `requests/<id>/r<RELEASE>.conf` (archivo 0600, directorio 0700, de root; nunca en el kit), lee por regex y sin evaluar `RELEASE` (1-4 dígitos), `FROM`/`TARGET` (sha40) y `P_DIST_FILE` (solo `<LOG del kit>/new-image-dist-all.txt`), una línea cada una; después todos los datos con el parser y las reglas del kit en el `kit-head` (`lib/conf.sh`: `RELEASE_SCHEMA` y `release_rules`, lo mismo que 01 aplica a los datos solos; `ERROR data: <clave> missing`, o la línea y el motivo); TARGET en la cadena first-parent de `main` y descendiente de FROM, CI verde; el commit del kit (`kit-head`) también en la cadena first-parent de `main` y con CI verde (si no, `ERROR kit`); imprime el pedido y su código de aprobación `r<RELEASE>-<sha7 del TARGET>` | no |
 | `request-text <id>` | los bytes exactos del pedido | no |
 | `preflight <id> [<mensaje>]` | `01 --release-file <ruta absoluta de esos datos>`, una vez; registra su `LOG` | no |
 | `approve <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <código>`, escrito después del `propose`, sin vencer, una sola vez | **es la aprobación** |
@@ -660,8 +660,9 @@ admin la ve y la levanta desde `/api/admin/claims/pause|resume` (`claimPause` en
   `requests/<id>/steps/<paso>.out`. Un reinicio del host sí lo mata: queda `RUNNING`.
 - El kit hereda `LC_ALL=C` y el `PATH` fijo de `st-ops-root`.
 - La integridad del kit (`ops/kit` y `ops/lib` tal como el commit, sin datos del host) la verifica cada script del kit; st-ops solo ata el commit.
-- El kit no tiene un modo "solo validar datos": `propose` lee solo `RELEASE`, `FROM`, `TARGET` y `P_DIST_FILE`, y la
-  validación completa de los datos ocurre en `preflight` (01). Un dato inválido cierra el pedido allí.
+- `propose` valida los datos solos con el parser del kit (claves, tipos, cardinalidad y las reglas entre claves que no
+  necesitan `host.conf`, como `st-test-agent` en `ACP_RUNTIME`). Lo que depende del host (los runtimes instalados, los
+  sha256 contra los archivos, `host.conf`) lo comprueba `preflight` (01).
 - `from="<sessions-subnet>"` admite cualquier contenedor de `sessions-net`: identifica la clave, no la IP.
 - El filtro de `diag` reconoce secretos por su forma, no por su valor (st-ops no lee `.env` ni el `Env` de un
   contenedor): un secreto corto, sin un nombre de clave al lado y sin forma de token puede pasar. Por eso los temas son

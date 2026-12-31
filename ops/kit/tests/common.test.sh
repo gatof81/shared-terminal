@@ -39,14 +39,14 @@ ok "parse_exclude refuses a missing value" 'step "parse_exclude --exclude-messag
 ok "parse_exclude refuses an unknown argument" 'step "parse_exclude --force" >/dev/null 2>&1; [ $? = 2 ]'
 
 # ── cross-key rules ──
-coh() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=$1 [WORKTREE_EXCEPTION_PATH]=x [WORKTREE_EXCEPTION_SHA256]=a [WORKTREE_EXCEPTION_DIFF_SHA256]=b) R=([FROM]=$2 [TARGET]=$3 [MIGRATION]=$4 [LEDGER_VERSION]=22 [ACP_RUNTIME]=a [ACP_DEFAULT_RUNTIME]=${5:-a}); release_coherent" >/dev/null 2>&1; }
+coh() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=$1 [WORKTREE_EXCEPTION_PATH]=x [WORKTREE_EXCEPTION_SHA256]=a [WORKTREE_EXCEPTION_DIFF_SHA256]=b) R=([FROM]=$2 [TARGET]=$3 [MIGRATION]=$4 [LEDGER_VERSION]=22 [ACP_RUNTIME]=\$'a\\nst-test-agent' [ACP_DEFAULT_RUNTIME]=${5:-a}); release_coherent" >/dev/null 2>&1; }
 ok "coherent release passes" 'coh 0100-0200 a b none'
 ok "FROM = TARGET refused" 'coh 0100-0200 a a none; [ $? = 2 ]'
 ok "MIGRATION not above the ledger refused" 'coh 0100-0200 a b 22; [ $? = 2 ]'
 ok "MIGRATION above the ledger accepted" 'coh 0100-0200 a b 23'
 
 # ── a migration that drops (#429) ──
-cohd() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=0100-0200) R=([FROM]=a [TARGET]=b [MIGRATION]=$1 [LEDGER_VERSION]=50 [MIGRATION_DROPS]=\$'$2'); release_coherent" >/dev/null 2>&1; }
+cohd() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=0100-0200) R=([FROM]=a [TARGET]=b [MIGRATION]=$1 [LEDGER_VERSION]=50 [ACP_RUNTIME]=st-test-agent [MIGRATION_DROPS]=\$'$2'); release_coherent" >/dev/null 2>&1; }
 ok "MIGRATION_DROPS without a MIGRATION refused" 'cohd none "old_table"; [ $? = 2 ]'
 ok "MIGRATION_DROPS with a MIGRATION accepted" 'cohd 51 "old_table\nsessions.old_col"'
 dl() { step "declare -A R=([MIGRATION_DROPS]=\$'t1\\ns.c1\\nt2'); $1 | paste -sd," | head -1; }
@@ -102,6 +102,14 @@ ok "panes_lost: a changed pid and a missing container are losses" '[ "$(step "pa
 ok "panes_lost: identical snapshots → nothing" '[ -z "$(step "panes_lost $T/pb $T/pb" | sed \$d)" ]'
 ok "window wrapping midnight refused" 'coh 2300-0100 a b none; [ $? = 2 ]'
 ok "default runtime not in the list refused" 'coh 0100-0200 a b none zz; [ $? = 2 ]'
+# ── the runtimes 06 needs, refused at 01 (#1740/#1742): $1 = ACP_RUNTIME lines ($'a\nb'), $2 = ACP_DEFAULT_RUNTIME ──
+cohr() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=0100-0200) R=([FROM]=a [TARGET]=b [MIGRATION]=none [LEDGER_VERSION]=22 [ACP_RUNTIME]=\$'$1' ${2:+[ACP_DEFAULT_RUNTIME]=$2}); release_coherent" 2>&1; }
+ok "runtimes: none declared → USAGE naming the missing runtime" 'out=$(cohr ""); [ $? = 2 ] && grep -qx "USAGE: ACP_RUNTIME=st-test-agent missing: the release does not declare the st-test-agent runtime" <<<"$out"'
+ok "runtimes: without st-test-agent → USAGE" 'out=$(cohr "claude-acp-0.108.0" claude-acp-0.108.0); [ $? = 2 ] && grep -q "^USAGE: ACP_RUNTIME=st-test-agent missing" <<<"$out"'
+ok "runtimes: st-test-agent as part of a longer name does not count" 'cohr "st-test-agent2" >/dev/null; [ $? = 2 ]'
+ok "runtimes: a default not declared → USAGE" 'out=$(cohr "st-test-agent" claude-acp-0.108.0); [ $? = 2 ] && grep -qx "USAGE: ACP_DEFAULT_RUNTIME is not in ACP_RUNTIME" <<<"$out"'
+ok "runtimes: st-test-agent without a default passes" 'cohr "st-test-agent" >/dev/null'
+ok "runtimes: everything declared passes" 'cohr "claude-acp-0.108.0\\nst-test-agent" claude-acp-0.108.0 >/dev/null'
 
 # ── LOG names ──
 ok "LOG regex accepts the kit's names" 'step "[[ \$LOG_ROOT/st-deploy-r13-c397de8-20261120T101500Z =~ \$LOG_RE ]]" >/dev/null'
@@ -261,7 +269,7 @@ ok "detach: previous FAIL → refused, nothing launched" 'mkdir -p "$T/d3"; prin
 ok "detach: previous OK → refused" 'mkdir -p "$T/d4"; printf "STEP=04-deploy\nRESULT=OK\nRC=0\n" >"$T/d4/04-deploy.result"; ! dt "$T/d4" >/dev/null && [ ! -e "$T/d4/calls" ]'
 
 # ── declared build/config changes ──
-cohb() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=0100-0200) R=([FROM]=a [TARGET]=b [MIGRATION]=none [LEDGER_VERSION]=22 [BUILD_FILE_CHANGED]=\$'$1' [COMPOSE_ENV_REMOVED]=\$'$2' [COMPOSE_ENV_ADDED]=\$'$3'); release_coherent" >/dev/null 2>&1; }
+cohb() { step "declare -A H=([NIGHTLY_WINDOW_UTC]=0100-0200) R=([FROM]=a [TARGET]=b [MIGRATION]=none [LEDGER_VERSION]=22 [ACP_RUNTIME]=st-test-agent [BUILD_FILE_CHANGED]=\$'$1' [COMPOSE_ENV_REMOVED]=\$'$2' [COMPOSE_ENV_ADDED]=\$'$3'); release_coherent" >/dev/null 2>&1; }
 ok "coherent: compose keys removed with docker-compose.yml declared" 'cohb "docker-compose.yml\\nDockerfile" "A\\nB" ""'
 ok "coherent: COMPOSE_ENV_* without docker-compose.yml refused" '! cohb "Dockerfile" "A" ""'
 ok "coherent: a key both removed and added refused" '! cohb "docker-compose.yml" "A" "A"'

@@ -250,7 +250,7 @@ Tipos, todos con regex anclada:
 | `BACKEND_ABSENT` * | imagepath | Archivos que no tienen que estar. |
 | `BACKEND_TEXT` * | imagetext | El archivo contiene el texto (`grep -F`). |
 | `PAGES_TEXT` * / `PAGES_ABSENT_TEXT` * | text | El bundle que sirve Pages para main contiene / no contiene el texto. |
-| `ACP_RUNTIME` *, `ACP_DEFAULT_RUNTIME` ? | name | Runtimes que el backend tiene que listar, y el default (que tiene que estar en la lista). |
+| `ACP_RUNTIME` *, `ACP_DEFAULT_RUNTIME` ? | name | Runtimes que el backend tiene que listar, y el default (que tiene que estar en la lista). La lista tiene que incluir `st-test-agent`, el runtime con que corre 06: sin él, 01 (y `propose`) se niegan, en vez de enterarse 06 después del deploy (#1740). |
 | `PINS_EXCEPTIONS_SHA256` | sha256 | sha256 de `<WR>/.st-image-pins/exceptions.json`. |
 | `PINS_GATE`, `PINS_PROTECTION`, `PINS_EXCEPTED`, `PINS_STALE` | gate, protection, uint, hex12list | Resultado esperado de `images:pins status`: el gate, la protección, las excepciones en uso y los ids de las obsoletas. |
 | `BUILD_FILE_CHANGED` * | buildfile | Cada archivo de build/config que cambia entre FROM y TARGET: `docker-compose.yml`, `.env.example`, `Dockerfile`, `.dockerignore`, `backend/Dockerfile`. El conjunto que cambia tiene que ser **exactamente** el declarado (01 lo comprueba antes del backup; 04 otra vez antes del checkout): sin declarar nada, cualquier cambio frena como antes. `session-image/` no es de este grupo (la imagen de sesión se construye aparte). |
@@ -312,11 +312,13 @@ Instalarlo es de operación, con la aprobación de la persona.
    `MIGRATION_DROPS` si borra algo), los marcadores (`BACKEND_*`, `PAGES_*`, `ACP_*`) y los cambios de build/config
    (`BUILD_FILE_CHANGED`, `COMPOSE_ENV_*`) de FROM..TARGET. Los marcadores son los de esta release: los de releases
    anteriores no se arrastran (`propose` acepta hasta 16 KiB). Solo ASCII.
-3. **Pedido:** `ssh st-ops propose < rNN.conf`, después `preflight` y la aprobación del owner
+3. **Pedido:** `ssh st-ops propose < rNN.conf` (lee los datos con este `lib/conf.sh` en el `kit-head`:
+   `RELEASE_SCHEMA` y `release_rules`, las reglas de los datos solos; una clave que falta es `ERROR data: <clave>
+   missing` y no hay pedido), después `preflight` y la aprobación del owner
    ([`ops/st-ops/README.md`](../st-ops/README.md), «Un deploy, paso a paso»). Los datos quedan en el pedido de
    st-ops, nunca en el kit.
 4. **Tests:** `bash tests/run.sh` tiene que dar `ALL: PASS`. Valida el parser, los tipos, los scripts y shellcheck
-   (no los datos de una release: esos los valida 01).
+   (no los datos de una release: esos los validan `propose` y 01, con el mismo parser).
 5. **Cambios del kit:** por PR en este repo; el kit instalado es un commit de `main` con CI verde, y avanzar el clon
    es de root (sin verbo de st-ops).
 6. **Ejecutar:** los pasos en orden. Nada del kit se edita durante un run: los pasos 02 a 07 se niegan si el HEAD del kit cambió desde 01.

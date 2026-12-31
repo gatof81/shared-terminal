@@ -288,6 +288,25 @@ data_value() { # $1 = file, $2 = key, $3 = value regex
 	[[ $v =~ $3 ]] && printf '%s' "$v"
 }
 
+# release_data_check <file> — the release data as the kit at kit-head reads it: its own parser and rules
+# (ops/kit/lib/conf.sh: RELEASE_SCHEMA, release_rules), so whatever 01 would refuse in the data alone is refused
+# before a request exists (#1742: R53 lacked st-test-agent and only 06, after the deploy, said so). In a subshell:
+# nothing the kit's file declares stays in st-ops. Prints the problems on one line ("KEY missing; …"), answers 1.
+release_data_check() { # $1 = file
+	local out
+	out=$(
+		# shellcheck source=/dev/null # the kit's file at kit-head, not this tree's
+		source "$ST_OPS_KIT/lib/conf.sh" 2>/dev/null || { echo "cannot read the kit's lib/conf.sh"; exit 1; }
+		conf_load "$1" RELEASE_SCHEMA 2>&1 || exit 1
+		release_rules CONF
+	) && return 0
+	# conf_load names the file (a temporary one here): only the line number and the reason matter.
+	out=${out//"conf: $1: "/}
+	out=${out//"conf: $1:"/line }
+	printf '%s' "${out//$'\n'/; }"
+	return 1
+}
+
 # The exclusion the caller asked for, as argv (EXCLUDE), only if step $1 takes one and message $2 is provably the
 # caller's own agent's running message.
 exclude_args() { # $1 = step, $2 = message id or ''
@@ -2201,7 +2220,7 @@ verb_status() {
 
 verb_propose() {
 	(($# == 0)) || die usage "propose   (release data on stdin)"
-	local tmp from target rel sum head ci kitci now exp id d n line
+	local tmp from target rel sum head ci kitci now exp id d n line why
 	with_lock
 	id=$(active_request) && die pending "request $id is active (cancel it or finish it first)"
 	no_open_lab
@@ -2221,6 +2240,7 @@ verb_propose() {
 		accepted="$(basename "$prev") verify FAIL, bug #$(<"$prev/accepted/bug")"
 	target=$(data_value "$tmp" TARGET '^[0-9a-f]{40}$') || { rm -f "$tmp"; die data "need exactly one TARGET=<40 hex>"; }
 	data_value "$tmp" P_DIST_FILE "$P_DIST_FILE_RE" >/dev/null || { rm -f "$tmp"; die data "P_DIST_FILE must be one line naming <kit LOG>/new-image-dist-all.txt"; }
+	why=$(release_data_check "$tmp") || { rm -f "$tmp"; die data "$why"; }
 	sum=$(sha256sum <"$tmp" | cut -d' ' -f1)
 	head=$(kit_head) && is_sha "$head" || { rm -f "$tmp"; die kit "cannot read the kit's commit"; }
 	mirror_fetch
