@@ -107,8 +107,8 @@ test.describe("Manager · its pages (8B.1-b §2)", () => {
 		]);
 		const cannot = page.getByRole("region", { name: "Qué no puede hacer" });
 		await expect(cannot.getByRole("listitem")).toHaveText([
-			"Escribir en un proyecto.",
-			"Darle a un agente una tarea, un trabajo o un archivo.",
+			"Escribir en un proyecto, salvo el encargo que le pediste.",
+			"Encargar algo por su cuenta, ni darle a un agente una tarea, un trabajo o un archivo.",
 			"Leer secretos.",
 			"Leer un proyecto que no marcaste.",
 			"Cambiar sus propios permisos, su nombre o su personalidad.",

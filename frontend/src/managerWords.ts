@@ -337,8 +337,8 @@ export const ACCESS_CAN = [
 	`Avisarte por su cuenta, solo si lo encendiste en ${ACCESS_NOTICES_LINK}`,
 ] as const;
 export const ACCESS_CANNOT = [
-	"Escribir en un proyecto.",
-	"Darle a un agente una tarea, un trabajo o un archivo.",
+	"Escribir en un proyecto, salvo el encargo que le pediste.",
+	"Encargar algo por su cuenta, ni darle a un agente una tarea, un trabajo o un archivo.",
 	"Leer secretos.",
 	"Leer un proyecto que no marcaste.",
 	"Cambiar sus propios permisos, su nombre o su personalidad.",

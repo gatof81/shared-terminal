@@ -130,7 +130,7 @@ describe("Acceso says what the Manager's profile allows (8B.1-b §2, §7)", () =
 	it("every «no puede» line is refused, by the hook where it can say it and by the server always", () => {
 		const NOT: Record<(typeof ACCESS_CANNOT)[number], () => Refusal[]> = {
 			// Server: N3 / N4 («reading A gives no writing in A»).
-			"Escribir en un proyecto.": () => [
+			"Escribir en un proyecto, salvo el encargo que le pediste.": () => [
 				hook.bashRefusal("st task new A -t x"),
 				hook.bashRefusal("st task note 1 x"),
 				hook.bashRefusal("st task done 1"),
@@ -138,11 +138,12 @@ describe("Acceso says what the Manager's profile allows (8B.1-b §2, §7)", () =
 				file("Write", path.join(root, "ws", "README.md")),
 			],
 			// 8C: a request is plain text. Server: N3 of spec-8c (manager-plain-send).
-			"Darle a un agente una tarea, un trabajo o un archivo.": () => [
-				hook.bashRefusal('st send @developer --task 12 "hola"'),
-				hook.bashRefusal('st send @developer --work w1 "hola"'),
-				hook.bashRefusal("st send @developer -f nota.md"),
-			],
+			"Encargar algo por su cuenta, ni darle a un agente una tarea, un trabajo o un archivo.":
+				() => [
+					hook.bashRefusal('st send @developer --task 12 "hola"'),
+					hook.bashRefusal('st send @developer --work w1 "hola"'),
+					hook.bashRefusal("st send @developer -f nota.md"),
+				],
 			// Server: N1 (secret names or values → 404 by profile).
 			"Leer secretos.": () => [
 				hook.bashRefusal("st secret list"),
