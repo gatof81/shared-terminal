@@ -29,11 +29,7 @@ referenceSection.setAttribute("aria-labelledby", heading.id);
 const help = el(
 	"p",
 	"pset-help",
-	"La rama de origin que siguen los checkouts principales de los agentes y de la que nace un trabajo sin ",
-);
-help.append(
-	el("code", undefined, "--base"),
-	". Vacía: la rama por defecto del remoto. Un checkout que está en otra rama no se cambia solo: Shared Terminal dice cuál pasar a mano.",
+	"La rama de origin que siguen los agentes y de la que nacen los trabajos. Vacía: la por defecto del remoto. Un checkout en otra rama no se cambia solo.",
 );
 const box = el("div", "pset-auto-repo");
 const line = el("div", "pset-auto-repo-line");
@@ -168,7 +164,7 @@ async function submit(): Promise<void> {
 		showToast(
 			r.body.referenceBranch
 				? `Rama de referencia: ${r.body.referenceBranch} · rige desde el próximo mensaje de cada agente y para los trabajos nuevos.`
-				: "Rama de referencia: la por defecto del remoto · rige desde el próximo mensaje de cada agente.",
+				: "Rama de referencia: la por defecto del remoto · rige desde el próximo mensaje de cada agente y para los trabajos nuevos.",
 		);
 		return;
 	}

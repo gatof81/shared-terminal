@@ -7,9 +7,15 @@ import { type MockBackend, PROJECT_IDS } from "./mockBackend.js";
 
 const WEB = PROJECT_IDS.web;
 const SETTINGS = `#/projects/${WEB}/settings`;
+// #1746: the two tabs of Ajustes this spec reads.
+const AUTO = `${SETTINGS}/automatizacion`;
+const WAITS = `${SETTINGS}/esperas`;
 
-const section = (page: import("@playwright/test").Page) =>
-	page.getByRole("region", { name: "Automatización" });
+type Page = import("@playwright/test").Page;
+const section = (page: Page) => page.getByRole("region", { name: "Automatización" });
+const waits = (page: Page) => page.getByRole("tabpanel", { name: "Esperas" });
+const toTab = (page: Page, name: "General" | "Automatización" | "Esperas") =>
+	page.getByRole("tab", { name }).click();
 
 function withWaits(backend: MockBackend): void {
 	backend.enableConversations();
@@ -19,17 +25,17 @@ function withWaits(backend: MockBackend): void {
 }
 
 test.describe("Ajustes › Automatización", () => {
-	test("is the first section: repo, read line, mode, open waits and the record", async ({
+	test("its tab: repo, read line, mode; Esperas: the open waits and the record", async ({
 		app,
 		backend,
 		page,
 	}) => {
 		withWaits(backend);
-		await app.login("alice", SETTINGS);
+		await app.login("alice", AUTO);
 		const s = section(page);
-		await expect(page.locator(".pset-section").first()).toHaveAttribute(
-			"aria-labelledby",
-			"pset-automation-h",
+		await expect(page.getByRole("tab", { name: "Automatización" })).toHaveAttribute(
+			"aria-selected",
+			"true",
 		);
 		await expect(s).toContainText("gatof81/shared-terminal");
 		await expect(s).toContainText("leyendo · última lectura hace 30 s");
@@ -40,8 +46,11 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(
 			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Activa/ }),
 		).toBeEnabled();
-		await expect(s.getByRole("heading", { name: "Esperas abiertas (2)" })).toBeVisible();
-		const open = s.locator(".pset-list").first().locator(".pset-wait");
+		await toTab(page, "Esperas");
+		await expect(page).toHaveURL(new RegExp(`${WAITS}$`));
+		const w = waits(page);
+		await expect(w.getByRole("heading", { name: "Esperas abiertas (2)" })).toBeVisible();
+		const open = w.locator(".pset-list").first().locator(".pset-wait");
 		await expect(open).toHaveCount(2);
 		// Newest first: @qa's merge (a topic's, no task), then the task's checks on a new head.
 		await expect(open.nth(0)).toContainText("merge del PR #415");
@@ -51,7 +60,7 @@ test.describe("Ajustes › Automatización", () => {
 		).toBeVisible();
 		await expect(open.nth(1)).toContainText("esperando · sigue al commit eeeeeee");
 		await expect(open.nth(1)).toContainText("@dev · tarea #21 · ⎇ oauth-callback");
-		const log = s.locator(".pset-list").nth(1).locator(".pset-wait");
+		const log = w.locator(".pset-list").nth(1).locator(".pset-wait");
 		await expect(log).toHaveCount(3);
 		await expect(log.nth(1)).toContainText("checks del PR #409 · fallaron (2 de 5)");
 		await expect(log.nth(1)).toContainText("se cumplió · se habría entregado a @dev");
@@ -81,8 +90,8 @@ test.describe("Ajustes › Automatización", () => {
 			await page.setViewportSize({ width, height: 844 });
 			await page.addInitScript((v) => localStorage.setItem("st:text-size", v), size);
 			withWaits(backend);
-			await app.login("alice", SETTINGS);
-			const rows = section(page).locator(".pset-wait");
+			await app.login("alice", WAITS);
+			const rows = waits(page).locator(".pset-wait");
 			await expect(rows).toHaveCount(5);
 			for (const row of await rows.all()) {
 				const box = (sel: string) => row.locator(sel).first().boundingBox();
@@ -118,7 +127,7 @@ test.describe("Ajustes › Automatización", () => {
 		page,
 	}) => {
 		withWaits(backend);
-		await app.login("alice", SETTINGS);
+		await app.login("alice", AUTO);
 		const s = section(page);
 		await s
 			.getByRole("group", { name: "Estado" })
@@ -131,7 +140,10 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(s).toContainText("sin leer: la automatización está apagada");
 		expect(backend.automationWrites).toContainEqual({ projectId: WEB, automation: "off" });
 		// The open waits say they are not read.
-		await expect(s.locator(".pset-wait").first()).toContainText("sin leer: automatización apagada");
+		await toTab(page, "Esperas");
+		await expect(waits(page).locator(".pset-wait").first()).toContainText(
+			"sin leer: automatización apagada",
+		);
 	});
 
 	// #526 (ux-detalle §4.4): Continuidad, right after «Estado»; the backend's cap and
@@ -143,21 +155,9 @@ test.describe("Ajustes › Automatización", () => {
 	}) => {
 		withWaits(backend);
 		backend.enableContinuity();
-		await app.login("alice", SETTINGS);
-		const s = section(page);
-		const cont = s.getByRole("group", { name: "Continuidad" });
-		await expect(cont.getByRole("radio", { name: /Activa/ })).toBeChecked();
-		// The automation observes: the chosen «Activa» only observes, and says so on its row.
-		await expect(cont).toContainText("Ahora solo observa: la Automatización está en Observando.");
-		await expect(cont).toContainText(
-			"Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.",
-		);
-		await expect(cont).toContainText(
-			"Hasta 20 por agente en las últimas 24\u00a0h; las que pasan el tope quedan en Pendientes.",
-		);
-		await expect(cont).toContainText("Últimas 24\u00a0h: @dev 3 de 20");
+		await app.login("alice", WAITS);
 		// The record: a delivered one, an observed one, one held for no progress.
-		const log = s.locator(".pset-list").nth(1).locator(".pset-wait");
+		const log = waits(page).locator(".pset-list").nth(1).locator(".pset-wait");
 		await expect(log.filter({ hasText: "seguir con #22" })).toContainText(
 			"@dev · seguir con #22 «",
 		);
@@ -173,6 +173,19 @@ test.describe("Ajustes › Automatización", () => {
 				.filter({ hasText: "retenida: sin avances" })
 				.getByRole("button", { name: "Abrir la tarea #21" }),
 		).toBeVisible();
+		await toTab(page, "Automatización");
+		const s = section(page);
+		const cont = s.getByRole("group", { name: "Continuidad" });
+		await expect(cont.getByRole("radio", { name: /Activa/ })).toBeChecked();
+		// The automation observes: the chosen «Activa» only observes, and says so on its row.
+		await expect(cont).toContainText("Ahora solo observa: la Automatización está en Observando.");
+		await expect(cont).toContainText(
+			"Solo tareas bajo un alcance que aprobaste, nunca después de una ejecución interrumpida.",
+		);
+		await expect(cont).toContainText(
+			"Hasta 20 por agente en las últimas 24\u00a0h; las que pasan el tope quedan en Pendientes.",
+		);
+		await expect(cont).toContainText("Últimas 24\u00a0h: @dev 3 de 20");
 		// Never optimistic: the server's answer moves the radio, and a toast says it.
 		await cont.getByRole("radio", { name: /Apagada/ }).click();
 		await expect(page.getByText("Continuidad: apagada")).toBeVisible();
@@ -187,7 +200,10 @@ test.describe("Ajustes › Automatización", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", SETTINGS);
+		await app.login("alice", WAITS);
+		await expect(waits(page)).toContainText("Ninguna espera abierta.");
+		await expect(waits(page)).toContainText("Nada registrado en los últimos 30 días.");
+		await toTab(page, "Automatización");
 		const s = section(page);
 		await expect(s).toContainText("Sin repositorio: los agentes no pueden declarar esperas.");
 		await expect(
@@ -197,8 +213,6 @@ test.describe("Ajustes › Automatización", () => {
 			s.getByRole("group", { name: "Estado" }).getByRole("radio", { name: /Observando/ }),
 		).toBeDisabled();
 		await expect(s).toContainText("Definí el repositorio primero.");
-		await expect(s).toContainText("Ninguna espera abierta.");
-		await expect(s).toContainText("Nada registrado en los últimos 30 días.");
 		await s.getByRole("button", { name: "Definir el repositorio" }).click();
 		const field = s.getByLabel("Repositorio (owner/nombre)");
 		await expect(field).toBeFocused();
@@ -221,7 +235,7 @@ test.describe("Ajustes › Automatización", () => {
 		page,
 	}) => {
 		withWaits(backend);
-		await app.login("alice", SETTINGS);
+		await app.login("alice", AUTO);
 		const s = section(page);
 		await s.getByRole("button", { name: "Cambiar el repositorio gatof81/shared-terminal" }).click();
 		await s.getByLabel("Repositorio (owner/nombre)").fill("gatof81/otro");
@@ -231,8 +245,10 @@ test.describe("Ajustes › Automatización", () => {
 			"Las 2 esperas abiertas son del repositorio anterior y se cancelan.",
 		);
 		await dialog.getByRole("button", { name: "Cambiar" }).click();
-		await expect(s.getByRole("heading", { name: "Esperas abiertas (0)" })).toBeVisible();
-		await expect(s.locator(".pset-list .pset-wait").first()).toContainText(
+		await expect(page.getByText(/^Repositorio: gatof81\/otro/)).toBeVisible();
+		await toTab(page, "Esperas");
+		await expect(waits(page).getByRole("heading", { name: "Esperas abiertas (0)" })).toBeVisible();
+		await expect(waits(page).locator(".pset-list .pset-wait").first()).toContainText(
 			"cancelada: cambió el repositorio",
 		);
 	});
@@ -242,7 +258,7 @@ test.describe("Ajustes › Automatización", () => {
 		backend,
 		page,
 	}) => {
-		await app.login("alice", SETTINGS);
+		await app.login("alice", AUTO);
 		let s = section(page);
 		const deploy = () => s.getByRole("group", { name: "Cómo se verifica un deploy" });
 		await expect(deploy().getByRole("radio", { name: /No configurado/ })).toBeChecked();
@@ -316,7 +332,7 @@ test.describe("Ajustes › Automatización", () => {
 		page,
 	}) => {
 		withWaits(backend);
-		await app.login("alice", SETTINGS);
+		await app.login("alice", AUTO);
 		const s = section(page);
 		const box = s.locator(".pset-auto-access");
 		await expect(box.locator(".pset-auto-access-head")).toContainText(
@@ -386,7 +402,7 @@ test.describe("Ajustes › Automatización", () => {
 			failedAt: null,
 			testing: false,
 		});
-		await app.login("alice", SETTINGS);
+		await app.login("alice", AUTO);
 		const box = section(page).locator(".pset-auto-access");
 		await expect(box).toContainText("Sin probar");
 		await expect(box.getByText("sin probar").first()).toBeVisible();
@@ -407,13 +423,20 @@ test.describe("Ajustes › Automatización", () => {
 			deploy: { source: null, env: null },
 			read: { state: "unreadable", reason: "no-token", since: null, lastReadAt: null },
 		});
-		await app.login("alice", SETTINGS);
-		const s = section(page);
-		await expect(s).toContainText("no se puede leer: falta el secreto ST_GITHUB_TOKEN");
-		await expect(s.locator(".pset-wait").first()).toContainText(
+		await app.login("alice", WAITS);
+		await expect(waits(page).locator(".pset-wait").first()).toContainText(
 			"sin leer: falta el secreto ST_GITHUB_TOKEN",
 		);
-		await s.getByRole("button", { name: "Agregarlo en Secretos ↓" }).click();
+		await toTab(page, "Automatización");
+		const s = section(page);
+		await expect(s).toContainText("no se puede leer: falta el secreto ST_GITHUB_TOKEN");
+		await s.getByRole("button", { name: "Agregarlo en Secretos ›" }).click();
+		// #1746: Secretos is in General — the tab first, then the form open.
+		await expect(page).toHaveURL(new RegExp(`${SETTINGS}$`));
+		await expect(page.getByRole("tab", { name: "General" })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
 		const form = page.getByRole("form", { name: "Agregar secreto" });
 		await expect(form.getByRole("textbox", { name: "Nombre" })).toHaveValue("ST_GITHUB_TOKEN");
 		await expect(form.getByLabel("Valor", { exact: true })).toBeFocused();
@@ -425,8 +448,8 @@ test.describe("Ajustes › Automatización", () => {
 		page,
 	}) => {
 		withWaits(backend);
-		await app.login("alice", SETTINGS);
-		const s = section(page);
+		await app.login("alice", WAITS);
+		const s = waits(page);
 		const row = s.locator('.pset-wait[data-wait="5"]').first();
 		await row.getByRole("button", { name: "Acciones de la espera: merge del PR #415" }).click();
 		await page.getByRole("menuitem", { name: "Dejar de esperar…" }).click();
@@ -438,6 +461,39 @@ test.describe("Ajustes › Automatización", () => {
 		await expect(s.getByRole("heading", { name: "Esperas abiertas (1)" })).toBeVisible();
 		await expect(s.locator(".pset-list").nth(1)).toContainText("cancelada: la cancelaste");
 		expect(backend.automationWrites).toEqual([{ cancel: 5 }]);
+	});
+
+	// #1746: the record shows its ten newest; «Ver 20 más» adds from what was
+	// read, then reads the next page; past the last row the button goes.
+	test("the record: ten rows, «Ver 20 más» from what was read, then the next page", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		withWaits(backend);
+		const closed = backend.waits.find((w) => w.projectId === WEB && w.state !== "open")!;
+		const before = backend.waits.filter((w) => w.projectId === WEB && w.state !== "open").length;
+		for (let i = 0; i < 35 - before; i++) backend.waits.push({ ...closed, id: 100 + i });
+		backend.automationLogPage = 30;
+		await app.login("alice", WAITS);
+		const log = waits(page).locator(".pset-list").nth(1).locator(".pset-wait");
+		await expect(log).toHaveCount(10);
+		await expect(log.first()).toHaveAttribute("data-wait", String(100 + 35 - before - 1));
+		const more = waits(page).getByRole("button", { name: "Ver 20 más" });
+		const reads = () =>
+			backend.requests.filter((r) => r.path.startsWith(`/acp/projects/${WEB}/automation?before=`));
+		await more.click();
+		await expect(log).toHaveCount(30);
+		expect(reads()).toHaveLength(0);
+		// What was read is shown: the same button reads the next page.
+		await more.click();
+		await expect(log).toHaveCount(35);
+		expect(reads()).toHaveLength(1);
+		await expect(more).toHaveCount(0);
+		await expect(
+			waits(page).getByRole("heading", { name: "Registro · últimos 30 días" }),
+		).toBeFocused();
+		expect(app.errors).toEqual([]);
 	});
 });
 
@@ -553,8 +609,8 @@ test.describe("Ajustes › Esperas: time and detail (#337)", () => {
 		page,
 	}) => {
 		detailWaits(backend);
-		await app.login("alice", SETTINGS);
-		const s = section(page);
+		await app.login("alice", WAITS);
+		const s = waits(page);
 		const checks = s.locator('.pset-wait[data-wait="4"]').first();
 		const merge = s.locator('.pset-wait[data-wait="5"]').first();
 		await expect(checks.locator(".pset-wait-sub")).toHaveText(
@@ -625,8 +681,8 @@ test.describe("Ajustes › Esperas: time and detail (#337)", () => {
 		await page.setViewportSize({ width: 360, height: 844 });
 		await page.addInitScript(() => localStorage.setItem("st:text-size", "xlarge"));
 		detailWaits(backend);
-		await app.login("alice", SETTINGS);
-		const s = section(page);
+		await app.login("alice", WAITS);
+		const s = waits(page);
 		for (const id of [4, 5, 6]) {
 			const row = s.locator(`.pset-wait[data-wait="${id}"]`).first();
 			await row.getByRole("button", { name: "Detalle" }).click();

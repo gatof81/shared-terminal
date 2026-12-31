@@ -1556,7 +1556,7 @@ function unreadableItem(u: Unreadable): HTMLElement {
 		b.setAttribute("aria-label", `Ir a Ajustes de ${name}`);
 		b.addEventListener("click", () => {
 			dialog?.close();
-			navigateProject({ projectId: u.projectId, page: "settings" });
+			navigateProject({ projectId: u.projectId, page: "settings", settings: "automatizacion" });
 		});
 		acts.append(b);
 		main.append(acts);

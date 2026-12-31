@@ -128,7 +128,9 @@ export function readRoute(): Route | null {
  *                                  previous Project Chat) or `@<agent>` (an
  *                                  agent's previous direct messages)
  *   #/projects/<pid>/tasks[/<id>]  the task board (4B), a task's detail over it
- *   #/projects/<pid>/settings      «Ajustes del proyecto» (R-B): its secrets
+ *   #/projects/<pid>/settings[/automatizacion|/esperas]
+ *                                  «Ajustes del proyecto» (R-B, #1746): General,
+ *                                  or its Automatización / Esperas tab
  *   #/projects/<pid>/shared        the Biblioteca: the project's shared files (#894)
  *   #/projects/<pid>/knowledge[/<id>][?q&scope&author&category&state]
  *                                  «Conocimiento» (Etapa 6, #527): the list (its
@@ -196,7 +198,13 @@ export interface ProjectRoute {
 	archive?: string;
 	/** For `page: "shared"`: the «Eliminados» tab and the filters (in the address's query). */
 	library?: LibraryRoute;
+	/** For `page: "settings"`: its tab (absent: General). */
+	settings?: SettingsTab;
 }
+
+/** «Ajustes del proyecto»'s tabs (#1746), as the address writes them; "general" has none. */
+export const SETTINGS_TABS = ["general", "automatizacion", "esperas"] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 /** The Biblioteca's place: its tab and its filters (each absent = not filtered). */
 export interface LibraryRoute {
@@ -318,14 +326,19 @@ export function parseProjectRoute(hash: string): ProjectRoute | null {
 		};
 	}
 	const m =
-		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)(?:\/m\/(\d{1,15}))?|settings|saved))?$/.exec(
+		/^#\/projects\/([^/?#]+)(?:\/(tasks(?:\/(\d{1,15}))?|archive(?:\/([^/?#]+))?|c\/([^/?#]+)(?:\/m\/(\d{1,15}))?|settings(?:\/(automatizacion|esperas))?|saved))?$/.exec(
 			hash,
 		);
 	if (!m) return null;
 	const projectId = decode(m[1]!);
 	if (projectId === null || projectId === "") return null;
 	if (m[2] === undefined) return { projectId, page: "home" };
-	if (m[2] === "settings") return { projectId, page: "settings" };
+	if (m[2].startsWith("settings"))
+		return {
+			projectId,
+			page: "settings",
+			...(m[7] ? { settings: m[7] as SettingsTab } : {}),
+		};
 	if (m[2] === "saved") return { projectId, page: "saved" };
 	if (m[2].startsWith("tasks"))
 		return { projectId, page: "tasks", ...(m[3] ? { taskId: Number(m[3]) } : {}) };
@@ -368,7 +381,8 @@ export function projectRouteHash(route: ProjectRoute): string {
 			? `${base}/archive/${route.archive}`
 			: `${base}/archive`;
 	if (page === "tasks") return `${base}/tasks${route.taskId ? `/${route.taskId}` : ""}`;
-	if (page === "settings") return `${base}/settings`;
+	if (page === "settings")
+		return `${base}/settings${route.settings && route.settings !== "general" ? `/${route.settings}` : ""}`;
 	if (page === "saved") return `${base}/saved`;
 	if (page === "knowledge") {
 		const q = new URLSearchParams();
