@@ -39,7 +39,10 @@ decisiones. **No autorizó implementar.** Dónde quedó cada una:
 3. Dentro de un mismo mensaje de la persona **sí** hay varios intercambios posibles (hasta 5, con
    `--again`, en el mismo tema), incluso desde el turno en que llega la respuesta del equipo
    **[C]**. El protocolo lo presenta solo como «insistir» y le prohíbe al Manager contestar
-   preguntas de agentes: ahí hay una parte que es **instrucciones**, no backend.
+   preguntas de agentes: ahí hay una parte que es **instrucciones**, no backend. La línea base de
+   `@qa` (#1802) precisó cuál: transmitir una respuesta de la persona ya funciona; lo que falla
+   es que el protocolo manda encargos sin contexto a un equipo que arranca cada vez en una sesión
+   nueva. Una sola iniciativa abrió 10 temas en un proyecto.
 4. Propuesta **[D]**: **el encargo es el tema del proyecto destino**, no un mensaje. No hace falta
    una tabla ni un estado nuevo (sí, con las decisiones de la persona, migraciones chicas que solo
    agregan columnas: la procedencia de lo transmitido, la marca de conversación privada y el

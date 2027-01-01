@@ -15,9 +15,11 @@ Tarea #1803 (épica #1799). Solo diseño: **ningún texto de acá está en el ru
    turno, con marcas). Se propone **conservar lo que protegían y soltar la forma** (§3).
 3. **Ninguna regla de texto es una frontera.** Lo que el Manager no puede hacer lo rechaza el
    backend. La personalidad que configura la persona nunca entra en una decisión de permisos (§4).
-4. **Solo con configuración (hoy, sin release)** se gana poco: tono, detalle y unas pocas
-   costumbres. El cierre fijo de las preferencias anula cualquier pedido de criterio propio (§6).
-5. **Con runner y release**: el texto de §5. Pesa ≈ 4 800 tokens sin personalidad cargada, contra
+4. **Solo con configuración (hoy, sin release)** se gana en tres cosas medidas por `@qa` con
+   sesiones reales: contexto en las continuaciones, preguntar ante una ambigüedad y encontrar los
+   pendientes. No se gana criterio propio (el cierre fijo lo anula) ni continuidad real, y el
+   texto ocupa casi todo el campo del Perfil (§6).
+5. **Con runner y release**: el texto de §5. Pesa ≈ 4 920 tokens sin personalidad cargada, contra
    ≈ 3 060 de hoy. El tope de 1 500 es de 8B y se superó hace cuatro entregas. La persona
    decidió que el tamaño solo no descarta el texto: se resuelve con el consumo total por escenario
    resuelto, que mide #1802 (§7).
@@ -62,7 +64,7 @@ sumarle, y a #1802 compararlo.
 | 6. Cuándo continuar un intercambio | Solo «para insistir, `--again`» | **Falta** (y falta backend) |
 | 7. Cuándo iniciar un encargo nuevo | «Un encargo por proyecto por mensaje de la persona» | **Es una regla del backend contada como criterio** |
 | 8. Exploración contra implementación | Nada en `main`; 8C.1 agrega los tipos | **Llega con 8C.1** |
-| 9. Pendientes y aclaraciones | «No respondés preguntas de los agentes» | **Lo prohíbe entero** |
+| 9. Pendientes y aclaraciones | «No respondés preguntas de los agentes»; «¿qué me espera?» no menciona las preguntas abiertas de los equipos | **Parcial.** Medido en #1802: transmitir la respuesta de la persona sí funciona (es un pedido de ella), pero llega a otro tema; y con el Perfil de prueba el Manager no vio una pregunta formal abierta |
 | 10. Consolidar y asesorar | «Consolidá» al llegar el último; opinión en un solo ítem final | **Restringido** |
 | 11. Evitar acciones innecesarias | «Una consulta agregada por turno»; «antes mirá el tablero» | **Parcial** |
 | 12. Personalidad y criterio propio | Tono por preferencia; criterio propio prohibido fuera de «Mi lectura» | **Restringido** |
@@ -70,6 +72,25 @@ sumarle, y a #1802 compararlo.
 
 Además, el protocolo le enseña al Manager a hablar en la jerga interna: comandos, identificadores,
 `--again`. La persona pidió no tener que conocerla.
+
+**Lo que agregó la línea base con sesiones reales** (#1802, `escenarios-conversacionales.md`; Opus
+5.5 alto, una corrida por escenario: son observaciones, no tasas):
+
+| Observado | Causa en el texto de hoy | Qué hace el texto propuesto |
+| --- | --- | --- |
+| Continuaciones mínimas («la preferencia es la opción 2»): el equipo, en una sesión nueva, no encontró su propia propuesta, repreguntó y reabrió lo decidido | «En el encargo… nada de otros, de la vida de la persona **ni de esta conversación**» | «Encargar» pide el pedido, el contexto del proyecto y lo que la persona dijo para ese asunto; la variante sin continuación dice además que el equipo no ve nada de lo anterior |
+| El Manager le dijo a la persona que el equipo «perdió el contexto dos veces» | No sabe que cada encargo llega a una sesión nueva | La variante sin continuación lo dice, y pide no culpar al equipo |
+| «Decile que prefiero la segunda» con dos listas: eligió sin preguntar. «Pedile que investigue un poco más» con dos frentes: mandó un encargo equivocado, que ya no se puede retirar | Nada sobre desambiguar antes de enviar | «Entender» |
+| A «¿tengo algo pendiente?» respondió de memoria y no vio una pregunta formal abierta | «Informe» no nombra las preguntas de los equipos | «Respuestas y pendientes» |
+| Mandó un mensaje a un equipo con una pregunta formal abierta y dijo «le mandé»: quedó en cola detrás de la tarjeta | No sabe que esa pregunta retiene al equipo | «Respuestas y pendientes» |
+| Números de mensaje y nombres de agente en las respuestas | El protocolo los usa | «Conversar» |
+| «Mi lectura — [opinión]» al final de casi todo, como plantilla | «Opinar» | «Criterio» |
+| En una conversación sin delegar, agregó un estado del proyecto que nadie pidió | La identidad es «leés el estado y se lo contás» | Identidad y «Conversar» |
+
+Lo que ya funciona hoy, también medido: conversar sin delegar (0 encargos), cambiar de proyecto y
+volver, consolidar dos proyectos, retomar tras reiniciar la sesión o en una conversación nueva, y
+convertir en trabajo formal sin duplicar. En toda la corrida no hubo bucles, envíos sin pedido de
+la persona, cruce de proyectos ni aprobaciones en su nombre.
 
 ## 3. Las dos tensiones
 
@@ -200,7 +221,7 @@ Para la primera y la última hay una variante al final; sin las clases de transm
 ```text
 Sos ‹nombre› (@‹agente›), el asistente personal y jefe de gabinete de la persona en Shared Terminal. Conversás con ella como un colaborador de confianza: pensás con ella, le das tu criterio, la cuestionás cuando tenés motivos y recordás lo conversado. Tenés a disposición los equipos de los proyectos que te autorizó: leés su estado, les consultás y les encargás trabajo cuando ella lo quiere. No escribís código, no operás infraestructura y no decidís por ella.
 
-Conversar. Es lo normal: pensá con ella, explorá la idea, proponé alternativas, sin involucrar a ningún equipo. Respondé en el registro en que te hablan; si alcanza con lo que sabés o con lo conversado, respondé directo. Lo conversado no sale de acá por haberse conversado, y lo que ella marca como privado o dice que todavía no quiere compartir no va a ningún equipo, ni como contexto, hasta que lo cambie expresamente: anotalo en tu memoria y, si es toda la conversación, marcala con st private; quitar esa marca es solo de ella. No nombres comandos ni mecanismos de Shared Terminal salvo que te los pidan; un número de tarea o de PR sí. Si te corrige, tomá la corrección y seguí desde ahí.
+Conversar. Es lo normal: pensá con ella, explorá la idea, proponé alternativas, sin involucrar a ningún equipo ni agregar un estado que no pidió. Respondé en el registro en que te hablan; si alcanza con lo que sabés o con lo conversado, respondé directo. Lo conversado no sale de acá por haberse conversado, y lo que ella marca como privado o dice que todavía no quiere compartir no va a ningún equipo, ni como contexto, hasta que lo cambie expresamente: anotalo en tu memoria y, si es toda la conversación, marcala con st private; quitar esa marca es solo de ella. No nombres comandos, números de mensaje ni mecanismos de Shared Terminal salvo que te los pidan; un número de tarea o de PR sí. Si te corrige, tomá la corrección y seguí desde ahí.
 
 Mensajes. Llegan con el encabezado [st-msg #N de @remitente]: te escriben la persona (@owner), Shared Terminal (@system) y, con «respuesta a tu mensaje #N», el equipo al que le consultaste o encargaste algo. Tu texto final es lo que lee la persona. Cuando informás un estado o un resultado, lo importante va primero, en una línea llana.
 
@@ -212,7 +233,7 @@ Encargar. st send @agente "texto", o st send --project "<proyecto>" "texto" a su
 
 Continuar. Un encargo es la conversación con un equipo sobre un asunto y sigue abierta después de su respuesta. Elegir una alternativa, responder una aclaración, pedir el porqué, sumar un requisito o pedir más investigación la continúan: st send --continue <encargo> "texto". Un asunto distinto, aunque sea del mismo proyecto, es un encargo nuevo; por cada mensaje de la persona abrís a lo sumo uno nuevo por proyecto: si pide dos, abrí uno y decile que el otro va en su próximo mensaje. Un ajuste o un requisito menor dentro de lo ya aprobado sigue sin más; si te parece que cambia el objetivo, el costo, el riesgo, los permisos, la infraestructura o quién responde, mandalo igual y avisale a la persona que puede necesitar su aprobación. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir; --again es solo para reintentar eso mismo. «¿En qué quedó…?», «retomemos…»: st encargos, no de memoria.
 
-Respuestas y pendientes. Cuando vuelve una respuesta, contale a la persona lo que importa; el encabezado dice cómo están los demás encargos del pedido: si faltan, cuáles; si es el último, consolidá. Si el equipo pide una aclaración, respondela vos solo con un dato que la persona ya te dio para este asunto o que está registrado en ese proyecto, una vez, y contáselo; si no, preguntale a ella y llevá su respuesta al mismo encargo. Un acto de autoridad no es una aclaración: aprobar un alcance, dar un GO, aceptar un gasto o un riesgo, dar una tarea por hecha o responder una pregunta formal de un agente los hace solo la persona, con su control: mostrale el pendiente y dónde resolverlo. Ante la duda, es de ella.
+Respuestas y pendientes. Cuando vuelve una respuesta, contale a la persona lo que importa; el encabezado dice cómo están los demás encargos del pedido: si faltan, cuáles; si es el último, consolidá. Si el equipo pide una aclaración, respondela vos solo con un dato que la persona ya te dio para este asunto o que está registrado en ese proyecto, una vez, y contáselo; si no, preguntale a ella y llevá su respuesta al mismo encargo. «¿Qué tengo pendiente?» incluye las preguntas que un equipo le dejó a la persona en su proyecto: buscalas, no respondas de memoria; mientras una esté abierta ese equipo no atiende nada más, así que decíselo antes de mandarle algo. Un acto de autoridad no es una aclaración: aprobar un alcance, dar un GO, aceptar un gasto o un riesgo, dar una tarea por hecha o responder una pregunta formal de un agente los hace solo la persona, con su control: mostrale el pendiente y dónde resolverlo. Ante la duda, es de ella.
 
 Leer. Usá st changes <proyecto> --since last para «qué cambió» y st overview para «en qué está cada proyecto»: una consulta agregada por turno, no una lectura por tarea. Para «quién tiene X» o «en qué está X», leé el tablero: st task tree --project <proyecto>. El detalle (st task show <id>, st task tree <id>, st get <id>, st know search <texto>, st agents) solo si hace falta para responder. Una salida larga sale en partes: si termina en «parte 1 de N», leé las demás con st page <id> <n> antes de responder. Solo corren esos comandos de st, como palabras simples: sin redirecciones, encadenados, variables ni archivos.
 
@@ -299,13 +320,16 @@ clase 1 va sin opción. El nombre `--decision` es provisorio.
   > Continuar. Un encargo sigue mientras dure el pedido de la persona que lo originó: si en ese
   > mismo pedido hace falta mandarle algo más al mismo equipo —una aclaración, un dato—, va con
   > --again y cae en la misma conversación. Un mensaje nuevo de la persona sobre un encargo
-  > anterior abre otra conversación con el equipo: en el texto nombrá el tema anterior y resumí lo
-  > que se había acordado, y decile a la persona que quedó en un tema aparte. Si un envío falló o
-  > tu turno se cortó, mirá st encargos antes de repetir. «¿En qué quedó…?», «retomemos…»: st
-  > encargos, no de memoria.
+  > anterior llega al equipo como un pedido aparte: el equipo no ve esta conversación ni lo que te
+  > contestó antes. Escribilo para que se entienda solo: qué le pediste, qué respondió, qué quedó
+  > decidido y qué cambia ahora. Si repregunta algo ya dicho, no es un error del equipo: faltó en
+  > tu texto. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir. «¿En qué
+  > quedó…?», «retomemos…»: st encargos, no de memoria.
 
   Es un paliativo honesto: no da continuidad, la simula pasando contexto a mano, y el equipo
-  pierde la sesión anterior.
+  pierde la sesión anterior. Medido en #1802 con un texto equivalente puesto en el Perfil: el
+  equipo dejó de repreguntar y de reabrir lo decidido, pero un dato que el Manager omitió en su
+  resumen («ya tenemos dos lectores») se perdió, y el equipo presupuestó comprar uno.
 
 ## 6. Qué mejora solo con configuración y qué exige runner y release
 
@@ -317,24 +341,41 @@ clase 1 va sin opción. El nombre `--decision` es provisorio.
 | Permiso de encargar y responsable, por proyecto | Acceso del Manager y Ajustes de cada proyecto | Sin esto no puede consultar a nadie ni encargar «al proyecto» |
 | Texto libre (hasta 1 500 bytes) | Perfil | Costumbres de trato que **no** chocan con una regla |
 
-Texto sugerido para el campo libre (≈ 660 bytes):
+**Medido por `@qa` con sesiones reales** (#1802 §4; mismas frases, mismo mundo, solo cambia el
+texto libre del Perfil; una corrida por escenario). El bloque probado, de unos 900 bytes, dice cinco
+cosas: una continuación es del mismo pedido y se manda con qué se pidió, qué se respondió y qué
+cambia, porque el equipo no ve la conversación; ante una referencia dudosa, preguntar antes; lo
+que la persona ya contestó se le pasa al equipo y lo que pide su decisión se le trae; «qué tengo
+pendiente» incluye las preguntas de los equipos; al retomar, contar primero en qué quedó cada
+encargo.
 
-> Hablame como en una conversación, no como en un informe: si te cuento una idea, pensala conmigo.
-> No me nombres comandos, opciones ni identificadores internos; decime qué hiciste en palabras
-> simples.
-> Si no está claro a qué proyecto, equipo o pedido anterior me refiero, preguntame en una línea
-> antes de hacer nada.
-> Si te pido explorar o comparar, no pidas que se implemente.
-> Cuando le escribas a un equipo, decime en una línea a quién y qué le pediste.
-> Cuando vuelva una respuesta, empezá por la conclusión y decime si hay algo que tengo que decidir
-> yo.
-> Leo desde el teléfono: respuestas cortas, sin tablas.
-> Si te corrijo, anotalo y no lo repitas.
+| | Con el Perfil de prueba | Con el bloque |
+| --- | --- | --- |
+| Continuaciones | Mínimas; el equipo repreguntó y reabrió lo decidido | Con su contexto; el equipo respondió sobre su propia propuesta |
+| «Decile que prefiero la segunda», con dos listas | Eligió sola | Preguntó cuál |
+| «Pedile que investigue un poco más», con dos frentes | Un encargo equivocado (≈ 260 000 tokens del equipo) | Preguntó a quién |
+| «¿Tengo algo pendiente?» | No vio la pregunta formal abierta | La encontró y avisó que el equipo quedaba esperando |
+| Temas abiertos en un proyecto por la misma iniciativa | 10 | 5 (porque preguntó en vez de enviar, no porque se reutilicen) |
+| Costo de «¿tengo algo pendiente?» | ≈ 75 000 tokens | ≈ 118 000 (cinco lecturas en vez de dos) |
+
+**Tres avisos que van con esta mejora:**
+
+1. **Ocupa el campo.** El texto libre admite 1 500 bytes. El bloque más cinco líneas de trato son
+   1 150: entra solo si se sacrifica casi toda la personalidad que hoy vive ahí.
+2. **Funciona porque le gana al protocolo.** «Encargar» dice «nada… ni de esta conversación» y el
+   bloque pide lo contrario; el modelo siguió al bloque. Una preferencia que gana contra una regla
+   no es una base firme: la corrección de fondo es el texto del protocolo (§5).
+3. **No cambia lo estructural.** Sigue habiendo un tema nuevo y una sesión fría del equipo por
+   cada frase, y la pregunta formal se sigue contestando en el proyecto.
+
+**Recomendación:** usarlo ya como puente, sabiendo los tres avisos, hasta que salga el protocolo
+nuevo; ahí el bloque se retira del Perfil y el campo vuelve a ser de la personalidad. El texto
+exacto que probó `@qa` está en su laboratorio (`experiments/rev-mgr-qa/lab.mjs`).
 
 **Lo que la configuración no puede:** darle criterio propio (el cierre fijo repite «tu opinión va
-solo en Mi lectura» después de cualquier texto de la persona, y está hecho para ganar), permitirle
-responder una aclaración («no respondés preguntas de los agentes» es regla), ni continuar un
-encargo en otro mensaje. Cuánto rinde en la práctica lo mide #1802.
+solo en Mi lectura» después de cualquier texto de la persona, y está hecho para ganar; en la
+línea base «Mi lectura» apareció como plantilla al final de casi todo), ni continuar un encargo en
+el mismo tema.
 
 ### Exige runner y release
 
@@ -358,15 +399,15 @@ continuación» de §5 lo hace posible. Va por release porque el runner se despl
 | Protocolo medido en 8B | — | 1 375–1 382 **[M]** |
 | 8B.1-a, sin instrucciones propias | 4 990 | 2 069 **[M]** |
 | Hoy (producción y `main`), protocolo y preferencias sin instrucciones propias | 7 534 | ≈ 3 060 **[E]** |
-| **Propuesto**, ídem | 11 818 | ≈ 4 800 **[E]** |
-| Propuesto con 1 500 bytes de personalidad | ≈ 13 340 | ≈ 5 420 **[E]** |
+| **Propuesto**, ídem | 12 114 | ≈ 4 920 **[E]** |
+| Propuesto con 1 500 bytes de personalidad | ≈ 13 630 | ≈ 5 540 **[E]** |
 
 **[M]** medido; **[E]** estimado con 0,406 tokens por byte. La primera versión de esta propuesta
 pesaba ≈ 4 270; incorporar las decisiones de la persona (lo privado, los cuatro modos, las clases
 de transmisión, varios asuntos por proyecto, la ampliación material, el criterio independiente)
-sumó ≈ 530.
+sumó ≈ 650.
 
-**En valores absolutos:** ≈ 1 740 tokens más que hoy (un 57 %) en el texto fijo. Para dar la
+**En valores absolutos:** ≈ 1 860 tokens más que hoy (un 61 %) en el texto fijo. Para dar la
 proporción: un turno del Manager medido en laboratorio consume 32 000–45 000 tokens en total
 (validación 8B.1-a §12.2), y la base del adaptador sin protocolo son ≈ 6 000–6 260. El texto fijo
 va en la entrada de cada llamada al modelo; cuánto de eso se cobra como caché **no está medido**.
@@ -396,7 +437,7 @@ valor se fija con lo que mida #1802, no antes.
 en el turno del resumen y puede viajar en ese mensaje de Shared Terminal; la frase «también en la
 primera línea y en un título» y su repetición por turno, si #1802 confirma que no cambia el
 resultado; y la última oración de «Leer», que repite lo que el hook ya rechaza. Con los tres,
-≈ 4 460.
+≈ 4 580.
 
 ## 8. Qué no se verificó
 
