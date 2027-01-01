@@ -25,6 +25,10 @@ node --no-warnings lab.mjs restart S10                    # detiene y arranca la
 node --no-warnings lab.mjs age 1                          # S11: corre todas las fechas de la base 1 día atrás
 node --no-warnings lab.mjs resetContext                   # «Reiniciar contexto» de Ada, por la ruta de la persona
 node --no-warnings lab.mjs decir ctl|W|W0                 # §7.4: parchea «Decir» en las copias del runner del lab y reinicia a Ada
+node --no-warnings lab.mjs extra                          # §8: tres proyectos más (equipos Haiku 5.5), los cinco autorizados
+node --no-warnings lab.mjs protocol hoy|prop              # §8: el protocolo de hoy o el propuesto «desplegable hoy», en las copias del runner
+bash escenarios-persona.sh hoy|prop N1|N2|N3a|N3b|N4|N5|N6|N8   # §8: los escenarios de la persona (N7 se corre a mano con sayNoWait)
+node metrics.mjs $LAB/rev-turns.ndjson                    # §8: por escenario, tokens (entrada, caché), herramientas, turnos y latencia
 node --no-warnings again-probe.mjs <id> "<proyecto>" "<texto>"  # §7.1: --again con la credencial de Ada en el turno de la respuesta
 ```
 

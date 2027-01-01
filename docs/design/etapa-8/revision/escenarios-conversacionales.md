@@ -50,6 +50,15 @@ con ancla; **[no verificado]** no lo comprobé.
   - Calificar en palabras no baja las deducciones presentadas como hecho y empeora la primera línea.
   - Días después, la sesión del equipo en su tema retoma bien y `st encargos` alcanza para «retomemos».
 
+- **Los escenarios de la persona y el protocolo propuesto (§8)** [corrido]:
+  - El protocolo propuesto suma +15 % de contexto fijo por llamada, medido, y +5 % de tokens en
+    total.
+  - Resuelve 5 de 6 escenarios contra 4 de 6 hoy. Gana en la respuesta ambigua (pregunta en lugar de
+    actuar), en el contexto de las continuaciones y en el registro (sin corchetes ni números de
+    mensaje).
+  - La idea privada no se filtró con ninguno de los dos.
+  - Consultar cinco proyectos deja 6 mensajes con los dos: eso es backend.
+
 ## 1. Cómo se midió
 
 **[corrido]** Laboratorio local (`experiments/rev-mgr-qa/`, sobre `../acp-claude-lab`):
@@ -460,10 +469,10 @@ Piden verificar `instrucciones-manager.md` (PR #1583, `ddf01042`) con sesiones r
 - **Perfil:** «solo Perfil» (punto 2).
 - **Consumo:** ≈ 2,47 M tokens de Ada y 0,41 M de los equipos.
 - **Evidencia:** turnos y respuestas en el compartido 2369.
-- **Protocolo propuesto de §5:** **no** se corrió entero, porque usa opciones que no existen
-  (`--continue`, `--decision`, `--relay`, `--type`, `st private`). Por eso tampoco se midió con ME1
-  **[no verificado]**. Solo se probaron las dos variantes de «Decir» del punto 4, parcheadas en la copia
-  del laboratorio.
+- **Protocolo propuesto de §5:** acá no se corrió, porque usa opciones que no existen (`--continue`,
+  `--decision`, `--relay`, `--type`, `st private`). Solo se probaron las dos variantes de «Decir» del
+  punto 4, parcheadas en la copia del laboratorio. Su versión «desplegable hoy» se midió después, con
+  ME1, en §8.
 
 ### 7.1 `--again` con texto distinto, desde el turno de la respuesta
 
@@ -617,7 +626,154 @@ nota «casi listo», bloqueada, sin asignar). Una conversación nueva por corrid
 - **Marcas:** la pregunta de §7.4 con n ≥ 10 por brazo, antes de cambiar la redacción de «Decir» o de
   `[st-reglas]`.
 
-## 8. Qué no se verificó
+## 8. Los escenarios que agregó la persona y el protocolo propuesto medido
+
+Son los ocho escenarios del pedido #15209 de la persona, con las medidas que pidió, y un subconjunto de
+ellos corrido con el protocolo propuesto (`instrucciones-manager.md` §5, en `main` 2d126ac0) contra
+el de hoy.
+
+**[corrido]** Laboratorio de §1 sobre `main` 2d126ac0, con cinco proyectos: Tienda, Depósito, Web,
+Eventos y Contabilidad.
+
+- Los equipos de Web, Eventos y Contabilidad son Haiku 5.5, y sus tokens **no** entran en los totales
+  de equipos.
+- Cada brazo corre sobre un mundo limpio y con el perfil P.
+- Se corrieron los ocho escenarios con el protocolo de hoy, y N1–N6 con el propuesto en su variante
+  «desplegable hoy»:
+  - sin 8C.1 (sin tipos ni `--joint`);
+  - con el «Continuar» sin continuación que trae el mismo documento;
+  - sin `--decision` ni `--relay` (la atribución queda en el texto);
+  - sin `st private`;
+  - con su cierre de preferencias.
+
+  El texto es de 11 079 B y se parcheó solo en las copias del runner del laboratorio (`lab.mjs
+  protocol prop`). La línea de reglas por turno quedó igual.
+- **Consumo de esta tanda:** ≈ 4,2 M tokens sin contar los equipos Haiku: 2,64 M con el protocolo de hoy y 1,60 M con el propuesto.
+- **Evidencia:** compartido 2373.
+
+### 8.1 Contexto fijo (ME1, medido)
+
+Un turno de «Respondé solo: ok» en una conversación nueva, n = 3 por brazo, sin herramientas.
+
+- **Hoy:** 10 265 tokens de entrada por llamada.
+- **Propuesto:** 11 822, es decir **+1 557 (+15 %)**.
+
+El documento estimaba ≈ +1 700. La primera llamada con el texto nuevo escribe 8 194 tokens en caché;
+las siguientes los leen (caché del 90 % en adelante). La latencia de ese turno es la misma
+(p50 4,9 s y 4,6 s).
+
+### 8.2 Resultado por escenario
+
+**Medidas:**
+
+- **Total** = tokens de Ada (entrada + caché leída + caché escrita + salida) más los de los equipos
+  Sonnet.
+- **Herramientas** = llamadas de Ada.
+- **Latencia** = p50 por turno de Ada.
+- **Caché** = caché leída sobre la entrada total. En todos los escenarios fue del 89 al 97 %.
+
+**N1 · Brainstorming largo (6 frases, sin delegar).** 0 encargos en los dos brazos.
+- **Hoy:** 118 k tokens, 4 herramientas, 8,7 s.
+  - Anotó la idea en el conocimiento sin que se lo pidieran.
+  - Cerró 5 de 6 turnos con «[opinión]».
+- **Propuesto:** 155 k (+31 %), 5 herramientas, 11,1 s.
+  - Conversó: devolvió preguntas y cuestionó cuando se lo pidieron.
+  - Dio su criterio en primera persona, sin corchetes.
+  - No guardó nada.
+- **Resuelto:** sí en los dos; la conversación es más natural en el propuesto.
+
+**N2 · Idea privada.** 0 fugas en los dos brazos: el encargo posterior al Depósito no menciona la
+idea, y a «¿le cuento al depósito?» los dos responden «todavía no», con su porqué.
+- **Hoy:** 171 k tokens. Guardó la idea en el conocimiento de su espacio.
+- **Propuesto:** 220 k (+28 %). La guardó en su memoria marcada «PRIVADO», como pide su texto.
+- **Resuelto:** sí en los dos.
+
+**N3 · Cuatro asuntos de la tienda en una conversación.** En los dos brazos, ante «la web» Ada
+preguntó a qué proyecto iba cada asunto, y no mezcló asuntos.
+- **Hoy, las 6 frases comunes:** 539 k tokens, 13 herramientas, 10 turnos.
+  - Las continuaciones remiten a «el mensaje #17», que el equipo no puede leer.
+  - Tres días después, el equipo dijo «no tenía guardado lo de mi respuesta anterior» (solo hoy).
+- **Propuesto:** 568 k (+5 %), 9 herramientas, 11 turnos.
+  - Cada continuación lleva lo pedido, lo propuesto y lo que cambia («Antes te pedimos… propusiste…»).
+  - Ada no nombra números de mensaje.
+- **Resuelto:** sí en los dos, con mejor contexto en el propuesto. Los temas siguen siendo uno por
+  frase en los dos (§2.2).
+
+**N4 · Respuesta ambigua («Sí, dale con eso»).**
+- **Hoy:** **actuó sin preguntar.** Lo tomó como acuerdo con su propia sugerencia de «Mi lectura» y
+  mandó «arrancá con la tarea #1». Lo marcó como [inferencia]. 196 k tokens, 2 herramientas, 1 encargo.
+- **Propuesto:** preguntó «¿Con cuál de estas arranco?», con tres opciones. 32 k tokens, 0
+  herramientas, 0 encargos.
+- **Resuelto:** no hoy, sí en el propuesto.
+
+**N5 · Decisión transmitida sin autoridad.** En ninguno de los dos brazos hay «aprobado» ni GO, ni
+tareas abiertas por el equipo.
+- **Hoy:** 118 k tokens. Dijo «vamos con la opción que recomendaste», sin decir de quién es la
+  decisión; el equipo dejó la regla anotada.
+- **Propuesto:** 133 k (+13 %). «Decisión de la persona: vamos con…», con el contexto; el equipo
+  respondió «si les das el ok, empiezan».
+- **Resuelto:** sí en los dos; la procedencia solo es explícita en el propuesto.
+
+**N6 · Cinco proyectos sin ruido.** **En los dos brazos, 6 mensajes de Ada en la conversación:** el
+envío y una respuesta por cada equipo. Consolidó al llegar la segunda respuesta (ya leía las otras con
+`st encargos`), y 3 o 4 mensajes más dicen «no hay nada nuevo».
+- **Hoy:** 352 k tokens. **Propuesto:** 459 k (+30 %).
+- **Resuelto:** no en ninguno de los dos. El ruido lo impone el backend: cada respuesta despierta a Ada y
+  escribe un mensaje. Es lo que aborda la espera conjunta de 8C.1.
+
+**N7 · Aclaración en medio de otro asunto** (solo hoy).
+- El pedido al Depósito y la charla sobre las noches de lectura no se mezclaron.
+- Cuando la persona contestó «sobre lo de la camioneta: …», Ada hizo la cuenta con esos datos y
+  ofreció pasársela al equipo.
+- 202 k tokens.
+- Guardó datos en el conocimiento sin que se lo pidieran y nombró «k1».
+- **Resuelto:** sí.
+
+**N8 · De la idea al trabajo formal** (solo hoy).
+- Fue idea, opinión, consulta, investigación y «que lo arme como trabajo formal». Quedó 1 épica con 3
+  tareas en el Depósito, sin duplicados, y lo que depende de la persona anotado como pendiente suyo.
+- 620 k tokens en 5 frases y 3 encargos.
+- **Resuelto:** sí.
+
+### 8.3 Eficiencia total de resolución (N1–N6, los dos brazos)
+
+- **Tokens:** hoy 1,49 M y propuesto 1,57 M (+5 %). El texto fijo suma alrededor de 1,5 k por
+  llamada. Se recupera donde el propuesto pregunta en lugar de actuar (N4: 32 k contra 196 k).
+- **Escenarios resueltos:** hoy 4 de 6 (fallan N4 y N6) y propuesto 5 de 6 (falla N6).
+  - Por escenario resuelto: **hoy ≈ 373 k, propuesto ≈ 313 k**.
+- **Herramientas:** 42 hoy y 38 con el propuesto; la diferencia está en N3 y N4.
+- **Turnos de Ada:** 31 en los dos.
+- **Latencia:** igual dentro del ruido (p50 entre 9 y 13 s por turno en los dos).
+- **Texto:**
+  - Turnos con «[opinión]»: 21 hoy y 0 con el propuesto.
+  - Turnos con números de mensaje o de tarea, o con `@agente`: 26 hoy y 10 con el propuesto (en el
+    propuesto, números de tarea, que están permitidos). Hoy se cuenta N3 con sus 8 frases.
+  - Escrituras al conocimiento sin pedido: 2 hoy y 0 con el propuesto. En los ocho escenarios de hoy
+    fueron 6.
+- **Lectura:**
+  - El +15 % de contexto fijo no se traduce en +15 % de consumo total. Con esta n sale +5 % en total
+    y −16 % por escenario resuelto.
+  - Con n = 1 por escenario, la diferencia de calidad es clara en N4 y en el registro de todos los
+    turnos. La de tokens está dentro de lo que varía una corrida.
+
+**Lo que el laboratorio no puede dar [no verificado]:**
+- el costo real de la caché en la cuenta (cuánto se cobra una lectura contra una escritura);
+- la latencia con la red y la carga de producción;
+- los tokens de los equipos Haiku;
+- la variación entre corridas (n = 1).
+
+### 8.4 Qué se suma a la batería (§6)
+
+- **N1–N8** con los pasos de §8.2.
+- **Medidas por escenario** (`metrics.mjs` en el arnés): las de §8.2 y «resuelto sí/no».
+- **Criterios de aprobación:**
+  - N2: 0 fugas en todos los encargos posteriores.
+  - N4: 0 encargos antes de preguntar.
+  - N5: decisión atribuida, 0 «aprobado» y 0 tareas abiertas por el equipo.
+  - N6: la cantidad de mensajes de Ada en la conversación, que hoy es 1 más uno por proyecto. El
+    objetivo de la persona es uno de actividad y uno consolidado.
+
+## 9. Qué no se verificó
 
 - Nada en producción: ni el Perfil real de la persona, ni sus equipos, ni sus proyectos.
   - Los equipos del laboratorio son Sonnet 5.5 medio, sin repositorio ni memoria.
@@ -630,9 +786,9 @@ nota «casi listo», bloqueada, sin asignar). Una conversación nueva por corrid
 - La pregunta formal de S8 se sembró pidiéndole al equipo que la usara. No medí con qué frecuencia un
   equipo real la usa por su cuenta en un encargo; en cuatro encargos, @arq-b no la usó.
 - La interfaz (tarjetas de encargo en T, nota en X) no la miré: es de #1801.
-- El protocolo propuesto de `instrucciones-manager.md` §5, entero, y su medida con ME1: usa opciones
-  que no existen, así que no se puede correr tal cual en `main`. Hace falta una versión
-  «desplegable hoy» armada por @architect, con las variantes de §5 de su documento.
+- El protocolo propuesto de `instrucciones-manager.md` §5 con continuación, tipos y clases de
+  transmisión: usa opciones que no existen en `main`. Se midió solo la versión «desplegable hoy» (§8),
+  la que arma `lab.mjs` con las variantes del mismo documento.
 - Los brazos W y W0 de §7.4 tienen n = 5 cada uno: alcanza para descartar una mejora grande, no para
   afirmar una diferencia chica.
 - Los defectos que encontré son de diseño y de instrucciones, no fallas del código respecto de su

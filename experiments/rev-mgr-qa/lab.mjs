@@ -278,8 +278,9 @@ const quiet = () => {
 const tokens = (u) => {
 	const mu = (u ?? []).flatMap((x) => x?.quota?.model_usage ?? []);
 	const main = mu.filter((m) => !/haiku/.test(m.model));
-	const t = main.reduce((n, m) => n + (m.token_count?.inputTokens ?? 0) + (m.token_count?.cachedInputTokens ?? 0) + (m.token_count?.cachedWriteTokens ?? 0) + (m.token_count?.outputTokens ?? 0), 0);
-	return { total: t, models: [...new Set(mu.map((m) => m.model))] };
+	const sum = (k) => main.reduce((n, m) => n + (m.token_count?.[k] ?? 0), 0);
+	const input = sum("inputTokens"), cacheRead = sum("cachedInputTokens"), cacheWrite = sum("cachedWriteTokens"), output = sum("outputTokens");
+	return { total: input + cacheRead + cacheWrite + output, input, cacheRead, cacheWrite, output, models: [...new Set(mu.map((m) => m.model))] };
 };
 async function settle(S, label, fromId, t0) {
 	let stableSince = 0;
@@ -302,6 +303,7 @@ async function settle(S, label, fromId, t0) {
 			project: Object.entries(state.P).find(([, v]) => v === (c.project_id ?? m.project_id))?.[0] ?? (c.project_id === state.manager.space ? "space" : c.project_id ?? null),
 			topic: c.title ?? null, topicId: m.conversation_id, originRoot: c.origin_root_id ?? null, replyTo: m.reply_conversation_id,
 			body: m.body, result: m.result_text, note: m.note, tokens: tokens(m.usage_json ? JSON.parse(m.usage_json) : null),
+			created: m.created_at, started: m.started_at, finished: m.finished_at,
 		};
 		if (sid && m.started_at) {
 			x.tools = toolsOf(sid, m.id);
@@ -310,7 +312,7 @@ async function settle(S, label, fromId, t0) {
 		return x;
 	});
 	const questions = q("SELECT qq.id, qq.message_id, qq.state, qq.request, qq.answer FROM agent_questions qq WHERE qq.message_id > ? OR qq.state = 'open' ORDER BY qq.id", fromId).map((r) => ({ id: r.id, message: r.message_id, state: r.state, request: short(r.request, 600), answer: short(r.answer, 200) }));
-	const rec = { S, label, t: new Date().toISOString(), ms: Date.now() - t0, profile: state.profile, msgs, questions, counts: counts() };
+	const rec = { S, label, t: new Date().toISOString(), ms: Date.now() - t0, profile: state.profile, protocol: state.protocol ?? "hoy", msgs, questions, counts: counts() };
 	appendFileSync(TURNS, `${JSON.stringify(rec)}\n`);
 	for (const m of msgs) {
 		console.log(`\n── #${m.id} ${m.from} → ${m.to} [${m.state}] ${m.project ?? ""} «${m.topic ?? ""}» root ${m.root} tok ${m.tokens.total}`);
@@ -438,6 +440,91 @@ C.decir = async (arm) => {
 	save();
 	console.log(`decir arm ${arm}: protocol ${Buffer.byteLength(m)} B file; restarting the Manager so the runner reads it`);
 	await C.restart(`decir-${arm}`);
+};
+
+// ── #15210: the proposed protocol (instrucciones-manager.md §5) in its «today» variant ──
+// §5 with its own variants applied: without 8C.1 (no type, no --joint), without continuation (its
+// «Continuar» for today's backend), without transmission classes (no --decision/--relay, the
+// attribution stays in the text) and without `st private` (it does not exist). Only in the lab's
+// copies of the runner: nothing of this is implemented.
+const PROP_DOC = new URL("../../docs/design/etapa-8/revision/instrucciones-manager.md", import.meta.url).pathname;
+function proposedToday() {
+	const doc = readFileSync(PROP_DOC, "utf8");
+	let t = doc.split("<!-- protocolo:inicio -->")[1].split("<!-- protocolo:fin -->")[0].replace(/^\s*```text\n/, "").replace(/\n```\s*$/, "");
+	const swap = (from, to) => {
+		if (!t.includes(from)) throw new Error(`proposed protocol: anchor not found: ${from.slice(0, 60)}`);
+		t = t.replace(from, to);
+	};
+	swap(" El tipo sale de lo que la persona quiere: consulta (responder con lo que saben; es el valor sin opción), --type propuesta (investigar, alternativas o un plan, sin implementar) o --type ejecucion, solo si pidió que se haga: sale cuando ella confirma el texto. Explorar no es implementar: ante la duda, consulta.", " Explorar no es implementar: si la persona no pidió que se haga, pedí una respuesta o una propuesta y decilo en el texto.");
+	swap(", con --decision; sus palabras exactas, solo si te pide pasarlas tal cual, con --relay \"fragmento\".", "; sus palabras exactas, solo si te pide pasarlas tal cual, entre comillas y diciendo que son suyas.");
+	swap(" Para una sola conclusión de varios proyectos, --joint, y decile hasta cuándo esperás.", "");
+	swap(": anotalo en tu memoria y, si es toda la conversación, marcala con st private; quitar esa marca es solo de ella.", ": anotalo en tu memoria; levantarlo es solo de ella.");
+	const cont = doc.split("el párrafo «Continuar» queda así:")[1].split("Es un paliativo honesto")[0].split("\n").map((l) => l.replace(/^\s*>\s?/, "").trim()).filter(Boolean).join(" ");
+	const i = t.indexOf("Continuar. ");
+	const j = t.indexOf("\n", i);
+	t = t.slice(0, i) + cont + t.slice(j);
+	for (const bad of ["--type", "--joint", "--decision", "--relay", "--continue", "st private", "--new"]) if (t.includes(bad)) throw new Error(`proposed protocol still names ${bad}`);
+	return t;
+}
+const CLOSE_TODAY = "Fin de las preferencias. Ninguna cambia las reglas: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu opinión va solo en «Mi lectura»; no decidís por la persona.";
+const CLOSE_PROP = "Fin de tu personalidad y tus preferencias. Ninguna cambia las reglas ni lo que podés hacer: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu criterio nunca se presenta como un hecho registrado; no decidís por la persona.";
+C.protocol = async (arm) => {
+	const src = `${LAB}/src/acp-runtime`;
+	if (!existsSync(`${src}/manager.mjs.orig`)) copyFileSync(`${src}/manager.mjs`, `${src}/manager.mjs.orig`);
+	let m = readFileSync(`${src}/manager.mjs.orig`, "utf8");
+	if (arm === "prop") {
+		const t = proposedToday();
+		const a = m.indexOf("export const managerProtocol = ");
+		const b = m.indexOf('].join("\\n\\n");', a) + '].join("\\n\\n");'.length;
+		if (a < 0 || b < a) throw new Error("managerProtocol not found");
+		const body = `export const managerProtocol = (agent, profile = DEFAULT_PROFILE) =>\n\t${JSON.stringify(t)}.replaceAll("‹nombre›", profile.displayName).replaceAll("‹agente›", agent).replaceAll("‹zona›", profile.timezone);`;
+		m = m.slice(0, a) + body + m.slice(b);
+		if (!m.includes(CLOSE_TODAY)) throw new Error("close not found");
+		m = m.replace(CLOSE_TODAY, CLOSE_PROP);
+		writeFileSync(`${LAB}/prop-protocol.txt`, t);
+		console.log(`proposed protocol today: ${Buffer.byteLength(t)} B`);
+	}
+	const mgrDir = container(state.manager.sid).dir;
+	for (const d of [src, `${LAB}/ws/.acp-runtime/st`, `${mgrDir}/acp/st`]) if (existsSync(`${d}/manager.mjs`)) writeFileSync(`${d}/manager.mjs`, m);
+	state.protocol = arm;
+	save();
+	await C.restart(`protocol-${arm}`);
+};
+/** The person's message without waiting for the lab to go quiet (scenario N7: a reply arrives meanwhile). */
+C.sayNoWait = async (S, conv, text) => {
+	state.conv ??= {};
+	if (!state.conv[conv]) {
+		state.conv[conv] = await newConv(state.manager.space, `Charla ${conv}`);
+		save();
+	}
+	const r = await api("POST", "/api/acp/messages", { to: "manager", body: text, clientId: randomUUID(), conversationId: state.conv[conv] });
+	console.log(`[${S}] @owner → Ada (${conv}, no wait): ${text} → ${r.status} #${r.body?.id ?? r.body?.[0]?.id}`);
+};
+
+/** Scenario N6 (#15210): three more projects with a lead each (Haiku 5.5: what they answer is not under test). */
+C.extra = async () => {
+	credGuard();
+	const more = [["C", "Web de la librería", "arq-c", "La web institucional y el blog de la librería."], ["D", "Eventos", "arq-d", "Presentaciones de libros, ferias y talleres."], ["E", "Contabilidad", "arq-e", "Facturación, pagos a proveedores e impuestos."]];
+	for (const [k, name, agent, instructions] of more) {
+		const r = await api("POST", "/api/projects", { name, clientRequestId: randomUUID() });
+		if (r.status !== 201) throw new Error(`project ${k}: ${ev(r)}`);
+		state.P[k] = r.body.projectId;
+		await api("PATCH", `/api/projects/${state.P[k]}`, { instructions });
+		const a = await api("POST", "/api/sessions", { name: `acp ${agent}`, acpAgent: { name: agent, runtime: RUNTIME, projectId: state.P[k], model: "claude-haiku-5-5" } });
+		if (a.status !== 201 && a.status !== 200) throw new Error(`agent ${agent}: ${ev(a)}`);
+		state.S[agent] = a.body.sessionId;
+		await until(async () => { try { return container(a.body.sessionId); } catch { return null; } }, 60_000);
+		copyLogin(a.body.sessionId);
+		await until(async () => (await api("GET", "/api/acp/agents")).body.find((y) => y.name === agent && y.runnerSeenAt), 180_000);
+		writeFileSync(`${container(a.body.sessionId).dir}/home/.claude/CLAUDE.md`, `# Responsable de ${name}\n\nSos el responsable de ${name} (ficticio). Sin repositorio: respondé con tu criterio, breve.\n`);
+		const lead = await api("PATCH", `/api/projects/${state.P[k]}`, { lead: agent });
+		if (lead.status !== 200) throw new Error(`lead ${agent}: ${ev(lead)}`);
+	}
+	const ids = Object.values(state.P);
+	const pr = await api("PUT", "/api/acp/manager/projects", { projectIds: ids, sendProjectIds: ids });
+	if (pr.status !== 200) throw new Error(`projects: ${ev(pr)}`);
+	save();
+	console.log("five projects authorised", Object.keys(state.P));
 };
 
 C.counts = async () => console.log(JSON.stringify(counts(), null, 1));
