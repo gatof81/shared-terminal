@@ -164,13 +164,18 @@ El Manager tiene cuatro modos y los elige él por lo que la persona dice; ella n
   persona; la ejecución no sale sin su confirmación; y el texto exacto de todo lo enviado queda a
   un toque.
 - **La garantía dura, por conversación [D]** (adenda §9.4 de #1800, que se recomienda): una marca
-  «privada» en la conversación con el Manager, que escribe solo la persona desde su navegador.
-  Con ella, el backend rechaza todo envío de un turno de esa conversación. Es chica: una columna,
+  «privada» en la conversación con el Manager. **Ponerla** puede hacerlo el Manager cuando la
+  persona se lo dice (es el sentido seguro: solo cierra); **quitarla** es solo un control de la
+  persona, desde su navegador, nunca una interpretación del Manager ni algo que lea en un
+  proyecto. Con ella, el backend rechaza todo envío de un turno de esa conversación. Es chica: una columna,
   un control en el envío y un interruptor. **Pide una migración**, así que va a la persona.
 - **Lo que la marca no cubre** y sigue siendo comportamiento: una idea privada dentro de una
   conversación sin marcar, y lo que el Manager haya anotado en su memoria y use después en otra
   conversación. El backend no sigue el contenido de una conversación a otra. Por eso van las dos
   cosas: la marca para «esta conversación es privada» y la regla para «esta idea todavía no».
+- **La interfaz no promete más que eso.** La marca de conversación se muestra como garantía porque
+  lo es. Una idea suelta privada **no** se muestra como algo que el backend asegura: a lo sumo,
+  como algo que el Manager anotó.
 
 ## 2. Reintento, continuación, ampliación o asunto independiente
 

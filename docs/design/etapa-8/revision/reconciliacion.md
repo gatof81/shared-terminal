@@ -66,7 +66,7 @@ mensaje o de su raíz; nada fija que un encargo no pueda continuar.
 | Espera conjunta por pedido | **Se conserva** | Es por raíz: cada mensaje de la persona que consulta a varios equipos tiene la suya |
 | **«El tipo no se cambia; pasar de propuesta a hacerla es otro encargo»** (§2.1) | **Cambia** | Pasa a ser: otro **mensaje** del mismo encargo, de tipo ejecución. El tipo de un mensaje sigue sin cambiarse |
 | **La persona ve tipos, modos de espera y plazos** | **Cambia de visibilidad** | Los elige el Manager por lo que la persona quiere; ella no los nombra. Entran en la actividad agrupada, con el detalle bajo demanda |
-| **Interfaz (#1780) y release (#1782)** | **No se implementa como está especificada** | Decidido por la persona: no quiere una interfaz transitoria de 8C.1 que haya que reemplazar. La etiqueta de tipo, la tarjeta de espera y la de borrador se rediseñan dentro de la experiencia integrada (#1801). Lo único que se conserva a la vista es lo que pide un acto suyo: la confirmación de una ejecución, que tiene que decir con claridad qué autoriza |
+| **Interfaz (#1780) y release (#1782)** | **No se implementa como está especificada; sí en su forma definitiva** | Decidido por la persona: no quiere una interfaz transitoria de 8C.1. La forma definitiva está en la adenda de `@designer` y no depende de la continuidad (§5.6): indicador agrupado por turno en vez de tarjeta de espera, el tipo en palabras en vez de etiqueta, y la confirmación de una ejecución como «Decisión tuya», que dice con claridad qué se autoriza |
 | Texto del protocolo que agrega el PR | **Se reescribe** | En `instrucciones-manager.md` |
 
 **Un borde nuevo que la continuidad introduce en 8C.1 [D]:** un borrador de ejecución hoy es uno
@@ -270,13 +270,57 @@ mergearse; lo de esta sección se resuelve en la pieza de continuidad, que es po
 ### 5.5 Conversación privada
 
 Adenda §9.4 de #1800, que **se recomienda [D]**: una marca «privada» por conversación con el
-Manager, escrita solo por la persona desde su navegador (el token del Manager recibe 403). Con
-ella, el envío rechaza todo lo que salga de un turno de esa conversación, también en la sentencia
-que inserta. Una columna, un control, un interruptor: chica, con migración.
+Manager. Con ella, el envío rechaza todo lo que salga de un turno de esa conversación, también en
+la sentencia que inserta. Una columna, un control, un interruptor: chica, con migración.
 
-Es una frontera de verdad, y por eso vale más que una regla de texto. No cubre una idea suelta en
-una conversación sin marcar ni lo que el Manager lleve en su memoria a otra conversación: eso
-queda en sus instrucciones (`modelo-conceptual.md` §1.8). Las dos las revierte solo la persona.
+- **Ponerla:** la persona, o el Manager cuando ella se lo dice. Es el único sentido en que el
+  Manager puede tocarla, y solo en la conversación del turno que corre: cerrar no amplía nada. Lo
+  peor que puede causar un texto plantado es una conversación que no envía, que la persona reabre.
+- **Quitarla:** solo la persona, con su control y su sesión. El token del Manager recibe 403.
+- **Qué se muestra:** la marca de conversación, como garantía. Una idea suelta privada dentro de
+  una conversación sin marcar es comportamiento del Manager (`modelo-conceptual.md` §1.8): la
+  interfaz no la presenta como algo que el backend asegura.
+- «Nada salió de esta conversación» se puede afirmar desde un dato —la lectura de encargos de esa
+  conversación, vacía desde la marca—, no desde lo que diga el Manager.
+
+### 5.6 Entradas de la adenda de experiencia (#1801)
+
+Adenda de `@designer` (`ux-conversacion-adenda.md`, en su PR). Define la forma visible de lo que
+estos documentos dejaban a #1801. Lo que sigue es qué pide cada pieza al modelo y al backend.
+
+| Pieza visible | Qué necesita por detrás | Veredicto |
+| --- | --- | --- |
+| **Un indicador por turno**, plegado, que desaparece al llegar la respuesta y deja un pie («Consultó a 5 proyectos ›») | Los encargos del mensaje de la persona y, con 8C.1, su espera conjunta. Todo existe por raíz | **Se adopta.** Es la «actividad agrupada» que pidió la persona. El pie reemplaza a «Cómo llegó a esto» |
+| **Etiqueta de asunto**, solo cuando cambia | De qué encargo trata un mensaje del Manager | **Se adopta cuando sale de un dato:** el turno envió a ese tema o es la respuesta de ese tema. Un mensaje puramente conversado sobre un asunto no tiene ese dato: sin etiqueta, antes que una etiqueta que escriba el modelo |
+| **Pista «Va a ‹asunto›»** sobre el compositor | Cuál es el último asunto con actividad en esa conversación: se calcula de los encargos, sin modelo | **Se adopta** como pista. Quien decide a qué encargo va sigue siendo el Manager, con la regla de ambigüedad |
+| **Elegir a mano** el asunto, «Un asunto nuevo» o «Solo con Ada» | Un dato opcional en el mensaje de la persona, que el encabezado del turno le dice al Manager | **Se adopta, es chico.** «Solo con Ada» puede además imponerse: el envío rechaza todo lo de ese mensaje. Es la forma barata de darle frontera a «esta idea todavía no», por mensaje. Pide que el dato se guarde en el mensaje: se suma a la migración de la marca privada |
+| **Tres procedencias** en el intercambio | §5.2: la clase guardada en la fila | **Se adopta** |
+| **«Decisión tuya» con «Qué autorizás», «Cambia el alcance» y «No incluye»** | Ver la nota de abajo | **Se adopta con una condición** |
+| **Identidad en palabras y tres preferencias** (Te cuestiona · Iniciativa · Detalle) | Perfil y textos fijos del runner | **Se adopta**; reemplaza lo que proponía `instrucciones-manager.md` |
+
+**La condición sobre «Qué autorizás» [D].** Es un control donde la persona ejerce autoridad: lo
+que dice tiene que salir del código o de un dato, no de un modelo.
+
+- «Qué autorizás» y «No incluye»: textos fijos por tipo de acto («Que ‹proyecto› haga lo que dice
+  este texto»; «Deploy, gastos nuevos ni credenciales»), más el texto exacto, que ya es un dato.
+- «Cambia el alcance: sí, suma X a lo que aprobaste el 28/12»: hoy **no hay dato** que lo diga en
+  el borrador de una ejecución. Si lo redacta el Manager, la persona autoriza apoyada en una
+  frase de un modelo. Va solo donde el dato existe —una pregunta de alcance del equipo, que es
+  texto del equipo y se muestra como tal— y se omite en el resto.
+
+**Sobre el orden del roadmap.** La adenda afirma que la interfaz de 8C.1 puede construirse ya en
+su forma definitiva sobre 8C, sin esperar la continuidad (su §7). Revisado pieza por pieza:
+
+| Pieza de 8C.1 en su forma definitiva | ¿Depende de la continuidad? |
+| --- | --- |
+| Indicador agrupado del turno con la espera conjunta | No: es por mensaje de la persona |
+| «Decisión tuya · Autorizar una ejecución» con el texto exacto | No, con la condición de arriba |
+| Modos por proyecto en Acceso | No |
+| Tipo en palabras del Manager, como dato en el detalle | No |
+| Etiqueta de asunto, pista del compositor, procedencias | **Sí**: son de la continuidad y de la transmisión |
+
+Es correcto: el paso «experiencia visual integrada con 8C.1» se puede partir, y su primera mitad
+no espera a la continuidad. Cómo queda el orden va en la propuesta consolidada.
 
 ## 6. Qué no se verificó
 

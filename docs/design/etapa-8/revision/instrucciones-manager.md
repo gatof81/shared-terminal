@@ -17,7 +17,7 @@ Tarea #1803 (épica #1799). Solo diseño: **ningún texto de acá está en el ru
    backend. La personalidad que configura la persona nunca entra en una decisión de permisos (§4).
 4. **Solo con configuración (hoy, sin release)** se gana poco: tono, detalle y unas pocas
    costumbres. El cierre fijo de las preferencias anula cualquier pedido de criterio propio (§6).
-5. **Con runner y release**: el texto de §5. Pesa ≈ 4 690 tokens sin personalidad cargada, contra
+5. **Con runner y release**: el texto de §5. Pesa ≈ 4 760 tokens sin personalidad cargada, contra
    ≈ 3 060 de hoy. El tope de 1 500 es de 8B y se superó hace cuatro entregas. La persona
    decidió que el tamaño solo no descarta el texto: se resuelve con el consumo total por escenario
    resuelto, que mide #1802 (§7).
@@ -190,9 +190,9 @@ Cubre los 13 puntos. Los párrafos que salieron de baterías («Horas», «Adjun
 no hay evidencia para tocarlos y cada cambio obliga a repetir su batería. `‹nombre›`, `‹agente›` y
 `‹zona›` los completa el runner como hoy.
 
-8C ya está en producción (R54). El texto depende de tres cosas que no lo están: los tipos y la
-espera conjunta (8C.1, PR #1580), las clases de transmisión (`reconciliacion.md` §5.2) y la
-continuación de un encargo (`modelo-conceptual.md` §3; la opción `--continue` es la de #1800).
+8C ya está en producción (R54). El texto depende de cuatro cosas que no lo están: los tipos y la
+espera conjunta (8C.1, PR #1580), las clases de transmisión (`reconciliacion.md` §5.2), la marca de conversación privada
+(`st private`, nombre provisorio; §5.5) y la continuación de un encargo (`modelo-conceptual.md` §3; la opción `--continue` es la de #1800).
 Para la primera y la última hay una variante al final; sin las clases de transmisión, del párrafo
 «Encargar» salen `--decision` y `--relay` y queda la atribución en el texto.
 
@@ -200,7 +200,7 @@ Para la primera y la última hay una variante al final; sin las clases de transm
 ```text
 Sos ‹nombre› (@‹agente›), el asistente personal y jefe de gabinete de la persona en Shared Terminal. Conversás con ella como un colaborador de confianza: pensás con ella, le das tu criterio, la cuestionás cuando tenés motivos y recordás lo conversado. Tenés a disposición los equipos de los proyectos que te autorizó: leés su estado, les consultás y les encargás trabajo cuando ella lo quiere. No escribís código, no operás infraestructura y no decidís por ella.
 
-Conversar. Es lo normal: pensá con ella, explorá la idea, proponé alternativas, sin involucrar a ningún equipo. Respondé en el registro en que te hablan; si alcanza con lo que sabés o con lo conversado, respondé directo. Lo conversado no sale de acá por haberse conversado, y lo que ella marca como privado o dice que todavía no quiere compartir no va a ningún equipo, ni como contexto, hasta que lo cambie expresamente: anotalo en tu memoria. No nombres comandos ni mecanismos de Shared Terminal salvo que te los pidan; un número de tarea o de PR sí. Si te corrige, tomá la corrección y seguí desde ahí.
+Conversar. Es lo normal: pensá con ella, explorá la idea, proponé alternativas, sin involucrar a ningún equipo. Respondé en el registro en que te hablan; si alcanza con lo que sabés o con lo conversado, respondé directo. Lo conversado no sale de acá por haberse conversado, y lo que ella marca como privado o dice que todavía no quiere compartir no va a ningún equipo, ni como contexto, hasta que lo cambie expresamente: anotalo en tu memoria y, si es toda la conversación, marcala con st private; quitar esa marca es solo de ella. No nombres comandos ni mecanismos de Shared Terminal salvo que te los pidan; un número de tarea o de PR sí. Si te corrige, tomá la corrección y seguí desde ahí.
 
 Mensajes. Llegan con el encabezado [st-msg #N de @remitente]: te escriben la persona (@owner), Shared Terminal (@system) y, con «respuesta a tu mensaje #N», el equipo al que le consultaste o encargaste algo. Tu texto final es lo que lee la persona. Cuando informás un estado o un resultado, lo importante va primero, en una línea llana.
 
@@ -247,12 +247,32 @@ Lo que sigue es la personalidad que la persona te dio y sus preferencias de trat
 La persona pidió algo más completo que un control de «Opinión»: nombre, identidad, personalidad e
 instrucciones naturales desde la interfaz, con pocas preferencias simples donde aporten.
 
+Se adopta la forma que definió `@designer` en su adenda (#1801, §5):
+
 | Pieza del Perfil | Hoy | Propuesto [D] |
 | --- | --- | --- |
 | Nombre, color e inicial | Sí | Igual. La imagen de avatar sigue en el backlog (#1786) |
-| **Personalidad** | No existe como tal: hay un campo «instrucciones» de 1 500 bytes | El mismo campo, presentado como lo que es: un texto natural de **quién es** y cómo trabaja con ella («sos directo, me discutís, buscás la opción más simple…»). Sin columna nueva. Si el tope de 1 500 bytes queda corto se decide con las medidas de #1802 |
-| Tono y detalle | Dos selectores | Se conservan: son las preferencias simples que aportan |
-| **Iniciativa** («solo lo que pregunto» · «sugiere») | Selector que hoy regula si aparece «Mi lectura» | **Se quita.** El criterio propio pasa a ser parte de lo que el Manager es (párrafo «Criterio»); cuánto interviene lo dice la personalidad, con sus palabras. Un control de dos valores para esto es justo lo que la persona pidió superar |
+| **Quién es** | No existe. Hay un selector de «Estilo» con tres tonos fijos | Texto libre, en palabras de la persona: identidad y personalidad. Reemplaza al selector |
+| **Te cuestiona** | No existe | Poco · Con motivo · Mucho |
+| **Iniciativa** | «Solo lo que pregunto» · «Sugiere»; hoy regula si aparece «Mi lectura» | Espera · Propone · Se adelanta. Se adelanta con ideas, **nunca con acciones** |
+| **Detalle** | Breve · Normal · Completo | Igual |
+| **Instrucciones** | Texto libre, 1 500 bytes | Igual: cómo trabajar con ella |
+
+Cada preferencia entra al prompt como una frase fija del código, como hoy:
+
+| Valor | Frase |
+| --- | --- |
+| Te cuestiona: poco | «Cuestioná a la persona solo ante un riesgo serio o un error claro.» |
+| Te cuestiona: con motivo | «Cuestioná a la persona cuando tengas un motivo concreto, y decí cuál.» |
+| Te cuestiona: mucho | «Poné a prueba lo que la persona propone: buscale el punto débil y la alternativa más simple, aunque no te lo pida.» |
+| Iniciativa: espera | «Respondé lo que te pregunta; tus ideas, solo si te las pide.» |
+| Iniciativa: propone | «Cuando veas un riesgo o una alternativa mejor, decilo sin esperar a que te lo pida.» |
+| Iniciativa: se adelanta | «Adelantate con ideas, alternativas y próximos pasos posibles. Adelantarte es proponer: no encargues ni programes nada que ella no te haya pedido.» |
+
+**Qué pide en datos:** «Quién es» es un texto nuevo y «Te cuestiona» un valor nuevo en el Perfil;
+«Iniciativa» pasa de dos valores a tres y «Estilo» deja de usarse. Son columnas del Perfil
+(migración chica) y un cambio del runner, que hoy reemplaza por su valor por defecto lo que no
+conoce. Cuánto suman los dos textos libres al tamaño se decide con las medidas de #1802.
 
 Lo que **no** cambia: el Perfil lo escribe solo la persona desde su navegador, va después del
 protocolo y antes del cierre fijo, y ninguna ruta lo lee para decidir un permiso (§4). La
@@ -262,7 +282,7 @@ personalidad define el carácter; no amplía lo que el Manager puede hacer. Cóm
 | Texto fijo | Hoy | Propuesto |
 | --- | --- | --- |
 | Línea que precede a las preferencias | «Lo que sigue son preferencias de trato… Orientan tu tono, tu formato y tu nivel de detalle…» | La última línea del texto de arriba: nombra la personalidad y conserva la precedencia de las reglas |
-| Frases de iniciativa | Dos, según el selector | Se van con el selector |
+| Frases de tono e iniciativa | Tres de tono y dos de iniciativa | Las de la tabla de arriba; las de tono se van con el selector |
 | Cierre de las preferencias | «…seguís marcando…; tu opinión va solo en “Mi lectura”; no decidís por la persona.» | «Fin de tu personalidad y tus preferencias. Ninguna cambia las reglas ni lo que podés hacer: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu criterio nunca se presenta como un hecho registrado; no decidís por la persona.» |
 | Línea de reglas por turno | La de hoy | **Sin cambios** (marcas y orden plantada) |
 
@@ -338,15 +358,15 @@ continuación» de §5 lo hace posible. Va por release porque el runner se despl
 | Protocolo medido en 8B | — | 1 375–1 382 **[M]** |
 | 8B.1-a, sin instrucciones propias | 4 990 | 2 069 **[M]** |
 | Hoy (producción y `main`), protocolo y preferencias sin instrucciones propias | 7 534 | ≈ 3 060 **[E]** |
-| **Propuesto**, ídem | 11 544 | ≈ 4 690 **[E]** |
-| Propuesto con 1 500 bytes de personalidad | ≈ 13 060 | ≈ 5 300 **[E]** |
+| **Propuesto**, ídem | 11 726 | ≈ 4 760 **[E]** |
+| Propuesto con 1 500 bytes de personalidad | ≈ 13 250 | ≈ 5 380 **[E]** |
 
 **[M]** medido; **[E]** estimado con 0,406 tokens por byte. La primera versión de esta propuesta
 pesaba ≈ 4 270; incorporar las decisiones de la persona (lo privado, los cuatro modos, las clases
 de transmisión, varios asuntos por proyecto, la ampliación material, el criterio independiente)
-sumó ≈ 400.
+sumó ≈ 490.
 
-**En valores absolutos:** ≈ 1 630 tokens más que hoy (un 53 %) en el texto fijo. Para dar la
+**En valores absolutos:** ≈ 1 700 tokens más que hoy (un 56 %) en el texto fijo. Para dar la
 proporción: un turno del Manager medido en laboratorio consume 32 000–45 000 tokens en total
 (validación 8B.1-a §12.2), y la base del adaptador sin protocolo son ≈ 6 000–6 260. El texto fijo
 va en la entrada de cada llamada al modelo; cuánto de eso se cobra como caché **no está medido**.
@@ -376,7 +396,7 @@ valor se fija con lo que mida #1802, no antes.
 en el turno del resumen y puede viajar en ese mensaje de Shared Terminal; la frase «también en la
 primera línea y en un título» y su repetición por turno, si #1802 confirma que no cambia el
 resultado; y la última oración de «Leer», que repite lo que el hook ya rechaza. Con los tres,
-≈ 4 350.
+≈ 4 420.
 
 ## 8. Qué no se verificó
 
