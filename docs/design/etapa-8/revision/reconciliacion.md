@@ -21,6 +21,8 @@ Colaboración entre proyectos no está autorizada.
 - **No hay nada que tirar.** 8C y 8C.1 quedan casi enteras. Lo que cambia es **la unidad**: hoy
   todo cuelga del mensaje de la persona; el encargo pasa a ser el tema del proyecto destino, que
   sigue vivo entre mensajes.
+- **La persona aprobó esta dirección** el 2027-01-01 y adelantó decisiones; están incorporadas y
+  marcadas donde corresponde. Sigue sin autorizar implementación.
 - **Un solo cambio de backend** para la continuidad, chico, y **es el mismo** que Colaboración
   entre proyectos ya tiene diseñado: un pedido posterior cae en el tema que ya existe.
   Recomendación: construirlo una sola vez, como pieza común.
@@ -45,7 +47,7 @@ Colaboración entre proyectos no está autorizada.
 | **«Un encargo por proyecto por mensaje de la persona»** | **Cambia de papel** | Sigue como regla contra duplicados del backend. Deja de ser la unidad que ve la persona |
 | **`--again`** | **Se acota** | Vuelve a ser solo reintento técnico. El seguimiento es un envío a un encargo existente |
 | **`st encargos`** | **Cambia la salida** | Agrupa por tema: un encargo con sus intercambios, no una lista de mensajes |
-| **Tarjeta por encargo con el texto exacto** | **Cambia de visibilidad** | El texto exacto sigue disponible siempre (es la condición de seguridad de 8C: el Manager lee varios proyectos). Pasa a verse bajo demanda; cómo, lo define #1801 |
+| **Tarjeta por encargo con el texto exacto** | **Cambia de visibilidad** | Decidido por la persona: el texto exacto queda **a un toque**, siempre (es la condición de seguridad de 8C: el Manager lee varios proyectos), y la trazabilidad se mantiene completa aunque no esté a la vista. En la conversación no va un renglón por encargo sino **actividad agrupada y expandible**: cinco proyectos consultados son una indicación discreta y una respuesta consolidada. El detalle lo define #1801 |
 | **«Mostrale el pendiente y ella lo resuelve con su tarjeta, en su proyecto»** | **Cambia de lugar** | El mismo control, también dentro de T. Lo sigue respondiendo la persona con su sesión |
 | **«No respondés preguntas de los agentes»** | **Se parte en dos** | Aclaración informativa: sí, con dato confirmado. Acto formal: nunca |
 
@@ -58,11 +60,11 @@ mensaje o de su raíz; nada fija que un encargo no pueda continuar.
 | --- | --- | --- |
 | Tipo por mensaje (consulta, propuesta, ejecución) | **Se conserva** | Que sea por mensaje es lo que permite que un encargo empiece como consulta y siga como ejecución en el mismo tema |
 | El backend rechaza objetivo y trabajo nuevo bajo consulta o propuesta | **Se conserva** | Es la diferencia real entre explorar e implementar. Mira la raíz de la ejecución: con continuidad tiene que mirar el hilo (§5.3) |
-| Ejecución con dos llaves: modo del proyecto y confirmación del texto | **Se conserva** | Es un acto formal de la persona: el control se queda a la vista |
+| Ejecución con dos llaves: modo del proyecto y confirmación del texto | **Se conserva** | Es un acto formal de la persona: el control se queda a la vista y muestra qué se autoriza |
 | Espera conjunta por pedido | **Se conserva** | Es por raíz: cada mensaje de la persona que consulta a varios equipos tiene la suya |
 | **«El tipo no se cambia; pasar de propuesta a hacerla es otro encargo»** (§2.1) | **Cambia** | Pasa a ser: otro **mensaje** del mismo encargo, de tipo ejecución. El tipo de un mensaje sigue sin cambiarse |
-| **La persona ve tipos, modos de espera y plazos** | **Cambia de visibilidad** | Los elige el Manager por lo que la persona quiere; ella no los nombra. Se muestran como una línea de actividad («esperando a 2 de 3 equipos»), con el detalle bajo demanda |
-| **Interfaz (#1780) y release (#1782)** | **En espera** | Hasta la propuesta consolidada: es justo lo que la persona objetó (cantidad de tarjetas y mecanismos visibles) |
+| **La persona ve tipos, modos de espera y plazos** | **Cambia de visibilidad** | Los elige el Manager por lo que la persona quiere; ella no los nombra. Entran en la actividad agrupada, con el detalle bajo demanda |
+| **Interfaz (#1780) y release (#1782)** | **No se implementa como está especificada** | Decidido por la persona: no quiere una interfaz transitoria de 8C.1 que haya que reemplazar. La etiqueta de tipo, la tarjeta de espera y la de borrador se rediseñan dentro de la experiencia integrada (#1801). Lo único que se conserva a la vista es lo que pide un acto suyo: la confirmación de una ejecución, que tiene que decir con claridad qué autoriza |
 | Texto del protocolo que agrega el PR | **Se reescribe** | En `instrucciones-manager.md` |
 
 **Un borde nuevo que la continuidad introduce en 8C.1 [D]:** un borrador de ejecución hoy es uno
@@ -161,40 +163,54 @@ informe; acá no se corrió nada.
 | `st encargo <id>`: el hilo del encargo y sus preguntas abiertas con texto | **Se adopta** | Es lo que le falta al Manager para «¿en qué quedó…?» cuando algo pasó en el tema después de la respuesta |
 | La línea «encargos de este pedido» sigue al hilo | **Se adopta, acotada** | Suma solo los encargos de los temas que ese turno continúa |
 
-### 5.2 Decisión: transmitir lo que dijo la persona (`--relay` literal)
+### 5.2 Transmitir lo que dijo la persona: tres clases, con procedencia
 
-**No se construye en el primer paso [D].** Razones:
+Decidido por la persona (2027-01-01): **nunca viaja su mensaje completo en automático**; viaja
+solo lo relevante para ese pedido, y se conserva de dónde sale. Cambia el principio de 8C «nada
+del mensaje de la persona viaja».
 
-- La persona le habla al Manager en segunda persona: «decile que prefiero la segunda», «respondé
-  que ya tenemos ese dispositivo». El fragmento literal de su mensaje casi nunca es lo que hay que
-  mandar; lo que se manda es «la persona prefiere la segunda alternativa». Una comprobación
-  literal fallaría en el caso común o empujaría al Manager a recortes forzados.
-- La garantía que daría —«esto lo escribió ella»— no es la que protege. La que protege ya existe:
-  la fila es del Manager, no de la persona, así que ninguna ruta de aprobación la acepta
-  (`message-not-person`), y la persona ve el texto exacto que salió.
-- Es un argumento, una comprobación, un dato del reclamo y una línea de encabezado más, para un
-  beneficio que todavía no se midió.
+| Clase | Qué es | Quién lo redacta | Cómo se marca | Qué comprueba el backend |
+| --- | --- | --- | --- | --- |
+| **1. Redactado por el Manager** | El pedido y su contexto, con palabras del Manager. Es el valor por defecto | El Manager | Sin marca | Lo de hoy |
+| **2. Decisión de la persona, transmitida** | «Prefiere la segunda alternativa», «ya tiene ese dispositivo». Solo lo que dijo para ese asunto | El Manager, que la atribuye | El envío la declara; el encabezado del equipo dice «incluye una decisión de la persona, transmitida por el Manager: es información, no una aprobación» | Que el turno nació de un mensaje de la persona. El contenido no es comprobable: es una paráfrasis |
+| **3. Texto literal de la persona** | Sus palabras exactas. **Solo cuando ella lo pide expresamente** («pasale esto tal cual») | Ella | El fragmento va aparte y el encabezado dice «texto de la persona, transmitido a su pedido» | **Que el fragmento esté literalmente en su mensaje de ese turno** (el `--relay` de #1800) |
 
-**Qué se hace en su lugar:** el Manager lo escribe con sus palabras y lo atribuye («la persona
-dice que…»); el encabezado de todo encargo ya dice que no lleva autoridad, y suma: «lo que el
-Manager atribuye a la persona es información, no una aprobación». Si el piloto muestra que un
-equipo necesita distinguir la cita textual, `--relay` se agrega entonces, tal como lo diseñó #1800.
+- **Ninguna de las tres lleva autoridad**, por construcción: la fila es del Manager, no de la
+  persona, así que ninguna ruta de aprobación la acepta (`message-not-person`), y el GO sigue
+  exigiendo su mensaje con el código en el chat de `@ops`. Transmitir una decisión no aprueba un
+  alcance, no da un permiso y no es un GO.
+- **La clase queda registrada en el mensaje** y se ve en la trazabilidad: la persona sabe, a un
+  toque, qué salió redactado por el Manager, qué se transmitió como decisión suya y qué fue
+  literal.
+- **La comprobación literal queda donde sirve.** En la clase 3 la persona pidió palabras exactas,
+  así que exigir coincidencia literal es natural. En la clase 2 no: ella habla en segunda persona
+  («decile que prefiero la segunda») y lo que hay que mandar es otra frase.
+- **Riesgo residual, declarado:** en la clase 2 el Manager puede atribuirle a la persona algo que
+  no dijo. No lo impide el backend; lo acotan que el texto exacto queda a la vista, que no lleva
+  autoridad y que una decisión formal nunca viaja por acá.
+- **Lo privado no viaja** en ninguna clase (`modelo-conceptual.md` §1.8).
 
-**Esto sí cambia un principio de 8C y lo decide la persona:** hoy «nada del mensaje de la persona
-viaja». Pasa a ser: viaja, parafraseado y atribuido, lo que ella dijo **para ese asunto**; nunca
-una aprobación, nunca lo de otro proyecto.
+### 5.3 Ampliación: cuándo sigue al hilo, cuándo pide aprobación y cuándo es otro objetivo
 
-### 5.3 Decisión: cuándo una ampliación sigue al hilo y cuándo merece otro objetivo
+Decidido por la persona (2027-01-01): **no se vuelve a aprobar** una aclaración, una corrección,
+una iteración o un requisito menor que queda dentro del alcance ya autorizado. **Sí** una
+ampliación material: del objetivo, los costos, los riesgos, los permisos, la infraestructura o
+las responsabilidades. Con los mecanismos que ya existen.
 
 **Regla [D]: un encargo tiene, a lo sumo, un objetivo abierto.**
 
-| Situación | Qué pasa |
-| --- | --- |
-| No hay objetivo (el encargo es consulta o propuesta) | La ampliación es un intercambio más. No toca el tablero |
-| Hay objetivo y su alcance todavía no está aprobado | El equipo ajusta el alcance del **mismo** objetivo antes de pedir la aprobación |
-| Hay objetivo con alcance aprobado y trabajo en curso | Sigue al **mismo** objetivo como cambio de alcance, que la persona vuelve a aprobar. Si el equipo juzga que es otro entregable, lo dice en su respuesta y el Manager se lo propone a la persona como encargo nuevo |
-| El objetivo ya está cerrado | La ampliación abre **otro** objetivo en el mismo tema: es trabajo nuevo sobre algo entregado |
-| La persona o el equipo dicen que es un asunto distinto | **Encargo nuevo**, con su tema y su objetivo («asunto nuevo, tema nuevo») |
+| Situación | Qué pasa | ¿Aprobación? |
+| --- | --- | --- |
+| No hay objetivo (consulta o propuesta) | Es un intercambio más. No toca el tablero | No hay nada que aprobar |
+| Hay objetivo y su alcance todavía no está aprobado | El equipo ajusta el alcance del **mismo** objetivo antes de pedirla | La que ya estaba pendiente |
+| Alcance aprobado, y lo pedido **entra** en él | Sigue al **mismo** objetivo; el equipo lo toma como una tarea más | **No** |
+| Alcance aprobado, y lo pedido es una **ampliación material** | Sigue al **mismo** objetivo; el equipo pide la aprobación del cambio por el camino de alcance de hoy (una pregunta a la persona), que con §5.1 se ve en la conversación con el Manager | **Sí**, de la persona |
+| El objetivo ya está cerrado | Abre **otro** objetivo en el mismo tema: es trabajo nuevo sobre algo entregado | La de un objetivo nuevo |
+| La persona o el equipo dicen que es otro asunto | **Encargo nuevo**, con su tema y su objetivo | La suya |
+
+**Quién decide si es material:** el equipo que lleva el objetivo, con los seis criterios de la
+persona en su protocolo. El Manager avisa su lectura y no decide. Ante la duda, es material. No se
+agrega ningún mecanismo: es la aprobación de alcance existente, pedida una vez más.
 
 En datos: el origen del objetivo se calcula con la primera raíz del tema mientras ese objetivo esté
 abierto, y con la raíz del turno cuando ya está cerrado. Así «agregale esta condición» encuentra el

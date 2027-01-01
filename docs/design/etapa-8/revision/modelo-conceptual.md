@@ -9,6 +9,25 @@ En los ejemplos el Manager es «Ada».
 corrió). **[D]** decisión de diseño que se propone. **[NV]** no verificado: lo confirma el informe
 de implementación (#1800) o la batería con sesiones reales (#1802).
 
+## Decisiones de la persona incorporadas (2027-01-01)
+
+La persona aprobó la dirección (encargos como hilos que persisten, continuidad, pendientes
+resueltos desde la conversación, pieza común con Colaboración entre proyectos) y adelantó
+decisiones. **No autorizó implementar.** Dónde quedó cada una:
+
+| Decisión | Dónde |
+| --- | --- |
+| La conversación es la experiencia principal; lo interno, invisible por defecto e inspeccionable. Actividad agrupada antes que un renglón por encargo | `reconciliacion.md` §1 y §2; el detalle visual es de #1801 |
+| El Manager distingue solo entre conversar, consultar, pedir una investigación y delegar una ejecución; ella no elige modalidades | §1.7; `instrucciones-manager.md` §5 |
+| Lo exploratorio no autoriza a comunicarlo; una idea privada se respeta hasta que ella lo cambie | §1.8 |
+| Tres clases de transmisión, con procedencia | `reconciliacion.md` §5.2 |
+| Varios asuntos independientes del mismo proyecto en una conversación | §1.7 y §2 |
+| Ampliación: sin nueva aprobación dentro del alcance; con aprobación si es material | §2 y `reconciliacion.md` §5.3 |
+| Texto exacto a un toque; las confirmaciones dicen qué se autoriza; trazabilidad completa | `reconciliacion.md` §1 |
+| Criterio propio alto, independiente de los permisos; identidad y personalidad configurables | `instrucciones-manager.md` §3.1, §4 y §5 |
+| El 40 % más de contexto no descarta el texto; se decide con medidas por escenario resuelto | `instrucciones-manager.md` §7 |
+| Sin interfaz transitoria de 8C.1 | `reconciliacion.md` §2 |
+
 ## 0. En una pantalla
 
 1. Hoy el modelo de datos tiene **mensajes**, no encargos. Un «encargo» es una fila de
@@ -95,25 +114,82 @@ reconciliación, §3).
 | **Qué no es** | Una consulta, una propuesta o una investigación. Esas son intercambios de un encargo y no dejan nada en el tablero |
 | **Qué falta [D]** | Nada en datos. Falta el paso visible «de investigación a trabajo»: continuar el mismo encargo con un mensaje de ejecución (§2, fila 3) y, en la interfaz, un lugar propio para seguirlo (lo define `@designer`, #1801). El seguimiento es el tablero del proyecto, que el Manager ya lee; no se crea otro |
 
-## 2. Reintento, seguimiento, ampliación o pedido nuevo
+### 1.7 Asunto: varios del mismo proyecto en una conversación
+
+Es el escenario que la persona marcó como fundamental. En una misma conversación con Ada, sobre
+«Proyecto A», se habla del catálogo, de los pagos y del buscador. Son tres asuntos independientes:
+cada uno tiene su intercambio con el equipo, se puede dejar, retomar días después e iterar, sin
+mezclarse con los otros y sin abrir conversaciones separadas con el Manager.
+
+**Un asunto es un encargo, y un encargo es un tema X.** Tres asuntos del mismo proyecto son tres
+temas en ese proyecto. No hay un dato «asunto» aparte: el título del tema es su nombre.
+
+| Cómo lo resuelve cada diseño | ¿Sirve para varios asuntos del mismo proyecto? |
+| --- | --- |
+| **8C hoy**: un tema por (mensaje de la persona, proyecto) | A medias. Separa los asuntos solo si cada uno nace en un mensaje distinto, y **no** los deja continuar: el mensaje siguiente abre otro tema. Dos asuntos del mismo proyecto en un solo mensaje («preguntale por los pagos y por el buscador») caen en un tema, mezclados, o el segundo se rechaza |
+| **Colaboración entre proyectos**: un tema por (tema de origen, proyecto) | No. Toda la conversación con Ada es un solo tema de origen: los tres asuntos caerían en el mismo tema de «Proyecto A» |
+| **Propuesta**: el tema es el hilo. Un envío nuevo abre un tema; `--continue` elige uno existente; la regla de duplicados es por (mensaje de la persona, tema) | Sí. Cada asunto tiene su tema; volver a uno es continuarlo; dos asuntos nuevos del mismo proyecto en un mensaje son dos envíos, cada uno con su tema |
+
+Lo que esto le exige al Manager es **saber de qué asunto se habla**. Para eso tiene lo conversado,
+`st encargos` (cada encargo con su título y su proyecto) y la regla de ambigüedad de §2.
+
+**Un cambio respecto de 8C que esto trae, y hay que decirlo:** hoy el backend rechaza un segundo
+encargo al mismo proyecto dentro del mismo mensaje de la persona. Con varios asuntos por proyecto
+deja de rechazarlo: abrir un segundo tema pasa a ser una decisión del Manager. Lo que sigue
+cortando el exceso es el tope de 5 por mensaje de la persona y tema, el tope por tema y por día que
+propone #1800 y el presupuesto de rondas por mensaje. Que alcancen lo revisa la adenda de #1800.
+
+### 1.8 Conversar sin comunicar: lo exploratorio y lo privado
+
+El Manager tiene cuatro modos y los elige él por lo que la persona dice; ella no selecciona nada:
+
+| Modo | Qué es | Qué sale hacia un equipo |
+| --- | --- | --- |
+| **Conversar** | Pensar con ella, asesorar, cuestionar, desarrollar una idea | Nada |
+| **Consultar** | Preguntarle a un equipo algo que sabe o puede leer | Un encargo de tipo consulta |
+| **Investigar** | Pedirle a un equipo alternativas o una propuesta | Un encargo de tipo propuesta |
+| **Ejecutar** | Delegar que se haga | Un encargo de tipo ejecución, con la confirmación de la persona |
+
+- **Conversar es el modo por defecto.** Una conversación exploratoria no autoriza a comunicar su
+  contenido: que una idea se haya hablado no la vuelve contexto de un encargo.
+- **Una idea marcada privada** («esto todavía no se lo digas a nadie») no viaja a ningún equipo,
+  ni entera ni como contexto, hasta que la persona lo cambie **expresamente**. El Manager la anota
+  en su memoria para que sobreviva a un reinicio de contexto, y si un encargo posterior la
+  necesitaría, pregunta antes.
+- **Qué lo impone.** Es una regla de comportamiento, no una frontera: el backend no sabe qué es
+  privado. Lo que sí impone: el Manager no envía nada fuera de un turno nacido de un mensaje de la
+  persona; la ejecución no sale sin su confirmación; y el texto exacto de todo lo enviado queda a
+  un toque. Si la persona quiere una garantía dura, la opción chica es un interruptor por
+  conversación («desde acá no se le escribe a ningún equipo») que el envío comprueba: queda como
+  alternativa para la propuesta consolidada, a la espera de la adenda de #1800.
+
+## 2. Reintento, continuación, ampliación o asunto independiente
 
 La pregunta que decide es **qué cambia**, no cuánto tiempo pasó.
 
 | Caso | Qué es | Señales | Dónde va | Qué ve la persona |
 | --- | --- | --- | --- | --- |
 | **Reintento técnico** | El mismo pedido otra vez porque el envío falló, quedó incierto o el turno se cortó. No hay intención nueva | El encargo está fallido o incierto; la persona no dijo nada nuevo | Mismo X, misma raíz. `--again`, y antes `st encargos` para no duplicar | Nada nuevo: el mismo intercambio, reintentado |
-| **Seguimiento** | La persona sigue el asunto sin cambiar qué se pide: elige una alternativa, contesta una aclaración, pregunta el porqué, pide más detalle | Referencia a lo anterior («la segunda», «eso», «lo que le pedimos»); mismo proyecto; encargo abierto o reciente | **Mismo X**, mensaje nuevo | Un intercambio más del mismo encargo |
-| **Ampliación de alcance** | Suma un requisito o una condición que cambia lo que hay que entregar | «Agregale…», «considerando también…», «además tiene que…» | **Mismo X**. Si es exploración (consulta o propuesta), es un seguimiento más. Si ya hay trabajo formal con alcance aprobado, el Manager lo manda **y le dice a la persona que es un cambio de alcance que aprueba ella** en el proyecto | El mismo encargo; si toca trabajo aprobado, un pendiente formal |
-| **Pedido nuevo** | Otro asunto, otro proyecto, o el anterior ya está cerrado | No refiere a nada abierto; cambia el tema o el equipo | **X nuevo** | Un encargo nuevo |
+| **Continuación intencional** | La persona sigue el asunto sin cambiar qué se pide: elige una alternativa, contesta una aclaración, pregunta el porqué, pide más detalle | Referencia a lo anterior («la segunda», «eso», «lo que le pedimos»); mismo proyecto; encargo abierto o reciente | **Mismo X**, mensaje nuevo | Un intercambio más del mismo encargo |
+| **Ajuste dentro del alcance** | Una aclaración, una corrección, una iteración o un requisito menor que no cambia lo aprobado | «Agregale…», «que además…», «corregí…» | **Mismo X**, un intercambio más | El mismo encargo. **Sin nueva aprobación** |
+| **Ampliación material** | Cambia el objetivo, los costos, los riesgos, los permisos, la infraestructura o las responsabilidades de un trabajo ya aprobado | Lo mismo, pero lo pedido ya no entra en lo aprobado | **Mismo X**. El equipo pide la aprobación por el mecanismo de alcance que ya existe; el Manager se lo presenta a la persona como pendiente formal | El mismo encargo, con una aprobación que da ella |
+| **Asunto independiente** | Otro asunto —aunque sea del mismo proyecto—, otro proyecto, o el anterior ya está cerrado | No refiere a nada abierto; cambia el tema o el equipo | **X nuevo** | Un encargo nuevo |
 | **De investigación a trabajo** | La persona decide que se haga lo que se exploró | «Hagámoslo», «avancen con la segunda» | **Mismo X**, con un mensaje de tipo ejecución: borrador y confirmación de la persona (8C.1). El trabajo formal nace ahí | La confirmación del texto, y después el trabajo en su lugar propio |
+
+**Quién juzga si una ampliación es material.** El equipo que lleva el objetivo: es quien conoce el
+alcance aprobado. El Manager le dice a la persona su lectura («esto me parece que cambia el
+alcance»), pero no la decide. Mientras no haya trabajo formal (consulta o propuesta) no hay nada
+que aprobar. Ante la duda, es material.
 
 ### Regla de ambigüedad [D]: preguntar antes de actuar
 
 El Manager pregunta, en una línea y con las opciones, **antes de enviar nada**, cuando:
 
-- hay dos encargos abiertos a los que el mensaje podría referirse;
+- hay dos encargos abiertos a los que el mensaje podría referirse (el caso típico: dos asuntos
+  del mismo proyecto);
 - no sabe a qué proyecto o equipo va;
 - no sabe si la persona quiere explorar o que se haga;
+- no sabe si algo que se conversó puede salir hacia un equipo;
 - no encuentra ningún encargo al que «aquello» pueda referirse.
 
 No pregunta cuando lo conversado o `st encargos` lo resuelven. Por qué preguntar y no adivinar:
