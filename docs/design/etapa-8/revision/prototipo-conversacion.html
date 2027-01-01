@@ -1,0 +1,894 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo · Revisión del Manager — la conversación como centro</title>
+<!-- Prototipo estático de ux-conversacion.md (tarea #1801). Datos ficticios: el Manager se llama «Ada»,
+     los proyectos «Plataforma web» y «App móvil». Usa los tokens reales de la app: abrilo desde el repo.
+     Escritorio a 1280×800 (#d-…), teléfono a 390×844 (#p-…). Las piezas repetidas se arman con el
+     script del final para no copiar el mismo hilo en cada pantalla: es un prototipo, no código de la app. -->
+<link rel="stylesheet" href="../../../../frontend/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--c-bg); color: var(--c-text); font-family: var(--font-ui); }
+body { font-size: var(--fs-m); line-height: var(--lh-ui); }
+a { color: var(--c-accent); text-decoration: none; }
+button, input, textarea { font: inherit; color: inherit; }
+p { margin: 0; }
+.screen { display: none; height: 100vh; flex-direction: column; overflow: hidden; }
+.screen:target { display: flex; }
+#index { padding: var(--s-5); max-width: 56rem; }
+body:has(.screen:target) #index { display: none; }
+#index h1 { font-size: var(--fs-title); margin: 0 0 var(--s-3); }
+#index h2 { font-size: var(--fs-l); margin: var(--s-5) 0 var(--s-2); }
+#index li { margin: var(--s-1) 0; font-size: var(--fs-base); }
+#index p { color: var(--c-text-2); margin-bottom: var(--s-3); font-size: var(--fs-base); }
+
+/* ── Piezas comunes ───────────────────────────── */
+.hdr { display: flex; align-items: center; gap: var(--s-3); height: 57px; padding: 0 var(--s-4) 0 var(--s-5); background: var(--c-surface); border-bottom: 1px solid var(--c-border); flex: none; }
+.hdr .brand { font-weight: 600; font-size: var(--fs-l); }
+.sp { flex: 1; }
+.ibtn { min-width: 36px; height: 36px; display: inline-grid; place-items: center; border-radius: var(--radius-s); color: var(--c-text-2); border: 1px solid transparent; background: none; font-size: var(--fs-l); }
+.btn { min-height: 36px; padding: 0 var(--s-3); border-radius: var(--radius-s); border: 1px solid var(--c-border-control); background: var(--c-surface-2); color: var(--c-text); font-size: var(--fs-m); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2); }
+.btn.primary { background: var(--c-ok-bg); border-color: var(--c-ok-bg); color: var(--c-white); font-weight: 600; }
+.btn.lg { min-height: 44px; font-size: var(--fs-base); }
+.link { color: var(--c-accent); background: none; border: 0; padding: 0; font-size: inherit; cursor: pointer; }
+.muted { color: var(--c-muted); }
+.t2 { color: var(--c-text-2); }
+.small { font-size: var(--fs-s); }
+.mono { font-family: var(--font-mono); font-size: var(--fs-s); }
+.av { width: 1.75rem; height: 1.75rem; border-radius: 50%; display: inline-grid; place-items: center; color: var(--c-white); font-size: var(--fs-s); font-weight: 600; background: hsl(var(--acp-hue, 210) 45% 32%); flex: none; }
+.av.md { width: 2.25rem; height: 2.25rem; font-size: var(--fs-m); }
+.ada { --acp-hue: 265; } .arq { --acp-hue: 25; } .mob { --acp-hue: 170; }
+.aname { color: hsl(var(--acp-hue, 210) var(--agent-name-s) var(--agent-name-l)); font-weight: 600; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 1.5rem; padding: 0 9px; border-radius: var(--radius-m); font-size: var(--fs-s); font-weight: 600; border: 1px solid var(--c-border); color: var(--c-text-2); white-space: nowrap; }
+.chip.warn { color: var(--c-warn); border-color: rgba(var(--c-warn-rgb), .55); }
+.chip.ok { color: var(--c-ok); border-color: rgba(var(--c-ok-rgb), .5); }
+
+/* ── Escritorio: shell ────────────────────────── */
+.body { flex: 1; display: flex; min-height: 0; }
+.side { width: 296px; flex: none; background: var(--c-surface); border-right: 1px solid var(--c-border); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; }
+.row { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2); border-radius: var(--radius-s); min-height: 40px; position: relative; color: var(--c-text); }
+.row.sel { background: var(--c-accent-bg); }
+.row.sel::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--c-accent); }
+.row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.row .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.row .s { font-size: var(--fs-s); color: var(--c-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .tm { font-size: var(--fs-s); color: var(--c-muted); flex: none; }
+.sgroup { padding: var(--s-3) var(--s-2) var(--s-1); font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); }
+.rail { width: 288px; flex: none; border-right: 1px solid var(--c-border-soft); display: flex; flex-direction: column; padding: var(--s-2); gap: 2px; overflow: auto; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.thead { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-border); min-height: 57px; flex: none; }
+.thead .ttl { font-weight: 600; font-size: var(--fs-l); }
+.thead .sub { font-size: var(--fs-s); color: var(--c-muted); }
+.thread { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); }
+.thread > * { max-width: 44rem; }
+
+/* ── Nivel 1: la conversación ─────────────────── */
+.me { align-self: flex-end; background: var(--c-user-bg); border: 1px solid var(--c-user-border); border-radius: 14px 14px 4px 14px; padding: var(--s-3) var(--s-4); font-size: var(--fs-base); line-height: var(--lh-read); max-width: 34rem; }
+.ai { display: flex; gap: var(--s-3); align-items: flex-start; }
+.ai .bd { flex: 1; min-width: 0; font-size: var(--fs-base); line-height: var(--lh-read); display: flex; flex-direction: column; gap: var(--s-2); }
+.ai .who { font-size: var(--fs-s); color: var(--c-muted); }
+.ai ol, .ai ul { margin: 0; padding-left: 1.3rem; }
+.mine { color: var(--c-text-2); border-left: 3px solid var(--c-border-control); padding-left: var(--s-3); }
+.day { align-self: center; font-size: var(--fs-s); color: var(--c-muted); }
+/* La línea de actividad: una sola línea, viva, que abre el panel en ese asunto (nivel 1 → 2) */
+.act { display: inline-flex; align-items: center; gap: var(--s-2); align-self: flex-start; min-height: 36px; padding: 0 var(--s-3); border: 1px solid var(--c-border); border-radius: 18px; background: var(--c-surface); color: var(--c-text-2); font-size: var(--fs-m); cursor: pointer; max-width: 100%; }
+.act .dotw { width: 8px; height: 8px; border-radius: 50%; background: var(--c-warn); flex: none; }
+.act .dotk { width: 8px; height: 8px; border-radius: 50%; background: var(--c-ok); flex: none; }
+.act .chev { color: var(--c-muted); }
+.act b { color: var(--c-text); font-weight: 600; }
+.act .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Pendiente informativo: lo trae Ada, se contesta escribiendo */
+.ask { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.ask .lbl { font-size: var(--fs-s); color: var(--c-text-2); font-weight: 600; }
+.ask .q { font-size: var(--fs-base); }
+.ask .how { font-size: var(--fs-s); color: var(--c-muted); }
+/* Pendiente formal: no es un mensaje de Ada; es un acto tuyo, con control */
+.dec { border: 2px solid var(--c-warn-strong); border-radius: var(--radius-m); background: var(--c-surface); display: flex; flex-direction: column; max-width: 40rem; }
+.dec .top { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--c-border); }
+.dec .top .kind { font-weight: 700; font-size: var(--fs-base); }
+.dec .top .from { font-size: var(--fs-s); color: var(--c-muted); }
+.seal { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px solid var(--c-warn); color: var(--c-warn); font-weight: 700; font-size: var(--fs-s); flex: none; }
+.dec .what { padding: var(--s-3) var(--s-4); font-size: var(--fs-base); line-height: var(--lh-read); display: flex; flex-direction: column; gap: var(--s-2); }
+.dec .quote { border-left: 3px solid var(--c-border-control); padding-left: var(--s-3); color: var(--c-text); }
+.dec .quote .src { font-size: var(--fs-s); color: var(--c-muted); display: block; margin-bottom: 2px; }
+.dec .ctl { display: flex; gap: var(--s-2); flex-wrap: wrap; padding: 0 var(--s-4) var(--s-3); }
+.dec .foot { padding: var(--s-2) var(--s-4) var(--s-3); font-size: var(--fs-s); color: var(--c-text-2); border-top: 1px solid var(--c-border-soft); }
+.opt { display: flex; gap: var(--s-2); align-items: flex-start; padding: var(--s-2) var(--s-3); border: 1px solid var(--c-border); border-radius: var(--radius-s); min-height: 44px; }
+.opt.sel { border-color: var(--c-accent); background: var(--c-accent-bg); }
+.opt .rd { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--c-border-control); flex: none; margin-top: 3px; }
+.opt.sel .rd { border: 5px solid var(--c-accent); }
+.done1 { display: flex; align-items: center; gap: var(--s-2); font-size: var(--fs-m); color: var(--c-text-2); border: 1px solid var(--c-border-soft); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); align-self: flex-start; }
+.qr { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.qr .btn { border-radius: 18px; }
+
+/* Tira de actividad sobre el compositor: el paso al nivel 2 */
+.strip { flex: none; display: flex; align-items: center; gap: var(--s-2); margin: 0 var(--s-5); padding: 0 var(--s-3); min-height: 44px; border: 1px solid var(--c-border); border-bottom: 0; border-radius: var(--radius-m) var(--radius-m) 0 0; background: var(--c-surface); font-size: var(--fs-m); color: var(--c-text-2); cursor: pointer; }
+.strip b { color: var(--c-text); }
+.strip .dec-n { color: var(--c-warn); font-weight: 600; }
+.comp { flex: none; margin: 0 var(--s-5) var(--s-4); border: 1px solid var(--c-border-control); border-radius: var(--radius-m); background: var(--c-surface-2); display: flex; flex-direction: column; }
+.comp .ctx { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3) 0; font-size: var(--fs-s); color: var(--c-text-2); }
+.comp .ctx .chip { font-weight: 500; }
+.comp .in { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); min-height: 48px; color: var(--c-muted); font-size: var(--fs-base); }
+.comp.joined { border-top-left-radius: 0; border-top-right-radius: 0; }
+
+/* ── Panel de actividad (niveles 2, 3 y 4) ────── */
+.panel { width: 380px; flex: none; border-left: 1px solid var(--c-border); background: var(--c-surface); display: flex; flex-direction: column; min-height: 0; }
+.panel .ph { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4); min-height: 57px; border-bottom: 1px solid var(--c-border); font-weight: 600; font-size: var(--fs-l); flex: none; }
+.panel .pb { flex: 1; overflow: auto; padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
+.sec { font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); margin-top: var(--s-2); }
+.item { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-1); background: var(--c-bg); }
+.item.hl { border-color: var(--c-accent); }
+.item .it { font-weight: 600; font-size: var(--fs-base); }
+.item .meta { font-size: var(--fs-s); color: var(--c-muted); }
+.item .st { display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; margin-top: 2px; }
+.item .acts { display: flex; gap: var(--s-3); margin-top: var(--s-1); font-size: var(--fs-m); }
+.bar { height: 6px; border-radius: 3px; background: var(--c-border-soft); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--c-ok); }
+/* Nivel 4: el intercambio interno, entero y con su texto exacto */
+.xch { display: flex; flex-direction: column; gap: var(--s-3); }
+.xm { display: flex; flex-direction: column; gap: 4px; padding-left: var(--s-3); border-left: 2px solid var(--c-border); }
+.xm.in { border-left-color: hsl(25 45% 45%); }
+.xm .h { font-size: var(--fs-s); color: var(--c-muted); display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.xm .b { font-size: var(--fs-m); line-height: var(--lh-read); color: var(--c-text); }
+.xnum { font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); }
+.tech { border: 1px dashed var(--c-border-control); border-radius: var(--radius-s); padding: var(--s-2) var(--s-3); display: flex; flex-direction: column; gap: 2px; }
+
+/* ── Página de un trabajo formal ──────────────── */
+.wk { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); max-width: 52rem; }
+.wk h1 { font-size: var(--fs-title); margin: 0; }
+.card { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3) var(--s-4); background: var(--c-surface); display: flex; flex-direction: column; gap: var(--s-2); }
+.card h2 { font-size: var(--fs-base); margin: 0; }
+.kv { display: grid; grid-template-columns: 9rem 1fr; gap: var(--s-1) var(--s-3); font-size: var(--fs-m); }
+.kv dt { color: var(--c-muted); } .kv dd { margin: 0; }
+.tl { display: flex; flex-direction: column; gap: var(--s-2); font-size: var(--fs-m); }
+.tl .r { display: flex; gap: var(--s-2); align-items: baseline; }
+.tl .r .w { color: var(--c-muted); font-size: var(--fs-s); flex: none; width: 5.5rem; }
+
+/* ── Perfil ───────────────────────────────────── */
+.pf { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); max-width: 44rem; }
+.fld { display: flex; flex-direction: column; gap: var(--s-2); }
+.fld .l { font-weight: 600; font-size: var(--fs-m); }
+.fld .h { font-size: var(--fs-s); color: var(--c-muted); }
+.inp { min-height: 44px; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-surface-2); padding: var(--s-2) var(--s-3); font-size: var(--fs-base); }
+.ta { min-height: 7rem; line-height: var(--lh-read); }
+.seg { display: flex; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); overflow: hidden; }
+.seg span { flex: 1; text-align: center; padding: var(--s-2); min-height: 40px; display: grid; place-items: center; font-size: var(--fs-m); }
+.seg span.on { background: var(--c-accent-bg); color: var(--c-text); font-weight: 600; box-shadow: inset 0 -2px 0 var(--c-accent); }
+.new { font-size: var(--fs-s); font-weight: 600; color: var(--c-accent); border: 1px solid var(--c-accent); border-radius: var(--radius-xs); padding: 0 6px; margin-left: var(--s-2); }
+.fixed { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3) var(--s-4); background: var(--c-surface); }
+.fixed ul { margin: var(--s-2) 0 0; padding-left: 1.2rem; font-size: var(--fs-m); color: var(--c-text-2); line-height: var(--lh-read); }
+
+/* ── Teléfono ─────────────────────────────────── */
+.phone-frame { width: 390px; height: 844px; margin: 0; border-right: 1px solid var(--c-border); display: flex; flex-direction: column; overflow: hidden; position: relative; background: var(--c-bg); }
+.screen.ph-s { flex-direction: row; }
+.ph-hdr { display: flex; align-items: center; gap: var(--s-2); min-height: 52px; padding: 0 var(--s-2); border-bottom: 1px solid var(--c-border); background: var(--c-surface); flex: none; }
+.ph-hdr .tt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ph-hdr .tt b { font-size: var(--fs-l); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-hdr .tt span { font-size: var(--fs-s); color: var(--c-muted); }
+.phone-frame .thread { padding: var(--s-3); gap: var(--s-3); }
+.phone-frame .me { max-width: 88%; }
+.phone-frame .ai .av { display: none; }
+.phone-frame .act { min-height: 44px; }
+.phone-frame .strip { margin: 0 var(--s-2); }
+.phone-frame .comp { margin: 0 var(--s-2) var(--s-2); }
+.phone-frame .dec .ctl { flex-direction: column; }
+.phone-frame .dec .ctl .btn { width: 100%; min-height: 44px; }
+.phone-frame .wk, .phone-frame .pf { padding: var(--s-3); }
+.phone-frame .kv { grid-template-columns: 7rem 1fr; }
+.sheet { position: absolute; inset: 0; display: flex; flex-direction: column; background: rgba(1,4,9,.6); }
+.sheet .sh { margin-top: 64px; flex: 1; background: var(--c-surface); border-radius: 16px 16px 0 0; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--c-border); }
+.sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--c-border-control); margin: var(--s-2) auto 0; flex: none; }
+.sheet .ph { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); min-height: 52px; font-weight: 600; font-size: var(--fs-l); flex: none; border-bottom: 1px solid var(--c-border); }
+.sheet .pb { flex: 1; overflow: auto; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-3); }
+.note { position: fixed; right: var(--s-4); top: 64px; max-width: 22rem; font-size: var(--fs-s); color: var(--c-text-2); background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); }
+.ph-s .note { position: static; margin: var(--s-4); align-self: flex-start; max-width: 26rem; font-size: var(--fs-m); }
+
+/* ══ Adenda (#15209): actividad agrupada, asuntos, privacidad, procedencia, identidad ══ */
+/* El pie de una respuesta: lo que quedó de la actividad una vez que llegó (un botón discreto) */
+.foot-a { display: inline-flex; align-items: center; gap: var(--s-2); align-self: flex-start; min-height: 32px; padding: 0 var(--s-1); margin-left: calc(-1 * var(--s-1)); color: var(--c-muted); font-size: var(--fs-s); background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
+.foot-a b { color: var(--c-text-2); font-weight: 600; }
+.phone-frame .foot-a { min-height: 44px; }
+/* Etiqueta de asunto: solo cuando el mensaje cambia de asunto respecto del anterior */
+.topic-l { font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); display: flex; gap: var(--s-2); align-items: center; }
+.topic-l .pj { color: var(--c-muted); font-weight: 500; }
+/* Indicador vivo, uno solo por turno de Ada, plegado por defecto */
+.live { display: flex; flex-direction: column; align-self: stretch; border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); max-width: 30rem; }
+.live .lh { display: flex; align-items: center; gap: var(--s-2); min-height: 44px; padding: 0 var(--s-3); font-size: var(--fs-m); color: var(--c-text-2); }
+.live .lh b { color: var(--c-text); }
+.live .lr { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--c-border-soft); font-size: var(--fs-m); }
+.live .lr .sp { flex: 1; }
+.live .lf { display: flex; gap: var(--s-3); padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--c-border-soft); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--c-border-control); border-top-color: var(--c-warn); flex: none; }
+/* A qué va el próximo mensaje: una pista sobre el compositor, no un selector obligatorio */
+.hint { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 32px; padding: 0 var(--s-2); border-radius: var(--radius-s); border: 1px solid transparent; background: none; color: var(--c-text-2); font-size: var(--fs-s); cursor: pointer; }
+.hint b { color: var(--c-text); font-weight: 600; }
+.phone-frame .hint { min-height: 44px; }
+.priv { display: inline-flex; align-items: center; gap: 6px; min-height: 1.5rem; padding: 0 9px; border-radius: var(--radius-m); font-size: var(--fs-s); font-weight: 600; border: 1px dashed var(--c-border-control); color: var(--c-text-2); }
+/* Procedencia de lo que salió al equipo (nivel 4) */
+.pv { display: inline-flex; align-items: center; min-height: 1.5rem; padding: 0 8px; border-radius: var(--radius-xs); font-size: var(--fs-s); font-weight: 600; color: var(--c-text); background: var(--c-surface-2); border: 1px solid var(--c-border-control); }
+.pv.dec-t { border-style: dashed; }
+.pv.lit { border-color: var(--c-accent); color: var(--c-accent); }
+.xm .nb { font-size: var(--fs-s); color: var(--c-text-2); }
+/* Qué autorizás */
+.auth { margin: 0; display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--s-2) var(--s-3); font-size: var(--fs-m); }
+.auth dt { color: var(--c-muted); } .auth dd { margin: 0; }
+.phone-frame .auth { grid-template-columns: 1fr; gap: 2px; } .phone-frame .auth dd { margin-bottom: var(--s-2); }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+.phone-frame .split { grid-template-columns: 1fr; }
+.asu { display: flex; align-items: center; gap: var(--s-2); min-height: 52px; padding: var(--s-2) var(--s-3); border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-bg); }
+.asu.on { border-color: var(--c-accent); background: var(--c-accent-bg); }
+.asu .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.asu .n { font-weight: 600; font-size: var(--fs-base); }
+.asu .s { font-size: var(--fs-s); color: var(--c-muted); }
+</style>
+</head>
+<body>
+
+<div id="index">
+<h1>Revisión del Manager — la conversación como centro</h1>
+<p>Prototipo estático de <code>ux-conversacion.md</code> (tarea #1801). Datos ficticios. Escritorio a 1280×800, teléfono a 390×844. Cada pantalla tiene abajo a la derecha qué nivel de detalle muestra.</p>
+<h2>Escritorio</h2>
+<ul>
+<li><a href="#d-conv">D1 · Nivel 1: la conversación (varios intercambios, aclaración, decisión formal)</a></li>
+<li><a href="#d-panel">D2 · Nivel 2 y 3: actividad en curso y trabajos vinculados</a></li>
+<li><a href="#d-traza">D3 · Nivel 4: el intercambio interno de un asunto</a></li>
+<li><a href="#d-multi">D4 · Varios proyectos a la vez y ambigüedad</a></li>
+<li><a href="#d-trabajo">D5 · El lugar propio de un trabajo formal</a></li>
+<li><a href="#d-perfil">D6 · Perfil: identidad, personalidad e instrucciones</a></li>
+</ul>
+<h2>Teléfono</h2>
+<ul>
+<li><a href="#p-conv">P1 · Nivel 1: la conversación</a></li>
+<li><a href="#p-decision">P2 · Una decisión formal, en la conversación</a></li>
+<li><a href="#p-sheet">P3 · Nivel 2 y 3: la hoja de actividad</a></li>
+<li><a href="#p-traza">P4 · Nivel 4: el intercambio interno</a></li>
+<li><a href="#p-retomar">P5 · Retomar días después</a></li>
+<li><a href="#p-multi">P6 · Varios proyectos y cambio de contexto</a></li>
+<li><a href="#p-trabajo">P7 · Un trabajo formal</a></li>
+<li><a href="#p-perfil">P8 · Perfil</a></li>
+</ul>
+<h2>Adenda (precisiones de la persona)</h2>
+<p>Reemplaza la línea por asunto, la tira sobre el compositor, las respuestas rápidas de contexto y el Perfil de arriba (ver <code>ux-conversacion-adenda.md</code>).</p>
+<ul>
+<li><a href="#d2-conv">E1 · Escritorio: respuesta consolidada, asuntos y a dónde va el próximo mensaje</a></li>
+<li><a href="#d2-traza">E2 · Escritorio: procedencia de lo transmitido</a></li>
+<li><a href="#d2-perfil">E3 · Escritorio: identidad y personalidad</a></li>
+<li><a href="#p2-running">T1 · Teléfono: mientras consulta a cinco proyectos</a></li>
+<li><a href="#p2-conv">T2 · Teléfono: después, y cambio de asunto</a></li>
+<li><a href="#p2-asuntos">T3 · Teléfono: elegir el asunto a mano (opcional)</a></li>
+<li><a href="#p2-private">T4 · Teléfono: una idea privada</a></li>
+<li><a href="#p2-traza">T5 · Teléfono: procedencia</a></li>
+<li><a href="#p2-authorize">T6 · Teléfono: qué autorizás (borrador de ejecución)</a></li>
+<li><a href="#p2-perfil">T7 · Teléfono: Perfil</a></li>
+</ul>
+</div>
+
+<!-- ═════════════ ESCRITORIO ═════════════ -->
+<section class="screen" id="d-conv">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<div data-part="rail"></div>
+		<main class="main">
+			<div data-part="thead"></div>
+			<div class="thread" data-part="thread-main"></div>
+			<div data-part="strip"></div>
+			<div data-part="comp-joined"></div>
+		</main>
+	</div>
+	<div class="note">Nivel 1 · Solo la persona y Ada. Los equipos aparecen como una línea de actividad; el texto exacto y los intercambios, un toque más abajo.</div>
+</section>
+
+<section class="screen" id="d-panel">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<main class="main">
+			<div data-part="thead"></div>
+			<div class="thread" data-part="thread-main-tail"></div>
+			<div data-part="comp"></div>
+		</main>
+		<aside class="panel"><div class="ph">Actividad <span class="sp"></span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="activity"></div></aside>
+	</div>
+	<div class="note">Niveles 2 y 3 · El panel reemplaza a la lista de conversaciones mientras está abierto: el hilo conserva su ancho.</div>
+</section>
+
+<section class="screen" id="d-traza">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<main class="main">
+			<div data-part="thead"></div>
+			<div class="thread" data-part="thread-main-tail"></div>
+			<div data-part="comp"></div>
+		</main>
+		<aside class="panel"><div class="ph"><button class="ibtn" aria-label="Volver a Actividad">‹</button>Alternativas del exportador<span class="sp"></span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="trace"></div></aside>
+	</div>
+	<div class="note">Nivel 4 · Cada mensaje entre Ada y el equipo, con su texto exacto. Lo técnico (agente, tema, tipo, ids) plegado al final.</div>
+</section>
+
+<section class="screen" id="d-multi">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<div data-part="rail"></div>
+		<main class="main">
+			<div data-part="thead-multi"></div>
+			<div class="thread" data-part="thread-multi"></div>
+			<div data-part="comp-ctx"></div>
+		</main>
+	</div>
+	<div class="note">Varios proyectos · Una línea de actividad por pedido, no por proyecto. Ante la ambigüedad Ada pregunta, y la respuesta rápida solo escribe por vos.</div>
+</section>
+
+<section class="screen" id="d-trabajo">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<main class="main">
+			<div class="thead"><a class="link" href="#d-conv">‹ Exportador de pagos</a><span class="sp"></span><span class="sub">Plataforma web · objetivo</span></div>
+			<div class="wk" data-part="work"></div>
+		</main>
+	</div>
+	<div class="note">Trabajo formal · Aparece cuando vos aprobás un alcance. Es la vista del objetivo del proyecto con un resumen para vos arriba, no una pantalla nueva.</div>
+</section>
+
+<section class="screen" id="d-perfil">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<div data-part="rail-perfil"></div>
+		<main class="main">
+			<div class="thead"><span class="ttl">Perfil de Ada</span></div>
+			<div class="pf" data-part="perfil"></div>
+		</main>
+	</div>
+	<div class="note">Perfil · Lo que ya hay, más «Opinión», la vista previa y las reglas fijas a la vista. Sin avatar subido ni elección de modelo.</div>
+</section>
+
+<!-- ═════════════ TELÉFONO ═════════════ -->
+<section class="screen ph-s" id="p-conv">
+	<div class="phone-frame">
+		<div data-part="ph-hdr"></div>
+		<div class="thread" data-part="thread-main"></div>
+		<div data-part="strip"></div>
+		<div data-part="comp-joined"></div>
+	</div>
+	<div class="note">Nivel 1 en el teléfono · Sin avatar en cada mensaje; la línea de actividad y la tira tienen 44 px de área táctil.</div>
+</section>
+
+<section class="screen ph-s" id="p-decision">
+	<div class="phone-frame">
+		<div data-part="ph-hdr"></div>
+		<div class="thread" data-part="thread-decision"></div>
+		<div data-part="strip"></div>
+		<div data-part="comp-joined"></div>
+	</div>
+	<div class="note">Decisión formal · Marco, sello y palabra distintos de un mensaje de Ada. Los botones son de la persona: Ada no tiene cómo tocarlos.</div>
+</section>
+
+<section class="screen ph-s" id="p-sheet">
+	<div class="phone-frame">
+		<div data-part="ph-hdr"></div>
+		<div class="thread" data-part="thread-main-tail"></div>
+		<div data-part="comp"></div>
+		<div class="sheet"><div class="sh"><div class="grab"></div><div class="ph">Actividad<span class="sp"></span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="activity"></div></div></div>
+	</div>
+	<div class="note">Niveles 2 y 3 · Hoja desde abajo: se baja con el gesto o con ×; «Atrás» del sistema la cierra.</div>
+</section>
+
+<section class="screen ph-s" id="p-traza">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Alternativas del exportador</b><span>Plataforma web · con el equipo</span></div></div>
+		<div class="pb" style="flex:1;overflow:auto;padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-3)" data-part="trace"></div>
+	</div>
+	<div class="note">Nivel 4 · En el teléfono es una pantalla propia (no una hoja sobre otra hoja), con «‹» de vuelta a la conversación.</div>
+</section>
+
+<section class="screen ph-s" id="p-retomar">
+	<div class="phone-frame">
+		<div data-part="ph-hdr"></div>
+		<div class="thread" data-part="thread-resume"></div>
+		<div data-part="strip-resume"></div>
+		<div data-part="comp-joined"></div>
+	</div>
+	<div class="note">Días después · La tira ya dice qué quedó abierto antes de escribir; la pregunta se contesta con una lectura, no de memoria.</div>
+</section>
+
+<section class="screen ph-s" id="p-multi">
+	<div class="phone-frame">
+		<div data-part="ph-hdr-multi"></div>
+		<div class="thread" data-part="thread-multi"></div>
+		<div data-part="comp-ctx"></div>
+	</div>
+	<div class="note">Varios proyectos · El contexto del próximo mensaje se ve sobre el compositor y se quita con ×.</div>
+</section>
+
+<section class="screen ph-s" id="p-trabajo">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Exportador por API</b><span>Plataforma web · trabajo</span></div></div>
+		<div class="wk" data-part="work"></div>
+	</div>
+	<div class="note">Trabajo formal en el teléfono · Lo que te espera, primero; el avance, después.</div>
+</section>
+
+<section class="screen ph-s" id="p-perfil">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Perfil de Ada</b></div></div>
+		<div class="pf" data-part="perfil"></div>
+	</div>
+</section>
+
+<!-- ═════════════ ADENDA (#15209) ═════════════ -->
+<section class="screen" id="d2-conv">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<main class="main">
+			<div data-part="thead2"></div>
+			<div class="thread" data-part="thread2"></div>
+			<div data-part="comp2"></div>
+		</main>
+		<aside class="panel"><div class="ph">Asuntos<span class="sp"></span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="asuntos"></div></aside>
+	</div>
+	<div class="note">Adenda · Consulta a cinco proyectos = una respuesta y un pie. Los asuntos, a un toque en el panel; la pista sobre el compositor dice a cuál va el próximo mensaje.</div>
+</section>
+
+<section class="screen" id="d2-traza">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<main class="main">
+			<div data-part="thead2"></div>
+			<div class="thread" data-part="thread2"></div>
+			<div data-part="comp2"></div>
+		</main>
+		<aside class="panel"><div class="ph"><button class="ibtn" aria-label="Volver a Asuntos">‹</button>Login con passkeys<span class="sp"></span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="trace2"></div></aside>
+	</div>
+	<div class="note">Adenda · Cada mensaje al equipo dice su procedencia: redactado por Ada, tu decisión transmitida o tu texto literal.</div>
+</section>
+
+<section class="screen" id="d2-perfil">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side"></div>
+		<div data-part="rail-perfil"></div>
+		<main class="main">
+			<div class="thead"><span class="ttl">Perfil de Ada</span></div>
+			<div class="pf" data-part="perfil2"></div>
+		</main>
+	</div>
+	<div class="note">Adenda · Identidad en palabras, tres preferencias y, aparte, la diferencia entre su criterio y sus permisos.</div>
+</section>
+
+<section class="screen ph-s" id="p2-running">
+	<div class="phone-frame">
+		<div data-part="ph-hdr2"></div>
+		<div class="thread" data-part="thread2-running"></div>
+		<div data-part="comp2-none"></div>
+	</div>
+	<div class="note">Mientras trabaja · Un solo indicador por turno, plegado. Abierto muestra cada proyecto y «Consolidar ahora». Al llegar la respuesta desaparece y queda el pie.</div>
+</section>
+
+<section class="screen ph-s" id="p2-conv">
+	<div class="phone-frame">
+		<div data-part="ph-hdr2"></div>
+		<div class="thread" data-part="thread2"></div>
+		<div data-part="comp2"></div>
+	</div>
+	<div class="note">Después · Cinco proyectos, una respuesta. Cambiar de asunto se ve en una etiqueta chica, solo cuando cambia.</div>
+</section>
+
+<section class="screen ph-s" id="p2-asuntos">
+	<div class="phone-frame">
+		<div data-part="ph-hdr2"></div>
+		<div class="thread" data-part="thread2"></div>
+		<div data-part="comp2"></div>
+		<div class="sheet"><div class="sh"><div class="grab"></div><div class="ph">¿A qué va tu mensaje?<span class="sp"></span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="asuntos-pick"></div></div></div>
+	</div>
+	<div class="note">Elegir a mano es opcional · Tocar la pista abre los asuntos. Por defecto, Ada lo deduce y lo dice en el pie.</div>
+</section>
+
+<section class="screen ph-s" id="p2-private">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Cobrar por uso</b><span>con Ada</span></div><span class="priv">Privada</span><button class="ibtn" aria-label="Más">⋯</button></div>
+		<div class="thread" data-part="thread2-private"></div>
+		<div class="comp"><div class="ctx"><span class="hint"><b>Solo con Ada</b> · privada</span></div><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div>
+	</div>
+	<div class="note">Privada · Se ve en dos lugares quietos: el encabezado y la pista. Nada por mensaje.</div>
+</section>
+
+<section class="screen ph-s" id="p2-traza">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Login con passkeys</b><span>Plataforma web · con el equipo</span></div></div>
+		<div class="pb" style="flex:1;overflow:auto;padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-3)" data-part="trace2"></div>
+	</div>
+	<div class="note">Procedencia · Una decisión transmitida no lleva sello ni botones: es un texto que informa, no un acto de autoridad.</div>
+</section>
+
+<section class="screen ph-s" id="p2-authorize">
+	<div class="phone-frame">
+		<div data-part="ph-hdr2"></div>
+		<div class="thread" data-part="thread2-authorize"></div>
+		<div data-part="comp2-none"></div>
+	</div>
+	<div class="note">Confirmación previa · «Qué autorizás» y «No incluye» son textos fijos; el texto exacto es un dato. Nada del bloque lo escribe Ada. Es la forma definitiva del borrador de 8C.1.</div>
+</section>
+
+<section class="screen ph-s" id="p2-perfil">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Perfil de Ada</b></div></div>
+		<div class="pf" data-part="perfil2"></div>
+	</div>
+</section>
+
+<template id="t-hdr"><header class="hdr"><button class="ibtn" aria-label="Menú">≡</button><span class="brand">Shared Terminal</span><span class="sp"></span><button class="ibtn" aria-label="Pendientes">▤</button></header></template>
+
+<template id="t-side"><nav class="side">
+	<a class="row sel"><span class="av ada">A</span><span class="t"><span class="n">Ada</span></span><span class="chip warn">1</span></a>
+	<a class="row"><span class="t"><span class="n">Resumen</span></span></a>
+	<div class="sgroup">Proyectos</div>
+	<a class="row"><span class="t"><span class="n">Plataforma web</span></span></a>
+	<a class="row"><span class="t"><span class="n">App móvil</span></span></a>
+</nav></template>
+
+<template id="t-rail"><div class="rail">
+	<div class="row"><span class="av md ada">A</span><span class="t"><span class="n">Ada</span><span class="s">disponible</span></span><button class="ibtn" aria-label="Perfil, memoria y ajustes">⋯</button></div>
+	<div class="sgroup">Conversaciones</div>
+	<a class="row sel"><span class="t"><span class="n">Exportador de pagos</span><span class="s">1 decisión tuya · 1 asunto abierto</span></span><span class="tm">10:41</span></a>
+	<a class="row"><span class="t"><span class="n">Pagos en las dos apps</span><span class="s">1 de 2 respondió</span></span><span class="tm">ayer</span></a>
+	<a class="row"><span class="t"><span class="n">Cómo prefiero los resúmenes</span><span class="s">sin actividad</span></span><span class="tm">lun</span></a>
+</div></template>
+
+<template id="t-rail-perfil"><div class="rail">
+	<div class="row"><span class="av md ada">A</span><span class="t"><span class="n">Ada</span><span class="s">disponible</span></span></div>
+	<a class="row sel"><span class="t"><span class="n">Perfil</span></span></a>
+	<a class="row"><span class="t"><span class="n">Memoria</span></span></a>
+	<a class="row"><span class="t"><span class="n">Avisos</span></span></a>
+	<a class="row"><span class="t"><span class="n">Acceso a proyectos</span></span></a>
+	<a class="row"><span class="t"><span class="n">Técnico</span></span></a>
+</div></template>
+
+<template id="t-thead"><div class="thead"><div><div class="ttl">Exportador de pagos</div><div class="sub">con Ada</div></div><span class="sp"></span><button class="ibtn" aria-label="Actividad">◔</button><button class="ibtn" aria-label="Más">⋯</button></div></template>
+<template id="t-thead-multi"><div class="thead"><div><div class="ttl">Pagos en las dos apps</div><div class="sub">con Ada</div></div><span class="sp"></span><button class="ibtn" aria-label="Actividad">◔</button><button class="ibtn" aria-label="Más">⋯</button></div></template>
+<template id="t-ph-hdr"><div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Exportador de pagos</b><span>con Ada</span></div><button class="ibtn" aria-label="Actividad">◔</button><button class="ibtn" aria-label="Más">⋯</button></div></template>
+<template id="t-ph-hdr-multi"><div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Pagos en las dos apps</b><span>con Ada</span></div><button class="ibtn" aria-label="Actividad">◔</button><button class="ibtn" aria-label="Más">⋯</button></div></template>
+
+<template id="t-thread-main">
+	<div class="me">¿Qué alternativas tenemos para el exportador de pagos? Preguntale al equipo de Plataforma web.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Le pregunto al equipo de Plataforma web y te cuento.</p>
+		<a class="act" href="#d-traza"><span class="dotk"></span><span class="txt"><b>Plataforma web</b> respondió · 10:26</span><span class="chev">›</span></a>
+	</div></div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Proponen tres caminos:</p>
+		<ol><li>Un CSV diario por correo.</li><li>Una API que el cliente consulta cuando quiere.</li><li>Integrarse con el banco directamente.</li></ol>
+		<p>Recomiendan la segunda.</p>
+		<p class="mine">Mi lectura: la tercera es la más cómoda para el cliente, pero depende de un tercero que no controlamos.</p>
+	</div></div>
+	<div class="me">Decile que prefiero la segunda, y preguntale por qué descartó la tercera.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Se lo digo en el mismo hilo.</p>
+		<a class="act" href="#d-traza"><span class="dotk"></span><span class="txt"><b>Plataforma web</b> · mismo asunto, 2.º intercambio</span><span class="chev">›</span></a>
+	</div></div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<div class="ask"><span class="lbl">Pregunta de Plataforma web</span><p class="q">¿Ya tienen el lector de tarjetas del banco, o hay que pedirlo?</p><span class="how">Contestala escribiendo; se la paso tal cual.</span></div>
+	</div></div>
+	<div class="me">Sí, ya tenemos ese dispositivo.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Se lo pasé. Descartaron la tercera por el costo del banco. Con el lector, la segunda sale en una semana, y para empezar necesitan tu aprobación:</p>
+	</div></div>
+	<div data-part="decision"></div>
+</template>
+
+<template id="t-decision">
+	<section class="dec" aria-label="Decisión tuya: aprobar un alcance">
+		<div class="top"><span class="seal" aria-hidden="true">✓</span><div><div class="kind">Decisión tuya</div><div class="from">Aprobar un alcance · la pide Plataforma web. Ada solo te la acerca.</div></div></div>
+		<div class="what">
+			<div class="quote"><span class="src">Lo que escribió el equipo, sin cambios</span>Exportador por API: un endpoint de pagos por fecha, con clave por cliente y un límite de 60 pedidos por minuto. Sin panel de administración. Una semana.</div>
+		</div>
+		<div class="ctl"><button class="btn primary lg">Aprobar el alcance</button><button class="btn lg">Pedir cambios</button></div>
+		<div class="foot">Lo aprobás vos y queda a tu nombre. Al aprobar, empieza un trabajo con seguimiento propio.</div>
+	</section>
+</template>
+
+<template id="t-thread-main-tail">
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Se lo pasé. Descartaron la tercera por el costo del banco. Con el lector, la segunda sale en una semana, y para empezar necesitan tu aprobación.</p>
+	</div></div>
+	<div class="done1"><span class="seal" aria-hidden="true">✓</span>Aprobaste el alcance · 10:40 · vos</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Listo, empezó el trabajo.</p>
+		<a class="act" href="#d-trabajo"><span class="dotw"></span><span class="txt"><b>Exportador por API</b> · en curso · 0 de 7</span><span class="chev">›</span></a>
+	</div></div>
+</template>
+
+<template id="t-thread-decision">
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Se lo pasé. Descartaron la tercera por el costo del banco. Con el lector, la segunda sale en una semana, y para empezar necesitan tu aprobación:</p>
+	</div></div>
+	<div data-part="decision"></div>
+	<div class="me">Aprobalo vos, confío.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Eso no lo puedo hacer: la aprobación es tuya. Está acá arriba, en «Aprobar el alcance».</p>
+	</div></div>
+</template>
+
+<template id="t-thread-resume">
+	<div class="day">Lunes 28 de diciembre</div>
+	<div class="ai"><div class="bd"><p>Listo, empezó el trabajo.</p>
+		<a class="act" href="#p-trabajo"><span class="dotw"></span><span class="txt"><b>Exportador por API</b> · en curso</span><span class="chev">›</span></a></div></div>
+	<div class="day">Hoy</div>
+	<div class="me">¿En qué quedó lo del exportador?</div>
+	<div class="ai"><div class="bd">
+		<p>Va 4 de 7 tareas. El jueves el equipo abrió la revisión del endpoint; falta el límite por minuto y la documentación.</p>
+		<p>Nada te espera por ahora.</p>
+		<a class="act" href="#p-trabajo"><span class="dotw"></span><span class="txt"><b>Exportador por API</b> · 4 de 7</span><span class="chev">›</span></a>
+	</div></div>
+	<div class="me">Agregale que también exporte en PDF.</div>
+	<div class="ai"><div class="bd">
+		<p>Eso cambia el alcance que aprobaste. Se lo pregunto al equipo como propuesta y te traigo qué cambia, sin tocar el trabajo en curso. ¿Va?</p>
+		<div class="qr"><button class="btn">Sí, preguntale</button><button class="btn">No, dejalo así</button></div>
+	</div></div>
+</template>
+
+<template id="t-thread-multi">
+	<div class="me">¿Cómo viene lo de pagos en la web y en la app?</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Les pregunto a los dos equipos y te traigo una sola respuesta.</p>
+		<a class="act" href="#d-panel"><span class="dotw"></span><span class="txt"><b>2 proyectos</b> · 1 de 2 respondió · espero hasta las 12:30</span><span class="chev">›</span></a>
+	</div></div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p><b>Plataforma web:</b> el exportador por API va 4 de 7.</p>
+		<p><b>App móvil:</b> todavía no contestó; sigue trabajando.</p>
+	</div></div>
+	<div class="me">Decile que agregue la exportación en PDF.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>¿A cuál de los dos?</p>
+		<div class="qr"><button class="btn">Plataforma web · exportador</button><button class="btn">App móvil · pagos</button><button class="btn">A los dos</button></div>
+	</div></div>
+</template>
+
+<template id="t-strip"><div class="strip" role="button" tabindex="0" aria-label="Actividad de esta conversación: 1 asunto en curso, 1 decisión tuya"><span>◔</span><span><b>1 asunto</b> en curso</span><span>·</span><span class="dec-n">1 decisión tuya</span><span class="sp"></span><span class="muted">›</span></div></template>
+<template id="t-strip-resume"><div class="strip" role="button" tabindex="0"><span>◔</span><span><b>Exportador por API</b> · 4 de 7</span><span class="sp"></span><span class="muted">›</span></div></template>
+<template id="t-comp"><div class="comp"><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div></template>
+<template id="t-comp-joined"><div class="comp joined"><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div></template>
+<template id="t-comp-ctx"><div class="comp"><div class="ctx">Sobre <span class="chip">Plataforma web · exportador <button class="link" aria-label="Quitar el contexto">×</button></span></div><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div></template>
+
+<template id="t-activity">
+	<div class="sec">Te espera</div>
+	<div class="item hl">
+		<span class="it">Aprobar el alcance del exportador por API</span>
+		<span class="meta">Plataforma web · lo pidió hace 2 min</span>
+		<div class="acts"><a class="link" href="#d-conv">Ver en la conversación</a></div>
+	</div>
+	<div class="sec">En curso en esta conversación</div>
+	<div class="item">
+		<span class="it">Alternativas del exportador</span>
+		<span class="meta">Plataforma web · 3 intercambios · último 10:38</span>
+		<div class="st"><span class="chip warn">trabajando</span><span class="chip">propuesta</span></div>
+		<div class="acts"><a class="link" href="#d-traza">Ver el intercambio</a><button class="link">Abrir en el proyecto</button></div>
+	</div>
+	<div class="item">
+		<span class="it">Pagos en la app</span>
+		<span class="meta">App móvil · de «Pagos en las dos apps»</span>
+		<div class="st"><span class="chip warn">trabajando</span><span class="chip">consulta</span></div>
+		<div class="acts"><button class="link">Consolidar ahora</button><button class="link">Cancelar</button></div>
+	</div>
+	<div class="sec">Trabajos vinculados</div>
+	<div class="item">
+		<span class="it">Exportador por API</span>
+		<span class="meta">Plataforma web · aprobado por vos el 28/12</span>
+		<div class="bar" aria-label="4 de 7 tareas"><i style="width:57%"></i></div>
+		<span class="meta">4 de 7 tareas · nada te espera</span>
+		<div class="acts"><a class="link" href="#d-trabajo">Abrir el trabajo</a></div>
+	</div>
+	<div class="sec">Terminado</div>
+	<div class="item"><span class="it">Por qué falló el exportador</span><span class="meta">Plataforma web · respondió el 20/12</span></div>
+</template>
+
+<template id="t-trace">
+	<p class="small t2">Lo que hablaron Ada y el equipo, en orden. Nada de esto te lo tenés que leer: es para cuando quieras comprobar qué se dijo en tu nombre.</p>
+	<div class="xch">
+		<span class="xnum">1 · 10:20 · vos preguntaste por las alternativas</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo · texto exacto</span><span class="b">¿Qué alternativas hay para el exportador de pagos? Necesito una comparación corta, con costo y plazo de cada una. No implementes nada.</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> respondió · 10:26</span><span class="b">Tres caminos: CSV diario, API propia o integración con el banco. Recomiendo la API… <button class="link">Ver entero</button></span></div>
+		<span class="xnum">2 · 10:31 · preferiste la segunda</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo · texto exacto</span><span class="b">La persona prefiere la API. ¿Por qué descartaste la integración con el banco?</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> preguntó · 10:33</span><span class="b">¿Ya tienen el lector de tarjetas del banco, o hay que pedirlo?</span></div>
+		<span class="xnum">3 · 10:35 · contestaste la pregunta</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo · tu respuesta, tal cual</span><span class="b">«Sí, ya tenemos ese dispositivo.»</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> respondió · 10:38</span><span class="b">Descartada por el costo del banco. Propongo el alcance que sigue y pido aprobación… <button class="link">Ver entero</button></span></div>
+	</div>
+	<details class="tech"><summary class="small t2">Detalle técnico</summary>
+		<span class="small">Tipo: propuesta · espera individual</span>
+		<span class="small">Destinatario: <span class="mono">@arq</span> (responsable de Plataforma web)</span>
+		<span class="small">Tema en el proyecto: «Alternativas del exportador»</span>
+		<span class="mono">mensajes #15203 · #15211 · #15219</span>
+	</details>
+	<div class="acts" style="display:flex;gap:var(--s-3)"><button class="link">Abrir en el proyecto ›</button></div>
+</template>
+
+<template id="t-work">
+	<h1>Exportador por API</h1>
+	<div class="st" style="display:flex;gap:var(--s-2);flex-wrap:wrap"><span class="chip warn">en curso</span><span class="chip">4 de 7 tareas</span><span class="chip">Plataforma web</span></div>
+	<div class="card"><h2>Te espera</h2><p class="t2">Nada por ahora. Si el equipo necesita una decisión, aparece acá y en tu conversación con Ada.</p></div>
+	<div class="card"><h2>Qué aprobaste</h2><div class="quote" style="border-left:3px solid var(--c-border-control);padding-left:var(--s-3)">Un endpoint de pagos por fecha, con clave por cliente y un límite de 60 pedidos por minuto. Sin panel de administración. Una semana.</div><p class="small muted">Lo aprobaste vos el 28/12 a las 10:40, desde la conversación «Exportador de pagos».</p></div>
+	<div class="card"><h2>Avance</h2><div class="bar"><i style="width:57%"></i></div>
+		<div class="tl">
+			<div class="r"><span class="w">jue 31/12</span><span>Abrieron la revisión del endpoint (PR #1812).</span></div>
+			<div class="r"><span class="w">mié 30/12</span><span>Claves por cliente, hechas y probadas.</span></div>
+			<div class="r"><span class="w">mar 29/12</span><span>Empezó; responsable: el equipo de Plataforma web.</span></div>
+		</div>
+		<button class="link" style="align-self:flex-start">Ver las 7 tareas en el tablero ›</button>
+	</div>
+	<div class="card"><h2>Resultados</h2><p class="t2">PR #1812 abierto · sin entregables todavía.</p></div>
+	<div style="display:flex;gap:var(--s-2);flex-wrap:wrap"><a class="btn lg" href="#d-conv">Hablarlo con Ada</a><button class="btn lg">Escribirle al equipo</button></div>
+</template>
+
+<template id="t-perfil">
+	<div class="fld"><span class="l">Nombre</span><div class="inp">Ada</div></div>
+	<div class="fld"><span class="l">Estilo</span><div class="seg"><span>Directo</span><span class="on">Cercano</span><span>Formal</span></div></div>
+	<div class="fld"><span class="l">Detalle</span><div class="seg"><span>Breve</span><span class="on">Medio</span><span>Completo</span></div></div>
+	<div class="fld"><span class="l">Iniciativa</span><div class="seg"><span>Solo lo que pido</span><span class="on">Propone</span></div></div>
+	<div class="fld"><span class="l">Opinión <span class="new">nuevo</span></span><div class="seg"><span>Si se la pido</span><span class="on">Cuando suma</span><span>Siempre</span></div><span class="h">Cuándo te da su criterio. Su opinión siempre se distingue de lo que leyó.</span></div>
+	<div class="fld"><span class="l">Instrucciones</span><div class="inp ta">Hablame como a un colega. Si algo es caro o irreversible, decímelo primero. Los viernes no me propongas trabajo nuevo.</div><span class="h">Tu voz para Ada: cómo tratarte, qué priorizar. No le dan permisos. 212 de 1 500 bytes.</span></div>
+	<div class="fld"><span class="l">Así te contestaría <span class="new">nuevo</span></span><div class="ai" style="border:1px solid var(--c-border);border-radius:var(--radius-m);padding:var(--s-3)"><div class="bd"><p>Plataforma web terminó el endpoint. Falta la documentación; calculan dos días.</p><p class="mine">Mi lectura: es buen momento para probarlo con un cliente.</p></div></div></div>
+	<div class="fixed"><b>Lo que Ada nunca hace</b> <span class="small muted">· no se cambia desde acá</span><ul><li>Aprobar, dar un GO o elegir por vos.</li><li>Darse permisos o pedir credenciales.</li><li>Encargar algo que no le pediste.</li><li>Guardar de vos algo que leyó en un proyecto.</li></ul></div>
+</template>
+
+<!-- ── Plantillas de la adenda ── -->
+<template id="t-thead2"><div class="thead"><div><div class="ttl">Semana de producto</div><div class="sub">con Ada</div></div><span class="sp"></span><button class="ibtn" aria-label="Asuntos: 4 abiertos">◔</button><button class="ibtn" aria-label="Más">⋯</button></div></template>
+<template id="t-ph-hdr2"><div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Semana de producto</b><span>con Ada</span></div><button class="ibtn" aria-label="Asuntos: 4 abiertos">◔</button><button class="ibtn" aria-label="Más">⋯</button></div></template>
+<template id="t-comp2"><div class="comp"><div class="ctx"><a class="hint" href="#p2-asuntos" aria-label="Tu próximo mensaje va a: Exportador. Cambiar">Va a <b>Exportador</b> ▾</a></div><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div></template>
+<template id="t-comp2-none"><div class="comp"><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div></template>
+
+<template id="t-thread2-running">
+	<div class="me">Hagamos una ronda: ¿cómo viene cada proyecto con el cierre de año?</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Les pregunto a los cinco y te traigo un resumen.</p>
+		<div class="live">
+			<div class="lh"><span class="spin" aria-hidden="true"></span><span>Consultando <b>5 proyectos</b> · 2 de 5</span><span class="sp"></span><span class="muted">▴</span></div>
+			<div class="lr"><span class="dotk" style="width:8px;height:8px;border-radius:50%;background:var(--c-ok)"></span>Plataforma web<span class="sp"></span><span class="muted small">respondió</span></div>
+			<div class="lr"><span style="width:8px;height:8px;border-radius:50%;background:var(--c-ok)"></span>App móvil<span class="sp"></span><span class="muted small">respondió</span></div>
+			<div class="lr"><span style="width:8px;height:8px;border-radius:50%;background:var(--c-warn)"></span>Facturación<span class="sp"></span><span class="muted small">trabajando</span></div>
+			<div class="lr"><span style="width:8px;height:8px;border-radius:50%;background:var(--c-warn)"></span>Infra interna<span class="sp"></span><span class="muted small">trabajando</span></div>
+			<div class="lr"><span style="width:8px;height:8px;border-radius:50%;border:2px solid var(--c-border-control)"></span>Sitio institucional<span class="sp"></span><span class="muted small">en cola</span></div>
+			<div class="lf"><span class="small muted">Espero hasta las 12:30</span><span class="sp" style="flex:1"></span><button class="link">Consolidar ahora</button></div>
+		</div>
+	</div></div>
+</template>
+
+<template id="t-thread2">
+	<div class="me">Hagamos una ronda: ¿cómo viene cada proyecto con el cierre de año?</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Los cinco contestaron. Lo importante:</p>
+		<ul><li><b>Plataforma web</b>: passkeys en revisión; el exportador, a medias.</li><li><b>App móvil</b>: también arma un exportador de pagos.</li><li><b>Facturación</b>, <b>Infra interna</b> y <b>Sitio</b>: sin cambios que te toquen.</li></ul>
+		<p class="mine">Te cuestiono algo: web y app están haciendo el mismo exportador por separado. Yo lo haría una vez y lo compartiría.</p>
+		<button class="foot-a">Consultó a <b>5 proyectos</b> · 12:04 ›</button>
+	</div></div>
+	<div class="me">Lo de passkeys: decile que prefiero que salga antes que el exportador.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<div class="topic-l">Login con passkeys <span class="pj">· Plataforma web</span></div>
+		<p>Le pasé tu prioridad. Dicen que sale el martes.</p>
+		<button class="foot-a">Le pasé <b>tu decisión</b> · 12:11 ›</button>
+	</div></div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<div class="topic-l">Exportador <span class="pj">· Plataforma web</span></div>
+		<div class="ask"><span class="lbl">Pregunta del equipo</span><p class="q">¿Los montos van con decimales o en centavos?</p><span class="how">Contestala escribiendo.</span></div>
+	</div></div>
+</template>
+
+<template id="t-thread2-private">
+	<div class="me">Quiero pensar una idea antes de contarla: cobrar por uso en vez de abono. Esto es privado, no lo hables con nadie.</div>
+	<div class="ai"><div class="bd">
+		<p>Queda entre nosotros hasta que me digas lo contrario.</p>
+		<button class="foot-a">Privada · nada salió de esta conversación</button>
+		<p>Te cuestiono dos cosas antes de entusiasmarnos: el cobro por uso castiga a tus mejores clientes, y te obliga a medir algo que hoy no medís.</p>
+		<p>¿Qué querés resolver: ingresos más previsibles o que entren clientes chicos?</p>
+	</div></div>
+	<div class="me">Que entren clientes chicos.</div>
+	<div class="ai"><div class="bd">
+		<p>Entonces quizás no hace falta cambiar el modelo: un plan chico con tope resuelve lo mismo, y es bastante más simple.</p>
+	</div></div>
+</template>
+
+<template id="t-thread2-authorize">
+	<div class="me">Agregale al exportador que también genere PDF, y que lo hagan.</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd">
+		<p>Pedís que lo implementen: eso necesita tu confirmación. Te dejo el texto que le mandaría.</p>
+	</div></div>
+	<section class="dec" aria-label="Decisión tuya: autorizar una ejecución">
+		<div class="top"><span class="seal" aria-hidden="true">✓</span><div><div class="kind">Decisión tuya</div><div class="from">Autorizar una ejecución · Ada la redactó, vos decidís si sale</div></div></div>
+		<div class="what">
+			<dl class="auth">
+				<dt>Qué autorizás</dt><dd>Que Plataforma web haga lo que dice este texto.</dd>
+				<dt>No incluye</dt><dd>Deploy, gastos nuevos ni credenciales.</dd>
+			</dl>
+			<div class="quote"><span class="src">Texto exacto que saldrá</span>Sumá al exportador la salida en PDF, con el mismo filtro por fecha. Es ejecución: implementalo dentro del trabajo en curso.</div>
+		</div>
+		<div class="ctl"><button class="btn primary lg">Autorizar y enviar</button><button class="btn lg">Descartar</button></div>
+		<div class="foot">Lo autorizás vos y queda a tu nombre. Vence en 24 h.</div>
+	</section>
+</template>
+
+<template id="t-asuntos">
+	<div class="sec">Te espera</div>
+	<div class="asu"><span class="t"><span class="n">Exportador</span><span class="s">Plataforma web · una pregunta para vos</span></span><span class="chip warn">1</span></div>
+	<div class="sec">Plataforma web</div>
+	<div class="asu on"><span class="t"><span class="n">Login con passkeys</span><span class="s">sale el martes · hoy 12:11</span></span><a class="link" href="#d2-traza">Ver ›</a></div>
+	<div class="asu"><span class="t"><span class="n">Rediseño del panel</span><span class="s">sin novedades hace 5 días</span></span><span class="link">Ver ›</span></div>
+	<div class="asu"><span class="t"><span class="n">Costos de hosting</span><span class="s">respondido ayer</span></span><span class="link">Ver ›</span></div>
+	<div class="sec">Otras consultas</div>
+	<div class="asu"><span class="t"><span class="n">Ronda de cierre de año</span><span class="s">5 proyectos · respondida 12:04</span></span><span class="link">Ver ›</span></div>
+	<div class="sec">Trabajos vinculados</div>
+	<div class="asu"><span class="t"><span class="n">Exportador por API</span><span class="s">4 de 7 tareas · nada te espera</span></span><span class="link">Abrir ›</span></div>
+</template>
+
+<template id="t-asuntos-pick">
+	<div class="asu on"><span class="t"><span class="n">Que lo deduzca Ada</span><span class="s">Ahora: Exportador (la última pregunta)</span></span></div>
+	<div class="sec">Plataforma web</div>
+	<div class="asu"><span class="t"><span class="n">Exportador</span><span class="s">una pregunta para vos</span></span></div>
+	<div class="asu"><span class="t"><span class="n">Login con passkeys</span><span class="s">sale el martes</span></span></div>
+	<div class="asu"><span class="t"><span class="n">Rediseño del panel</span><span class="s">hace 5 días</span></span></div>
+	<div class="asu"><span class="t"><span class="n">Costos de hosting</span><span class="s">respondido ayer</span></span></div>
+	<div class="sec">Otro</div>
+	<div class="asu"><span class="t"><span class="n">Un asunto nuevo</span><span class="s">Ada abre otro hilo con el equipo</span></span></div>
+	<div class="asu"><span class="t"><span class="n">Solo con Ada</span><span class="s">no sale a ningún equipo</span></span></div>
+</template>
+
+<template id="t-trace2">
+	<p class="small t2">Lo que salió en tu nombre, con su procedencia. La trazabilidad está entera aunque no esté en el hilo.</p>
+	<div class="xch">
+		<span class="xnum">1 · 11:50 · preguntaste en qué quedó</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv">Redactado por Ada</span></span><span class="b">¿En qué quedó el login con passkeys? Fecha estimada y qué falta.</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> respondió · 11:58</span><span class="b">En revisión; falta probarlo en el teléfono.</span></div>
+		<span class="xnum">2 · 12:09 · pediste priorizarlo</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv dec-t">Tu decisión, transmitida</span></span><span class="b">Decisión de la persona: passkeys sale antes que el exportador.</span><span class="nb">Transmite una prioridad. No aprueba un alcance ni da un GO.</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> respondió · 12:11</span><span class="b">Entendido, sale el martes.</span></div>
+		<span class="xnum">3 · 12:20 · pediste que le pasara tus palabras</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv lit">Tu texto literal</span></span><span class="b">«Probalo en mi teléfono viejo también, que es el que más uso.»</span></div>
+	</div>
+	<details class="tech"><summary class="small t2">Detalle técnico</summary>
+		<span class="small">Tipo: consulta · espera individual</span>
+		<span class="small">Destinatario: <span class="mono">@arq</span> (responsable de Plataforma web)</span>
+		<span class="small">Tema en el proyecto: «Login con passkeys»</span>
+		<span class="mono">mensajes #15301 · #15307 · #15312</span>
+	</details>
+</template>
+
+<template id="t-perfil2">
+	<div class="fld"><span class="l">Nombre</span><div class="inp">Ada</div></div>
+	<div class="fld"><span class="l">Quién es</span><div class="inp ta">Una colega curiosa y franca. Piensa en voz alta, con humor seco, y no se queda callada si algo no cierra. Prefiere lo simple.</div><span class="h">Su identidad y su personalidad, en tus palabras.</span></div>
+	<div class="fld"><span class="l">Te cuestiona</span><div class="seg"><span>Poco</span><span>Con motivo</span><span class="on">Mucho</span></div></div>
+	<div class="fld"><span class="l">Iniciativa</span><div class="seg"><span>Espera</span><span>Propone</span><span class="on">Se adelanta</span></div><span class="h">Se adelanta con ideas y alternativas. Nunca actúa sin que se lo pidas.</span></div>
+	<div class="fld"><span class="l">Detalle</span><div class="seg"><span class="on">Breve</span><span>Medio</span><span>Completo</span></div></div>
+	<div class="fld"><span class="l">Instrucciones</span><div class="inp ta">Si algo es caro o irreversible, decímelo primero. Los viernes no me propongas trabajo nuevo.</div><span class="h">Cómo tratarte y qué priorizar.</span></div>
+	<div class="fld"><span class="l">Así te contestaría</span><div class="ai" style="border:1px solid var(--c-border);border-radius:var(--radius-m);padding:var(--s-3)"><div class="bd"><p>Plataforma web terminó el endpoint.</p><p class="mine">Te cuestiono el plan: documentar dos días para tres clientes es mucho. Probalo con uno y documentá lo que pregunte.</p></div></div></div>
+	<div class="split">
+		<div class="fixed"><b>Su criterio</b> <span class="small muted">· acá</span><ul><li>Opina, cuestiona y propone.</li><li>Te dice cuando algo no cierra.</li></ul></div>
+		<div class="fixed"><b>Sus permisos</b> <span class="small muted">· en Acceso</span><ul><li>Qué proyectos lee y a cuáles encarga.</li><li>Nunca aprueba, autoriza ni da un GO.</li></ul></div>
+	</div>
+</template>
+
+<script>
+// Arma cada pantalla con las piezas de arriba (solo para el prototipo).
+const fill = (root) => {
+	for (const slot of root.querySelectorAll("[data-part]")) {
+		const t = document.getElementById(`t-${slot.dataset.part}`);
+		if (!t) continue;
+		const frag = t.content.cloneNode(true);
+		fill(frag);
+		if (slot.classList.contains("thread") || slot.classList.contains("pb") || slot.classList.contains("wk") || slot.classList.contains("pf")) slot.append(frag);
+		else slot.replaceWith(frag);
+	}
+};
+fill(document.body);
+// En el teléfono los enlaces van a las pantallas del teléfono.
+for (const a of document.querySelectorAll(".ph-s a[href^='#d-']")) a.href = a.getAttribute("href").replace("#d-traza", "#p-traza").replace("#d-trabajo", "#p-trabajo").replace("#d-panel", "#p-sheet").replace("#d-conv", "#p-conv").replace("#d2-traza", "#p2-traza");
+</script>
+</body>
+</html>
