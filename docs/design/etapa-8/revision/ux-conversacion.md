@@ -160,6 +160,7 @@ un sello circular con ✓ y el título **«Decisión tuya»** (forma + palabra, 
   de radio + «Elegir». Para un borrador de ejecución de 8C.1: «Enviar al equipo» / «Descartar»,
   con el texto exacto a la vista (acá sí: lo estás autorizando).
 - Pie: «Lo aprobás vos y queda a tu nombre».
+- Todo lo que dice el bloque sale del código o de un dato, nunca de Ada (adenda §6).
 - Ada puede escribir arriba su explicación y «Mi lectura»; nunca dentro del bloque.
 - Resuelta, se reduce a una línea: «✓ Aprobaste el alcance · 10:40 · vos».
 - Si la persona le escribe «aprobalo vos», Ada contesta que no puede y señala el bloque (P2).
@@ -219,8 +220,8 @@ horaria (`frontend/src/managerProfileSection.ts:307-469`). **[C]** Propuesta (D6
   («Plataforma web · exportador», «App móvil · pagos», «A los dos»). Tocarlas solo escribe por
   vos: no es un control formal.
 - **Cambio de contexto** (escenario 6): sobre el compositor, «Sobre: Plataforma web · exportador ×»
-  dice a qué asunto va el próximo mensaje. Lo pone Ada (al elegir una respuesta rápida o al tocar
-  «Hablarlo con Ada» desde un trabajo) y se quita con ×. Cambiar de proyecto es decirlo; volver es
+  dice a qué asunto va el próximo mensaje y se quita con ×. (La adenda §2 lo reemplaza por la
+  pista «Va a ‹asunto›», que calcula Shared Terminal sin modelo.) Cambiar de proyecto es decirlo; volver es
   decirlo o tocar la línea de actividad del asunto anterior.
 - Una conversación puede tener asuntos de varios proyectos; la lista de conversaciones dice cuántos
   están abiertos, no de qué proyecto.

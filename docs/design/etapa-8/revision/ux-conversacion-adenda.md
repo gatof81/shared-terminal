@@ -57,10 +57,15 @@ con Ada puede tener varios del mismo proyecto; cada uno conserva su propio inter
   anterior, lleva arriba «**Login con passkeys** · Plataforma web», en letra chica. Si el
   siguiente sigue en el mismo asunto, no la repite. Así una aclaración que llega mientras se
   discute otro asunto se reconoce sin ruido (T2: la pregunta del Exportador después de passkeys).
+  **Solo sale de un dato**: el turno de Ada envió a ese asunto, o el mensaje es la respuesta o la
+  pregunta de ese asunto. Un mensaje en el que Ada solo conversó sobre un asunto no lleva
+  etiqueta: mejor sin etiqueta que una que escriba el modelo.
 - **A qué va el próximo mensaje, sin elegirlo a mano**: sobre el compositor, una pista quieta
-  «Va a **Exportador** ▾». La pone Ada: el último asunto del que se habló, o el que acaba de hacer
-  una pregunta. Si la persona escribe otra cosa, Ada deduce el asunto del texto y lo confirma en la
-  etiqueta y el pie de su respuesta: un error se ve enseguida y se corrige con palabras («no, era
+  «Va a **Exportador** ▾». **La calcula Shared Terminal, sin modelo**: es el último asunto con
+  actividad en la conversación (el último encargo enviado, respondido o con una pregunta abierta).
+  Es una pista: a qué asunto va el mensaje lo sigue decidiendo Ada, con la regla de ambigüedad. Si
+  la persona escribe otra cosa, Ada deduce el asunto del texto y, cuando envía, la etiqueta y el
+  pie de su respuesta lo muestran: un error se ve enseguida y se corrige con palabras («no, era
   lo de passkeys»). Sin asunto abierto, no hay pista.
 - **Elegir a mano es opcional** (T3): tocar la pista abre «¿A qué va tu mensaje?»: «Que lo deduzca
   Ada» (marcado), los asuntos por proyecto con su estado, «Un asunto nuevo» y «Solo con Ada».
@@ -89,8 +94,9 @@ mensaje de la persona chocan, y un mismo asunto retomado otro día abre otro tem
 
 - **Sin delegar** (T4): una conversación que no sale a nadie no muestra **nada** extra: ni
   indicador, ni pie, ni pista. Es el caso por defecto, como en cualquier asistente.
-- **Privada**: cuando la persona dice que algo es privado, Ada lo confirma en palabras y lo marca
-  en **dos lugares quietos**: el encabezado («Privada», borde punteado) y la pista del compositor
+- **Conversación privada**: cuando la persona lo pide, Ada (o ella misma, desde «⋯») marca la
+  conversación. La marca se muestra **como garantía**, porque el envío rechaza todo lo que salga de
+  un turno de esa conversación (reconciliación §5.5). Se ve en **dos lugares quietos**: el encabezado («Privada», borde punteado) y la pista del compositor
   («**Solo con Ada** · privada»). Su mensaje de confirmación lleva un pie: «Privada · nada salió
   de esta conversación». Nada por mensaje.
 - El pie «nada salió» sale de un dato, no de lo que Ada diga: la lectura de encargos de la
@@ -99,9 +105,13 @@ mensaje de la persona chocan, y un mismo asunto retomado otro día abre otro tem
   solo un control de la persona: «⋯» del encabezado → «Dejar de ser privada», o el mismo botón que
   Ada le acerca en el hilo cuando ella lo dice. Ada nunca la levanta por interpretar un mensaje, ni
   por algo que lea en un proyecto.
-- Lo privado puede ser la conversación entera o una idea dentro de ella («lo del rebranding es
-  privado»). Si la idea suelta lleva marca visible, o queda solo como comportamiento porque el
-  backend no puede comprobarla, se decide en #1803.
+- **«Solo con Ada» elegido en el compositor** (T3) también es garantía, pero de un mensaje: el
+  envío rechaza todo lo de ese mensaje. Se muestra igual que la marca («no sale a ningún equipo»).
+- **Una idea privada dentro de una conversación sin marcar** («lo del rebranding, todavía no») es
+  comportamiento de Ada, no algo que el backend asegure. La interfaz no la presenta como garantía:
+  sin marca, sin candado y sin «nada salió». Ada lo confirma en palabras («no lo voy a mencionar a
+  los equipos») y, si la persona quiere una frontera real, le ofrece marcar la conversación o usar
+  «Solo con Ada».
 - Que Ada no transmita lo privado es instrucción (#1803); la interfaz lo hace verificable.
 
 ## 4. Transmisión con procedencia [P]
@@ -149,16 +159,23 @@ que hoy tiene la opinión, no relegado al final.
 
 ## 6. Lo que requiere confirmación muestra qué se autoriza [P]
 
-El bloque «Decisión tuya» suma una lista fija antes del texto (T6):
+El bloque «Decisión tuya» es un control donde la persona ejerce autoridad: **todo lo que dice sale
+del código o de un dato, nunca de Ada**. Suma una lista antes del texto (T6):
 
-- **Qué autorizás**: «Que Plataforma web implemente la exportación en PDF».
-- **Cambia el alcance**: «Sí: suma el PDF a lo que aprobaste el 28/12» (o «No»).
-- **No incluye**: «Deploy, gastos nuevos ni credenciales».
-- **Texto exacto que saldrá**, a la vista (es lo que se autoriza).
+- **Qué autorizás**: texto fijo por tipo de acto. Para una ejecución: «Que Plataforma web haga lo
+  que dice este texto» (el nombre del proyecto es un dato).
+- **No incluye**: texto fijo: «Deploy, gastos nuevos ni credenciales».
+- **Texto exacto que saldrá**, a la vista (es lo que se autoriza, y ya es un dato).
 - «Autorizar y enviar» / «Descartar»; pie: «Lo autorizás vos y queda a tu nombre. Vence en 24 h».
 
-La misma forma sirve para aprobar un alcance (ahí el texto es el del equipo) y para elegir una
-opción. La trazabilidad completa queda en el nivel 4 aunque no esté en el hilo.
+**«Cambia el alcance»** («suma X a lo que aprobaste el ‹fecha›») aparece solo cuando el bloque es
+una **pregunta de alcance del equipo**: ahí es texto del equipo y se muestra como tal, con su
+procedencia («Lo que escribió el equipo, sin cambios»). En el borrador de una ejecución no hay dato
+que lo diga, así que no se muestra: la persona no autoriza apoyada en una frase del modelo. Lo que
+Ada opine sobre el alcance va en su mensaje, arriba del bloque, nunca adentro.
+
+La misma forma sirve para aprobar un alcance y para elegir una opción. La trazabilidad completa
+queda en el nivel 4 aunque no esté en el hilo.
 
 ## 7. 8C.1 sin interfaz transitoria [P]
 
@@ -179,7 +196,8 @@ construir sobre 8C tal como está y no cambian cuando llegue la continuidad por 
 Para el plan de #1803, qué tiene que verse en cada escenario nuevo de la persona:
 
 1. **Brainstorming largo sin delegaciones**: ningún indicador, pie ni pista en todo el hilo.
-2. **Idea privada**: «Privada» en el encabezado y la pista; ningún encargo desde que se marcó.
+2. **Idea privada**: con la conversación marcada, «Privada» en el encabezado y la pista y ningún
+   encargo desde la marca; una idea suelta sin marca no muestra garantía alguna.
 3. **Varios asuntos del mismo proyecto**: etiqueta solo al cambiar; cada asunto con su intercambio.
 4. **Respuesta ambigua**: Ada pregunta antes de transmitir; nada sale hasta la respuesta.
 5. **Decisión transmitida**: etiqueta «Tu decisión, transmitida» en el nivel 4; ningún bloque
