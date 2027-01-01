@@ -72,6 +72,7 @@ test.describe("project settings", () => {
 			"Instrucciones para los agentes",
 			"Secretos",
 			"Rama de referencia",
+			"Responsable",
 			"Biblioteca",
 			"Notificaciones",
 		]);

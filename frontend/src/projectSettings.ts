@@ -40,6 +40,7 @@ import {
 	showInstructions,
 	suspendInstructions,
 } from "./projectInstructions.js";
+import { leadSection, renderLead, showLead, suspendLead } from "./projectLead.js";
 import {
 	referenceSection,
 	renderReference,
@@ -326,6 +327,7 @@ export function settingsPage(projectId: string, t: SettingsTab): HTMLElement {
 		replacing = null;
 		void loadMeter(projectId);
 		showReference(projectId);
+		showLead(projectId);
 		showInstructions(projectId);
 		showAutomation(projectId);
 		if (readFor !== projectId) {
@@ -347,6 +349,7 @@ export function suspendSettings(): void {
 	replacing = null;
 	clearForms();
 	suspendReference();
+	suspendLead();
 	suspendInstructions();
 	suspendAutomation();
 }
@@ -411,12 +414,14 @@ function render(): void {
 	} else {
 		renderSecrets();
 		renderReference();
+		renderLead();
 		renderInstructions();
 		renderAutomation();
 		syncChildren(panels.general, [
 			instructionsSection,
 			secSection,
 			referenceSection,
+			leadSection,
 			libSection,
 			notifSection,
 		]);

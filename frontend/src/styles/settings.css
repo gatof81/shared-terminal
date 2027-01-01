@@ -637,3 +637,16 @@ p.pset-help {
 .pset-bridge .pset-help {
   margin: 0;
 }
+/* «Responsable» (8C §4.11): the select and its «Guardar» on one line (CMP-16). */
+.pset-lead-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.pset-lead-select {
+  max-width: 100%;
+}
+.pset-lead-said:empty {
+  display: none;
+}

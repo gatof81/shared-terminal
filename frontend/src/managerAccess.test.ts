@@ -92,7 +92,7 @@ const CAN: Record<(typeof ACCESS_CAN)[number], { st: string[]; tools: string[] }
 	},
 	// 8C: a request to a project; the backend decides whether it may go (list, asking on,
 	// the person's own message) — manager8c.sqlite.test.ts.
-	"Encargarle trabajo a un proyecto en el que lo habilitaste, solo cuando se lo pedís: ves el texto exacto que manda.":
+	"Encargarle trabajo a un proyecto que marcaste con «Puede encargarle trabajo», solo cuando vos se lo pedís: ves el texto exacto que manda.":
 		{
 			st: ["send", "encargos"],
 			tools: ["Bash"],
