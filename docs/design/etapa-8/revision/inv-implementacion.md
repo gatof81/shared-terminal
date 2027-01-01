@@ -256,7 +256,54 @@ en `main`.
 
 Las tres dependen de la misma decisión que (a): **qué es el hilo de un encargo**. Lo define #1803.
 
-## 8. Qué corrí y qué no verifiqué
+## 8. Cuatro puntos que dejó abiertos la propuesta (#1803)
+
+1. **Continuar un encargo desde otra raíz: es viable y no encontré nada que lo impida [C].** Hay que tocar,
+   todo en el backend y sin migración:
+   - el campo del envío (hoy `PLAIN_ONLY`, `managerSend.ts:36`);
+   - el tema, que sale de la fila del encargo y no de `originTopic` (`:221`);
+   - el `COUNT` del INSERT y `managerSendRefusal`, que pasan de proyecto a tema (`agents.ts:2359-2361, 2411-2416`);
+   - la línea de encargos del encabezado y `due()` de 8C.1, que leen por raíz (`managerRequestsOf`).
+
+   El tema X no guarda nada de la raíz fuera de `origin_root_id`, así que una fila con otra raíz entra sin
+   problema en el INSERT, que solo exige X vivo y del proyecto. Con Cross-Project la pieza puede ser común:
+   allí el tema derivado tampoco está construido (spec-8c §9), y lo único que cambia es la clave por
+   defecto de «qué X». **Sobre el dato de @architect:** es cierto que `--again` con otro texto, desde el
+   turno de la respuesta del equipo, cae en el mismo X (`managerSend.ts:187-201`). Pero ese turno tiene la
+   raíz R1 y no es un mensaje de la persona. Lo que la persona contesta después es R2, y ahí el backend sí
+   lo manda a otro X: bajo R2 no hay encargo previo, así que un `--again` se trata como el primer envío y
+   abre un X nuevo (`:183-201`, `:221`). Para el caso «la persona contesta», el impedimento **sí** es del backend. Para
+   «Ada le contesta sola al equipo», es el protocolo.
+2. **8C.1 con una continuación de tipo ejecución en un X que empezó como consulta [C, PR #1580].**
+   - `trg_task_goal_encargo` busca los pedidos por `root_id = NEW.origin_message_id`. Una ejecución
+     enviada bajo R2 deja abrir el objetivo con origen R2, como se espera. Ese objetivo es **nuevo**: bajo
+     R1, la consulta no había abierto ninguno.
+   - **Choque:** si el objetivo pasa a seguir al hilo (origen = R1, §3 (a)), el trigger vería solo la
+     consulta de R1 y lo rechazaría. Los dos tienen que leer lo mismo: los pedidos del **tema**
+     (`conversation_id = X`), no los de la raíz.
+   - **El borrador sí necesita saber a qué tema va.** `confirmDraft` calcula el tema al confirmar, con
+     `originTopic(d.rootId, d.projectId)` (`managerSend.ts:344` del PR), y `wait_json` no guarda X. Una
+     continuación confirmada caería en un X nuevo. Basta con guardar el X de destino en el borrador.
+3. **El `CLAUDE.md` del Manager (4 KiB) llega a su sesión y existe el editor, pero no en sus pantallas.**
+   - Llega: el adaptador abre con `settingSources: ["user", "project", "local"]`
+     (`claude-agent-acp@0.108.0`, `dist/v1/acp-agent.js:7554`). 8B.1 lo midió
+     (`8b1/inv-tecnica.md:227`, caso 2).
+   - El editor es el de siempre, la pestaña Instrucciones de «Ajustes del agente» (`acpSettings.ts:168-173`).
+     La ruta acepta al Manager con el tope de 4 KiB (`routes/acp.ts:2004`).
+   - Las pantallas del Manager (`managerPages.ts`) no lo ofrecen: solo toman modelo y esfuerzo de ese
+     módulo (`:21`). [S] No comprobé si la sesión del Manager aparece en el menú que abre esos ajustes.
+   - Es un segundo texto libre, **sin** el marco del Perfil: no va después de la línea de precedencia ni
+     antes del cierre fijo.
+4. **El prompt base se puede reemplazar [C].** `claude-agent-acp@0.108.0` anuncia y acepta
+   `systemPrompt.mode: "override"`, que reemplaza el preset de Claude Code por nuestro texto
+   (`dist/client-system-prompt.js:3-5, 33-39`). Según su comentario, las herramientas, los permisos, los
+   settings y los `CLAUDE.md` siguen igual. Hoy el runner manda `append` (`runner.mjs:1069`). Una sesión
+   retomada conserva su prompt hasta la próxima compactación (`client-system-prompt.d.ts:11-14`).
+   - [S] No medí qué se pierde sin el preset, por ejemplo la guía de la memoria nativa y del uso de
+     herramientas.
+   - Cambiarlo es del runner: un release y volver a correr la batería B1–B7 (`MANAGER_ADAPTERS`).
+
+## 9. Qué corrí y qué no verifiqué
 
 - **[P]** `npx vitest run src/acp/manager8c.sqlite.test.ts` en `afe1aa6b`: 42 de 42 en verde.
 - **[P]** Una prueba descartable, copia de ese archivo con un caso más, que no quedó en el repo. Dos mensajes
