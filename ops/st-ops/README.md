@@ -41,8 +41,8 @@ operador ──ssh st-ops──▶ sshd (Match User st-ops: ForceCommand, sin TT
 | `approve <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <código>`, escrito después del `propose`, sin vencer, una sola vez | **es la aprobación** |
 | `step <id> <paso> [<mensaje>]` | el siguiente paso, en orden y una vez: `backup` (02), `offhost` (02b `--detach`), `rollback-proof` (03), `deploy` (04 `--detach`; si la release migra —`MIGRATION` distinto de `none`—, solo con el `restore-test` de ese pedido en OK), `acceptance` (06) | tras `approve` |
 | `verify <id>` | 05 (solo lectura), después de `deploy` OK; repetible mientras el pedido siga abierto (vale el último), obligatorio antes de `acceptance`. Con el pedido cerrado (`closed …` o `cancelled`) no corre: `ERROR closed: pedido cerrado (…): … resultado registrado: …`, exit 2, sin tocar lo registrado (06 pudo quitar del host el backup que 05 compara) | no |
-| `accept-request <id> <bug>` (bug: 1 a 6 dígitos; stdin: motivo, ASCII, 30–4096 bytes) | ante un `verify` en `FAIL`: clasifica `steps/verify.out` contra la lista del kit (abajo); si todo lo que falló es aceptable, guarda la solicitud (`requests/<id>/accept-request/`: motivo, bug, sha256 de la salida, ids) e imprime las líneas en FAIL, el motivo y el código `r<NN>-<sha7>-verify-fail-<12 hex>-bug<N>`. No cambia nada del deploy; repetible hasta la firma (vale la última); un `verify` nuevo la descarta | tras `approve` |
-| `accept <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <ese código>`, posterior a la solicitud, nunca usado (ni por un `approve`); vuelve a clasificar y exige la misma salida, motivo y bug. Escribe una vez `requests/<id>/accepted/` y habilita `step <id> acceptance`. `verify` ya no corre en ese pedido | **es la aceptación** |
+| `accept-request <id> <bug>` (bug: 1 a 6 dígitos; stdin: motivo, ASCII, 30–4096 bytes) | ante un `acceptance` en `FAIL` después de `deploy` y `verify` OK (el pedido ya cerrado `failed acceptance`): guarda la solicitud e imprime las líneas de 06 con FAIL, el motivo y el código `r<NN>-<sha7>-acceptance-fail-<12 hex>-bug<N>` ([abajo](#aceptar-un-acceptance-en-fail-1788)). Ante un `verify` en `FAIL`: clasifica `steps/verify.out` contra la lista del kit (abajo); si todo lo que falló es aceptable, guarda la solicitud (`requests/<id>/accept-request/`: motivo, bug, sha256 de la salida, ids) e imprime las líneas en FAIL, el motivo y el código `r<NN>-<sha7>-verify-fail-<12 hex>-bug<N>`. No cambia nada del deploy; repetible hasta la firma (vale la última); un `verify` nuevo la descarta | tras `approve` |
+| `accept <id> <mensaje>` | el mensaje de Chat del owner al agente operador que es exactamente `OK <ese código>`, posterior a la solicitud, nunca usado (ni por un `approve`); vuelve a clasificar y exige la misma salida, motivo y bug. Escribe una vez `requests/<id>/accepted/` y habilita `step <id> acceptance`. `verify` ya no corre en ese pedido. Con un `acceptance` en `FAIL` no habilita nada: el pedido queda `closed accepted-with-failure acceptance` y `release-data` lo toma como origen | **es la aceptación** |
 | `chain <id>` | lo que `step <id> deploy` arranca solo en una unidad `st-ops-chain-<id>` (`systemd-run`): espera el `.result` de 04 (hasta 2 h), corre `verify` y, solo si dio OK, `acceptance`; corta en el primer resultado que no sea OK y no reintenta ni cancela. Hace un rollback en un solo caso: el backend no volvió del deploy y la persona habilitó la vuelta automática de esa release (`auto-rollback`, abajo). Al terminar o detenerse manda el aviso externo (abajo). Repetible a mano (solo hace lo que falta, en orden) | tras `approve` |
 | `result <id> [<paso>\|accept]` | estado del pedido y de cada paso, y la línea `chain:` (dónde está o dónde paró la cadena), y `accepted:` o `accept-request:` si los hay; con `verify` o `acceptance`, la salida que imprimió el kit (`steps/<paso>.out`, solo lectura); con un paso desacoplado, su `.result`; con `accept`, el registro de la aceptación (o la solicitud pendiente) | no |
 | `cancel <id>` | cierra un pedido activo, también después de pasos que escriben (no deshace nada; solo deja de aceptar pasos); se niega mientras un paso esté `RUNNING` | no |
@@ -99,7 +99,8 @@ nuevo de la cadena first-parent cuyos tres archivos son exactamente esos, y si `
 con un archivo que falta o con archivos que no son de ningún commit: `unknown (<motivo>)`.
 
 Un pedido activo a la vez. Termina con su primer paso fallido (`closed failed <paso>`), con `acceptance` OK
-(`closed done`; `closed accepted-with-failure verify` si el owner aceptó el FAIL de `verify`: nunca `done`), con `cancel` o cuando vence su aprobación (`expired (approval)`, salvo que un paso siga en `RUNNING`); un paso
+(`closed done`; `closed accepted-with-failure verify` si el owner aceptó el FAIL de `verify`: nunca `done`), con
+`acceptance` FAIL (`closed failed acceptance`; `closed accepted-with-failure acceptance` si después el owner lo aceptó), con `cancel` o cuando vence su aprobación (`expired (approval)`, salvo que un paso siga en `RUNNING`); un paso
 desacoplado se juzga por su `<LOG>/<nombre>.result` (`RESULT=OK` y `RC=0`). **BUSY** (exit 3, `RESULT … BUSY`, o
 `RESULT=BUSY` en el `.result`) significa "el gate del kit no cambió nada": el paso no se consume y se puede volver a
 pedir (su salida queda en `steps/<paso>.busy-<epoch>.out`). Un resultado desconocido nunca se reintenta. La salida de
@@ -480,7 +481,8 @@ operador: accept <id> <mensaje del owner> ; step <id> acceptance ; result <id>
   `# FROM_ACCEPTED=<id> verify-fail bug=<N>`) y el `propose` siguiente (`from-accepted: <id> verify FAIL, bug #<N>`
   en el texto que el owner aprueba, solo si su `FROM` es el `TARGET` del pedido aceptado).
 - Con `acceptance` FAIL el pedido cierra `closed failed acceptance`; con `cancel` o la aprobación vencida, como
-  siempre. El registro `accepted/` se conserva y `release-data` no cuenta esos pedidos.
+  siempre. El registro `accepted/` se conserva y `release-data` no cuenta esos pedidos: ese `acceptance` FAIL ya no se
+  puede aceptar (la aceptación de abajo pide `verify` OK).
 
 **Lo que trae el kit para esto** (ya en `main`; en el host, con su revisión y el OK de la persona, aparte de
 reinstalar st-ops: un kit instalado sin la lista no acepta nada):
@@ -488,13 +490,45 @@ reinstalar st-ops: un kit instalado sin la lista no acepta nada):
    log del runner, respaldada por «runner del host = paquete de la imagen»; dos comprobaciones separadas de 05).
 2. En `05-verify.sh`, el id como cuarto argumento de `chk`: lo lleva cada comprobación de 05 (#1442; la lista fija
    de ids está en `ops/kit/tests/verify.test.sh`), con el `ops/lib/checks.sh` de este repo.
-3. `owner-approval.sh` admite las dos formas del código y nada más (`approval_code_ok`, `ops/kit/lib/common.sh`):
-   `r<NN>-<7 hex>` y `r<NN>-<7 hex>-verify-fail-<12 hex>-bug<N>`.
+3. `owner-approval.sh` admite esas formas del código y nada más (`approval_code_ok`, `ops/kit/lib/common.sh`):
+   `r<NN>-<7 hex>`, `r<NN>-<7 hex>-verify-fail-<12 hex>-bug<N>` y (#1788) `r<NN>-<7 hex>-acceptance-fail-<12 hex>-bug<N>`.
 4. `ops/kit/tests/acceptable.test.sh`: cada id de la lista aparece exactamente una vez en 05 (como cuarto argumento
    de `chk`); cada respaldo existe; ids únicos; ningún respaldo es también entrada; la lista completa comparada
    contra una copia fija en el test (agregar una entrada obliga a tocar el test); `owner-approval.sh` admite las
-   dos formas del código y rechaza cualquier otra. Que `verify-fail-count` nunca esté en la lista lo comprueba
+   formas del código y rechaza cualquier otra. Que `verify-fail-count` nunca esté en la lista lo comprueba
    `verify.test.sh`.
+
+### Aceptar un `acceptance` en FAIL (#1788)
+
+Para quedarse en una release cuyo 06 falló con `deploy` y `verify` OK (el caso de R53): sin eso `release-data` no la
+reconoce como lo desplegado y da `FROM` unknown. Los mismos dos verbos, sobre el pedido ya cerrado `failed acceptance`:
+
+```
+operador: result <id> acceptance                     → lee la salida de 06
+operador: accept-request <id> <bug> < motivo.txt     → código; le escribe al owner las líneas con FAIL, el motivo y el bug
+owner:    en Chat, al operador, solo: OK r53-0a1b2c3-acceptance-fail-3f9a1c2d9e01-bug1787
+operador: accept <id> <mensaje del owner> ; result <id> ; release-data
+```
+
+- **Solo** con `deploy` OK, `verify` OK y `acceptance` en `FAIL rc=<n>` tal como lo imprimió 06 (su salida termina en
+  `RESULT 06-acp-acceptance FAIL rc=<n>`): un paso que la persona cerró con `settle` (nunca se supo su resultado) no
+  cuenta. Se rechaza sin tocar nada un pedido cancelado, con rollback, con un paso en `RUNNING`, con `deploy` o
+  `verify` que no dieron OK (también uno con un `verify` FAIL aceptado: `already accepted`), sin bug o sin motivo.
+- **El código** es el de arriba con `acceptance-fail`: release, commit y 12 hex de sha256(`sha256 de acceptance.out`,
+  bug, `sha256 del motivo`). Se firma toda la salida de 06 (06 no marca ids: no hay lista).
+- **No corre nada**: ni 06 ni el kit. Por eso no se exige que la aprobación del deploy siga vigente ni que el kit esté
+  en el commit del pedido (las dos cosas existen para que un paso corra con lo aprobado; el kit suele haberse movido
+  con `kit-update` antes del release siguiente). La firma sí pasa por el `owner-approval.sh` del kit instalado: un kit
+  anterior a #1788 no admite esta forma del código (`kit-update` primero, que pide la release anterior cerrada).
+- **El cierre no se reescribe**: `closed` sigue diciendo `failed acceptance` (lo que hizo 06) y el estado se lee con el
+  registro encima: `closed accepted-with-failure acceptance`, nunca `done` ni `acceptance OK` en `result`, `status` ni
+  `request-text`. `steps/` no cambia.
+- **Dónde se ve**: `result` (`accepted: acceptance FAIL rc=<n> · firmado por la persona (mensaje <m>) · <UTC> · bug
+  #<N>`), `result <id> accept` (`step: acceptance`, código, líneas, motivo, quién y cuándo), `status`
+  (`last-request: <id> closed accepted-with-failure acceptance (bug #<N>)`), `release-data` (lo toma como origen con
+  las mismas pruebas: `HEAD` del checkout = `TARGET` del pedido y dist en ejecución = el del LOG; agrega
+  `# FROM_ACCEPTED=<id> acceptance-fail bug=<N>`) y el `propose` siguiente (`from-accepted: <id> acceptance FAIL, bug
+  #<N>`, solo si su `FROM` es el `TARGET` de ese pedido).
 
 ## Instalación (owner, como root, en dos etapas)
 
@@ -706,6 +740,13 @@ solicitud, el mensaje que aprobó el deploy, otra identidad, kit movido, salida 
 06); `closed accepted-with-failure verify` y nunca `done` ni `verify OK` en `result`, `status` y `request-text`;
 `release-data` con `FROM_ACCEPTED` (y no tras `acceptance` FAIL); `from-accepted` en el `propose` siguiente; un mensaje
 de una aceptación no aprueba otro pedido; `acceptance` FAIL y `cancel` después de `accept` conservan el registro.
+La aceptación de un `acceptance` FAIL (#1788) sobre un pedido cerrado por la cadena: rechazos sin rastro (sin bug, sin
+motivo, sin agente, etapa 1, un `settle`, una salida que no termina en el `RESULT` de 06, `verify` no OK, `deploy`
+FAIL, un `verify` FAIL ya aceptado); con la aprobación vencida y el kit movido, sin correr el kit; el código
+`acceptance-fail`; la firma (de un agente, sin `OK <código>`, anterior, el mensaje del deploy, salida cambiada);
+`closed` y `steps/` intactos; `closed accepted-with-failure acceptance` en `result`, `status` y `request-text`;
+`last_done_request`, `release-data` (`FROM`, `P_DIST`, `FROM_ACCEPTED … acceptance-fail`) y `from-accepted` en el
+`propose` siguiente.
 El token con un curl simulado: sin archivo (sin cabecera), con archivo (cabecera, fuera del argv, de la salida y de
 `set -x`), permisos abiertos, dos líneas o enlace (rechazo sin llamar a curl), token rechazado (un solo intento) y
 cuota pública agotada. `release-data` con un host simulado (docker falso, `/proc`, `host.conf`, checkout de git, base con la última
