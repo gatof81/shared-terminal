@@ -309,8 +309,8 @@ Responde a las precisiones de la persona (#15209). Sigue siendo diseño: no hay 
 
 ### 9.1 Varios asuntos independientes del mismo proyecto en una conversación con Ada
 
-Ejemplo ficticio: en una conversación T, Ada lleva cuatro asuntos con el proyecto «Casa»: luces, sensores,
-migración y panel.
+Ejemplo ficticio: en una conversación T, Ada lleva cuatro asuntos con el proyecto «Plataforma web»:
+exportador, facturación, accesos y reportes.
 
 - **Ninguna de las dos claves de hoy alcanza.**
   - (raíz, proyecto), la de 8C, parte cada mensaje en un tema nuevo (L1).
