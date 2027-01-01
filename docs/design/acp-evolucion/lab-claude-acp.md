@@ -172,6 +172,65 @@ de poder trabajar en ese directorio hasta que alguien lo arregle **desde fuera**
 falla antes de llegar al modelo. Es un fallo visible y con motivo, no silencioso. Antes de
 actualizar conviene comprobar que ningún agente ni repo tenga hoy uno inválido (§6, OPS-REQUEST).
 
+#### 4.1.1 El comprobador, sin login ni prompt (#1028)
+
+`experiments/acp-claude-lab/settings-check.mjs` le pregunta a la 0.119.0 si acepta cada archivo de
+ajustes de un agente. Validarlo como JSON no alcanza: un JSON válido con esquema incorrecto también
+deja al agente sin trabajar. Por archivo arma un HOME y un cwd temporales, con solo la **copia** del
+archivo (el del usuario en `HOME/.claude/settings.json`; el del proyecto en `cwd/.claude/settings.json`
+o `settings.local.json`). Después levanta el adaptador con un entorno mínimo y **sin login**, y corre
+`initialize` y `session/new`, sin prompt. Informa la ruta original y los `settingsErrors` de Claude
+Code (ruta JSON y mensaje), nunca el contenido. No usa el HOME real ni consume tokens.
+
+Antes de los archivos corre tres controles: uno de usuario con la sintaxis rota y uno de proyecto
+con el esquema inválido tienen que ser rechazados, y uno de proyecto con `{}` tiene que ser
+aceptado. Si algún control no da lo esperado, la corrida sale como **inválida** (salida 2) y no
+vale ningún resultado.
+
+**La prueba sin login (HOME vacío), probada en laboratorio el 2026-12-21:**
+
+| Archivo (copia en HOME o cwd temporal, sin login) | 0.119.0 | 0.108.0 |
+| --- | --- | --- |
+| Usuario, sintaxis rota (`{ roto`) | -32603, `settingsErrors: [{path: "", message: "Invalid or malformed JSON"}]` | Sesión abierta |
+| Usuario, esquema inválido (`permissions: "nada"`) | -32603, `[{path: "permissions", message: "Expected object, but received string"}]` | — |
+| Proyecto, sintaxis rota / esquema inválido | Igual que el de usuario | Sesión abierta |
+| Proyecto local (`settings.local.json`), `defaultMode` inexistente | -32603, `[{path: "permissions.defaultMode", message: "Invalid value. Expected one of: …"}]` (enumera los valores aceptados, no el recibido) | — |
+| Proyecto `{}`, usuario válido | Sesión abierta (se cierra enseguida) | Sesión abierta |
+
+Sin login, el rechazo llega **antes** que la falta de credencial: el adaptador avisa «Not logged in»
+(`auth/status_update`) y aun así `session/new` contesta -32603 con `settingsErrors`, en 0,6 a 1 s
+por archivo. Con un archivo válido, la sesión abre sin login. En el HOME temporal no queda ningún
+transcript: solo `.claude.json` y su backup, el registro de sesiones y el catálogo de plugins, y el
+guion lo borra entero. Con 0.108.0 los controles no se rechazan y la corrida sale inválida, como
+corresponde. Así, para la parte D no hace falta otra forma: alcanza con el guion, sin credencial.
+
+**Pero ejecuta comandos de los archivos.** Al abrir la sesión, la 0.119.0 ejecutó, desde la copia
+del archivo (de usuario o de proyecto), el hook `SessionStart`, `apiKeyHelper` y, con
+`env: {CLAUDE_CODE_USE_BEDROCK: "1"}` en el mismo archivo, `awsAuthRefresh` y `awsCredentialExport`.
+No se ejecutaron ni `statusLine` ni `otelHeadersHelper`. Probé dos formas de impedirlo desde el
+cliente y ninguna funcionó: `managedSettings: {disableAllHooks: true}` en
+`_meta.claudeCode.options`, y una credencial inventada en el entorno (`ANTHROPIC_AUTH_TOKEN`) para
+adelantarse a `apiKeyHelper`. Un agente puede escribir su propio archivo, así que correr el guion en
+el host le daría a ese contenido los permisos del operador. Por eso el guion se niega a correr como
+root, y el operador lo corre en un **contenedor descartable, sin red y con un usuario sin
+privilegios**. Primero hay que instalar la 0.119.0 lado a lado con la receta de
+[`docs/ACP_AGENTS.md` §8 paso 2](../../ACP_AGENTS.md#8-setup), que la instala dentro de la imagen
+de sesión, nunca con el Node del host. Después se monta ese runtime en solo lectura, con la imagen
+de sesión (Node 22):
+
+```bash
+docker run --rm --network none --user 1000:1000 --entrypoint node -v <WORKSPACE_ROOT>/.acp-runtime/claude-acp-0.119.0:/rt:ro -v "$PWD/experiments/acp-claude-lab/settings-check.mjs:/check.mjs:ro" -v <WORKSPACE_ROOT>/<sid>:/ws:ro shared-terminal-session /check.mjs --runtime /rt --workspace /ws
+```
+
+`--workspace` toma el archivo del usuario del agente
+(`<WORKSPACE_ROOT>/<sid>/.st/claude-state/settings.json`) y todos los `.claude/settings.json` y
+`.claude/settings.local.json` de debajo: los del workspace y los de sus repos y worktrees
+(`.st/ctx/<id>`). Saltea `node_modules` y `.git`. Para un archivo suelto están `--user <archivo>` y
+`--project <archivo>`. Salida: 0 si se aceptan todos, 1 si alguno se rechaza, 2 si la corrida es
+inválida o hay un resultado que no es un veredicto sobre los ajustes. El contenedor está **no
+verificado**: @qa no tiene Docker. El guion se probó directo en este contenedor, con un usuario sin
+privilegios.
+
 ### 4.2 403 (desde 0.117.1)
 
 Lab R11 (runner real, API falsa que contesta 403): con 0.108.0 el mensaje volvió a `pending` con
@@ -229,10 +288,17 @@ usa y que escriben entradas nuevas en el transcript (`session/rewind`, goals) no
    (R1–R12; el guion solo necesita `ST`, la base del laboratorio y copiar la credencial al home de
    la sesión). **Por qué:** lo único que este laboratorio no reproduce es el contenedor real.
    **Riesgo:** ninguno para producción (laboratorio aislado); consume tokens de la credencial usada.
-2. **Qué:** en el host de producción, **solo lectura**, validar como JSON el `~/.claude/settings.json`
-   de cada agente y los `.claude/settings.json` de sus workspaces y worktrees
-   (`node -e 'JSON.parse(require("fs").readFileSync(f))'`). **Por qué:** con 0.119.0 uno inválido
-   deja a ese agente sin poder trabajar (§4.1). **Riesgo:** ninguno (lectura).
+2. **Qué:** pasar por `experiments/acp-claude-lab/settings-check.mjs` el `settings.json` del
+   usuario de cada agente (`<WORKSPACE_ROOT>/<sid>/.st/claude-state/settings.json`) y los
+   `.claude/settings.json` y `.claude/settings.local.json` de su workspace y sus worktrees
+   (`--workspace <WORKSPACE_ROOT>/<sid>`), dentro de un contenedor descartable, sin red y con un
+   usuario sin privilegios. El comando está en §4.1.1. Validarlos como JSON no alcanza, porque
+   un esquema incorrecto también hace fallar la sesión. **Por qué:** con 0.119.0 un archivo inválido
+   deja a ese agente sin poder trabajar (§4.1). **Riesgo:** los archivos se montan en solo lectura
+   y el guion trabaja sobre copias, sin login y sin consumir tokens. Claude Code ejecuta los hooks y
+   los helpers de los archivos (§4.1.1), pero lo hace dentro de ese contenedor, sin red y sin
+   privilegios. Antes, la 0.119.0 instalada lado a lado en `<WORKSPACE_ROOT>/.acp-runtime`
+   con la receta de `docs/ACP_AGENTS.md` §8 paso 2: primero la instalación, después la comprobación.
 
 ## 7. Punto 5 — los tres arreglos de R45
 
