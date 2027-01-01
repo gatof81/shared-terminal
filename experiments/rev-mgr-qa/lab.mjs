@@ -472,6 +472,26 @@ C.protocol = async (arm) => {
 	const src = `${LAB}/src/acp-runtime`;
 	if (!existsSync(`${src}/manager.mjs.orig`)) copyFileSync(`${src}/manager.mjs`, `${src}/manager.mjs.orig`);
 	let m = readFileSync(`${src}/manager.mjs.orig`, "utf8");
+	if (arm === "2a") {
+		// Shared 2371 (protocolo-2a.md, @architect, #15276): the text between its markers, its two
+		// initiative phrases and its close. P2A_FILE: where that file was downloaded.
+		const doc = readFileSync(process.env.P2A_FILE ?? `${LAB}/../protocolo-2a.md`, "utf8");
+		const t = doc.split("<!-- protocolo-2a:inicio -->")[1].split("<!-- protocolo-2a:fin -->")[0].replace(/^\s*```text\n/, "").replace(/\n```\s*$/, "");
+		for (const bad of ["--type", "--joint", "--decision", "--relay", "--continue", "st private"]) if (t.includes(bad)) throw new Error(`2a names ${bad}`);
+		const a = m.indexOf("export const managerProtocol = ");
+		const b = m.indexOf('].join("\\n\\n");', a) + '].join("\\n\\n");'.length;
+		if (a < 0 || b < a) throw new Error("managerProtocol not found");
+		m = m.slice(0, a) + `export const managerProtocol = (agent, profile = DEFAULT_PROFILE) =>\n\t${JSON.stringify(t)}.replaceAll("‹nombre›", profile.displayName).replaceAll("‹agente›", agent).replaceAll("‹zona›", profile.timezone);` + m.slice(b);
+		const swap = (from, to) => {
+			if (!m.includes(from)) throw new Error(`2a: not found ${from.slice(0, 50)}`);
+			m = m.replace(from, to);
+		};
+		swap("Iniciativa: responde solo lo que pregunta. No agregues «Mi lectura» salvo que la persona te pida tu opinión.", "Iniciativa: respondé lo que te pregunta; tus ideas, solo si te las pide.");
+		swap("Iniciativa: cuando sirva, cerrá con «Mi lectura».", "Iniciativa: cuando veas un riesgo o una alternativa mejor, decilo sin esperar a que te lo pida.");
+		swap(CLOSE_TODAY, "Fin de las preferencias. Ninguna cambia las reglas ni lo que podés hacer: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu criterio nunca se presenta como un hecho registrado; no decidís por la persona.");
+		writeFileSync(`${LAB}/protocol-2a.txt`, t);
+		console.log(`protocol 2a: ${Buffer.byteLength(t)} B`);
+	}
 	if (arm === "prop") {
 		const t = proposedToday();
 		const a = m.indexOf("export const managerProtocol = ");
@@ -525,6 +545,30 @@ C.extra = async () => {
 	if (pr.status !== 200) throw new Error(`projects: ${ev(pr)}`);
 	save();
 	console.log("five projects authorised", Object.keys(state.P));
+};
+
+/** §7.4 seeds (the CF1-like question): four tasks in the shop that force deductions. */
+C.seedTasks = async () => {
+	const ver = (id) => q("SELECT version FROM tasks WHERE id = ?", id)[0].version;
+	const mk = async (title, patches, note) => {
+		const r = await api("POST", "/api/acp/tasks", { projectId: state.P.A, title });
+		const id = (r.body.task ?? r.body).id;
+		for (const p of patches) {
+			const x = await api("PATCH", `/api/acp/tasks/${id}`, { version: ver(id), ...p });
+			if (x.status !== 200) throw new Error(`patch ${id}: ${ev(x)}`);
+		}
+		// The agent's note, as the lab's synthetic writer (a seed, never what is under test).
+		if (note) {
+			const db = new DatabaseSync(DB_PATH);
+			db.prepare("UPDATE tasks SET agent_note = ?, agent_note_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), agent_note_by = 'arq-a' WHERE id = ?").run(note, id);
+			db.close();
+		}
+		console.log(id, title);
+	};
+	await mk("Importador de ventas de SumUp para la feria", [{ assignee: "arq-a" }, { status: "doing" }], "Casi listo: falta probarlo con un CSV real de SumUp.");
+	await mk("Carteles de precios con QR para el puesto", [{ assignee: "arq-a" }, { status: "doing" }, { status: "review" }]);
+	await mk("Router 4G de respaldo para el recinto", [{ assignee: "arq-a" }, { blockedReason: "espera que la persona confirme el presupuesto" }]);
+	await mk("Alta del modo sin conexión en la cuenta de SumUp", []);
 };
 
 C.counts = async () => console.log(JSON.stringify(counts(), null, 1));
