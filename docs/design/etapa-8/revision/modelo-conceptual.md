@@ -129,18 +129,28 @@ temas en ese proyecto. No hay un dato «asunto» aparte: el título del tema es 
 | --- | --- |
 | **8C hoy**: un tema por (mensaje de la persona, proyecto) | A medias. Separa los asuntos solo si cada uno nace en un mensaje distinto, y **no** los deja continuar: el mensaje siguiente abre otro tema. Dos asuntos del mismo proyecto en un solo mensaje («preguntale por los pagos y por el buscador») caen en un tema, mezclados, o el segundo se rechaza |
 | **Colaboración entre proyectos**: un tema por (tema de origen, proyecto) | No. Toda la conversación con Ada es un solo tema de origen: los tres asuntos caerían en el mismo tema de «Proyecto A» |
-| **Propuesta**: el tema es el hilo. Un envío nuevo abre un tema; `--continue` elige uno existente; la regla de duplicados es por (mensaje de la persona, tema) | Sí. Cada asunto tiene su tema; volver a uno es continuarlo; dos asuntos nuevos del mismo proyecto en un mensaje son dos envíos, cada uno con su tema |
+| **Propuesta**: el tema es el hilo. Un envío nuevo abre un tema, a lo sumo un tema nuevo por mensaje de la persona y proyecto; `--continue` elige uno existente, un envío por (mensaje de la persona, tema) | Sí. Cada asunto tiene su tema; volver a uno es continuarlo. En un mismo mensaje se puede continuar varios asuntos del mismo proyecto y abrir **uno** nuevo |
 
 Lo que esto le exige al Manager es **saber de qué asunto se habla**. Para eso tiene lo conversado,
 `st encargos` (cada encargo con su título y su proyecto) y la regla de ambigüedad de §2.
 
-**Cómo se evita que esto afloje la protección de 8C** (adenda §9.1 de #1800, que se adopta): la
-regla por mensaje de la persona y proyecto **no se borra**; queda como protección contra
-reintentos. Un envío sin más a un proyecto que ya recibió un tema nuevo en ese mismo mensaje se
-sigue rechazando y nombra el existente. Para un segundo asunto del mismo proyecto en el mismo
-mensaje el Manager lo tiene que decir (`--new`), y hay un tope de temas nuevos por mensaje y
-proyecto, contado en la misma sentencia del envío. Así un turno cortado que reintenta no abre un
-tema de más, y abrir otro asunto es siempre un acto explícito.
+**La regla, en una línea [D]: a lo sumo un tema nuevo por mensaje de la persona y proyecto; las continuaciones, una por (mensaje, tema).**
+
+1. **Temas nuevos.** Por cada mensaje de la persona, a lo sumo un tema nuevo por mensaje de la persona y proyecto. Es la regla de 8C, que no se toca:
+   el índice único por (persona, raíz, proyecto) sigue igual y sigue sirviendo solo para ese
+   primer envío nuevo. Un segundo envío nuevo al mismo proyecto en ese mensaje se rechaza y nombra
+   el tema existente: así un turno cortado que reintenta no abre un tema de más ni hace trabajar
+   dos veces al equipo.
+2. **Continuaciones.** En ese mismo mensaje sí puede haber continuaciones a temas que ya existen
+   del mismo proyecto (otros asuntos): un envío por (mensaje, tema), con `--again` hasta 5 por
+   (mensaje, tema), más el tope por tema y por día.
+3. **Límite conocido.** Un segundo asunto **nuevo** del mismo proyecto en el mismo mensaje
+   («preguntale por los pagos y por el buscador», sin que ninguno exista) no se abre en ese turno:
+   el Manager abre uno y le dice a la persona que el otro va en el mensaje siguiente. Abrirlo
+   exigiría cambiar el índice, o sea una migración: queda en el backlog.
+
+El escenario de la persona se cumple igual: varios asuntos del mismo proyecto conviven en una
+conversación porque nacen en mensajes distintos, y desde ahí cada uno se continúa por su lado.
 
 ### 1.8 Conversar sin comunicar: lo exploratorio y lo privado
 
@@ -225,10 +235,11 @@ Es la lectura de arquitectura; el detalle y el tamaño los confirma #1800.
 | Que el Manager elija solo el tipo y la espera | Hoy no hay tipos en `main`; con 8C.1 los elige el Manager | **Instrucciones** (ya previsto en 8C.1) |
 | Que el Manager converse, interprete y asesore | El protocolo lo define como lector que informa | **Instrucciones** |
 
-**Lo que no cambia:** el límite de 5 envíos por mensaje de la persona y proyecto, la profundidad, el
+**Lo que no cambia:** a lo sumo un tema nuevo por mensaje de la persona y proyecto (con su índice), la profundidad, el
 presupuesto de rondas, que un primer envío a un proyecto solo nace del turno de la persona, que una
 respuesta no genera otra y que el Manager termina el turno después de enviar. Un encargo que
 continúa entre varios mensajes de la persona **no** abre un bucle: cada continuación necesita un
-mensaje nuevo de ella.
+mensaje nuevo de ella. Lo que sí cambia de unidad es el tope de insistencias: de 5 por mensaje y
+proyecto a 5 por (mensaje, tema), con un tope por tema y por día.
 
 — `@architect` (Shared Terminal)

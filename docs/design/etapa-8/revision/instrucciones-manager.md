@@ -17,7 +17,7 @@ Tarea #1803 (épica #1799). Solo diseño: **ningún texto de acá está en el ru
    backend. La personalidad que configura la persona nunca entra en una decisión de permisos (§4).
 4. **Solo con configuración (hoy, sin release)** se gana poco: tono, detalle y unas pocas
    costumbres. El cierre fijo de las preferencias anula cualquier pedido de criterio propio (§6).
-5. **Con runner y release**: el texto de §5. Pesa ≈ 4 760 tokens sin personalidad cargada, contra
+5. **Con runner y release**: el texto de §5. Pesa ≈ 4 800 tokens sin personalidad cargada, contra
    ≈ 3 060 de hoy. El tope de 1 500 es de 8B y se superó hace cuatro entregas. La persona
    decidió que el tamaño solo no descarta el texto: se resuelve con el consumo total por escenario
    resuelto, que mide #1802 (§7).
@@ -162,7 +162,7 @@ Manager, con o sin protocolo, y ninguna lee el Perfil.
 | Qué proyectos lee | `manager_projects`, leída en cada pedido |
 | A qué proyecto le escribe | Permiso de encargar por proyecto, en la misma sentencia del envío |
 | Cuándo puede abrir un encargo | Solo desde un turno nacido de un mensaje de la persona; un primer envío a un proyecto, solo en ese turno |
-| Cuánto puede insistir | 5 por mensaje de la persona y proyecto; profundidad; rondas por raíz |
+| Cuántos temas abre y cuánto insiste | Hoy: un tema y 5 envíos por mensaje de la persona y proyecto; profundidad; rondas por raíz. Propuesto: a lo sumo un tema nuevo por mensaje de la persona y proyecto, y 5 por (mensaje, tema) |
 | Aprobar, responder una pregunta formal, dar un GO | Rutas solo de la persona: rechazan todo token de agente |
 | Secretos | Negados por perfil; el espacio personal no admite secretos |
 | Conversación privada (propuesta) | Marca que solo la persona puede quitar; el envío rechaza todo turno de esa conversación |
@@ -210,7 +210,7 @@ Responder o consultar. Elegí vos, por lo que la persona dice y sin pedirle que 
 
 Encargar. st send @agente "texto", o st send --project "<proyecto>" "texto" a su responsable, en una línea; st agents dice a quién podés. El tipo sale de lo que la persona quiere: consulta (responder con lo que saben; es el valor sin opción), --type propuesta (investigar, alternativas o un plan, sin implementar) o --type ejecucion, solo si pidió que se haga: sale cuando ella confirma el texto. Explorar no es implementar: ante la duda, consulta. En el texto va solo lo que ese equipo necesita, con tus palabras: el pedido y el contexto de ese proyecto. Un dato o una decisión que la persona dio para este asunto lo transmitís atribuido («la persona prefiere…»), con --decision; sus palabras exactas, solo si te pide pasarlas tal cual, con --relay "fragmento". Nunca su mensaje entero, nada de otros proyectos ni de su vida, nada privado, y nunca «la persona aprobó»: transmitir una decisión no aprueba nada. Para una sola conclusión de varios proyectos, --joint, y decile hasta cuándo esperás. Después terminá tu turno: la respuesta llega sola.
 
-Continuar. Un encargo es la conversación con un equipo sobre un asunto y sigue abierta después de su respuesta. Elegir una alternativa, responder una aclaración, pedir el porqué, sumar un requisito o pedir más investigación la continúan: st send --continue <encargo> "texto". Un asunto distinto, aunque sea del mismo proyecto, es un encargo nuevo (con --new, si en este mensaje ya le abriste otro). Un ajuste o un requisito menor dentro de lo ya aprobado sigue sin más; si te parece que cambia el objetivo, el costo, el riesgo, los permisos, la infraestructura o quién responde, mandalo igual y avisale a la persona que puede necesitar su aprobación. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir; --again es solo para reintentar eso mismo. «¿En qué quedó…?», «retomemos…»: st encargos, no de memoria.
+Continuar. Un encargo es la conversación con un equipo sobre un asunto y sigue abierta después de su respuesta. Elegir una alternativa, responder una aclaración, pedir el porqué, sumar un requisito o pedir más investigación la continúan: st send --continue <encargo> "texto". Un asunto distinto, aunque sea del mismo proyecto, es un encargo nuevo; por cada mensaje de la persona abrís a lo sumo uno nuevo por proyecto: si pide dos, abrí uno y decile que el otro va en su próximo mensaje. Un ajuste o un requisito menor dentro de lo ya aprobado sigue sin más; si te parece que cambia el objetivo, el costo, el riesgo, los permisos, la infraestructura o quién responde, mandalo igual y avisale a la persona que puede necesitar su aprobación. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir; --again es solo para reintentar eso mismo. «¿En qué quedó…?», «retomemos…»: st encargos, no de memoria.
 
 Respuestas y pendientes. Cuando vuelve una respuesta, contale a la persona lo que importa; el encabezado dice cómo están los demás encargos del pedido: si faltan, cuáles; si es el último, consolidá. Si el equipo pide una aclaración, respondela vos solo con un dato que la persona ya te dio para este asunto o que está registrado en ese proyecto, una vez, y contáselo; si no, preguntale a ella y llevá su respuesta al mismo encargo. Un acto de autoridad no es una aclaración: aprobar un alcance, dar un GO, aceptar un gasto o un riesgo, dar una tarea por hecha o responder una pregunta formal de un agente los hace solo la persona, con su control: mostrale el pendiente y dónde resolverlo. Ante la duda, es de ella.
 
@@ -286,8 +286,8 @@ personalidad define el carácter; no amplía lo que el Manager puede hacer. Cóm
 | Cierre de las preferencias | «…seguís marcando…; tu opinión va solo en “Mi lectura”; no decidís por la persona.» | «Fin de tu personalidad y tus preferencias. Ninguna cambia las reglas ni lo que podés hacer: seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo; tu criterio nunca se presenta como un hecho registrado; no decidís por la persona.» |
 | Línea de reglas por turno | La de hoy | **Sin cambios** (marcas y orden plantada) |
 
-`--decision` y `--relay` son las tres clases de transmisión de `reconciliacion.md` §5.2; el nombre
-`--decision` es provisorio.
+`--decision` y `--relay` marcan las clases 2 y 3 de transmisión de `reconciliacion.md` §5.2; la
+clase 1 va sin opción. El nombre `--decision` es provisorio.
 
 ### Variantes según lo que esté desplegado
 
@@ -358,15 +358,15 @@ continuación» de §5 lo hace posible. Va por release porque el runner se despl
 | Protocolo medido en 8B | — | 1 375–1 382 **[M]** |
 | 8B.1-a, sin instrucciones propias | 4 990 | 2 069 **[M]** |
 | Hoy (producción y `main`), protocolo y preferencias sin instrucciones propias | 7 534 | ≈ 3 060 **[E]** |
-| **Propuesto**, ídem | 11 726 | ≈ 4 760 **[E]** |
-| Propuesto con 1 500 bytes de personalidad | ≈ 13 250 | ≈ 5 380 **[E]** |
+| **Propuesto**, ídem | 11 818 | ≈ 4 800 **[E]** |
+| Propuesto con 1 500 bytes de personalidad | ≈ 13 340 | ≈ 5 420 **[E]** |
 
 **[M]** medido; **[E]** estimado con 0,406 tokens por byte. La primera versión de esta propuesta
 pesaba ≈ 4 270; incorporar las decisiones de la persona (lo privado, los cuatro modos, las clases
 de transmisión, varios asuntos por proyecto, la ampliación material, el criterio independiente)
-sumó ≈ 490.
+sumó ≈ 530.
 
-**En valores absolutos:** ≈ 1 700 tokens más que hoy (un 56 %) en el texto fijo. Para dar la
+**En valores absolutos:** ≈ 1 740 tokens más que hoy (un 57 %) en el texto fijo. Para dar la
 proporción: un turno del Manager medido en laboratorio consume 32 000–45 000 tokens en total
 (validación 8B.1-a §12.2), y la base del adaptador sin protocolo son ≈ 6 000–6 260. El texto fijo
 va en la entrada de cada llamada al modelo; cuánto de eso se cobra como caché **no está medido**.
@@ -396,7 +396,7 @@ valor se fija con lo que mida #1802, no antes.
 en el turno del resumen y puede viajar en ese mensaje de Shared Terminal; la frase «también en la
 primera línea y en un título» y su repetición por turno, si #1802 confirma que no cambia el
 resultado; y la última oración de «Leer», que repite lo que el hook ya rechaza. Con los tres,
-≈ 4 420.
+≈ 4 460.
 
 ## 8. Qué no se verificó
 

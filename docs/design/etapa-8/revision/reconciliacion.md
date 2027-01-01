@@ -44,8 +44,8 @@ Colaboración entre proyectos no está autorizada.
 | T no se archiva con un encargo afuera (`request-out`) | **Se conserva** | |
 | Revocar un proyecto falla lo pendiente y corta las respuestas | **Se conserva** | |
 | Nada de autoridad viaja con el encargo | **Se conserva** | |
-| Tope de 5 envíos por mensaje de la persona y proyecto | **Se conserva** | Sigue cortando un ida y vuelta sin la persona |
-| **Tema X único por raíz y proyecto** | **Cambia** | X sigue naciendo así, pero deja de morir con la raíz: un envío posterior puede nombrarlo (§3). El índice único no se toca: sigue evitando dos temas por dos envíos simultáneos |
+| Tope de 5 envíos por mensaje de la persona y proyecto | **Cambia de unidad** | Pasa a 5 por (mensaje, tema), con `--again`, más un tope por tema y por día. Sigue cortando un ida y vuelta sin la persona |
+| **Tema X único por raíz y proyecto** | **Se conserva para abrir; cambia para seguir** | Regla: **a lo sumo un tema nuevo por mensaje de la persona y proyecto**. El índice único no se toca y sigue evitando dos temas por un reintento o por dos envíos simultáneos. Lo que cambia es que X deja de morir con la raíz: un envío posterior puede nombrarlo (§3) |
 | **«Un encargo por proyecto por mensaje de la persona»** | **Cambia de papel** | Sigue como regla contra duplicados del backend. Deja de ser la unidad que ve la persona |
 | **`--again`** | **Se acota** | Vuelve a ser solo reintento técnico. El seguimiento es un envío a un encargo existente |
 | **`st encargos`** | **Cambia la salida** | Agrupa por tema: un encargo con sus intercambios, no una lista de mensajes |
@@ -105,7 +105,7 @@ bien continúa uno que quien pide ya originó. Los dos usos la llaman:
 | | Regla por defecto | Cómo se continúa | Cómo se abre otro |
 | --- | --- | --- | --- |
 | **Colaboración entre proyectos** | Continuar: el tema derivado de (tema de origen, proyecto) | Solo | Desde otro tema de origen |
-| **Manager** | Abrir: un tema por mensaje de la persona y proyecto | Nombrando el encargo | Solo |
+| **Manager** | Abrir: a lo sumo un tema nuevo por mensaje de la persona y proyecto | Nombrando el encargo: un envío por (mensaje, tema) | Solo, una vez por mensaje y proyecto |
 
 Comparten, sin duplicar: la columna de vuelta y su trigger, el aviso de «no terminó», la razón
 `request-out`, el método de revocación, la nota de tema archivado y las comprobaciones que van en
@@ -138,8 +138,8 @@ a eso.
 
 | Riesgo | Qué lo corta hoy | Con continuidad |
 | --- | --- | --- |
-| **Bucle** Manager ↔ equipo | Una respuesta no genera otra; 5 envíos por raíz y proyecto; profundidad 6; rondas por raíz | Igual. Una continuación entre mensajes de la persona **necesita un mensaje de ella**: el bucle siempre pasa por la persona. Para lo que el Manager contesta solo (sin turno de la persona) se propone un tope propio más bajo, de 2 por mensaje de la persona y tema, y un tope por tema y por día (§5.1) **[D]** |
-| **Trabajo duplicado** | Un encargo por raíz y proyecto; clave de reintento; un objetivo por pedido y proyecto | Mejora: el seguimiento cae en el tema que ya existe en vez de abrir otro. La regla de ambigüedad evita el error inverso |
+| **Bucle** Manager ↔ equipo | Una respuesta no genera otra; 5 envíos por raíz y proyecto; profundidad 6; rondas por raíz | Igual, con el tope de 5 por (mensaje, tema). Una continuación entre mensajes de la persona **necesita un mensaje de ella**: el bucle siempre pasa por la persona. Para lo que el Manager contesta solo (sin turno de la persona) se propone un tope propio más bajo, de 2 por mensaje de la persona y tema, y un tope por tema y por día (§5.1) **[D]** |
+| **Trabajo duplicado** | Un encargo por raíz y proyecto; clave de reintento; un objetivo por pedido y proyecto | Se conserva: a lo sumo un tema nuevo por mensaje de la persona y proyecto. Y mejora: el seguimiento cae en el tema que ya existe en vez de abrir otro. La regla de ambigüedad evita el error inverso |
 | **Escalada de permisos** | Lista de proyectos y permiso de encargar leídos en la sentencia del envío; rutas de decisión solo de la persona; sin secretos; el perfil no lo escribe el Manager | Igual. Continuar exige las mismas condiciones que abrir, más que el tema lo haya abierto el Manager. Mostrar un control formal en T no cambia quién lo responde |
 | **Fuga entre proyectos** | El texto exacto queda a la vista de la persona | Igual, y se vuelve más importante: continuar en el tema equivocado es la forma nueva de este riesgo. Por eso la regla de ambigüedad y por eso el texto exacto sigue siempre disponible |
 | **Consumo del modelo** | Espera conjunta (8C.1); un turno por respuesta; topes diarios de lo que el Manager inicia solo | Igual. La continuidad ahorra contexto al equipo: sigue en la sesión del tema en vez de empezar otra |
@@ -160,7 +160,8 @@ informe; acá no se corrió nada.
 | --- | --- | --- |
 | `st send --continue <encargo>`: el tema y el destinatario salen de la fila del encargo, nunca de un argumento libre | **Se adopta** | Es la pieza de §3.3; reemplaza el nombre provisorio que usaban estos documentos |
 | Regla de duplicados por (raíz, tema) para las continuaciones | **Se adopta** | Un envío por mensaje de la persona y tema, y `--again` hasta 5 |
-| La regla de 8C por (raíz, proyecto) queda **solo contra reintentos**; un segundo asunto del mismo proyecto en el mismo mensaje pide `--new`, con tope de temas nuevos por raíz y proyecto (adenda §9.1) | **Se adopta** | Resuelve el riesgo que esta revisión había dejado dicho: abrir otro asunto es siempre explícito y un turno cortado no abre un tema de más. `@developer` confirmó (#15226) que los topes de cantidad solos no alcanzan: acotan el gasto, no el duplicado por reintento, que haría trabajar dos veces al equipo. La misma regla sirve a Colaboración entre proyectos |
+| La regla de 8C por (raíz, proyecto) se conserva para los temas nuevos (adenda §9.1) | **Se adopta** | Regla: **a lo sumo un tema nuevo por mensaje de la persona y proyecto**. `@developer` confirmó (#15226) que los topes de cantidad solos no alcanzan: acotan el gasto, no el duplicado por reintento, que haría trabajar dos veces al equipo |
+| `--new` para abrir un segundo asunto del mismo proyecto en el mismo mensaje (adenda §9.1) | **No se adopta** | Exigiría cambiar el índice único por (persona, raíz, proyecto): una migración, para un caso raro. El Manager abre uno y le dice a la persona que el otro va en el mensaje siguiente. Queda como límite conocido y en el backlog (`modelo-conceptual.md` §1.7) |
 | `st encargos` agrupado por hilo, y en el encabezado del turno los hilos vivos de esa conversación por proyecto (adenda §9.1) | **Se adopta, con tope** | Es lo que el Manager necesita para no confundir asuntos. Es lectura. La línea del encabezado se paga en cada turno: se acota a los hilos con actividad reciente |
 | Tope por tema y por día, en la misma sentencia del envío | **Se adopta** | Cubre lo que el tope por raíz deja abierto: un hilo que acumula sin fin. El número se fija con la batería de #1802 |
 | La tarjeta de la pregunta formal, dibujada en la conversación con el Manager y respondida con la sesión de la persona | **Se adopta** | Es el «control dentro de T» de `modelo-conceptual.md` §1.5. El GO de un deploy **no** se mueve: T lo muestra con un enlace |
