@@ -223,7 +223,40 @@ la fijan. La batería se vuelve a correr [C] `manager.mjs:12-18`.
   que pidió recibe en su T, y después de revocar vuelve un aviso fijo (decisiones §3.3). Son condiciones
   distintas en el mismo trigger, no mecanismos distintos.
 
-## 7. Qué corrí y qué no verifiqué
+## 7. Tres piezas de 8C.1 que dependen de la raíz (PR #1580, head `9f4fbdf5`)
+
+No revisé si 8C.1 es compatible (eso es #1804). Lo que sigue es lo que la revisión de #1804 encontró en
+el código del PR y lo que eso implica para los cambios de la §3. Lo leí en `9f4fbdf5`, que todavía no está
+en `main`.
+
+- **Una aclaración puede cerrar la espera conjunta [C].** `due()` (`encargoWaits.ts:284-295`) la cierra
+  con `"all"` cuando ningún pedido bajo la raíz queda `pending` ni `running`. No mira **qué** contestó el
+  equipo. El resultado depende de cómo pregunta el equipo:
+  - **En su texto final:** el pedido queda `done` y su `result_text` *es* la pregunta. La espera se da
+    por cumplida y, con la espera abierta, la respuesta queda en la tarjeta sin despertar a Ada
+    (spec-8c1 §9.3).
+  - **Con tarjeta:** el pedido sigue `running` y la espera aguanta hasta el plazo (`"deadline"`).
+  - **En los dos casos,** la persona contesta en un mensaje nuevo, que es otra raíz con su propia espera
+    (L1).
+  - **[R]** Una respuesta que es una pregunta se distingue solo si el equipo lo declara. Por ejemplo, un
+    resultado marcado «necesita a la persona», o una pregunta con tarjeta que (c) dibuja en T. Con la
+    tarjeta en T, la espera puede quedar abierta mientras haya una pregunta abierta de sus encargos: es
+    una condición más en `due()`, leída por `agent_questions.message_id`.
+- **El reemplazo de borradores va por raíz [C].** `writeDraft` marca `replaced` solo los borradores de la
+  misma `root_id` y el mismo proyecto (`agents.ts:2610-2616` del PR). Una corrección en otro mensaje deja
+  dos borradores vivos y confirmables durante 24 h. No es una fuga de autoridad: cada uno muestra su texto
+  y solo sale si la persona lo confirma. Pasarlo a (conversación, proyecto) tampoco sirve, porque borraría
+  en silencio un borrador independiente. **[R]** El borrador sigue al hilo: con `--continue <encargo>`
+  reemplaza al borrador vivo de **ese** tema X. Un envío sin `--continue` es un hilo nuevo y no reemplaza
+  nada.
+- **La espera conjunta va por raíz** (`ref` = raíz): dos mensajes de la persona, dos esperas y dos
+  despertares. **[R]** Con el hilo = tema X, la espera de un turno que continúa un encargo absorbe la
+  espera abierta de ese X en lugar de abrir otra. Tiene la misma forma que la línea de «encargos de este
+  pedido» (§4), que también tiene que seguir al hilo.
+
+Las tres dependen de la misma decisión que (a): **qué es el hilo de un encargo**. Lo define #1803.
+
+## 8. Qué corrí y qué no verifiqué
 
 - **[P]** `npx vitest run src/acp/manager8c.sqlite.test.ts` en `afe1aa6b`: 42 de 42 en verde.
 - **[P]** Una prueba descartable, copia de ese archivo con un caso más, que no quedó en el repo. Dos mensajes
