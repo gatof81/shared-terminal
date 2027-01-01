@@ -303,7 +303,107 @@ Las tres dependen de la misma decisión que (a): **qué es el hilo de un encargo
      herramientas.
    - Cambiarlo es del runner: un release y volver a correr la batería B1–B7 (`MANAGER_ADAPTERS`).
 
-## 9. Qué corrí y qué no verifiqué
+## 9. Adenda: varios asuntos del mismo proyecto, alcance, transmisión y privacidad
+
+Responde a las precisiones de la persona (#15209). Sigue siendo diseño: no hay autorización para implementar.
+
+### 9.1 Varios asuntos independientes del mismo proyecto en una conversación con Ada
+
+Ejemplo ficticio: en una conversación T, Ada lleva cuatro asuntos con el proyecto «Casa»: luces, sensores,
+migración y panel.
+
+- **Ninguna de las dos claves de hoy alcanza.**
+  - (raíz, proyecto), la de 8C, parte cada mensaje en un tema nuevo (L1).
+  - (tema de origen, proyecto), la de Cross-Project, junta los cuatro asuntos en un solo X. El agente
+    arrastraría en una misma sesión el contexto de los cuatro (decisiones §3.4 ya lo señalaba).
+- **La clave que sirve a los dos es el tema X mismo.** Cada asunto es un X propio, y X es la sesión del
+  agente destino (`runner.mjs:59-69`): los contextos no se mezclan por construcción [C]. Volver a un asunto
+  o retomarlo días después es `--continue <encargo>`. El X se retoma por archivo mientras no esté
+  archivado. Si lo está, el envío da `conversation-archived` y se abre uno nuevo con una nota (D13).
+  (raíz, proyecto) y (T, proyecto) quedan solo como **protección contra reintentos**, no como identidad.
+- **Cómo lo distingue el backend** [R], con una sola regla para Ada y para Cross-Project:
+
+| Caso | Qué manda quien envía | Qué impone el backend |
+| --- | --- | --- |
+| Reintento técnico | El mismo envío repetido, o un turno cortado que vuelve a enviar | Repetido en la misma ejecución: devuelve la fila original con `replayed`, como hoy (`managerSend.ts:146-162`). En otro turno bajo la misma raíz: un envío sin `--continue` ni `--new` a un proyecto que ya tiene un X nuevo en esa raíz da `409 already-sent` y nombra ese X. Es la regla de 8C, que queda solo para esto |
+| Continuación intencional | `--continue <encargo>` | Un envío por (raíz, X), y `--again` hasta 5. X sale de la fila del encargo, nunca de un argumento (§3 (a)) |
+| Asunto independiente | Un envío sin `--continue` (el primero a ese proyecto en la raíz), o `--new` para un segundo asunto en el mismo mensaje | X nuevo, con un tope de X nuevos por raíz y proyecto, contado en el INSERT |
+| Ampliación de alcance | `--continue` al mismo X | **No es una distinción de envío:** el backend no puede juzgar si algo es material. Va por el alcance del objetivo (§9.2) |
+
+- **Lo que le falta a Ada para no confundirse entre asuntos:**
+  - `st encargos` agrupado por hilo: el título de X, el último intercambio y si está abierto. Hoy la lista
+    es plana, una fila por envío (`AcpAgents.managerEncargos`).
+  - En el encabezado, los hilos vivos de T con cada proyecto.
+
+  Es lectura: no necesita migración. En T, los cuatro asuntos siguen en la misma sesión de Ada: separarlos
+  depende de sus instrucciones y de esa lectura, no del backend.
+
+### 9.2 Ampliación del alcance con lo que ya existe
+
+**Lo que existe ya hace la mitad [C].**
+- `scope-approved` se registra sobre el objetivo o sobre una historia. Todo lo que cuelga de un ancestro
+  aprobado es ejecutable sin otra aprobación (ACP_AGENTS §4f-bis «Actionable», `no-scope`).
+- Las aclaraciones, correcciones, iteraciones y requisitos menores dentro del hilo son tareas hijas del
+  objetivo ya aprobado: **no piden nada de nuevo**. Para que eso se cumpla hace falta que el objetivo siga
+  al hilo (§3 (a), §8.2). Si no, cada mensaje abre un objetivo nuevo y sin aprobar.
+- Costos: el presupuesto del objetivo solo lo sube la persona (`POST /tasks/:id/budget`). Permisos,
+  infraestructura y producción ya van a la persona por política del proyecto y por el GO de @ops.
+
+**Lo que falta:**
+- **Pedir aprobación para una parte nueva dentro de un objetivo ya aprobado.** Una historia nueva bajo un
+  objetivo aprobado hereda su aprobación. Además, un alcance aprobado no se puede retirar (ACP_AGENTS,
+  «Known limit»).
+- **Cambio mínimo [R]:** un evento `scope-required` sobre una historia, que registra su coordinador al
+  abrirla. El evento va en `task_events`, así que no hay migración. `ACTIONABLE_SQL`
+  (`acp/continuation.ts`) trata el subárbol como `no-scope` hasta que esa historia tenga su propio
+  `scope-approved`. La aprobación sigue siendo la pregunta con tarjeta, que (c) muestra en T.
+- **Tamaño y riesgo:** S–M. Riesgo medio: `ACTIONABLE_SQL` es la única consulta que leen la continuidad y
+  la interfaz para saber si algo es ejecutable.
+- **Quién juzga lo material:** el coordinador del equipo, con la regla en sus instrucciones. Ada no lo
+  juzga ni lo aprueba. La persona contesta la tarjeta.
+
+### 9.3 Transmisión en tres clases, con procedencia
+
+| Clase | Cuándo | Qué impone el backend |
+| --- | --- | --- |
+| Redactado por Ada | Por defecto | Nada nuevo. Es el envío de hoy: `from_id` = Ada y el encabezado «encargo del Manager» |
+| Decisión de la persona transmitida | Ada resume con sus palabras una decisión de la persona | La fila guarda la clase y el id del mensaje de la persona que originó el turno. Ese mensaje ya es de `owner` por construcción (`manager-no-request`, `managerSend.ts:78-88`). El encabezado del destinatario dice «decisión de la persona, transmitida por el Manager; no es una aprobación». **No verifica que el resumen sea fiel:** eso lo ve la persona a un toque, con el texto exacto |
+| Texto literal de ella | Solo si lo pide expresamente | Es el `--relay` de §3 (b): el fragmento tiene que estar literalmente en el mensaje del turno. Que lo haya pedido expresamente no se puede comprobar: es comportamiento de Ada |
+
+- **Diferencias con §3 (b):**
+  - `--relay` pasa a ser la clase literal.
+  - Se agrega la clase decisión, sin comprobación de texto.
+  - La procedencia queda guardada en la fila: una columna de clase y otra con el id del mensaje de origen,
+    las dos anulables. Es una **migración chica** que solo agrega columnas; el encabezado solo no alcanza
+    porque no queda registrado.
+- **«Nunca el mensaje completo en automático»** no se impone en el backend: un fragmento literal puede ser
+  todo el mensaje si ella lo pidió. El envío nunca copia nada por su cuenta. El texto sale de Ada en las
+  tres clases.
+- **Nada de esto es autoridad [C]:** en las tres clases la fila tiene `from_id` = Ada.
+  - `scope-approved --message` la rechaza con `409 message-not-person` (`tasks.ts:2046-2047`), y lo mismo
+    hace `task done --message`, con el mismo control.
+  - El GO de @ops exige un mensaje con `from_id = 'owner'` dirigido al agente operador, que sea
+    exactamente `OK <código>` (`ops/kit/bin/owner-approval.sh:81-82`).
+  - Contestar una pregunta es solo de la cookie de la persona (`routes/acp.ts:2708-2734`).
+
+### 9.4 Una idea marcada como privada
+
+- **El backend puede imponerlo, pero por conversación, no por idea [R].** La pieza es una marca
+  `private` en la conversación T:
+  - La escribe solo la persona: es una ruta de su cookie, y el token de Ada da 403.
+  - `managerSend` rechaza con `403 conversation-private` todo envío de un turno que corre en esa T. Se
+    vuelve a comprobar en el INSERT, como la lista.
+  - Cuesta una columna en `conversations` (migración chica), un control en el envío y en el INSERT, un
+    interruptor en la interfaz y tests. Tamaño S; riesgo bajo.
+- **Lo que no cubre, y queda como comportamiento de Ada:**
+  - Una idea privada dentro de una conversación que no está marcada.
+  - Lo que Ada guarde en su memoria o en el conocimiento de su espacio y use después en otra conversación.
+    El backend no sigue el contenido entre conversaciones. La memoria es del Manager
+    (`autoMemoryDirectory`), no de T.
+- **Recomiendo las dos cosas:** la marca para «esta conversación es privada», y la regla de instrucciones
+  para «esta idea todavía no». Las dos las revierte solo la persona.
+
+## 10. Qué corrí y qué no verifiqué
 
 - **[P]** `npx vitest run src/acp/manager8c.sqlite.test.ts` en `afe1aa6b`: 42 de 42 en verde.
 - **[P]** Una prueba descartable, copia de ese archivo con un caso más, que no quedó en el repo. Dos mensajes
