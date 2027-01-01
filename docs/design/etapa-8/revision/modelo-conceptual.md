@@ -41,8 +41,9 @@ decisiones. **No autorizó implementar.** Dónde quedó cada una:
    **[C]**. El protocolo lo presenta solo como «insistir» y le prohíbe al Manager contestar
    preguntas de agentes: ahí hay una parte que es **instrucciones**, no backend.
 4. Propuesta **[D]**: **el encargo es el tema del proyecto destino**, no un mensaje. No hace falta
-   una tabla ni un estado nuevo (sí, con las decisiones de la persona, dos migraciones chicas que
-   solo agregan columnas: la procedencia de lo transmitido y la marca de conversación privada): hace falta que un mensaje posterior de la persona pueda
+   una tabla ni un estado nuevo (sí, con las decisiones de la persona, migraciones chicas que solo
+   agregan columnas: la procedencia de lo transmitido, la marca de conversación privada y el
+   Perfil; la continuidad misma no pide ninguna): hace falta que un mensaje posterior de la persona pueda
    **continuar** en un tema que el Manager ya abrió. Es un cambio chico de backend, y es la misma
    pieza que necesita Colaboración entre proyectos (ver la reconciliación).
 5. Un pendiente es **informativo** (falta un dato) o **formal** (un acto de autoridad). El
@@ -136,7 +137,8 @@ Lo que esto le exige al Manager es **saber de qué asunto se habla**. Para eso t
 
 **La regla, en una línea [D]: a lo sumo un tema nuevo por mensaje de la persona y proyecto; las continuaciones, una por (mensaje, tema).**
 
-1. **Temas nuevos.** Por cada mensaje de la persona, a lo sumo un tema nuevo por mensaje de la persona y proyecto. Es la regla de 8C, que no se toca:
+1. **Temas nuevos.** Cada mensaje de la persona abre a lo sumo un tema nuevo por proyecto. Es la
+   regla de 8C, que no se toca:
    el índice único por (persona, raíz, proyecto) sigue igual y sigue sirviendo solo para ese
    primer envío nuevo. Un segundo envío nuevo al mismo proyecto en ese mensaje se rechaza y nombra
    el tema existente: así un turno cortado que reintenta no abre un tema de más ni hace trabajar

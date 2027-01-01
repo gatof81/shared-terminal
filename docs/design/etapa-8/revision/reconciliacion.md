@@ -29,8 +29,10 @@ Colaboración entre proyectos no está autorizada.
 - **Lo que cambia de visibilidad** es casi todo lo de 8C.1 y las tarjetas de 8C: siguen
   existiendo, pero dejan de ocupar la conversación por defecto. Eso lo define `@designer` (#1801).
 - **Ningún orquestador, cola, tabla ni estado de mensaje nuevo.** La continuidad no pide
-  migración. Dos decisiones de la persona sí piden una chica cada una, de columnas que se agregan:
-  la procedencia de lo transmitido (§5.2) y la marca de conversación privada (§5.5).
+  migración: el índice único del tema por raíz y proyecto no se toca. Tres decisiones de la persona
+  sí piden migraciones chicas, de columnas que se agregan: la procedencia de lo transmitido
+  (§5.2), la marca de conversación privada con «Solo con Ada» (§5.5, §5.6) y las piezas nuevas
+  del Perfil (`instrucciones-manager.md` §5).
 
 ## 1. 8C: qué se conserva y qué cambia
 
