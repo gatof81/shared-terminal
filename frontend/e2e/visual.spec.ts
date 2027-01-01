@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
+import { expect, FIXED_NOW, test } from "./fixtures.js";
 import {
 	CONV_IDS,
 	MANAGER_IDS,
@@ -771,7 +771,7 @@ test.describe("visual", () => {
 
 	test("Manager: Memoria, a memory just deleted", async ({ app, backend, page }) => {
 		backend.enableManager({ displayName: "Ada", hue: 265 });
-		await page.clock.install();
+		await page.clock.install({ time: new Date(FIXED_NOW) });
 		await app.login("alice", "#/manager/memory");
 		await page
 			.locator(".mp-memline", { hasText: "Trabaja de lunes" })

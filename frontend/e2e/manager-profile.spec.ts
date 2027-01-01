@@ -4,7 +4,7 @@
 // time zone, and the deferred delete with «Deshacer» and its expiry.
 
 import type { Page, Route } from "@playwright/test";
-import { expect, test } from "./fixtures.js";
+import { expect, FIXED_NOW, test } from "./fixtures.js";
 import { MANAGER_IDS } from "./mockBackend.js";
 
 const PAGE = ".mp-page";
@@ -293,7 +293,7 @@ test.describe("Manager · Memoria", () => {
 		backend,
 		page,
 	}) => {
-		await page.clock.install();
+		await page.clock.install({ time: new Date(FIXED_NOW) });
 		await app.login("alice", "#/manager/memory");
 		await row(page, "Trabaja de lunes").getByRole("button", { name: "Borrar" }).click();
 		await expect(page.locator(`${PAGE} .is-pending`)).toBeVisible();
@@ -318,7 +318,7 @@ test.describe("Manager · Memoria", () => {
 		page,
 	}) => {
 		backend.managerMemoryDeleteFailure = "busy";
-		await page.clock.install();
+		await page.clock.install({ time: new Date(FIXED_NOW) });
 		await app.login("alice", "#/manager/memory");
 		await row(page, "Trabaja de lunes").getByRole("button", { name: "Borrar" }).click();
 		await page.clock.fastForward(10_500);
