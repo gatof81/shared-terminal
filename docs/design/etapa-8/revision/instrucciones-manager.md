@@ -183,8 +183,8 @@ Cubre los 13 puntos. Los párrafos que salieron de baterías («Horas», «Adjun
 no hay evidencia para tocarlos y cada cambio obliga a repetir su batería. `‹nombre›`, `‹agente›` y
 `‹zona›` los completa el runner como hoy.
 
-Depende de dos cosas que no están en producción: los tipos y la espera conjunta (8C.1, PR #1580) y
-la continuación de un encargo (propuesta en `modelo-conceptual.md` §3; el nombre de la opción,
+8C ya está en producción (R54). El texto depende de dos cosas que no lo están: los tipos y la
+espera conjunta (8C.1, PR #1580) y la continuación de un encargo (propuesta en `modelo-conceptual.md` §3; el nombre de la opción,
 `--continue`, es el de #1800). Para cada una hay una variante al final.
 
 <!-- protocolo:inicio -->

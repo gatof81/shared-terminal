@@ -7,8 +7,14 @@ Tarea #1803 (épica #1799). Solo diseño. Acompaña a [`modelo-conceptual.md`](.
 Fuentes: [`spec-8c.md`](../spec-8c.md), [`spec-8c1.md`](../spec-8c1.md),
 [`propuesta.md`](../../colaboracion-proyectos/propuesta.md) y
 [`decisiones.md`](../../colaboracion-proyectos/decisiones.md) de Colaboración entre proyectos, y el
-código de `main` en `afe1aa6b`. 8C está en `main` y **no** desplegada; el backend de 8C.1 es el PR
-#1580, abierto; la Etapa 1 de Colaboración entre proyectos no está autorizada.
+código de `main` en `afe1aa6b`.
+
+**Estado de cada pieza.** El backend y el runner de 8C están **en producción** desde el 2027-01-01
+(release R54, `f68fb483`; dato de la nota de `@ops` en la tarea #1754, no comprobado acá contra el
+servidor). Entre ese commit y `afe1aa6b` no cambió nada de `backend/src` ni de `acp-runtime`, así
+que lo leído en `main` es lo desplegado. El permiso de encargar sigue apagado en cada proyecto
+hasta que la persona lo encienda. El backend de 8C.1 es el PR #1580, abierto. La Etapa 1 de
+Colaboración entre proyectos no está autorizada.
 
 ## 0. Conclusión
 
