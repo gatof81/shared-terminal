@@ -626,6 +626,25 @@ describe("runRestore", () => {
 		]);
 	});
 
+	it("tarballs are gzip level 1 (#1730) and restore byte for byte", async () => {
+		seed("users", [{ id: "u1" }]);
+		seed("sessions", [{ session_id: "s1", status: "running" }]);
+		const body = "línea de código\n".repeat(4096);
+		await seedWorkspace("s1", { "s1/src/a.ts": body, "s1/hello.txt": "hola" });
+		await runBackup(outDir);
+		// XFL, byte 8 of the gzip header: 4 = fastest (-1); tar -z's level 6 writes 0.
+		const tarball = await fs.readFile(path.join(outDir, "workspaces", "s1.tar.gz"));
+		expect([tarball[0], tarball[1], tarball[8]]).toEqual([0x1f, 0x8b, 4]);
+		await fs.rm(path.join(WORKSPACE_ROOT, "s1"), { recursive: true });
+		newHost();
+
+		await runRestore(outDir);
+
+		const ws = (f: string) => fs.readFile(path.join(WORKSPACE_ROOT, "s1", f), "utf-8");
+		expect(await ws("src/a.ts")).toBe(body);
+		expect(await ws("hello.txt")).toBe("hola");
+	});
+
 	it("refuses a backup newer than this code, a pre-4C one and an unknown manifest", async () => {
 		await makeBackup();
 		await patchManifest((m) => {
@@ -1127,7 +1146,7 @@ describe("runBackup with a live workspace", () => {
 		ctlPath = path.join(shimDir, "ctl.sh");
 		await fs.writeFile(
 			path.join(shimDir, "tar"),
-			`#!/bin/sh\nif [ "$1" = "-czf" ] && [ -f "${ctlPath}" ]; then\n\t"${realTar}" "$@" || exit $?\n\t. "${ctlPath}"\nfi\nexec "${realTar}" "$@"\n`,
+			`#!/bin/sh\nif [ "$1" = "-I" ] && [ -f "${ctlPath}" ]; then\n\t"${realTar}" "$@" || exit $?\n\t. "${ctlPath}"\nfi\nexec "${realTar}" "$@"\n`,
 			{ mode: 0o755 },
 		);
 		savedPath = process.env.PATH;
@@ -1214,7 +1233,7 @@ describe("runBackup with a live workspace", () => {
 		["a signal", "kill -TERM $$\n"],
 		[
 			"exit 1 + concurrent change but a damaged archive",
-			"truncate -s 100 \"$2\"; printf 'tar: s1/a: file changed as we read it\\n' >&2; exit 1\n",
+			"truncate -s 100 \"$4\"; printf 'tar: s1/a: file changed as we read it\\n' >&2; exit 1\n",
 		],
 	])("fails without a manifest on %s", async (_label, snippet) => {
 		await inject(snippet);
@@ -1570,6 +1589,7 @@ describe("shared files", () => {
 		const m = await runBackup(outDir);
 		expect(m.shared?.fileCount).toBe(2);
 		expect(m.shared?.tarBytes).toBe((await fs.stat(path.join(outDir, "shared.tar.gz"))).size);
+		expect((await fs.readFile(path.join(outDir, "shared.tar.gz")))[8]).toBe(4); // gzip -1 (#1730)
 		await wipeShared();
 		newHost();
 		await runRestore(outDir);

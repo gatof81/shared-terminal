@@ -1036,7 +1036,8 @@ mirror has to go through it.
 - **Restore** runs as root, so it reads both modes.
 
 A backup dir holds `db.sqlite`, `workspaces/<sid>.tar.gz`
-(workspace + uploads dir, gzip because the image already ships it), and
+(workspace + uploads dir, gzip because the image already ships it — level 1,
+faster than tar's default 6 for a somewhat larger file, #1730), and
 `manifest.json` written last — restore refuses a dir without it, so an
 interrupted backup can't be replayed by accident.
 

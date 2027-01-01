@@ -26,6 +26,7 @@
  * gain. gzip, not zstd as #240 sketched: the session image and the backend
  * image both ship tar+gzip already, and adding a zstd dependency for the
  * compression delta on code-heavy workspaces isn't worth a new binary.
+ * Level 1, not 6 (#1730, TAR_CREATE): faster, somewhat larger, same format.
  *
  * Running sessions are NOT quiesced: the database is one consistent
  * instant, but workspaces tar'd under load after it are point-in-time-ish,
@@ -345,7 +346,7 @@ async function createSharedTarball(tarPath: string, shas: string[]): Promise<voi
 		await execFileP(
 			"tar",
 			[
-				"-czf",
+				...TAR_CREATE,
 				tarPath,
 				"-C",
 				WORKSPACE_ROOT,
@@ -519,13 +520,20 @@ export function classifyTarStderr(stderr: string): {
 
 const tarEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LC_ALL: "C" });
 const TAR_MAX_BUFFER = 64 * 1024 * 1024;
+// gzip -1, not tar -z's default 6 (#1730): on the server the backup is bound
+// by one gzip process, and level 1 trades a larger file for a much shorter
+// run. Still plain .tar.gz — restore (`tar -xzf`), verifyTarball and the
+// kit's checks read it, and every older backup, unchanged. `-I` and not the
+// GZIP variable: gzip warns on stderr that GZIP is obsolete, and any stderr
+// line classifyTarStderr does not recognise fails a live workspace's tar.
+const TAR_CREATE = ["-I", "gzip -1", "-cf"];
 
 async function createTarball(
 	tarPath: string,
 	members: string[],
 ): Promise<Array<{ path: string; kind: ConcurrentChangeKind }>> {
 	try {
-		await execFileP("tar", ["-czf", tarPath, "-C", WORKSPACE_ROOT, ...members], {
+		await execFileP("tar", [...TAR_CREATE, tarPath, "-C", WORKSPACE_ROOT, ...members], {
 			env: tarEnv(),
 			maxBuffer: TAR_MAX_BUFFER,
 		});
