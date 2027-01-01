@@ -215,10 +215,11 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		// this container has no logged-in adapter). 8C's «Encargar» paragraph and the reply in
 		// «Mensajes» (spec-8c §4.8): 9 035 bytes, ≈ 3 670 tokens at that ratio (NOT re-measured
 		// either). The bound keeps a small margin over it: a change that grows the protocol past
-		// it fails here before it costs every turn of every conversation.
+		// it fails here before it costs every turn of every conversation. 8C.1's «Tipo y espera»
+		// paragraph (spec-8c1 §2.1, §9.4): 9 976 bytes, ≈ 4 050 tokens at that ratio (NOT re-measured).
 		expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(MAX_PROMPT_BYTES);
 	});
 });
 
-/** ≈ 3 700 tokens at the measured 0,406 token per byte (spec-8d amendment 13). */
-const MAX_PROMPT_BYTES = 9_100;
+/** ≈ 4 100 tokens at the measured 0,406 token per byte (spec-8d amendment 13). */
+const MAX_PROMPT_BYTES = 10_050;

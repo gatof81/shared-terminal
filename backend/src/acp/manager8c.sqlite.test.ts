@@ -166,6 +166,26 @@ const setList = (projectIds: string[], sendProjectIds?: string[]) =>
 		body: { projectIds, ...(sendProjectIds ? { sendProjectIds } : {}) },
 	});
 
+/** 8C.1: each project's mode, as Ajustes' three-mode selector saves it. */
+async function setModes(modes: Record<string, 0 | 2 | 3>) {
+	const r = await call("PUT", "/api/acp/manager/projects", {
+		body: { projectIds: [PA, PB, PC], modes },
+	});
+	expect(r.status, r.text).toBe(200);
+}
+
+/** 8C.1: an execution request — the draft and the person's confirmation — as one send of 8C. */
+async function sendExecution(
+	turn: { send: (b: Record<string, unknown>) => Promise<Res> },
+	body: Record<string, unknown>,
+) {
+	const d = await turn.send({ ...body, type: "ejecucion" });
+	expect(d.status, d.text).toBe(202);
+	const c = await call("POST", `/api/acp/encargos/${(d.json.draft as { id: number }).id}/confirm`);
+	expect(c.status, c.text).toBe(201);
+	return c;
+}
+
 /** Clears every queue between cases: nothing of one leaks into the next one's claims. */
 function drain() {
 	db.prepare(
@@ -238,6 +258,8 @@ beforeEach(async () => {
 	drain();
 	db.prepare("UPDATE projects SET lead = NULL").run();
 	expect((await setList([PA, PB, PC], [PA, PB, PC])).status).toBe(200);
+	// A 3 survives sendProjectIds (8C.1 V7): every case starts in mode 2.
+	await setModes({ [PA]: 2, [PB]: 2, [PC]: 2 });
 });
 
 // ── Permiso de encargar (§4.10) ─────────────────────────────────────────────
@@ -248,8 +270,8 @@ describe("8C · asking is a permission apart from reading", () => {
 		expect((await setList([PA, PB])).status).toBe(200);
 		const m = await call("GET", "/api/acp/manager");
 		expect(m.json.projects).toEqual([
-			{ projectId: PA, name: "Proyecto A", canSend: false },
-			{ projectId: PB, name: "Proyecto B", canSend: false },
+			{ projectId: PA, name: "Proyecto A", mode: 0, canSend: false },
+			{ projectId: PB, name: "Proyecto B", mode: 0, canSend: false },
 		]);
 		const turn = await managerTurn();
 		const n = count("SELECT COUNT(*) AS n FROM agent_messages");
@@ -290,8 +312,8 @@ describe("8C · asking is a permission apart from reading", () => {
 		expect((await setList([PA, PB])).status).toBe(200);
 		const m = await call("GET", "/api/acp/manager");
 		expect(m.json.projects).toEqual([
-			{ projectId: PA, name: "Proyecto A", canSend: false },
-			{ projectId: PB, name: "Proyecto B", canSend: true },
+			{ projectId: PA, name: "Proyecto A", mode: 0, canSend: false },
+			{ projectId: PB, name: "Proyecto B", mode: 2, canSend: true },
 		]);
 	});
 
@@ -416,7 +438,8 @@ describe("8C · the Manager's send and what it may not do", () => {
 		).toBe(true);
 		await turn.end();
 		const got = await claim("arq-a");
-		expect(got).toMatchObject({ id: r.json.id, encargo: true, conversation: { id: x.id } });
+		// 8C.1: a send without --type is a consulta, and the claim says so.
+		expect(got).toMatchObject({ id: r.json.id, encargo: "consulta", conversation: { id: x.id } });
 		// Nothing of the person's message reaches it: not its text, nor its id to read.
 		expect(JSON.stringify(got)).not.toContain("¿En qué está el release?");
 		expect(
@@ -674,9 +697,11 @@ describe("8C · the Manager's send and what it may not do", () => {
 	});
 
 	it("E8 requests to A and B under one root; each Architect opens its goal; repeating in A gets A's", async () => {
+		// 8C.1: a goal takes an execution request (T2 is the same under a consulta).
+		await setModes({ [PA]: 3, [PB]: 3 });
 		const turn = await managerTurn();
-		await turn.send({ to: "arq-a", body: "objetivo A" });
-		await turn.send({ to: "arq-b", body: "objetivo B" });
+		await sendExecution(turn, { to: "arq-a", body: "objetivo A" });
+		await sendExecution(turn, { to: "arq-b", body: "objetivo B" });
 		await turn.end();
 		const a = (await claim("arq-a")) as Claimed;
 		const b = (await claim("arq-b")) as Claimed;
@@ -696,8 +721,9 @@ describe("8C · the Manager's send and what it may not do", () => {
 	});
 
 	it("E9 the Architect asks while it works the request, the person answers, the scope is approved with that question — as today", async () => {
+		await setModes({ [PA]: 3 });
 		const turn = await managerTurn();
-		await turn.send({ to: "arq-a", body: "planificá" });
+		await sendExecution(turn, { to: "arq-a", body: "planificá" });
 		await turn.end();
 		const a = (await claim("arq-a")) as Claimed;
 		const g = (
@@ -1120,7 +1146,7 @@ describe("8C · reading the requests", () => {
 		// The real CLI, as the Manager runs it.
 		const out = await stCli(other.run.sessionToken, "encargos", "--abiertos");
 		expect(out.code, out.err).toBe(0);
-		expect(out.out).toContain("encargo a @arq-b · Proyecto B · en cola");
+		expect(out.out).toContain("encargo (consulta) a @arq-b · Proyecto B · en cola");
 		await other.end();
 	});
 
@@ -1158,10 +1184,14 @@ describe("8C · reading the requests", () => {
 		expect((await setList([PA, PB], [PA])).status).toBe(200);
 		const turn = await managerTurn();
 		const agents = await stCli(turn.run.sessionToken, "agents");
-		expect(agents.out).toContain("@arq-a · Proyecto A (responsable) · puede encargar: sí");
+		expect(agents.out).toContain(
+			"@arq-a · Proyecto A (responsable) · puede encargar: consulta y propuesta",
+		);
 		expect(agents.out).toContain("@arq-b · Proyecto B · puede encargar: no");
 		const overview = await stCli(turn.run.sessionToken, "overview");
-		expect(overview.out).toMatch(/Proyecto A · .* · puede encargar: sí · responsable @arq-a/);
+		expect(overview.out).toMatch(
+			/Proyecto A · .* · puede encargar: consulta y propuesta · responsable @arq-a/,
+		);
 		await turn.end();
 	});
 });
@@ -1346,3 +1376,826 @@ async function stCli(token: string, ...args: string[]) {
 		),
 	);
 }
+
+// ── 8C.1: tipo de encargo, modos y borradores (spec-8c1 §2, §7) ──────────────
+
+const managerRows = (t: string) =>
+	rows(
+		"SELECT id, from_id, kind, body, wait_id, wait_json, reply_to, note FROM agent_messages WHERE conversation_id = ? AND to_id = 'manager' ORDER BY id",
+		t,
+	);
+/** What woke the Manager in T after its turn: replies, notices and Shared Terminal's requests. */
+const wakeUps = (t: string, after: number) =>
+	managerRows(t).filter(
+		(m) =>
+			Number(m.id) > after &&
+			(m.kind === "reply" || (m.from_id === "system" && m.wait_id !== null)),
+	);
+const goalOf = (m: Claimed, title = "Objetivo") =>
+	call("POST", "/api/acp/tasks", { token: m.sessionToken, body: { goal: true, title } });
+const workOf = (m: Claimed, id: string) =>
+	call("POST", "/api/acp/works", { token: m.sessionToken, body: { agent: "dev-a", id } });
+const tasksN = () => count("SELECT COUNT(*) AS n FROM tasks");
+const worksN = () => count("SELECT COUNT(*) AS n FROM agent_works");
+const confirm = (id: unknown, opts: { token?: string } = {}) =>
+	call("POST", `/api/acp/encargos/${id}/confirm`, opts);
+const discard = (id: unknown) => call("POST", `/api/acp/encargos/${id}/discard`);
+const lastId = () => count("SELECT COALESCE(MAX(id), 0) AS n FROM agent_messages");
+
+describe("8C.1 · el tipo de encargo", () => {
+	it("T1 a send without --type is a consulta, in the row and in the claim; a propuesta too; a notice has none, and a type with a notice is 400", async () => {
+		const turn = await managerTurn();
+		const c = await turn.send({ to: "arq-a", body: "¿cómo va?" });
+		const p = await turn.send({ to: "arq-b", body: "proponé", type: "propuesta" });
+		const n = await turn.send({ to: "arq-c", body: "aviso", notice: true });
+		expect([c.status, p.status, n.status]).toEqual([201, 201, 201]);
+		expect([c.json.request_type, p.json.request_type, n.json.request_type]).toEqual([
+			"consulta",
+			"propuesta",
+			null,
+		]);
+		expect(
+			await turn.send({ to: "arq-c", body: "x", notice: true, type: "consulta" }),
+		).toMatchObject({
+			status: 400,
+			error: "bad-type",
+		});
+		expect(await turn.send({ to: "arq-c", body: "x", type: "hacelo" })).toMatchObject({
+			status: 400,
+			error: "bad-type",
+		});
+		await turn.end();
+		expect(await claim("arq-a")).toMatchObject({ id: c.json.id, encargo: "consulta" });
+		expect(await claim("arq-b")).toMatchObject({ id: p.json.id, encargo: "propuesta" });
+		expect(await claim("arq-c")).toMatchObject({ id: n.json.id, encargo: false });
+	});
+
+	it("T2 under a consulta, a propuesta or only a notice the recipient opens no goal and no work: 409 encargo-no-implementation, nothing written", async () => {
+		for (const sent of [{}, { type: "propuesta" }, { notice: true }]) {
+			drain();
+			const turn = await managerTurn();
+			expect((await turn.send({ to: "arq-a", body: "mirá", ...sent })).status).toBe(201);
+			await turn.end();
+			const a = (await claim("arq-a")) as Claimed;
+			const [t0, w0] = [tasksN(), worksN()];
+			const type = "type" in sent ? "propuesta" : "consulta";
+			expect(await goalOf(a), JSON.stringify(sent)).toMatchObject({
+				status: 409,
+				error: "encargo-no-implementation",
+				json: { type },
+			});
+			expect(await workOf(a, `w-t2-${type}`)).toMatchObject({
+				status: 409,
+				error: "encargo-no-implementation",
+				json: { type },
+			});
+			expect([tasksN(), worksN()]).toEqual([t0, w0]);
+			await settle("arq-a", a);
+		}
+	});
+
+	it("T3 under an execution request, and under one of 8C without a type, the goal and the work pass as today", async () => {
+		await setModes({ [PA]: 3 });
+		const turn = await managerTurn();
+		await sendExecution(turn, { to: "arq-a", body: "hacelo" });
+		await turn.end();
+		const a = (await claim("arq-a")) as Claimed;
+		expect(a.encargo).toBe("ejecucion");
+		expect(await goalOf(a)).toMatchObject({ status: 201 });
+		// No container in this harness: the work fails past the check, never on it.
+		expect((await workOf(a, "w-t3")).error).not.toBe("encargo-no-implementation");
+		await settle("arq-a", a);
+
+		drain();
+		const old = await managerTurn();
+		const sent = await old.send({ to: "arq-b", body: "de 8C" });
+		db.prepare("UPDATE agent_messages SET request_type = NULL WHERE id = ?").run(
+			Number(sent.json.id),
+		);
+		await old.end();
+		const b = (await claim("arq-b")) as Claimed;
+		expect(b.encargo).toBe(true);
+		expect(await goalOf(b)).toMatchObject({ status: 201 });
+		await settle("arq-b", b);
+	});
+
+	it("T4 --type ejecucion to a project in «Consulta y pide propuestas»: 403 manager-execution-off, neither a row nor a draft", async () => {
+		const turn = await managerTurn();
+		const n = lastId();
+		expect(await turn.send({ to: "arq-a", body: "hacelo", type: "ejecucion" })).toMatchObject({
+			status: 403,
+			error: "manager-execution-off",
+			json: { project: "Proyecto A" },
+		});
+		expect(lastId()).toBe(n);
+		await turn.end();
+	});
+
+	it("T5 with the mode: 202 and a draft in T — no message in the project, no topic", async () => {
+		await setModes({ [PA]: 3 });
+		const turn = await managerTurn();
+		const before = topics();
+		const inA = count("SELECT COUNT(*) AS n FROM agent_messages WHERE project_id = ?", PA);
+		const cmd = {
+			to: "arq-a",
+			body: "Implementá el cambio X",
+			type: "ejecucion",
+			clientId: "k-t5-draft",
+		};
+		const r = await turn.send(cmd);
+		expect(r.status, r.text).toBe(202);
+		expect(r.json.draft).toMatchObject({
+			to: "arq-a",
+			projectId: PA,
+			type: "ejecucion",
+			body: "Implementá el cambio X",
+			rootId: turn.root,
+			conversationId: turn.t,
+			state: "live",
+		});
+		expect(topics()).toBe(before);
+		expect(count("SELECT COUNT(*) AS n FROM agent_messages WHERE project_id = ?", PA)).toBe(inA);
+		const d = row((r.json.draft as { id: number }).id);
+		expect(d).toMatchObject({
+			from_id: "system",
+			to_id: "manager",
+			state: "done",
+			conversation_id: turn.t,
+		});
+		// The same command again in the turn: the same draft.
+		const again = await turn.send(cmd);
+		expect((again.json.draft as { id: number }).id).toBe(d.id);
+		const cards = await call("GET", `/api/acp/conversations/${turn.t}/encargos`);
+		expect(cards.json.drafts).toEqual([expect.objectContaining({ id: d.id, state: "live" })]);
+		await turn.end();
+	});
+
+	it("T6 the person confirms: one request with the exact text at the turn's depth + 1; twice, the same row; the Manager or an agent → 403", async () => {
+		await setModes({ [PA]: 3 });
+		const turn = await managerTurn();
+		const r = await turn.send({ to: "arq-a", body: "Texto exacto", type: "ejecucion" });
+		const id = (r.json.draft as { id: number }).id;
+		for (const token of [turn.run.sessionToken, acp.tokenFor(agentId["arq-a"] as string, "c:")])
+			expect(await confirm(id, { token })).toMatchObject({ status: 403, error: "owner-only" });
+		await turn.end();
+		const c = await confirm(id);
+		expect(c.status, c.text).toBe(201);
+		expect(row(c.json.id)).toMatchObject({
+			from_id: "manager",
+			to_id: "arq-a",
+			body: "Texto exacto",
+			request_type: "ejecucion",
+			root_id: turn.root,
+			reply_conversation_id: turn.t,
+			depth: 1,
+			client_id: `draft:${id}`,
+		});
+		expect(await confirm(id)).toMatchObject({
+			status: 200,
+			json: { id: c.json.id, replayed: true },
+		});
+		expect(
+			count("SELECT COUNT(*) AS n FROM agent_messages WHERE client_id = ?", `draft:${id}`),
+		).toBe(1);
+		expect((await call("GET", `/api/acp/conversations/${turn.t}/encargos`)).json.drafts).toEqual([
+			expect.objectContaining({ id, state: "confirmed", confirmedId: c.json.id }),
+		]);
+	});
+
+	it("T7 confirming with the mode lowered, the project off the list, T archived, the budget spent or at 25 h: refused, nothing goes", async () => {
+		const draftIn = async (t?: string) => {
+			await setModes({ [PA]: 3 });
+			const turn = await managerTurn(t);
+			const r = await turn.send({ to: "arq-a", body: `x ${Math.random()}`, type: "ejecucion" });
+			await turn.end();
+			return { id: (r.json.draft as { id: number }).id, turn };
+		};
+		const out = () =>
+			count("SELECT COUNT(*) AS n FROM agent_messages WHERE client_id LIKE 'draft:%'");
+		const n = out();
+		let d = await draftIn();
+		await setModes({ [PA]: 2 });
+		expect(await confirm(d.id)).toMatchObject({ status: 403, error: "manager-execution-off" });
+		d = await draftIn();
+		expect((await setList([PB, PC], [PB, PC])).status).toBe(200);
+		expect(await confirm(d.id)).toMatchObject({ status: 409, error: "manager-revoked" });
+		expect((await setList([PA, PB, PC], [PA, PB, PC])).status).toBe(200);
+		d = await draftIn();
+		expect((await call("POST", `/api/acp/conversations/${d.turn.t}/archive`)).status).toBe(200);
+		expect(await confirm(d.id)).toMatchObject({ status: 409, error: "conversation-archived" });
+		d = await draftIn();
+		const prev = acp.config.maxChain;
+		(acp.config as { maxChain: number }).maxChain = 0;
+		try {
+			expect(await confirm(d.id)).toMatchObject({ status: 409, error: "chain-budget" });
+		} finally {
+			(acp.config as { maxChain: number }).maxChain = prev;
+		}
+		d = await draftIn();
+		db.prepare(
+			"UPDATE agent_messages SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-25 hours') WHERE id = ?",
+		).run(d.id);
+		expect(await confirm(d.id)).toMatchObject({ status: 409, error: "draft-expired" });
+		expect(out()).toBe(n);
+	});
+
+	it("T9 a draft from a turn that is not the person's message, to a project with no request under R: refused when written (#1773)", async () => {
+		await setModes({ [PA]: 3, [PB]: 3 });
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "estado" });
+		await turn.end();
+		const a = (await claim("arq-a")) as Claimed;
+		await settle("arq-a", a, "done", "A bien");
+		const reply = (await claim("manager")) as Claimed;
+		const n = lastId();
+		expect(
+			await call("POST", "/api/acp/messages", {
+				token: reply.sessionToken,
+				body: { to: "arq-b", body: "ahora B", type: "ejecucion" },
+			}),
+		).toMatchObject({ status: 403, error: "manager-not-person-turn" });
+		expect(lastId()).toBe(n);
+		await settle("manager", reply);
+	});
+
+	it("T8 after migrating: 8C's can_send = 1 reads and stays 2, none is 3; a request of 8C keeps no type", async () => {
+		const { MIGRATIONS } = await import("../migrations.js");
+		const turn = await managerTurn();
+		const old = await turn.send({ to: "arq-b", body: "de 8C" });
+		await turn.end();
+		db.prepare("UPDATE agent_messages SET request_type = NULL WHERE id = ?").run(
+			Number(old.json.id),
+		);
+		db.prepare("UPDATE manager_projects SET can_send = 1 WHERE project_id = ?").run(PA);
+		expect((await call("GET", "/api/acp/manager")).json.projects).toContainEqual(
+			expect.objectContaining({ projectId: PA, mode: 2, canSend: true }),
+		);
+		await MIGRATIONS.find((m) => m.version === 69)?.apply();
+		expect(rows("SELECT project_id, can_send FROM manager_projects ORDER BY project_id")).toEqual([
+			{ project_id: PA, can_send: 2 },
+			{ project_id: PB, can_send: 2 },
+			{ project_id: PC, can_send: 2 },
+		]);
+		expect(row(old.json.id).request_type).toBeNull();
+	});
+
+	it("V7 PUT: sendProjectIds keeps a 3 and never raises to 3; what it leaves out goes to 0; modes only of the list", async () => {
+		await setModes({ [PA]: 3, [PB]: 0 });
+		expect((await setList([PA, PB, PC], [PA, PB])).status).toBe(200);
+		const modes = async () =>
+			(
+				(await call("GET", "/api/acp/manager")).json.projects as Array<{
+					projectId: string;
+					mode: number;
+				}>
+			).map((p) => p.mode);
+		expect(await modes()).toEqual([3, 2, 0]);
+		expect(
+			await call("PUT", "/api/acp/manager/projects", {
+				body: { projectIds: [PA], modes: { [PB]: 3 } },
+			}),
+		).toMatchObject({ status: 400, error: "bad-projects" });
+		expect(
+			await call("PUT", "/api/acp/manager/projects", {
+				body: { projectIds: [PA, PB, PC], modes: { [PA]: 1 } },
+			}),
+		).toMatchObject({ status: 400, error: "bad-projects" });
+		expect(await modes()).toEqual([3, 2, 0]);
+	});
+
+	it("V6 confirm against discard, and two confirms at once: one request or none, never two", async () => {
+		await setModes({ [PA]: 3 });
+		for (const race of ["discard", "confirm"]) {
+			drain();
+			const turn = await managerTurn();
+			const r = await turn.send({ to: "arq-a", body: `carrera ${race}`, type: "ejecucion" });
+			await turn.end();
+			const id = (r.json.draft as { id: number }).id;
+			const [x, y] = await Promise.all([
+				confirm(id),
+				race === "discard" ? discard(id) : confirm(id),
+			]);
+			const sent = count(
+				"SELECT COUNT(*) AS n FROM agent_messages WHERE client_id = ?",
+				`draft:${id}`,
+			);
+			if (race === "confirm") {
+				expect(sent).toBe(1);
+				expect([x.status, y.status].sort()).toEqual([200, 201]);
+			} else if (x.status === 201) {
+				expect(sent).toBe(1);
+				expect(y).toMatchObject({ status: 409, error: "draft-not-live" });
+			} else {
+				expect(sent).toBe(0);
+				expect(x).toMatchObject({ status: 409, error: "draft-discarded" });
+			}
+		}
+	});
+
+	it("a new draft for the same root and project replaces the live one; lowering the mode fails a queued execution with a notice in T", async () => {
+		await setModes({ [PA]: 3 });
+		const turn = await managerTurn();
+		const one = await turn.send({ to: "arq-a", body: "primero", type: "ejecucion" });
+		const two = await turn.send({ to: "arq-a", body: "segundo", type: "ejecucion" });
+		const [d1, d2] = [one, two].map((r) => (r.json.draft as { id: number }).id);
+		expect(await confirm(d1)).toMatchObject({
+			status: 409,
+			error: "draft-discarded",
+			json: { state: "replaced" },
+		});
+		const c = await confirm(d2);
+		expect(c.status).toBe(201);
+		await turn.end();
+		await setModes({ [PA]: 2 });
+		expect(row(c.json.id)).toMatchObject({ state: "failed", note: "manager-execution-off" });
+		expect(managerRows(turn.t).filter((m) => m.reply_to === c.json.id)).toHaveLength(1);
+	});
+});
+
+// ── 8C.1: la espera conjunta (spec-8c1 §3, §7) ──────────────────────────────
+
+describe("8C.1 · la espera conjunta", () => {
+	const round = async () => {
+		const { EncargoWaits } = await import("./encargoWaits.js");
+		await new EncargoWaits(acp).round();
+	};
+	const waitOf = (root: number) =>
+		db
+			.prepare("SELECT * FROM external_waits WHERE kind = 'encargos' AND ref = ? ORDER BY id DESC")
+			.get(String(root)) as Record<string, unknown>;
+	const joint3 = async (within?: number) => {
+		const turn = await managerTurn();
+		const sent: Res[] = [];
+		for (const to of ["arq-a", "arq-b", "arq-c"])
+			sent.push(
+				await turn.send({ to, body: `¿estado? ${to}`, joint: true, ...(within ? { within } : {}) }),
+			);
+		return { turn, ids: sent.map((r) => Number(r.json.id)), sent };
+	};
+
+	it("J1 --joint to A, B and C answered C, A, B: nothing reaches the Manager until the last; then one message with the three results", async () => {
+		const { turn, ids, sent } = await joint3();
+		expect(sent.map((r) => r.status)).toEqual([201, 201, 201]);
+		expect(sent[0]?.json.joint).toMatchObject({ opened: true });
+		expect(sent[2]?.json.joint).toMatchObject({
+			opened: false,
+			waitId: (sent[0]?.json.joint as { waitId: number }).waitId,
+		});
+		await turn.end();
+		const mark = lastId();
+		for (const name of ["arq-c", "arq-a", "arq-b"]) {
+			await settle(name, (await claim(name)) as Claimed, "done", `resultado de ${name}`);
+			await round();
+			if (name !== "arq-b") expect(wakeUps(turn.t, mark)).toEqual([]);
+		}
+		const woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		const body = String(woke[0]?.body);
+		expect(body).toMatch(
+			new RegExp(`^Espera conjunta de tu pedido #${turn.root}: todos terminaron \\(3 de 3\\)\\.`),
+		);
+		for (const [i, name] of ["arq-a", "arq-b", "arq-c"].entries())
+			expect(body).toContain(`@${name} · #${ids[i]} · respondió:\nresultado de ${name}`);
+		expect(waitOf(turn.root)).toMatchObject({
+			state: "met",
+			reason: "all",
+			delivery: "delivered",
+			delivered_message_id: woke[0]?.id,
+		});
+		// It is a turn of the model under R, with its wait: the chain counts it.
+		expect(row(woke[0]?.id)).toMatchObject({
+			state: "pending",
+			root_id: turn.root,
+			client_id: `encargos:${waitOf(turn.root).id}`,
+		});
+		const m = (await claim("manager")) as Claimed;
+		expect(m.id).toBe(woke[0]?.id);
+		await settle("manager", m);
+	});
+
+	it("J2 A answers, B fails, C does not and the deadline passes: one wake-up naming the three; C's later answer comes apart", async () => {
+		const { turn, ids } = await joint3(30);
+		await turn.end();
+		const mark = lastId();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A listo");
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "failed", "se rompió");
+		const c = (await claim("arq-c")) as Claimed;
+		await round();
+		expect(wakeUps(turn.t, mark)).toEqual([]);
+		db.prepare(
+			"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE kind = 'encargos' AND ref = ?",
+		).run(String(turn.root));
+		await round();
+		const woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		const body = String(woke[0]?.body);
+		expect(body).toContain("venció el plazo (2 de 3)");
+		expect(body).toContain(`#${ids[0]} · respondió:\nA listo`);
+		expect(body).toContain(`#${ids[1]} · falló`);
+		expect(body).toContain(
+			`#${ids[2]} · sin respuesta: sigue trabajando. Si termina, te llega aparte.`,
+		);
+		expect(waitOf(turn.root)).toMatchObject({
+			state: "expired",
+			reason: "deadline",
+			delivery: "delivered",
+		});
+		await settle("arq-c", c, "done", "C tarde");
+		const late = wakeUps(turn.t, mark);
+		expect(late).toHaveLength(2);
+		expect(late[1]).toMatchObject({ kind: "reply", reply_to: ids[2] });
+		expect(String(late[1]?.body)).toContain("C tarde");
+	});
+
+	it("J3 A ends while the Manager's turn still sends to B: it does not close until the turn ends", async () => {
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		await round();
+		expect(waitOf(turn.root).state).toBe("open");
+		await turn.send({ to: "arq-b", body: "B", joint: true });
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "done", "B");
+		await round();
+		expect(waitOf(turn.root).state).toBe("open");
+		await turn.end();
+		await round();
+		expect(waitOf(turn.root)).toMatchObject({ state: "met", delivery: "delivered" });
+	});
+
+	it("J4 / J13 the pass run twice, and a round cut after the close (and after the message): one wake-up", async () => {
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		await turn.end();
+		const mark = lastId();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		// Cut after the close: closed, delivery NULL, no message.
+		db.prepare(
+			"UPDATE external_waits SET state = 'met', reason = 'all', closed_at = '2027-01-01T00:00:00.000Z' WHERE kind = 'encargos' AND ref = ?",
+		).run(String(turn.root));
+		expect(wakeUps(turn.t, mark)).toEqual([]);
+		// T stays in use while the wake-up is to write.
+		expect(await call("POST", `/api/acp/conversations/${turn.t}/archive`)).toMatchObject({
+			status: 409,
+			json: { reasons: ["wait-open"] },
+		});
+		await round();
+		await round();
+		expect(wakeUps(turn.t, mark)).toHaveLength(1);
+		// Cut after the message, before `delivered`.
+		db.prepare("UPDATE external_waits SET delivery = NULL WHERE kind = 'encargos' AND ref = ?").run(
+			String(turn.root),
+		);
+		await round();
+		expect(wakeUps(turn.t, mark)).toHaveLength(1);
+		expect(waitOf(turn.root).delivery).toBe("delivered");
+	});
+
+	it("J5 a restart with one queued and one running: the running one is uncertain and counts; the queued one goes on; one wake-up at the end", async () => {
+		const turn = await managerTurn();
+		const q = await turn.send({ to: "arq-a", body: "en cola", joint: true });
+		const r = await turn.send({ to: "arq-b", body: "corriendo", joint: true });
+		await turn.end();
+		const mark = lastId();
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "uncertain", "se reinició el backend");
+		await round();
+		expect(wakeUps(turn.t, mark)).toEqual([]);
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A bien");
+		await round();
+		const woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		expect(String(woke[0]?.body)).toContain(`#${r.json.id} · incierto`);
+		expect(String(woke[0]?.body)).toContain(`#${q.json.id} · respondió:\nA bien`);
+	});
+
+	it("J6 A off the list with its request running: A is in the block without its text; the Manager gets nothing of A", async () => {
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		await turn.send({ to: "arq-b", body: "B", joint: true });
+		await turn.end();
+		const mark = lastId();
+		const a = (await claim("arq-a")) as Claimed;
+		expect((await setList([PB, PC], [PB, PC])).status).toBe(200);
+		await settle("arq-a", a, "done", "secreto de A");
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "done", "B");
+		await round();
+		const woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		expect(String(woke[0]?.body)).toContain("salió de tu lista");
+		expect(JSON.stringify(managerRows(turn.t))).not.toContain("secreto de A");
+	});
+
+	it("J7 the person cancels every request before it starts: the wait is cancelled, no turn of the Manager", async () => {
+		const { turn, ids } = await joint3();
+		await turn.end();
+		const mark = lastId();
+		for (const id of ids)
+			expect((await call("POST", `/api/acp/messages/${id}/cancel`)).status).toBe(200);
+		await round();
+		expect(waitOf(turn.root)).toMatchObject({ state: "cancelled", delivery: null });
+		expect(wakeUps(turn.t, mark)).toEqual([]);
+	});
+
+	it("J8 «Consolidar ahora»: a wake-up with what there is, reason owner; twice, one; an agent → 403", async () => {
+		const { turn, ids } = await joint3();
+		await turn.end();
+		const mark = lastId();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		const wake = (token?: string) =>
+			call("POST", `/api/acp/conversations/${turn.t}/encargos/wake`, {
+				body: { rootId: turn.root },
+				...(token ? { token } : {}),
+			});
+		expect(await wake(acp.tokenFor(agentId.manager as string, `c:${turn.t}`))).toMatchObject({
+			status: 403,
+		});
+		expect(await wake()).toMatchObject({
+			status: 200,
+			json: { wait: { state: "met", reason: "owner" } },
+		});
+		expect(await wake()).toMatchObject({ status: 200, json: { wait: { state: "met" } } });
+		const woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		expect(String(woke[0]?.body)).toContain("lo pidió la persona (1 de 3)");
+		expect(String(woke[0]?.body)).toContain(`#${ids[1]} · sin respuesta: en cola`);
+		// What ends after the close comes apart, as in 8C.
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "done", "B");
+		expect(wakeUps(turn.t, mark)).toHaveLength(2);
+	});
+
+	it("J11 a consulta to A and an execution draft to B: the live draft holds; confirmed and done, one wake-up with both; discarded, it closes with A; only a draft discarded: cancelled", async () => {
+		await setModes({ [PB]: 3 });
+		// Confirmed.
+		let turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		let d = await turn.send({ to: "arq-b", body: "hacé B", type: "ejecucion", joint: true });
+		expect(d.json.joint).toMatchObject({ opened: false });
+		await turn.end();
+		let mark = lastId();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		await round();
+		expect(waitOf(turn.root).state).toBe("open");
+		expect((await confirm((d.json.draft as { id: number }).id)).status).toBe(201);
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "done", "B hecho");
+		await round();
+		let woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		expect(String(woke[0]?.body)).toContain("todos terminaron (2 de 2)");
+		expect(String(woke[0]?.body)).toContain("B hecho");
+		// Discarded.
+		drain();
+		turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		d = await turn.send({ to: "arq-b", body: "hacé B", type: "ejecucion", joint: true });
+		await turn.end();
+		mark = lastId();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		expect((await discard((d.json.draft as { id: number }).id)).status).toBe(200);
+		await round();
+		woke = wakeUps(turn.t, mark);
+		expect(woke).toHaveLength(1);
+		expect(String(woke[0]?.body)).toContain("todos terminaron (1 de 1)");
+		// Only a draft, discarded.
+		drain();
+		turn = await managerTurn();
+		d = await turn.send({ to: "arq-b", body: "solo B", type: "ejecucion", joint: true });
+		await turn.end();
+		mark = lastId();
+		await round();
+		expect(waitOf(turn.root).state).toBe("open");
+		expect((await discard((d.json.draft as { id: number }).id)).status).toBe(200);
+		await round();
+		expect(waitOf(turn.root)).toMatchObject({ state: "cancelled" });
+		expect(wakeUps(turn.t, mark)).toEqual([]);
+	});
+
+	it("V5 a live draft whose project leaves the list: confirming is refused, nothing goes, and the wait it held is released", async () => {
+		await setModes({ [PB]: 3 });
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		const d = await turn.send({ to: "arq-b", body: "hacé B", type: "ejecucion", joint: true });
+		await turn.end();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		expect((await setList([PA, PC], [PA, PC])).status).toBe(200);
+		expect(await confirm((d.json.draft as { id: number }).id)).toMatchObject({ status: 409 });
+		expect(
+			count(
+				"SELECT COUNT(*) AS n FROM agent_messages WHERE to_id = 'arq-b' AND root_id = ?",
+				turn.root,
+			),
+		).toBe(0);
+		// A draft whose project left the list no longer holds the wait.
+		await round();
+		expect(waitOf(turn.root).state).not.toBe("open");
+	});
+
+	it("J10 archiving T with the wait open: 409 in-use; the wait cannot be cancelled by the Manager nor the person", async () => {
+		const turn = await managerTurn();
+		const s = await turn.send({ to: "arq-a", body: "A", joint: true });
+		const waitId = (s.json.joint as { waitId: number }).waitId;
+		expect(
+			await call("POST", `/api/acp/waits/${waitId}/cancel`, { token: turn.run.sessionToken }),
+		).toMatchObject({ status: 409, error: "joint-wait" });
+		await turn.end();
+		expect(await call("POST", `/api/acp/waits/${waitId}/cancel`)).toMatchObject({
+			status: 409,
+			error: "joint-wait",
+		});
+		const r = await call("POST", `/api/acp/conversations/${turn.t}/archive`);
+		expect(r).toMatchObject({ status: 409, error: "in-use" });
+		expect(r.json.reasons).toContain("wait-open");
+	});
+
+	it("J12 a result that ends between the close and the block, and one after the wake-up: each reaches the Manager exactly once", async () => {
+		const turn = await managerTurn();
+		const a = await turn.send({ to: "arq-a", body: "A", joint: true });
+		const b = await turn.send({ to: "arq-b", body: "B", joint: true });
+		await turn.end();
+		const mark = lastId();
+		const ra = (await claim("arq-a")) as Claimed;
+		const rb = (await claim("arq-b")) as Claimed;
+		// Closed by the deadline (step 1 only), then A ends, then the pass resumes.
+		db.prepare(
+			"UPDATE external_waits SET state = 'expired', reason = 'deadline', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE kind = 'encargos' AND ref = ?",
+		).run(String(turn.root));
+		await settle("arq-a", ra, "done", "texto-de-A");
+		await round();
+		await settle("arq-b", rb, "done", "texto-de-B");
+		const all = JSON.stringify(managerRows(turn.t).filter((m) => Number(m.id) > mark));
+		expect(all.split("texto-de-A").length - 1).toBe(1);
+		expect(all.split("texto-de-B").length - 1).toBe(1);
+		const woke = wakeUps(turn.t, mark).find((m) => m.from_id === "system");
+		expect(String(woke?.body)).toContain(
+			`#${a.json.id} · terminó después del cierre: te llega aparte.`,
+		);
+		expect(String(woke?.body)).toContain(`#${b.json.id} · sin respuesta`);
+	});
+
+	it("J14 the wake-up with R's budget spent: written anyway and counted; the --again after it is 409 chain-budget", async () => {
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "A", joint: true });
+		await turn.end();
+		const mark = lastId();
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		const spent = await acp.chainRequests(OWNER, turn.root);
+		const prev = acp.config.maxChain;
+		(acp.config as { maxChain: number }).maxChain = spent;
+		try {
+			await round();
+			expect(wakeUps(turn.t, mark)).toHaveLength(1);
+			expect(await acp.chainRequests(OWNER, turn.root)).toBe(spent + 1);
+			const m = (await claim("manager")) as Claimed;
+			expect(
+				await call("POST", "/api/acp/messages", {
+					token: m.sessionToken,
+					body: { to: "arq-a", body: "otra", again: true },
+				}),
+			).toMatchObject({ status: 409, error: "chain-budget" });
+			await settle("manager", m);
+		} finally {
+			(acp.config as { maxChain: number }).maxChain = prev;
+		}
+	});
+
+	it("--within: 5 min to 24 h, only with --joint (400 bad-within); a later send does not move the deadline", async () => {
+		const turn = await managerTurn();
+		for (const bad of [
+			{ joint: true, within: 4 },
+			{ joint: true, within: 1441 },
+			{ within: 30 },
+			{ joint: true, within: "2h" },
+		])
+			expect(
+				await turn.send({ to: "arq-a", body: "x", ...bad }),
+				JSON.stringify(bad),
+			).toMatchObject({ status: 400, error: "bad-within" });
+		const one = await turn.send({ to: "arq-a", body: "A", joint: true, within: 15 });
+		const two = await turn.send({ to: "arq-b", body: "B", joint: true, within: 600 });
+		const [j1, j2] = [one, two].map((r) => r.json.joint as { expiresAt: string });
+		expect(j2?.expiresAt).toBe(j1?.expiresAt);
+		const mins = (Date.parse(String(j1?.expiresAt)) - Date.now()) / 60_000;
+		expect(mins).toBeGreaterThan(14);
+		expect(mins).toBeLessThanOrEqual(15);
+		await turn.end();
+	});
+
+	it("awaitingOwner: an open question in a message of R in A says so on the card; off the list, not in the Manager's read", async () => {
+		const turn = await managerTurn();
+		const s = await turn.send({ to: "arq-a", body: "A", joint: true });
+		await turn.end();
+		const a = (await claim("arq-a")) as Claimed;
+		const q = await call("POST", "/api/acp/runner/questions", {
+			token: runnerToken("arq-a"),
+			body: { messageId: a.id, request: { message: "¿Apruebo?" } },
+		});
+		expect(q.status).toBe(201);
+		const cards = (await call("GET", `/api/acp/conversations/${turn.t}/encargos`)).json
+			.encargos as Array<Record<string, unknown>>;
+		expect(cards.find((e) => e.id === s.json.id)).toMatchObject({
+			awaitingOwner: true,
+			type: "consulta",
+		});
+		expect(waitOf(turn.root).state).toBe("open");
+		expect((await setList([PB, PC], [PB, PC])).status).toBe(200);
+		const mine = (await call("GET", "/api/acp/manager/encargos")).json.encargos as Array<
+			Record<string, unknown>
+		>;
+		expect(mine.find((e) => e.id === s.json.id)).toMatchObject({ awaitingOwner: false });
+		await settle("arq-a", a);
+	});
+
+	it("st send --joint --within and st encargos: the wait and the draft said; --stats counts without text", async () => {
+		await setModes({ [PB]: 3 });
+		const since = new Date().toISOString();
+		const turn = await managerTurn();
+		const sent = await stCli(
+			turn.run.sessionToken,
+			"send",
+			"@arq-a",
+			"--joint",
+			"--within",
+			"30m",
+			"¿estado?",
+		);
+		expect(sent.out, sent.err).toMatch(
+			/mensaje #\d+ para @arq-a: pending .*consulta\) · espera conjunta #\d+ abierta hasta /,
+		);
+		const draft = await stCli(
+			turn.run.sessionToken,
+			"send",
+			"@arq-b",
+			"--type",
+			"ejecucion",
+			"--joint",
+			"hacelo",
+		);
+		expect(draft.out, draft.err).toMatch(
+			/borrador #\d+ de encargo de ejecución para @arq-b .*no salió · espera conjunta #\d+ \(ya abierta: rige su plazo\)/,
+		);
+		const list = await stCli(turn.run.sessionToken, "encargos");
+		expect(list.out).toMatch(
+			/borrador #\d+ de ejecución a @arq-b · Proyecto B · espera la confirmación/,
+		);
+		expect(list.out).toMatch(
+			new RegExp(`espera conjunta #\\d+ del pedido #${turn.root}: abierta hasta`),
+		);
+		const stats = await stCli(turn.run.sessionToken, "encargos", "--stats", "--since", since);
+		expect(stats.out, stats.err).toContain("borradores: 0 confirmados");
+		expect(stats.out).toContain("1 vivos");
+		expect(stats.out).not.toContain("¿estado?");
+		await turn.end();
+	});
+});
+
+// ── 8C.1: vuelta a la imagen de 8C sobre la base en v69 (spec-8c1 §9.5, R1) ──
+
+describe("8C.1 · rollback to 8C's code over the v69 data", () => {
+	// 8C's own statements (origin/main before 8C.1), verbatim where they decide:
+	// what it lets the Manager send, what its expiry closes and how.
+	const sendable8c = (project: string) =>
+		count(
+			`SELECT COUNT(*) AS n FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
+			 WHERE mp.owner_user_id = ? AND mp.project_id = ? AND mp.can_send = 1
+			 AND p.owner_user_id = ? AND p.archived_at IS NULL AND p.kind = 'project'`,
+			OWNER,
+			project,
+			OWNER,
+		);
+
+	it("R1 modes 2 and 3 are off for 8C; a queued consulta still opens no goal (the trigger); a draft is a done row nobody claims; an open wait expires without a delivery", async () => {
+		await setModes({ [PA]: 2, [PB]: 3 });
+		expect([sendable8c(PA), sendable8c(PB)]).toEqual([0, 0]);
+		const turn = await managerTurn();
+		await turn.send({ to: "arq-a", body: "consulta", joint: true });
+		await turn.send({ to: "arq-b", body: "hacé", type: "ejecucion" });
+		await turn.end();
+		// The goal's refusal is in the data: an INSERT as 8C's tasks.create writes it.
+		expect(() =>
+			db
+				.prepare(
+					"INSERT INTO tasks (owner_user_id, project_id, type, title, origin_key, origin_message_id, created_by, updated_by) VALUES (?, ?, 'epic', 'g', ?, ?, 'arq-a', 'arq-a')",
+				)
+				.run(OWNER, PA, `m:${turn.root}`, turn.root),
+		).toThrow(/encargo-no-implementation/);
+		// The draft: nothing of it is queued for anyone.
+		expect(await claim("arq-b")).toBeNull();
+		// 8C's expiry closes every kind but 'at' and 'digest', delivery decided by the
+		// personal space's mode ('off'): suppressed, never delivered by its generic pass.
+		db.prepare(
+			"UPDATE external_waits SET expires_at = '2000-01-01T00:00:00.000Z' WHERE kind = 'encargos' AND ref = ?",
+		).run(String(turn.root));
+		db.prepare(
+			`UPDATE external_waits SET state = 'expired', outcome = 'timeout', closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+				delivery = CASE WHEN EXISTS (SELECT 1 FROM automation_stop) THEN 'stopped'
+					WHEN (SELECT p.automation FROM projects p WHERE p.project_id = external_waits.project_id) = 'active' THEN NULL ELSE 'suppressed' END
+			 WHERE state = 'open' AND kind NOT IN ('at', 'digest') AND expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+		).run();
+		expect(waitOf8c(turn.root)).toMatchObject({ state: "expired", delivery: "suppressed" });
+		// What ends after it comes back one by one, as in 8C.
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "A");
+		expect(managerRows(turn.t).some((m) => m.kind === "reply")).toBe(true);
+	});
+});
+const waitOf8c = (root: number) =>
+	db
+		.prepare("SELECT * FROM external_waits WHERE kind = 'encargos' AND ref = ?")
+		.get(String(root)) as Record<string, unknown>;

@@ -167,7 +167,7 @@ vi.mock("../db.js", async (orig) => {
 		dbQuery: async (sql: string, params: unknown[] = []) => {
 			if (
 				captured &&
-				/^\s*(SELECT|WITH|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c|INSERT OR IGNORE INTO agent_messages \(owner_user_id, from_id, to_id, kind, body, state, project_id, depth,\s+client_id, root_id|UPDATE agent_messages SET state = 'failed',\s+note = (?:'manager-revoked'|CASE WHEN EXISTS \(SELECT 1 FROM manager_projects))/i.test(
+				/^\s*(SELECT|WITH|DELETE|INSERT INTO task_events|UPDATE agent_messages SET state = 'running|UPDATE agent_messages INDEXED BY|UPDATE conversations AS c|INSERT OR IGNORE INTO agent_messages \(owner_user_id, from_id, to_id, kind, body, state, project_id, depth,\s+client_id, root_id|UPDATE agent_messages SET state = 'failed',\s+note = (?:'manager-revoked'|CASE WHEN NOT EXISTS \(SELECT 1 FROM manager_projects))/i.test(
 					sql,
 				)
 			)
@@ -10296,6 +10296,7 @@ describe("8C base (v68): a Manager's request's way back, its topic, a goal per r
 				rootId: root,
 				conversationId: topic.id,
 				again: false,
+				type: "consulta" as const,
 			};
 			sent = await acp.managerSend({
 				...m,

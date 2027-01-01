@@ -30,6 +30,9 @@ export const STORED_WAIT_KINDS = [
 	// by its own route — never declared by an agent (not in WAIT_KINDS).
 	"digest",
 	"at",
+	// 8C.1 (spec-8c1 §3.2): a person's request's joint wait, opened by the
+	// Manager's `st send --joint` (acp/encargoWaits.ts), never declarable.
+	"encargos",
 ] as const;
 export type WaitKind = (typeof STORED_WAIT_KINDS)[number];
 

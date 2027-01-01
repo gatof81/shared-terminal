@@ -2103,6 +2103,8 @@ export interface AcpMessage {
 	conversation_id?: string | null;
 	/** A Manager's request (v68): the person's conversation its reply goes back to. */
 	reply_conversation_id?: string | null;
+	/** A Manager's request (v69, 8C.1): consulta | propuesta | ejecucion; null = a notice or one of 8C. */
+	request_type?: "consulta" | "propuesta" | "ejecucion" | null;
 	/** Sent to the whole team ("Todo el equipo"): 1 on each row of that post. */
 	team?: number | null;
 	/** An `uncertain` run the person marked reviewed ("Dar por revisada"). */

@@ -35,8 +35,12 @@ import {
 	ClientIdConflictError,
 	CONTEXT_RE,
 	ConversationArchivedError,
+	ENCARGO_TYPES,
+	type EncargoType,
 	effortOf,
+	encargoNoImplementation,
 	MAX_SLOTS,
+	type ManagerMode,
 	type MessageRow,
 	ofAgentLife,
 	sessionKey,
@@ -55,13 +59,20 @@ import {
 	type Recipients,
 } from "../acp/conversations.js";
 import { Digests } from "../acp/digest.js";
+import {
+	EncargoWaits,
+	encargoWaitView,
+	JOINT_DEFAULT_MIN,
+	JOINT_MAX,
+	JOINT_MIN,
+} from "../acp/encargoWaits.js";
 import { ExternalWaits, WaitError } from "../acp/externalWaits.js";
 import { AcpKnowledge, knowledgeListView } from "../acp/knowledge.js";
 import { deleteManagerMemory, type MemoryDisk } from "../acp/managerMemory.js";
 import { profileConflict, profilePatchOf } from "../acp/managerProfile.js";
 import { purgeEntries } from "../acp/managerPurge.js";
 import { type ManagerMemoryFiles, resetManager } from "../acp/managerReset.js";
-import { managerSend, managerShapeRefusal } from "../acp/managerSend.js";
+import { confirmDraft, managerSend, managerShapeRefusal } from "../acp/managerSend.js";
 import { MAX_MESSAGE_TEMPLATES, MessageTemplates } from "../acp/messageTemplates.js";
 import { AcpMetrics, isWindow, TZ_MAX, TZ_MIN } from "../acp/metrics.js";
 import {
@@ -323,7 +334,11 @@ export function buildAcpRouter({
 				: null,
 			// 8C §4.2: a Manager's request, for the header's mark. Not a notice:
 			// nobody waits for its text.
-			encargo: msg.kind === "request" && msg.reply_conversation_id !== null && !msg.notice,
+			// 8C.1: its type (a runner of 8C reads any truthy value as 8C's line); `true` = a request of 8C.
+			encargo:
+				msg.kind === "request" && msg.reply_conversation_id !== null && !msg.notice
+					? (msg.request_type ?? true)
+					: false,
 			sessionToken: acp.tokenFor(agent.agent_id, sessionKey(msg)),
 			task: msg.task_id === null ? null : await acp.taskHeader(agent.owner_user_id, msg.task_id),
 			alsoRunning: running.others,
@@ -660,6 +675,33 @@ export function buildAcpRouter({
 					return void res.status(400).json({ error: "bad-client-id" });
 				if (notice !== undefined && notice !== null && typeof notice !== "boolean")
 					return void res.status(400).json({ error: "bad-notice" });
+				// 8C.1: what it asks (a consulta by default), and R's joint wait. A
+				// notice has no answer: neither a type nor a wait.
+				const type = raw.type ?? null;
+				if (
+					(type !== null && !(ENCARGO_TYPES as readonly unknown[]).includes(type)) ||
+					(notice === true && type !== null)
+				)
+					return void res
+						.status(400)
+						.json({ error: "bad-type", allowed: ENCARGO_TYPES, notice: notice === true });
+				if (
+					(raw.joint !== undefined && typeof raw.joint !== "boolean") ||
+					(notice === true && raw.joint === true)
+				)
+					return void res.status(400).json({ error: "bad-joint" });
+				const within = raw.within ?? null;
+				if (
+					within !== null &&
+					(raw.joint !== true ||
+						typeof within !== "number" ||
+						!Number.isInteger(within) ||
+						within < JOINT_MIN ||
+						within > JOINT_MAX)
+				)
+					return void res
+						.status(400)
+						.json({ error: "bad-within", min: JOINT_MIN, max: JOINT_MAX, unit: "minutes" });
 				const r = await managerSend({ acp, conversations }, acp.current(c.agent), c.key, {
 					to,
 					project: raw.project,
@@ -667,6 +709,9 @@ export function buildAcpRouter({
 					notice: notice === true,
 					again: raw.again === true,
 					clientId: typeof clientId === "string" ? clientId : null,
+					type: notice === true ? null : ((type as EncargoType | null) ?? "consulta"),
+					jointMinutes:
+						raw.joint === true ? ((within as number | null) ?? JOINT_DEFAULT_MIN) : null,
 				});
 				return void res.status(r.status).json(r.body);
 			}
@@ -999,6 +1044,14 @@ export function buildAcpRouter({
 			if (c.kind === "agent") {
 				const running = await acting(res, c);
 				if (!running) return;
+				// 8C.1 §2.3: a consulta or a propuesta of the Manager opens no work.
+				// In code only (v69's trigger covers the goal): lost under a rollback.
+				const restricted = await acp.encargoRestriction(
+					owner,
+					running.root_id ?? running.id,
+					c.agent.project_id as string,
+				);
+				if (restricted) return void res.status(409).json(encargoNoImplementation(restricted));
 				origin = running.conversation_id;
 			} else if (conversationId !== undefined && conversationId !== null) {
 				const conv =
@@ -1641,14 +1694,37 @@ export function buildAcpRouter({
 				return void res.status(400).json({ error: "bad-id" });
 			const project = typeof q.project === "string" && q.project ? q.project : null;
 			res.setHeader("Cache-Control", "no-store");
-			res.json(
-				await acp.managerEncargos(owner, manager.name, {
-					state: state as "open" | "done" | "failed" | "cancelled" | null,
-					project,
-					root,
-					before,
-				}),
-			);
+			const page = await acp.managerEncargos(owner, manager.name, {
+				state: state as "open" | "done" | "failed" | "cancelled" | null,
+				project,
+				root,
+				before,
+			});
+			// 8C.1: with the first page, its live drafts and its open joint waits.
+			if (before !== null) return void res.json(page);
+			res.json({
+				...page,
+				drafts: await acp.liveDrafts(owner, manager.name),
+				waits: (await new EncargoWaits(acp).openOfManager(manager)).map(encargoWaitView),
+			});
+		}),
+	);
+
+	// GET /manager/encargos/stats?since=<ISO date> — the 8C.1 pilot's numbers
+	// (§9.2): counts only, never a text. The person, or the Manager to tell her.
+	router.get(
+		"/manager/encargos/stats",
+		wrap(async (req, res) => {
+			const c = caller(res);
+			if (c.kind === "agent" && acp.current(c.agent).profile !== "manager")
+				return void res.status(403).json({ error: "manager-only" });
+			const owner = ownerOf(c);
+			const manager = c.kind === "agent" ? acp.current(c.agent) : await acp.managerOf(owner);
+			if (!manager) return void res.status(404).json({ error: "no-manager" });
+			const since = typeof req.query.since === "string" ? Date.parse(req.query.since) : Number.NaN;
+			if (Number.isNaN(since)) return void res.status(400).json({ error: "bad-since" });
+			res.setHeader("Cache-Control", "no-store");
+			res.json(await new EncargoWaits(acp).stats(manager, new Date(since).toISOString()));
 		}),
 	);
 
@@ -1658,23 +1734,43 @@ export function buildAcpRouter({
 	// same 404 as one that does not exist for an archived, personal or foreign
 	// one. `sendProjectIds` (8C §4.10): of those, the ones the Manager may also
 	// ask for work — a subset, absent = nobody gains or loses it; what turning
-	// it off leaves queued fails (AcpAgents.revokeManagerRequests).
+	// it off leaves queued fails (AcpAgents.revokeManagerRequests). `modes`
+	// (8C.1 §2.3): {projectId: 0|2|3}, only of `projectIds`.
 	router.put(
 		"/manager/projects",
 		wrap(async (req, res) => {
 			const owner = ownerOnly(res);
 			if (!owner) return;
-			const b = (req.body ?? {}) as { projectIds?: unknown; sendProjectIds?: unknown };
+			const b = (req.body ?? {}) as {
+				projectIds?: unknown;
+				sendProjectIds?: unknown;
+				modes?: unknown;
+			};
 			const idList = (v: unknown): v is string[] =>
 				Array.isArray(v) &&
 				v.length <= 200 &&
 				v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64);
 			const ids = b.projectIds;
 			const send = b.sendProjectIds ?? null;
+			const modes = b.modes ?? null;
 			if (!idList(ids) || (send !== null && (!idList(send) || send.some((x) => !ids.includes(x)))))
 				return void res.status(400).json({ error: "bad-projects" });
+			if (
+				modes !== null &&
+				(typeof modes !== "object" ||
+					Array.isArray(modes) ||
+					Object.entries(modes).some(([k, v]) => !ids.includes(k) || ![0, 2, 3].includes(v)))
+			)
+				return void res.status(400).json({ error: "bad-projects", modes: [0, 2, 3] });
 			if (!(await acp.managerOf(owner))) return void res.status(404).json({ error: "no-manager" });
-			if (!(await acp.setManagerProjects(owner, ids, send)))
+			if (
+				!(await acp.setManagerProjects(
+					owner,
+					ids,
+					send,
+					modes as Record<string, ManagerMode> | null,
+				))
+			)
 				return void res.status(404).json({ error: "project-not-found" });
 			res.json({ projects: await acp.managerProjects(owner) });
 		}),
@@ -2380,7 +2476,57 @@ export function buildAcpRouter({
 		ownerRoute(async (owner, req, res) => {
 			const rows = await acp.encargosOf(owner, req.params.id);
 			if (!rows) return void res.status(404).json({ error: "conversation-not-found" });
-			res.json({ encargos: rows });
+			// 8C.1: its drafts and its joint waits (the line over a request's cards).
+			res.json({
+				encargos: rows,
+				drafts: await acp.draftsOf(owner, req.params.id),
+				waits: (await new EncargoWaits(acp).ofConversation(owner, req.params.id)).map(
+					encargoWaitView,
+				),
+			});
+		}),
+	);
+
+	// POST /conversations/:id/encargos/wake {rootId} — «Consolidar ahora» (8C.1
+	// §3.3): closes that request's joint wait with what there is and wakes the
+	// Manager now. The person's only. Twice: the same closed wait, one wake-up.
+	router.post(
+		"/conversations/:id/encargos/wake",
+		ownerRoute(async (owner, req, res) => {
+			const rootId = Number(req.body?.rootId);
+			if (!Number.isSafeInteger(rootId) || rootId < 1)
+				return void res.status(400).json({ error: "bad-root" });
+			const w = await new EncargoWaits(acp).consolidate(owner, req.params.id, rootId);
+			if (!w) return void res.status(404).json({ error: "wait-not-found" });
+			res.json({ wait: encargoWaitView(w) });
+		}),
+	);
+
+	// POST /encargos/:id/confirm | /encargos/:id/discard — the person's «Enviar»
+	// and «Descartar» on a draft of an execution request (8C.1 §2.3). Nobody
+	// else: the Manager wrote it and may not send it.
+	router.post(
+		"/encargos/:id/confirm",
+		ownerRoute(async (owner, req, res) => {
+			const id = Number(req.params.id);
+			if (!Number.isSafeInteger(id) || id < 1)
+				return void res.status(404).json({ error: "draft-not-found" });
+			const r = await confirmDraft({ acp, conversations }, owner, id);
+			res.status(r.status).json(r.body);
+		}),
+	);
+	router.post(
+		"/encargos/:id/discard",
+		ownerRoute(async (owner, req, res) => {
+			const id = Number(req.params.id);
+			const d = Number.isSafeInteger(id) ? await acp.draft(owner, id) : null;
+			if (!d) return void res.status(404).json({ error: "draft-not-found" });
+			if (await acp.discardDraft(owner, id))
+				return void res.json({ draft: await acp.draft(owner, id) });
+			const now = await acp.draft(owner, id);
+			if (now?.state === "discarded" || now?.state === "replaced")
+				return void res.json({ draft: now });
+			res.status(409).json({ error: "draft-not-live", state: now?.state ?? d.state });
 		}),
 	);
 

@@ -23,6 +23,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { isBootstrapPending } from "../bootstrapHold.js";
 import { dbQuery } from "../db.js";
+import { parseDbUtc } from "../dbTime.js";
 import type { AgentLifecycleHooks, DockerManager } from "../dockerManager.js";
 import { intFromEnv } from "../envInt.js";
 import { logger } from "../logger.js";
@@ -282,6 +283,8 @@ export interface MessageRow {
 	conversation_id: string | null;
 	/** A Manager's request (v68): the person's conversation (T) its reply goes back to; NULL = its own. */
 	reply_conversation_id: string | null;
+	/** A Manager's request (v69, 8C.1): what it asks; NULL = a notice, 8C's, or not a Manager's request. */
+	request_type: EncargoType | null;
 	/** 1 = the person sent it to "the whole team" (one row per agent, resolved at send). */
 	team: number;
 	/** The person reviewed this `uncertain` run without requeueing it (v27). */
@@ -689,6 +692,37 @@ const ACTIVITY_MAX = 500;
  * Manager and a team before the chain's round budget does.
  */
 export const MANAGER_REQUESTS_MAX = 5;
+/** What a Manager's request asks (8C.1 §2.1); `st send` without `--type` is a `consulta`. */
+export const ENCARGO_TYPES = ["consulta", "propuesta", "ejecucion"] as const;
+export type EncargoType = (typeof ENCARGO_TYPES)[number];
+/**
+ * A project's mode on the Manager's list (8C.1 §2.3), in `manager_projects.can_send`:
+ * 0 «Solo lee», 2 «Consulta y pide propuestas», 3 «También encarga ejecución, con
+ * tu confirmación». 1 is 8C's «puede encargarle trabajo», read as 2 and never
+ * written: 8C's code asks only where it is 1, so a rollback reads 2 and 3 as off.
+ */
+export type ManagerMode = 0 | 2 | 3;
+const modeOf = (canSend: number): ManagerMode => (canSend === 3 ? 3 : canSend > 0 ? 2 : 0);
+/** SQL over `manager_projects mp`: the Manager may send there at all (8C.1 reads 8C's 1 as 2). */
+const MP_SENDS = "mp.can_send IN (1, 2, 3)";
+/** 409 `encargo-no-implementation` (8C.1 §2.3): a goal or a new work under a consulta or propuesta. */
+export const encargoNoImplementation = (type: "consulta" | "propuesta") => ({
+	error: "encargo-no-implementation",
+	type,
+	message: `esto es una ${type} del Manager: respondé con tu texto; si hace falta implementar, decilo y lo decide la persona. No podés abrir un objetivo ni un trabajo nuevo por este pedido.`,
+});
+/** A draft of an execution request waits this long for the person (8C.1 §2.3). */
+export const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+/**
+ * The Manager's request `m` is under an open joint wait of its root (8C.1
+ * §3.3): v69's reply trigger holds the same condition, written out there.
+ */
+const ENCARGO_HELD = (
+	m: string,
+) => `${m}.reply_conversation_id IS NOT NULL AND EXISTS (SELECT 1 FROM external_waits w
+		WHERE w.owner_user_id = ${m}.owner_user_id AND w.state = 'open' AND w.kind = 'encargos'
+		AND w.agent_id = (SELECT a.agent_id FROM acp_agents a WHERE a.owner_user_id = ${m}.owner_user_id AND a.name = ${m}.from_id)
+		AND w.ref = CAST(${m}.root_id AS TEXT))`;
 /** Agent → agent hops allowed below one person's message (ACP_MAX_DEPTH). */
 const DEFAULT_MAX_DEPTH = 6;
 
@@ -700,7 +734,14 @@ const MANAGER_ENCARGOS_PAGE = 50;
 const ENCARGO_RESULT_MAX = 600;
 const ENCARGO_COLUMNS = `m.id, m.root_id, m.to_id, m.project_id, p.name AS project_name, m.conversation_id,
 	x.title AS conversation_title, m.body, m.notice, m.state, m.note, m.cancelled_at, m.created_at, m.finished_at,
-	m.result_text, m.reply_conversation_id, t.title AS origin_title, o.created_at AS origin_at`;
+	m.result_text, m.reply_conversation_id, t.title AS origin_title, o.created_at AS origin_at, m.request_type,
+	-- 8C.1 §9.3: an open question to the person in a message of this root in this
+	-- project — the team waits for her, not for the Manager. By the root's index,
+	-- then each message's questions by theirs.
+	EXISTS (SELECT 1 FROM agent_messages q0 INDEXED BY idx_agent_messages_root
+		CROSS JOIN agent_questions q ON q.owner_user_id = q0.owner_user_id AND q.message_id = q0.id
+		WHERE q0.owner_user_id = m.owner_user_id AND q0.root_id = m.root_id AND q0.project_id = m.project_id
+		AND q.state = 'open') AS awaiting_owner`;
 // Each by its primary key: the project, X, T and the person's message.
 const ENCARGO_JOINS = `LEFT JOIN projects p ON p.project_id = m.project_id AND p.owner_user_id = m.owner_user_id
 	LEFT JOIN conversations x ON x.id = m.conversation_id AND x.owner_user_id = m.owner_user_id
@@ -725,6 +766,8 @@ interface EncargoRow {
 	reply_conversation_id: string;
 	origin_title: string | null;
 	origin_at: string | null;
+	request_type: EncargoType | null;
+	awaiting_owner: number;
 }
 /** A Manager's request as its card and `st encargos` read it (8C §4.7). */
 export interface EncargoView {
@@ -751,6 +794,69 @@ export interface EncargoView {
 	resultText: string | null;
 	/** Where it came from: the person's conversation T and her message's time. */
 	origin: { conversationId: string; title: string | null; at: string | null };
+	/** 8C.1: what it asks; null = a notice or a request of 8C. */
+	type: EncargoType | null;
+	/** 8C.1 §9.3: the team asked the person something and waits for her; false off the list. */
+	awaitingOwner: boolean;
+}
+/** What a draft's confirmation sends (its `wait_json`, with `kind: 'encargo-draft'`). */
+export interface DraftSpec {
+	to: string;
+	projectId: string;
+	projectName: string;
+	type: "ejecucion";
+	body: string;
+	/** The Manager's turn it was written in: the request goes out with its depth + 1. */
+	turnId: number;
+	depth: number;
+	again: boolean;
+	/** It was sent with `--joint` (the wait is R's, not the draft's). */
+	joint: boolean;
+}
+export type DraftState = "live" | "confirmed" | "discarded" | "replaced" | "expired";
+export interface DraftView extends DraftSpec {
+	id: number;
+	rootId: number;
+	conversationId: string | null;
+	state: DraftState;
+	/** The request its confirmation wrote. */
+	confirmedId: number | null;
+	createdAt: string;
+	expiresAt: string;
+}
+interface DraftRow {
+	id: number;
+	root_id: number;
+	conversation_id: string | null;
+	wait_json: string;
+	note: string | null;
+	created_at: string;
+	confirmed_id: number | null;
+}
+const DRAFT_COLUMNS = `d.id, d.root_id, d.conversation_id, d.wait_json, d.note, d.created_at,
+	(SELECT c.id FROM agent_messages c WHERE c.owner_user_id = d.owner_user_id AND c.client_id = 'draft:' || d.id) AS confirmed_id`;
+function draftView(x: DraftRow): DraftView {
+	const spec = JSON.parse(x.wait_json) as DraftSpec & { kind?: string };
+	const { kind: _kind, ...rest } = spec;
+	const expires = parseDbUtc(x.created_at).getTime() + DRAFT_TTL_MS;
+	const state: DraftState =
+		x.confirmed_id !== null
+			? "confirmed"
+			: x.note === "discarded" || x.note === "replaced"
+				? x.note
+				: Date.now() >= expires
+					? "expired"
+					: "live";
+	return {
+		...rest,
+		id: x.id,
+		rootId: x.root_id,
+		conversationId: x.conversation_id,
+		state,
+		confirmedId: x.confirmed_id,
+		createdAt: x.created_at,
+		expiresAt: new Date(expires).toISOString(),
+	};
 }
 function encargoView(x: EncargoRow, content: boolean): EncargoView {
 	const result = content ? x.result_text : null;
@@ -775,6 +881,8 @@ function encargoView(x: EncargoRow, content: boolean): EncargoView {
 				? `${[...result].slice(0, ENCARGO_RESULT_MAX - 1).join("")}…`
 				: result,
 		origin: { conversationId: x.reply_conversation_id, title: x.origin_title, at: x.origin_at },
+		type: x.request_type,
+		awaitingOwner: content && x.awaiting_owner === 1,
 	};
 }
 
@@ -1795,7 +1903,7 @@ export class AcpAgents {
 		}
 	}
 
-	private async topicLive(ownerUserId: string, conversationId: string): Promise<boolean> {
+	async topicLive(ownerUserId: string, conversationId: string): Promise<boolean> {
 		const r = await dbQuery<{ n: number }>(
 			"SELECT COUNT(*) AS n FROM conversations WHERE id = ? AND owner_user_id = ? AND archived_at IS NULL",
 			[conversationId, ownerUserId],
@@ -2091,11 +2199,12 @@ export class AcpAgents {
 
 	/**
 	 * The projects on the owner's Manager list that are still live and common, by
-	 * name; `canSend`: the Manager may also ask it for work (8C §4.10, off by default).
+	 * name; `mode` (8C.1 §2.3, «Solo lee» by default) and `canSend`, true in
+	 * modes 2 and 3 — what 8C's interface still reads.
 	 */
 	async managerProjects(
 		ownerUserId: string,
-	): Promise<Array<{ projectId: string; name: string; canSend: boolean }>> {
+	): Promise<Array<{ projectId: string; name: string; mode: ManagerMode; canSend: boolean }>> {
 		const r = await dbQuery<{ project_id: string; name: string; can_send: number }>(
 			`SELECT p.project_id, p.name, mp.can_send FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
 			 WHERE mp.owner_user_id = ?1 AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'
@@ -2105,7 +2214,8 @@ export class AcpAgents {
 		return r.results.map((x) => ({
 			projectId: x.project_id,
 			name: x.name,
-			canSend: x.can_send === 1,
+			mode: modeOf(x.can_send),
+			canSend: x.can_send > 0,
 		}));
 	}
 
@@ -2124,8 +2234,15 @@ export class AcpAgents {
 	async setManagerProjects(
 		ownerUserId: string,
 		ids: string[],
-		/** 8C §4.10: who of `ids` may be asked for work; absent = nobody gains or loses it. */
+		/**
+		 * 8C's interface (§4.10): who of `ids` may be asked; absent = nobody
+		 * gains or loses it. What it names keeps a 2 or a 3 and goes from 0 to
+		 * 2 — never to 3 —, what it leaves out goes to 0: a tab of 8C sends the
+		 * whole list it read, so it does not lower a 3 it shows on (8C.1 V7).
+		 */
 		sendIds: string[] | null = null,
+		/** 8C.1: each project's mode, by id (only of `ids`); absent = unchanged. */
+		modes: Record<string, ManagerMode> | null = null,
 	): Promise<boolean> {
 		const want = JSON.stringify([...new Set(ids)]);
 		const live = `p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project'`;
@@ -2149,9 +2266,16 @@ export class AcpAgents {
 		// and came back is a new row, so it starts off too.
 		if (sendIds !== null)
 			await dbQuery(
-				`UPDATE manager_projects SET can_send = (project_id IN (SELECT value FROM json_each(?2)))
-				 WHERE owner_user_id = ?1 AND can_send IS NOT (project_id IN (SELECT value FROM json_each(?2)))`,
+				`UPDATE manager_projects SET can_send = CASE WHEN project_id IN (SELECT value FROM json_each(?2))
+					THEN CASE WHEN can_send = 3 THEN 3 ELSE 2 END ELSE 0 END
+				 WHERE owner_user_id = ?1`,
 				[ownerUserId, JSON.stringify([...new Set(sendIds)])],
+			);
+		if (modes !== null)
+			await dbQuery(
+				`UPDATE manager_projects SET can_send = (SELECT j.value FROM json_each(?2) j WHERE j.key = manager_projects.project_id)
+				 WHERE owner_user_id = ?1 AND project_id IN (SELECT key FROM json_each(?2))`,
+				[ownerUserId, JSON.stringify(modes)],
 			);
 		// After the rows changed (CX §3.3): a send that lands from now on is refused
 		// by its own INSERT, and what landed before is failed here.
@@ -2174,8 +2298,9 @@ export class AcpAgents {
 	 *   is the person's. Only a reply proper (`note` NULL): an unfinished notice
 	 *   carries nothing of the project.
 	 * - A request still in the queue fails — `manager-revoked` off the list,
-	 *   `manager-send-off` with asking turned off — and tells the Manager in T
-	 *   (noticeUnfinished: ids and names, nothing of the project).
+	 *   `manager-send-off` with asking turned off, `manager-execution-off` an
+	 *   execution whose project left mode 3 (8C.1 §2.3) — and tells the Manager
+	 *   in T (noticeUnfinished: ids and names, nothing of the project).
 	 * - A running one is left to end: revoking does not cancel a team's work.
 	 *   Off the list, its reply is not written (the reply trigger, v68); with
 	 *   asking merely off, it is.
@@ -2195,11 +2320,13 @@ export class AcpAgents {
 		for (const m of replies.results) this.published(m);
 		const queued = await dbQuery<MessageRow>(
 			`UPDATE agent_messages SET state = 'failed',
-				note = CASE WHEN ${listed("agent_messages.project_id")} THEN 'manager-send-off' ELSE 'manager-revoked' END,
+				note = CASE WHEN NOT ${listed("agent_messages.project_id")} THEN 'manager-revoked'
+					WHEN NOT ${listed("agent_messages.project_id", ` AND ${MP_SENDS}`)} THEN 'manager-send-off'
+					ELSE 'manager-execution-off' END,
 				finished_at = ${NOW}
 			 WHERE id IN (SELECT r.id FROM agent_messages r INDEXED BY idx_agent_messages_reply_conv
 				WHERE r.owner_user_id = ?1 AND r.reply_conversation_id IS NOT NULL AND r.kind = 'request'
-				AND r.state = 'pending' AND NOT ${listed("r.project_id", " AND mp.can_send = 1")})
+				AND r.state = 'pending' AND NOT ${listed("r.project_id", ` AND ${MP_SENDS} AND (r.request_type IS NOT 'ejecucion' OR mp.can_send = 3)`)})
 			 RETURNING *`,
 			[ownerUserId],
 		);
@@ -2342,15 +2469,23 @@ export class AcpAgents {
 		replyConversationId: string;
 		notice: boolean;
 		again: boolean;
+		/** NULL only for a notice (8C.1 §2.1). */
+		type: EncargoType | null;
+		/** The person confirming this draft (8C.1 §2.3): written only while it is live. */
+		draftId?: number | null;
 	}): Promise<MessageRow | null> {
 		const body = await redactSecrets(m.ownerUserId, m.body);
 		const r = await dbQuery<MessageRow>(
 			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, depth,
-				client_id, root_id, conversation_id, notice, reply_conversation_id)
-			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11
+				client_id, root_id, conversation_id, notice, reply_conversation_id, request_type)
+			 SELECT ?1, ?2, ?3, 'request', ?4, 'pending', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?14
 			 WHERE EXISTS (SELECT 1 FROM manager_projects mp CROSS JOIN projects p ON p.project_id = mp.project_id
-				WHERE mp.owner_user_id = ?1 AND mp.project_id = ?5 AND mp.can_send = 1
+				WHERE mp.owner_user_id = ?1 AND mp.project_id = ?5 AND ${MP_SENDS}
+				AND (?14 IS NOT 'ejecucion' OR mp.can_send = 3)
 				AND p.owner_user_id = ?1 AND p.archived_at IS NULL AND p.kind = 'project')
+			 -- A draft's confirmation: never after «Descartar», a newer draft or its 24 h (V6).
+			 AND (?15 IS NULL OR EXISTS (SELECT 1 FROM agent_messages d WHERE d.id = ?15 AND d.owner_user_id = ?1
+				AND d.note IS NULL AND d.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${DRAFT_TTL_MS / 1000} seconds')))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = ?1 AND a.name = ?3 AND a.project_id = ?5)
 			 AND EXISTS (SELECT 1 FROM conversations cv WHERE cv.id = ?9 AND cv.owner_user_id = ?1
 				AND cv.project_id = ?5 AND cv.archived_at IS NULL)
@@ -2374,6 +2509,8 @@ export class AcpAgents {
 				m.replyConversationId,
 				m.again ? 1 : 0,
 				MANAGER_REQUESTS_MAX,
+				m.type,
+				m.draftId ?? null,
 			],
 		);
 		return this.published(r.results[0]);
@@ -2393,8 +2530,9 @@ export class AcpAgents {
 		rootId: number;
 		conversationId: string;
 		again: boolean;
+		type: EncargoType | null;
 	}): Promise<
-		| { reason: "gone" | "send-off" | "too-many" | "archived" }
+		| { reason: "gone" | "send-off" | "execution-off" | "too-many" | "archived" }
 		| { reason: "already"; last: MessageRow }
 	> {
 		const r = await dbQuery<{ can_send: number | null; member: number; live: number }>(
@@ -2407,7 +2545,8 @@ export class AcpAgents {
 		);
 		const s = r.results[0];
 		if (!s || s.can_send === null || !s.member) return { reason: "gone" };
-		if (s.can_send !== 1) return { reason: "send-off" };
+		if (modeOf(s.can_send) === 0) return { reason: "send-off" };
+		if (m.type === "ejecucion" && s.can_send !== 3) return { reason: "execution-off" };
 		const prior = (await this.managerRequestsOf(m.ownerUserId, m.from, m.rootId)).filter(
 			(x) => x.project_id === m.projectId,
 		);
@@ -2415,6 +2554,199 @@ export class AcpAgents {
 		if (last && !m.again) return { reason: "already", last };
 		if (prior.length >= MANAGER_REQUESTS_MAX) return { reason: "too-many" };
 		return { reason: "archived" };
+	}
+
+	// ── Drafts of an execution request (8C.1 §2.3) ───────────────────────────
+
+	/**
+	 * Writes the draft of an execution request into T: a row of Shared Terminal
+	 * to the Manager born `done` (like writeDone's), its root R, with what the
+	 * confirmation sends in `wait_json`. Nothing reaches the project. One live
+	 * draft per root and project: a new one marks the one before `replaced`
+	 * (a confirmed one stays confirmed). `clientId` makes the same command in
+	 * the same turn find this row again.
+	 */
+	async writeDraft(d: {
+		ownerUserId: string;
+		manager: string;
+		spaceId: string;
+		conversationId: string;
+		rootId: number;
+		clientId: string;
+		draft: DraftSpec;
+	}): Promise<MessageRow> {
+		const body = await redactSecrets(d.ownerUserId, d.draft.body);
+		const spec: DraftSpec = { ...d.draft, body };
+		const text = `Encargo de ejecución para «${spec.projectName}» (@${spec.to}), espera tu confirmación:\n\n${body}`;
+		const r = await dbQuery<MessageRow>(
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, client_id,
+				conversation_id, root_id, wait_json, result_text, started_at, finished_at)
+			 SELECT ?1, 'system', ?2, 'request', 'Borrador de encargo', 'done', ?3, ?4, cv.id, ?6, ?7, ?8, ${NOW}, ${NOW}
+			 FROM conversations cv WHERE cv.id = ?5 AND cv.owner_user_id = ?1 AND cv.archived_at IS NULL
+			 RETURNING *`,
+			[
+				d.ownerUserId,
+				d.manager,
+				d.spaceId,
+				d.clientId,
+				d.conversationId,
+				d.rootId,
+				JSON.stringify({ kind: "encargo-draft", ...spec }),
+				text,
+			],
+		);
+		const row =
+			r.results[0] ??
+			(
+				await dbQuery<MessageRow>(
+					"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
+					[d.ownerUserId, d.clientId, d.manager],
+				)
+			).results[0];
+		if (!row) throw new ConversationArchivedError(d.conversationId);
+		if (!r.results[0]) return row;
+		this.published(row);
+		const older = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET note = 'replaced'
+			 WHERE id IN (SELECT x.id FROM agent_messages x INDEXED BY idx_agent_messages_root
+				WHERE x.owner_user_id = ?1 AND x.root_id = ?2 AND x.from_id = 'system' AND x.to_id = ?3 AND x.id <> ?4
+				AND x.note IS NULL AND json_extract(x.wait_json, '$.kind') = 'encargo-draft'
+				AND json_extract(x.wait_json, '$.projectId') = ?5
+				AND NOT EXISTS (SELECT 1 FROM agent_messages c WHERE c.owner_user_id = ?1 AND c.client_id = 'draft:' || x.id))
+			 RETURNING *`,
+			[d.ownerUserId, d.rootId, d.manager, row.id, spec.projectId],
+		);
+		for (const m of older.results) this.published(m);
+		return row;
+	}
+
+	/** A draft by its id, with its state now; null = not a draft of this owner. */
+	async draft(ownerUserId: string, id: number): Promise<DraftView | null> {
+		const r = await dbQuery<DraftRow>(
+			`SELECT ${DRAFT_COLUMNS} FROM agent_messages d
+			 WHERE d.id = ?1 AND d.owner_user_id = ?2 AND d.from_id = 'system' AND d.kind = 'request'
+			 AND json_extract(d.wait_json, '$.kind') = 'encargo-draft'`,
+			[id, ownerUserId],
+		);
+		return r.results[0] ? draftView(r.results[0]) : null;
+	}
+
+	/** The drafts under one root (the joint wait's pass and its block), by idx_agent_messages_root. */
+	async draftsOfRoot(ownerUserId: string, manager: string, rootId: number): Promise<DraftView[]> {
+		const r = await dbQuery<DraftRow>(
+			`SELECT ${DRAFT_COLUMNS} FROM agent_messages d INDEXED BY idx_agent_messages_root
+			 WHERE d.owner_user_id = ?1 AND d.root_id = ?2 AND d.from_id = 'system' AND d.to_id = ?3 AND d.kind = 'request'
+			 AND json_extract(d.wait_json, '$.kind') = 'encargo-draft' ORDER BY d.id`,
+			[ownerUserId, rootId, manager],
+		);
+		return r.results.map(draftView);
+	}
+
+	/** The Manager's live drafts, newest first (`st encargos`), by idx_agent_messages_to. */
+	async liveDrafts(ownerUserId: string, manager: string): Promise<DraftView[]> {
+		const r = await dbQuery<DraftRow>(
+			`SELECT ${DRAFT_COLUMNS} FROM agent_messages d INDEXED BY idx_agent_messages_to
+			 WHERE d.owner_user_id = ?1 AND d.to_id = ?2 AND d.from_id = 'system' AND d.kind = 'request' AND d.note IS NULL
+			 AND d.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${DRAFT_TTL_MS / 1000} seconds')
+			 AND json_extract(d.wait_json, '$.kind') = 'encargo-draft' ORDER BY d.id DESC LIMIT 20`,
+			[ownerUserId, manager],
+		);
+		return r.results.map(draftView).filter((d) => d.state === "live");
+	}
+
+	/** The drafts of conversation T (its cards), oldest first, by idx_agent_messages_conversation. */
+	async draftsOf(ownerUserId: string, conversationId: string): Promise<DraftView[]> {
+		const r = await dbQuery<DraftRow>(
+			`SELECT ${DRAFT_COLUMNS} FROM agent_messages d INDEXED BY idx_agent_messages_conversation
+			 WHERE d.owner_user_id = ?1 AND d.conversation_id = ?2 AND d.from_id = 'system' AND d.kind = 'request'
+			 AND json_extract(d.wait_json, '$.kind') = 'encargo-draft' ORDER BY d.id LIMIT ${ENCARGOS_MAX}`,
+			[ownerUserId, conversationId],
+		);
+		return r.results.map(draftView);
+	}
+
+	/**
+	 * «Descartar» (the person): only a live draft that was not confirmed — in
+	 * one statement, so a confirmation and a discard at once leave one or the
+	 * other (V6). Null = it was not live; the caller reads why.
+	 */
+	async discardDraft(ownerUserId: string, id: number): Promise<MessageRow | null> {
+		const r = await dbQuery<MessageRow>(
+			`UPDATE agent_messages SET note = 'discarded'
+			 WHERE id = ?1 AND owner_user_id = ?2 AND from_id = 'system' AND note IS NULL
+			 AND json_extract(wait_json, '$.kind') = 'encargo-draft'
+			 AND NOT EXISTS (SELECT 1 FROM agent_messages c WHERE c.owner_user_id = ?2 AND c.client_id = 'draft:' || ?1)
+			 RETURNING *`,
+			[id, ownerUserId],
+		);
+		return this.published(r.results[0]);
+	}
+
+	/**
+	 * The joint wait's wake-up (8C.1 §3.3 step 2): a request of Shared Terminal
+	 * to the Manager in T, under R, with the wait's id — so `chainRequests`
+	 * counts it and `--again` can follow. Not through `send`: its delivery guard
+	 * wants an `active` project (the personal space is `off`) and its budget
+	 * would refuse it, and this one is written always, spent budget included.
+	 * Its key `encargos:<wait>` makes a round cut after it find the same row.
+	 */
+	async writeEncargosWake(w: {
+		ownerUserId: string;
+		manager: string;
+		spaceId: string;
+		conversationId: string;
+		rootId: number;
+		waitId: number;
+		body: string;
+		waitJson: string;
+	}): Promise<MessageRow> {
+		const clientId = `encargos:${w.waitId}`;
+		const r = await dbQuery<MessageRow>(
+			`INSERT OR IGNORE INTO agent_messages (owner_user_id, from_id, to_id, kind, body, state, project_id, client_id,
+				root_id, conversation_id, wait_id, wait_json)
+			 VALUES (?1, 'system', ?2, 'request', ?3, 'pending', ?4, ?5, ?6, ?7, ?8, ?9) RETURNING *`,
+			[
+				w.ownerUserId,
+				w.manager,
+				w.body,
+				w.spaceId,
+				clientId,
+				w.rootId,
+				w.conversationId,
+				w.waitId,
+				w.waitJson,
+			],
+		);
+		if (r.results[0]) return this.published(r.results[0]) as MessageRow;
+		const prior = await dbQuery<MessageRow>(
+			"SELECT * FROM agent_messages WHERE owner_user_id = ? AND client_id = ? AND to_id = ?",
+			[w.ownerUserId, clientId, w.manager],
+		);
+		if (!prior.results[0]) throw new Error("message insert returned nothing");
+		return prior.results[0];
+	}
+
+	/**
+	 * 8C.1 §2.3: the type that keeps an execution under root R from opening a
+	 * goal or a work in `projectId` — the Manager's requests there are all
+	 * consultas or propuestas (a notice enables nothing) —, or null when it may.
+	 * v69's goal trigger holds the same rule. By idx_agent_messages_root.
+	 */
+	async encargoRestriction(
+		ownerUserId: string,
+		rootId: number,
+		projectId: string,
+	): Promise<"consulta" | "propuesta" | null> {
+		const r = await dbQuery<{ request_type: EncargoType | null; notice: number }>(
+			`SELECT m.request_type, m.notice FROM agent_messages m INDEXED BY idx_agent_messages_root
+			 WHERE m.owner_user_id = ? AND m.root_id = ? AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL
+			 AND m.project_id = ? ORDER BY m.id`,
+			[ownerUserId, rootId, projectId],
+		);
+		if (!r.results.length) return null;
+		if (r.results.some((m) => m.notice === 0 && (m.request_type ?? "ejecucion") === "ejecucion"))
+			return null;
+		return r.results.some((m) => m.request_type === "propuesta") ? "propuesta" : "consulta";
 	}
 
 	/** Whether the agent has a turn in course (any slot). */
@@ -2904,6 +3236,8 @@ export class AcpAgents {
 			 FROM agent_messages m
 			 WHERE m.owner_user_id = ?1 AND m.id = ?2 AND m.kind = 'request' AND (m.state IN ('failed', 'uncertain') OR (?3 IS NOT NULL AND m.state = 'running'))
 			 AND EXISTS (SELECT 1 FROM acp_agents a WHERE a.owner_user_id = m.owner_user_id AND a.name = m.from_id)
+			 -- 8C.1 §3.3: under an open joint wait the wait's block tells it, once.
+			 AND NOT (${ENCARGO_HELD("m")})
 			 AND NOT EXISTS (SELECT 1 FROM agent_messages x WHERE x.owner_user_id = m.owner_user_id
 				AND x.reply_to = m.id AND x.kind = 'reply'
 				-- By the notice's fixed text, never its note: the note is the reply's

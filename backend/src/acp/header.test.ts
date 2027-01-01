@@ -166,6 +166,25 @@ describe("the Manager's header (8B.1-a, amendment R1)", () => {
 		expect(marker({ ...base, encargo: false }, cwdOf, NOW)).not.toContain("encargo del Manager");
 	});
 
+	it("8C.1: the type's line — consulta, propuesta, ejecución — each asking a decision of the person as a question", async () => {
+		const { marker } = await load();
+		const ask =
+			" Si necesitás una decisión de la persona, preguntásela (llega enseguida); no la dejes en tu texto final.";
+		const lines = {
+			consulta:
+				" · consulta del Manager por un pedido de la persona: respondé con lo que sabés o podés leer. No implementes ni abras tareas o trabajos.",
+			propuesta:
+				" · pedido de propuesta del Manager por un pedido de la persona: investigá y respondé con una propuesta (alcance, riesgos, tamaño). No implementes: lo decide la persona.",
+			ejecucion:
+				" · encargo de ejecución del Manager, con el texto confirmado por la persona: seguí el circuito del proyecto; el alcance lo aprueba la persona, como siempre.",
+		};
+		for (const [type, line] of Object.entries(lines)) {
+			const m = marker({ ...base, from_id: "manager", encargo: type }, cwdOf, NOW);
+			expect(m).toContain(`${line}${ask}`);
+			expect(m).not.toContain("respondé con tu texto final, no le podés escribir");
+		}
+	});
+
 	it("8C: the Manager's turn names every request of the person's message and how it stands; its reply's text is for the person", async () => {
 		const { marker } = await load();
 		const h = marker(

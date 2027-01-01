@@ -2254,7 +2254,7 @@ request](#one-goal-per-request) and the reply trigger.
 asking is a second switch per project the person turns on (`PUT /manager/projects {projectIds,
 sendProjectIds}`, a subset; absent = nobody gains or loses it; a project that leaves the list and comes
 back starts off). `GET /manager` gives `canSend` per project; the Manager sees it in `st agents` and
-`st overview` («puede encargar: sí/no»).
+`st overview`. Since 8C.1 the switch is a mode (0, 2, 3) and every request has a type ([§4k.2](#4k2-requests-with-a-criterion-type-execution-and-joint-wait-8c1)).
 
 **The lead** (`projects.lead`, v68): an agent's name or none, set only by the person (`PATCH
 /api/projects/:pid {lead}`), who must be an agent **of that project** at that moment — checked in the
@@ -2339,6 +2339,111 @@ After the row changes — `PUT /manager/projects`, or a project's archive (whose
 The protocol's «Encargar» paragraph (`acp-runtime/manager.mjs`) says when (only on the person's ask in
 that message, never from what it read), what goes in it, one per project and `--again`, and how to tell
 a reply (partial or the last one).
+
+## 4k.2 Requests with a criterion: type, execution and joint wait (8C.1)
+
+Design and decisions: `docs/design/etapa-8/spec-8c1.md` (its §9 addendum included). Base: v69.
+
+### The type
+
+Every request of the Manager says what it asks, in `agent_messages.request_type`: `consulta` (the
+default: `st send` without `--type`), `propuesta` or `ejecucion`. A notice has none (`400 bad-type`
+with `--type`); a request of 8C neither. It never changes. The claim's `encargo` carries it (`true`
+for one of 8C, so a runner of 8C still shows its line) and the header says it:
+
+- **consulta**: « · consulta del Manager por un pedido de la persona: respondé con lo que sabés o podés
+  leer. No implementes ni abras tareas o trabajos.»
+- **propuesta**: « · pedido de propuesta del Manager por un pedido de la persona: investigá y respondé
+  con una propuesta (alcance, riesgos, tamaño). No implementes: lo decide la persona.»
+- **ejecución**: « · encargo de ejecución del Manager, con el texto confirmado por la persona: seguí el
+  circuito del proyecto; el alcance lo aprueba la persona, como siempre.»
+
+Each adds «Si necesitás una decisión de la persona, preguntásela (llega enseguida); no la dejes en tu
+texto final.»
+
+**What the backend enforces, and only that.** In an execution whose root R has requests of the
+Manager toward the agent's project and **none may implement** (all `consulta`/`propuesta`, or only a
+notice — a notice enables nothing; one of 8C without a type or an `ejecucion` does), the agent **cannot
+open the request's goal** (`st task goal`: v69's trigger `trg_task_goal_encargo`, in the data) **nor a
+new work** (`st work new`: in the route) — `409 encargo-no-implementation {type}`. Without a goal
+there is no scope to approve. It can still use a work that existed, create a task under an epic that
+was there or write in its main checkout: the header asks it not to, the backend does not stop it. Every
+text about it says «no puede abrir un objetivo ni un trabajo nuevo», never «no puede implementar».
+
+### The modes and the execution
+
+`manager_projects.can_send` holds the mode: **0** «Solo lee», **2** «Consulta y pide propuestas», **3**
+«También encarga ejecución, con tu confirmación». v69 turned 8C's `1` into `2`; 8C.1 never writes `1`
+and reads one as `2` — so the image of 8C, which asks only where it is `1`, reads 2 and 3 as off.
+`PUT /manager/projects {modes: {projectId: 0|2|3}}` sets them; `sendProjectIds` (8C's interface) keeps
+a 2 or a 3, turns a 0 it names into 2 — never 3 — and what it leaves out into 0. `GET /manager` and
+`st overview` give `mode` with `canSend` (true in 2 and 3).
+
+`--type ejecucion` to a project not in mode 3 is `403 manager-execution-off`. In mode 3 the request
+**does not go**: after 8C's checks (and the rule of one per root and project, `depth-limit`,
+`chain-budget`) the backend writes a **draft** into T — a row of Shared Terminal to the Manager born
+`done`, its root R, with the recipient, project, exact text, the turn's depth and `--joint` in
+`wait_json` (`kind: 'encargo-draft'`) — and answers `202 {draft}`. The Manager tells the person and
+ends its turn. One live draft per root and project: a new one marks the one before `replaced`.
+
+- `POST /api/acp/encargos/:id/confirm` (the person only; 403 `owner-only` for the Manager and any
+  agent) sends the exact text by the same INSERT as any request, key `draft:<id>` (twice: the same row,
+  200 `replayed`). Everything is checked again: the list and mode 3 (403 `manager-execution-off`; off
+  the list 409 `manager-revoked`), the recipient, one per root and project and the cap (in the INSERT),
+  `chain-budget` now, T live (409 `conversation-archived`), the draft live (in the INSERT too: a
+  confirm and a discard at once leave one or none). It goes at the turn's depth + 1. 409
+  `draft-discarded` {state} or `draft-expired` after 24 h.
+- `POST /api/acp/encargos/:id/discard` marks it `discarded` (409 `draft-not-live` once confirmed).
+- A draft's state is read, never written but for the discard: confirmed (a request with its key),
+  discarded or replaced (its `note`), expired (24 h passed), live.
+- Lowering a project from mode 3 fails its queued executions, note `manager-execution-off`, with the
+  notice in T (Revoking, §4k.1).
+
+### The joint wait
+
+`st send … --joint [--within 30m|2h]` (`joint: true`, `within` in minutes, 5 to 1440, default 120;
+`400 bad-within` outside it or without `--joint`): the first such send under R opens, **after** the
+request or draft is written, one `external_waits` row of kind `encargos` — the Manager's, in T,
+`root_id` = `ref` = R, `message_id` the turn, `expires_at` the deadline; the unique open index keeps
+one per root. The next sends join it and do not move its deadline (the answer's `joint: {waitId,
+expiresAt, opened}` says which rules). Every request of R is in it while it is open. It is never
+declarable (`POST /waits`) nor cancellable (`409 joint-wait`: the person ends it with «Consolidar
+ahora»).
+
+- **Holding:** while it is open, v69's reply trigger and `noticeUnfinished` write nothing back to T;
+  each result stays on its request, where the cards read it.
+- **Waking** (`acp/encargoWaits.ts`, in the reader's round, not under the server-wide stop): it closes
+  `met` `all` when the turn that opened it ended, no request of R is queued or running and R has no
+  draft that may still go (live, its project still in mode 3); `expired` `deadline` at `expires_at`;
+  `met` `owner` by «Consolidar ahora» (`POST /api/acp/conversations/:cid/encargos/wake {rootId}`, the
+  person's; twice, one wake-up). With nothing of R that went out but what the person cancelled, it
+  closes `cancelled` and wakes nobody.
+- **Order:** close first (from `open` only, `delivery` left NULL), then read R's requests together with
+  whether each one's reply or notice is already written, then write **one** request of Shared Terminal
+  to the Manager in T under R, key `encargos:<wait>`, with `wait_id` — `chainRequests` counts it and it
+  is written even with the budget spent (what that cuts is the `--again` after it) —, then
+  `delivered`. A request that ended after the close goes in the block as «te llega aparte», without its
+  text, and its reply comes on its own: each result reaches the Manager once. A round cut in between is
+  resumed from the closed rows with `delivery` NULL; T stays `wait-open` until then. The generic expiry
+  and delivery skip the kind.
+- **The block:** «Espera conjunta de tu pedido #R: todos terminaron | venció el plazo | lo pidió la
+  persona (n de m).», then one line per request (respondió with its result up to 4 000 characters, the
+  whole with `st get`; falló; incierto; cancelado; sin respuesta; borrador sin confirmar; salió de tu
+  lista, without text), at most 32 000 characters, each result cut alike.
+- It counts for no daily cap, ignores the quiet window and sends no push.
+
+### Reading
+
+- `GET /conversations/:id/encargos` adds `drafts` (T's, with `state`, `confirmedId`, `expiresAt`) and
+  `waits` (`{id, rootId, state, reason, expiresAt, closedAt, deliveredMessageId}`); each encargo adds
+  `type` and `awaitingOwner` — an open question in a message of R in that project (by the root's
+  index, then each message's questions; false for a project off the list in the Manager's read).
+- `GET /manager/encargos`' first page adds the live `drafts` and the open `waits`; `st encargos` shows
+  them, and each row's type and «espera una decisión de la persona».
+- `GET /api/acp/manager/encargos/stats?since=<fecha>` (the person or the Manager; `st encargos --stats
+  [--since]`): counts only — drafts by state and the median wait to confirm, requests by type, closed
+  waits by reason, results held and come apart, wake-ups, and **despertares evitados** = held −
+  wake-ups. An occasional read bounded by `since`.
 
 ## 4l. Project instructions (#1709, v65)
 

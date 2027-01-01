@@ -377,6 +377,38 @@ describe("st send and st encargos for the Manager (8C)", () => {
 		expect(b).not.toHaveProperty("to");
 	});
 
+	it("8C.1: --type, --joint and --within (30m, 2h, bare minutes) reach the backend; a notice carries neither", async () => {
+		await st(
+			"send",
+			"--project",
+			"Proyecto A",
+			"--type",
+			"propuesta",
+			"--joint",
+			"--within",
+			"2h",
+			"proponé",
+		);
+		expect(sentBodies.at(-1)).toMatchObject({
+			project: "Proyecto A",
+			body: "proponé",
+			type: "propuesta",
+			joint: true,
+			within: 120,
+		});
+		await st("send", "@arq-a", "--joint", "--within", "30m", "¿estado?");
+		expect(sentBodies.at(-1)).toMatchObject({
+			to: "@arq-a",
+			body: "¿estado?",
+			joint: true,
+			within: 30,
+		});
+		await st("send", "@arq-a", "--within", "45", "--joint", "x");
+		expect(sentBodies.at(-1)).toMatchObject({ within: 45, body: "x" });
+		await st("send", "@arq-a", "--notice", "aviso");
+		for (const k of ["type", "joint", "within"]) expect(sentBodies.at(-1)).not.toHaveProperty(k);
+	});
+
 	it("manager-already-sent says which request and how to repeat it on purpose", async () => {
 		const r = await st("send", "@arq-a", "ya encargado");
 		expect(r.code).toBe(1);

@@ -160,7 +160,9 @@ export type ExternalWaitKind =
 	/** #522: an operator's `OPS-RESULT <marca>` line in a comment of an issue. */
 	| "comment"
 	| "digest"
-	| "at";
+	| "at"
+	/** 8C.1: the joint wait of a person's request, the Manager's (acp/encargoWaits.ts). */
+	| "encargos";
 
 /** `partial`: an operator's `OPS-RESULT … PARTIAL` (comment waits, #522). */
 export type WaitOutcome =
