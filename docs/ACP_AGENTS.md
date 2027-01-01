@@ -2365,7 +2365,8 @@ texto final.»
 Manager toward the agent's project and **none may implement** (all `consulta`/`propuesta`, or only a
 notice — a notice enables nothing; one of 8C without a type or an `ejecucion` does), the agent **cannot
 open the request's goal** (`st task goal`: v69's trigger `trg_task_goal_encargo`, in the data) **nor a
-new work** (`st work new`: in the route) — `409 encargo-no-implementation {type}`. Without a goal
+new work** (`st work new`: in the route) — `409 encargo-no-implementation {type}`. The refusal is the
+agents': the person's own goal (POST /tasks with the request in X as `originMessageId`) passes. Without a goal
 there is no scope to approve. It can still use a work that existed, create a task under an epic that
 was there or write in its main checkout: the header asks it not to, the backend does not stop it. Every
 text about it says «no puede abrir un objetivo ni un trabajo nuevo», never «no puede implementar».

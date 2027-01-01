@@ -1391,8 +1391,9 @@ export const MIGRATIONS: readonly Migration[] = [
  * nothing. A request of 8C (no type) or of `ejecucion` lets it through. In the
  * data, not the route, so a consulta still queued when the image is rolled back
  * to 8C cannot open a goal there either (its code surfaces the abort as an
- * error, not the 409). The person cannot open one for R in a project anyway:
- * R lives in her personal space (tasks.create, project-mismatch).
+ * error, not the 409). The person's own goal (`created_by = 'owner'`: POST
+ * /tasks with the request in X as its originMessageId, which resolves to R)
+ * is hers to open — the refusal is the agents' (spec-8c1 §2.3).
  *
  * `trg_agent_message_reply`: v68's with one more condition — no reply is
  * written while R has an open joint wait (`encargos`) of the Manager: the
@@ -1407,7 +1408,7 @@ const ENCARGO_WAIT_OPEN = (m: string) => `EXISTS (SELECT 1 FROM external_waits w
 const ENCARGOS_8C1_DDL: readonly string[] = [
 	`CREATE TRIGGER IF NOT EXISTS trg_task_goal_encargo
 	BEFORE INSERT ON tasks
-	WHEN NEW.origin_message_id IS NOT NULL
+	WHEN NEW.origin_message_id IS NOT NULL AND NEW.created_by IS NOT 'owner'
 		AND EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = NEW.owner_user_id AND m.root_id = NEW.origin_message_id
 			AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL AND m.project_id = NEW.project_id)
 		AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = NEW.owner_user_id AND m.root_id = NEW.origin_message_id

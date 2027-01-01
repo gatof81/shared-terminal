@@ -1454,6 +1454,27 @@ describe("8C.1 · el tipo de encargo", () => {
 		}
 	});
 
+	it("T2b only a notice to a project in mode 2 enables nothing: the goal is refused; the person's own goal under a consulta passes", async () => {
+		const turn = await managerTurn();
+		expect((await turn.send({ to: "arq-a", body: "aviso", notice: true })).status).toBe(201);
+		const c = await turn.send({ to: "arq-b", body: "consulta" });
+		await turn.end();
+		const a = (await claim("arq-a")) as Claimed;
+		expect(a.encargo).toBe(false);
+		expect(await goalOf(a)).toMatchObject({
+			status: 409,
+			error: "encargo-no-implementation",
+			json: { type: "consulta" },
+		});
+		await settle("arq-a", a);
+		// The person, from the request in X (it resolves to R): hers to open.
+		expect(
+			await call("POST", "/api/acp/tasks", {
+				body: { projectId: PB, title: "De la persona", originMessageId: c.json.id },
+			}),
+		).toMatchObject({ status: 201, json: { originKey: `m:${turn.root}` } });
+	});
+
 	it("T3 under an execution request, and under one of 8C without a type, the goal and the work pass as today", async () => {
 		await setModes({ [PA]: 3 });
 		const turn = await managerTurn();
