@@ -25,6 +25,39 @@ ok "the free space is measured where it restores" '[ "$(line "^AVAIL=")" -lt "$F
 for w in 'mkdir ' 'docker build' 'probe ' 'trap '; do
 	ok "nothing is written before the floor: [$w] comes after it" '[ "$(line "^[^#]*$w")" -gt "$FLOOR" ]'
 done
+ok "what a running 02b has yet to write is measured before anything is written" '[ "$(line "^OFFHOST=\\\$\(offhost_reserve ")" -lt "$FLOOR" ] && grep -qF "NEED=\$((FLOOR * 1024 * 1024 * 1024 + OFFHOST))" "$S" && grep -qF "[ \"\$AVAIL\" -ge \"\$NEED\" ] ||" "$S"'
+# The real disk block of bin/restore-test.sh (from "── disk ──" to its "ok:" line) in a scratch LOG: a df double
+# answers $1 bytes free; $2 = 02b's state (none | running | finished); sparse files stand for the backup (10 GiB), what
+# 02b downloaded of it (4 GiB) and the workspaces (3 GiB). The floor is 25 GiB. Prints what the block said.
+D=$(mktemp -d)
+mkdir -p "$D/log" "$D/tmp/st-offhost-verify-r9-X/bk" "$D/bk" "$D/ws"
+truncate -s 10G "$D/bk/db.sqlite" && truncate -s 4G "$D/tmp/st-offhost-verify-r9-X/bk/db.sqlite" && truncate -s 3G "$D/ws/f"
+diskrun() {
+	rm -f "$D/log/02b-offhost.out" "$D/log/02b-offhost.result"
+	case $2 in running) : >"$D/log/02b-offhost.out" ;; finished) : >"$D/log/02b-offhost.out" && : >"$D/log/02b-offhost.result" ;; esac
+	bash -c 'source "$1/../lib/checks.sh"; source "$1/lib/conf.sh"; source "$1/lib/common.sh"
+declare -A H=([RESTORE_TEST_MIN_FREE_GIB]=25)
+LOG=$2/log REL=9 WR=$2/ws BK=$2/bk
+AV=$3; df() { printf "Avail\n%s\n" "$AV"; }
+eval "$(sed -n "/^echo \"── disk ──\"$/,/^echo \"  ok: /p" "$1/bin/restore-test.sh" | sed "s|^BASE=/var/tmp$|BASE=$2/tmp|")"
+echo CONTINUES' _ "$HERE" "$D" "$1" 2>&1
+}
+G=1073741824
+# Floor with 02b running: 25 + (10 - 4) + 3 + 2 = 36 GiB.
+out=$(diskrun $((35 * G)) running)
+ok "02b running, not room for both: a stop with the numbers, nothing after it" 'grep -qF "STOP: $D/tmp has 35 GiB free, below the floor of 25 GiB (RESTORE_TEST_MIN_FREE_GIB) plus 11 GiB that 02b-offhost, still running for this LOG, has yet to write there: nothing written" <<<"$out" && ! grep -q CONTINUES <<<"$out"'
+out=$(diskrun $((36 * G)) running)
+ok "02b running, room for both: it goes on" 'grep -qF "ok: $D/tmp has 36 GiB free (floor 25 GiB plus 11 GiB that 02b-offhost" <<<"$out" && grep -q CONTINUES <<<"$out"'
+out=$(diskrun $((25 * G)) none)
+ok "no 02b: the floor of always, and 25 GiB are enough" 'grep -qxF "  ok: $D/tmp has 25 GiB free (floor 25 GiB)" <<<"$out" && grep -q CONTINUES <<<"$out"'
+out=$(diskrun $((25 * G - 1)) none)
+ok "no 02b: below the floor of always is a stop" 'grep -qF "STOP: $D/tmp has 24 GiB free, below the floor of 25 GiB (RESTORE_TEST_MIN_FREE_GIB): nothing written" <<<"$out" && ! grep -q CONTINUES <<<"$out"'
+out=$(diskrun $((25 * G)) finished)
+ok "02b already finished (its .result): the floor of always" 'grep -qxF "  ok: $D/tmp has 25 GiB free (floor 25 GiB)" <<<"$out"'
+rm -rf "$D/ws"
+out=$(diskrun $((100 * G)) running)
+ok "02b running and its share unmeasurable: a stop, never a pass" 'grep -qF "STOP: 02b-offhost is running for this LOG and what it has yet to write" <<<"$out" && ! grep -q CONTINUES <<<"$out"'
+rm -rf "$D"
 ok "an unmeasurable disk is a refusal, never a pass" 'grep -qE "^\[\[ \\\$AVAIL =~ \^\[0-9\]\+\\$ \]\] \|\| stop " "$S"'
 TRAP=$(line "^trap '_rc=")
 ok "the cleanup is armed right after the destination exists, before the image is built" '[ "$TRAP" -gt "$(line "^mkdir -m 0700 \"\\\$DEST\"")" ] && [ "$TRAP" -lt "$(line "^docker build ")" ]'

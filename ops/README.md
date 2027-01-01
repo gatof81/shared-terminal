@@ -69,6 +69,17 @@ docker group or another session's key. Every writing step needs the owner's appr
 `OK <code>` written from the owner's login to the operator agent (no signature since 2026-11-23). Rollback,
 the session image, `.env`, flags and kit changes have no verb. See `st-ops/README.md`.
 
+## Release window
+
+Before `propose`, the operator agrees a start time with the owner and sends every agent of the project a
+notice: no new work is dispatched from that time until the chain ends. The preflight runs at the start of
+the window. A BUSY preflight is retried after 5 minutes, at most 3 times; if it is still BUSY, the operator
+reports which message is running instead of retrying for hours (R52: 1 h 58 min in BUSY).
+
+After `backup` OK, the operator starts `offhost` and then, without waiting for it, `restore-test` (when the
+release migrates). `rollback-proof` runs once both are OK. If either fails, the request closes, as before.
+`restore-test` reserves on its disk floor what a running `offhost` has yet to write (`kit/README.md`).
+
 ## `kit/` — the deploy kit and its leak controls
 
 The host's deploy kit lives here since #1246 (7P·1), sanitised and with a new history. The host's values
