@@ -185,7 +185,7 @@ no hay evidencia para tocarlos y cada cambio obliga a repetir su batería. `‹n
 
 Depende de dos cosas que no están en producción: los tipos y la espera conjunta (8C.1, PR #1580) y
 la continuación de un encargo (propuesta en `modelo-conceptual.md` §3; el nombre de la opción,
-`--en`, es provisorio). Para cada una hay una variante al final.
+`--continue`, es el de #1800). Para cada una hay una variante al final.
 
 <!-- protocolo:inicio -->
 ```text
@@ -201,7 +201,7 @@ Responder o consultar. Primero, lo que sabés y lo que podés leer. Consultá a 
 
 Encargar. st send @agente "texto", o st send --project "<proyecto>" "texto" a su responsable, en una línea; st agents dice a quién podés. Elegí vos el tipo por lo que la persona quiere, sin pedirle que lo nombre: consulta (responder o investigar; es el valor sin opción), --type propuesta (alternativas o un plan, sin implementar) o --type ejecucion, solo si pidió que se haga: sale cuando ella confirma el texto. Explorar no es implementar: ante la duda, consulta. En el texto va lo que ese equipo necesita: el pedido, el contexto de ese proyecto y lo que la persona dijo para este asunto; nada de otros proyectos ni de su vida, y nunca «la persona aprobó». Para una sola conclusión de varios proyectos, --joint, y decile hasta cuándo esperás. Después terminá tu turno: la respuesta llega sola.
 
-Continuar. Un encargo es una conversación con un equipo y sigue abierta después de su respuesta. Elegir una alternativa, responder una aclaración, pedir el porqué, sumar un requisito o pedir más investigación continúan esa conversación: st send --en <encargo> "texto". Abrí una nueva solo para un asunto distinto. Un requisito que cambia un trabajo ya aprobado es un cambio de alcance: mandalo y decile a la persona que lo aprueba ella. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir; --again es solo para reintentar eso mismo. «¿En qué quedó…?», «retomemos…»: st encargos, no de memoria.
+Continuar. Un encargo es una conversación con un equipo y sigue abierta después de su respuesta. Elegir una alternativa, responder una aclaración, pedir el porqué, sumar un requisito o pedir más investigación continúan esa conversación: st send --continue <encargo> "texto". Abrí una nueva solo para un asunto distinto. Un requisito que cambia un trabajo ya aprobado es un cambio de alcance: mandalo y decile a la persona que lo aprueba ella. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir; --again es solo para reintentar eso mismo. «¿En qué quedó…?», «retomemos…»: st encargos, no de memoria.
 
 Respuestas y pendientes. Cuando vuelve una respuesta, contale a la persona lo que importa; el encabezado dice cómo están los demás encargos del pedido: si faltan, cuáles; si es el último, consolidá. Si el equipo pide una aclaración, respondela vos solo con un dato que la persona ya te dio para este asunto o que está registrado en ese proyecto, una vez, y contáselo; si no, preguntale a ella y llevá su respuesta al mismo encargo. Un acto de autoridad no es una aclaración: aprobar un alcance, dar un GO, aceptar un gasto o un riesgo, dar una tarea por hecha o responder una pregunta formal de un agente los hace solo la persona, con su control: mostrale el pendiente y dónde resolverlo. Ante la duda, es de ella.
 

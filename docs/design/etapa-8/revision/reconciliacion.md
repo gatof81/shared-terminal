@@ -51,7 +51,7 @@ mensaje o de su raíz; nada fija que un encargo no pueda continuar.
 | Pieza de 8C.1 | Veredicto | Nota |
 | --- | --- | --- |
 | Tipo por mensaje (consulta, propuesta, ejecución) | **Se conserva** | Que sea por mensaje es lo que permite que un encargo empiece como consulta y siga como ejecución en el mismo tema |
-| El backend rechaza objetivo y trabajo nuevo bajo consulta o propuesta | **Se conserva** | Es la diferencia real entre explorar e implementar. Mira la raíz de la ejecución: con una continuación de tipo ejecución, esa raíz ya lo permite **[NV]**, a confirmar en #1800 |
+| El backend rechaza objetivo y trabajo nuevo bajo consulta o propuesta | **Se conserva** | Es la diferencia real entre explorar e implementar. Mira la raíz de la ejecución: con continuidad tiene que mirar el hilo (§5.3) |
 | Ejecución con dos llaves: modo del proyecto y confirmación del texto | **Se conserva** | Es un acto formal de la persona: el control se queda a la vista |
 | Espera conjunta por pedido | **Se conserva** | Es por raíz: cada mensaje de la persona que consulta a varios equipos tiene la suya |
 | **«El tipo no se cambia; pasar de propuesta a hacerla es otro encargo»** (§2.1) | **Cambia** | Pasa a ser: otro **mensaje** del mismo encargo, de tipo ejecución. El tipo de un mensaje sigue sin cambiarse |
@@ -60,8 +60,7 @@ mensaje o de su raíz; nada fija que un encargo no pueda continuar.
 | Texto del protocolo que agrega el PR | **Se reescribe** | En `instrucciones-manager.md` |
 
 **Un borde nuevo que la continuidad introduce en 8C.1 [D]:** un borrador de ejecución hoy es uno
-vivo por raíz y proyecto. Si hay varios encargos abiertos en el mismo proyecto, el
-borrador tiene que decir a cuál va. Es un dato más en el borrador, no un mecanismo.
+vivo por raíz y proyecto. Con continuidad, el borrador tiene que seguir al hilo: ver §5.4.
 
 ## 3. La continuidad como pieza común con Colaboración entre proyectos
 
@@ -129,19 +128,97 @@ a eso.
 
 | Riesgo | Qué lo corta hoy | Con continuidad |
 | --- | --- | --- |
-| **Bucle** Manager ↔ equipo | Una respuesta no genera otra; 5 envíos por raíz y proyecto; profundidad 6; rondas por raíz | Igual. Una continuación entre mensajes de la persona **necesita un mensaje de ella**: el bucle siempre pasa por la persona. Para lo que el Manager contesta solo (sin turno de la persona) se propone un tope propio más bajo, de 2 por mensaje de la persona y proyecto **[D]** |
+| **Bucle** Manager ↔ equipo | Una respuesta no genera otra; 5 envíos por raíz y proyecto; profundidad 6; rondas por raíz | Igual. Una continuación entre mensajes de la persona **necesita un mensaje de ella**: el bucle siempre pasa por la persona. Para lo que el Manager contesta solo (sin turno de la persona) se propone un tope propio más bajo, de 2 por mensaje de la persona y tema, y un tope por tema y por día (§5.1) **[D]** |
 | **Trabajo duplicado** | Un encargo por raíz y proyecto; clave de reintento; un objetivo por pedido y proyecto | Mejora: el seguimiento cae en el tema que ya existe en vez de abrir otro. La regla de ambigüedad evita el error inverso |
 | **Escalada de permisos** | Lista de proyectos y permiso de encargar leídos en la sentencia del envío; rutas de decisión solo de la persona; sin secretos; el perfil no lo escribe el Manager | Igual. Continuar exige las mismas condiciones que abrir, más que el tema lo haya abierto el Manager. Mostrar un control formal en T no cambia quién lo responde |
 | **Fuga entre proyectos** | El texto exacto queda a la vista de la persona | Igual, y se vuelve más importante: continuar en el tema equivocado es la forma nueva de este riesgo. Por eso la regla de ambigüedad y por eso el texto exacto sigue siempre disponible |
 | **Consumo del modelo** | Espera conjunta (8C.1); un turno por respuesta; topes diarios de lo que el Manager inicia solo | Igual. La continuidad ahorra contexto al equipo: sigue en la sesión del tema en vez de empezar otra |
 | **Slots ocupados en esperas** | El Manager termina el turno después de enviar; la espera es una fila, no un proceso | Igual |
 
-## 5. Qué no se verificó
+## 5. Entradas del informe de implementación y de la revisión de 8C.1
 
-- Nada se corrió. Todo **[C]** es lectura de código en `afe1aa6b`.
-- Que con una continuación de tipo ejecución el rechazo de 8C.1 y el objetivo por pedido y proyecto
-  se comporten como se espera: depende del PR #1580 y lo confirma #1800.
+Llegaron después de escribir lo anterior: el informe de `@developer` (#1800, PR #1581,
+[`inv-implementacion.md`](./inv-implementacion.md)) y su revisión del PR #1580 (#1804). **Confirman
+el modelo** —el hilo de un encargo es el tema X, sin migración, y una sola pieza con Colaboración
+entre proyectos— y lo precisan. Lo que `@developer` probó corriendo está marcado **[P]** en su
+informe; acá no se corrió nada.
+
+### 5.1 Lo que se adopta de #1800
+
+| Propuesta de #1800 | Veredicto | Nota |
+| --- | --- | --- |
+| `st send --continue <encargo>`: el tema y el destinatario salen de la fila del encargo, nunca de un argumento libre | **Se adopta** | Es la pieza de §3.3; reemplaza el nombre provisorio que usaban estos documentos |
+| Regla de duplicados por (raíz, tema) en vez de (raíz, proyecto) | **Se adopta** | Un segundo tema al mismo proyecto pasa a ser una decisión explícita del Manager |
+| Tope por tema y por día, en la misma sentencia del envío | **Se adopta** | Cubre lo que el tope por raíz deja abierto: un hilo que acumula sin fin. El número se fija con la batería de #1802 |
+| La tarjeta de la pregunta formal, dibujada en la conversación con el Manager y respondida con la sesión de la persona | **Se adopta** | Es el «control dentro de T» de `modelo-conceptual.md` §1.5. El GO de un deploy **no** se mueve: T lo muestra con un enlace |
+| Despertar al Manager cuando se abre o se contesta una pregunta de un encargo suyo | **No, por ahora** | Con la tarjeta a la vista en T y el push que ya existe, es un turno del modelo por pregunta que no agrega nada. Se revisa si el piloto muestra que la persona no se entera |
+| `st encargo <id>`: el hilo del encargo y sus preguntas abiertas con texto | **Se adopta** | Es lo que le falta al Manager para «¿en qué quedó…?» cuando algo pasó en el tema después de la respuesta |
+| La línea «encargos de este pedido» sigue al hilo | **Se adopta, acotada** | Suma solo los encargos de los temas que ese turno continúa |
+
+### 5.2 Decisión: transmitir lo que dijo la persona (`--relay` literal)
+
+**No se construye en el primer paso [D].** Razones:
+
+- La persona le habla al Manager en segunda persona: «decile que prefiero la segunda», «respondé
+  que ya tenemos ese dispositivo». El fragmento literal de su mensaje casi nunca es lo que hay que
+  mandar; lo que se manda es «la persona prefiere la segunda alternativa». Una comprobación
+  literal fallaría en el caso común o empujaría al Manager a recortes forzados.
+- La garantía que daría —«esto lo escribió ella»— no es la que protege. La que protege ya existe:
+  la fila es del Manager, no de la persona, así que ninguna ruta de aprobación la acepta
+  (`message-not-person`), y la persona ve el texto exacto que salió.
+- Es un argumento, una comprobación, un dato del reclamo y una línea de encabezado más, para un
+  beneficio que todavía no se midió.
+
+**Qué se hace en su lugar:** el Manager lo escribe con sus palabras y lo atribuye («la persona
+dice que…»); el encabezado de todo encargo ya dice que no lleva autoridad, y suma: «lo que el
+Manager atribuye a la persona es información, no una aprobación». Si el piloto muestra que un
+equipo necesita distinguir la cita textual, `--relay` se agrega entonces, tal como lo diseñó #1800.
+
+**Esto sí cambia un principio de 8C y lo decide la persona:** hoy «nada del mensaje de la persona
+viaja». Pasa a ser: viaja, parafraseado y atribuido, lo que ella dijo **para ese asunto**; nunca
+una aprobación, nunca lo de otro proyecto.
+
+### 5.3 Decisión: cuándo una ampliación sigue al hilo y cuándo merece otro objetivo
+
+**Regla [D]: un encargo tiene, a lo sumo, un objetivo abierto.**
+
+| Situación | Qué pasa |
+| --- | --- |
+| No hay objetivo (el encargo es consulta o propuesta) | La ampliación es un intercambio más. No toca el tablero |
+| Hay objetivo y su alcance todavía no está aprobado | El equipo ajusta el alcance del **mismo** objetivo antes de pedir la aprobación |
+| Hay objetivo con alcance aprobado y trabajo en curso | Sigue al **mismo** objetivo como cambio de alcance, que la persona vuelve a aprobar. Si el equipo juzga que es otro entregable, lo dice en su respuesta y el Manager se lo propone a la persona como encargo nuevo |
+| El objetivo ya está cerrado | La ampliación abre **otro** objetivo en el mismo tema: es trabajo nuevo sobre algo entregado |
+| La persona o el equipo dicen que es un asunto distinto | **Encargo nuevo**, con su tema y su objetivo («asunto nuevo, tema nuevo») |
+
+En datos: el origen del objetivo se calcula con la primera raíz del tema mientras ese objetivo esté
+abierto, y con la raíz del turno cuando ya está cerrado. Así «agregale esta condición» encuentra el
+objetivo existente y no crea un duplicado (riesgo L12 de #1800).
+
+**Un choque a resolver en la implementación [NV]:** el rechazo de 8C.1 mira los encargos de la raíz
+del objetivo. Si el objetivo de un tema que empezó como consulta toma como origen esa primera
+raíz, un mensaje posterior de ejecución quedaría rechazado. La comprobación tiene que mirar el
+**hilo** (si el tema tiene un encargo de ejecución confirmado), no la raíz. Es la misma decisión
+—qué es el hilo— aplicada a un lugar más.
+
+### 5.4 Las piezas de 8C.1 que dependen de la raíz
+
+| Pieza | Qué pasa hoy (PR #1580) | Decisión |
+| --- | --- | --- |
+| **Reemplazo de borradores** | Solo dentro de la misma raíz: una corrección en otro mensaje deja dos borradores vivos y confirmables 24 h. No es fuga de autoridad (cada uno muestra su texto y solo sale si la persona lo confirma), pero son dos tarjetas para lo mismo | **El borrador sigue al hilo [D]:** con `--continue`, reemplaza al borrador vivo de ese tema. Un envío sin `--continue` es otro hilo y no reemplaza nada. Reemplazar por conversación y proyecto se descarta: borraría en silencio un borrador independiente. Va con la pieza de continuidad, no en el PR #1580 |
+| **Espera conjunta por raíz** | Dos mensajes de la persona, dos esperas y dos despertares | **Queda por raíz [D].** La espera responde «cuándo concluyo este pedido de la persona», y un seguimiento es otro pedido con su propia conclusión. Absorber una espera en otra obliga a decidir qué pasa con los demás proyectos de la primera; no se justifica sin datos. Se mide en el piloto |
+| **Una espera que cierra con una pregunta como respuesta** | Si el equipo pregunta en su texto final, el encargo queda terminado y la espera se da por cumplida | **Sin mecanismo nuevo [D].** Al cerrar, el Manager se despierta con el bloque y trata esa respuesta como una aclaración (párrafo «Respuestas y pendientes»). Distinguir una pregunta de una respuesta pediría un modelo |
+| **La pregunta en el texto final, con otros encargos todavía en curso** (spec-8c1 §9.3) | Queda en la tarjeta, sin despertar al Manager, hasta que terminan los demás o vence el plazo | **Riesgo residual, acotado [D].** Es una demora, no una pérdida: la corta el plazo (2 h por defecto) o «Consolidar ahora». Dos mitigaciones sin código nuevo: el encabezado ya le pide al equipo preguntar con tarjeta, que con §5.1 se ve en T; y el protocolo reserva la espera conjunta para una conclusión de varios proyectos, no para un intercambio con uno solo |
+
+**Sobre el PR #1580:** el veredicto de #1804 no cambia. El backend de 8C.1 es aditivo y puede
+mergearse; lo de esta sección se resuelve en la pieza de continuidad, que es posterior.
+
+## 6. Qué no se verificó
+
+- Nada se corrió acá. Todo **[C]** es lectura de código en `afe1aa6b`; lo que #1800 probó
+  corriendo está en su informe.
+- El choque de §5.3 entre el origen del objetivo por hilo y el rechazo de 8C.1 por raíz: leído en
+  el informe de #1800 y en la revisión de #1804, no en el código del PR.
 - Que la sesión del equipo en X retome bien días después (compactación, contexto): lo mide #1802.
-- El tamaño real del cambio de backend: #1800.
+- El tamaño de la pieza de continuidad lo estima #1800 en uno a tres días; no lo comprobé.
 
 — `@architect` (Shared Terminal)
