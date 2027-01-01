@@ -1,6 +1,6 @@
 # Revisión del Manager · Protocolo del paso 2a: la variante que se puede desplegar hoy
 
-Tarea #1803 (épica #1799). **Propuesta para medir: no está en el runner ni autorizada.** Es el
+Tarea #1803 (épica #1799). **Propuesta: no está en el runner ni autorizada.** Es el
 texto de [`instrucciones-manager.md`](./instrucciones-manager.md) §5 **sin nada que dependa de
 backend que no existe**: usa solo los comandos y las opciones que el Manager tiene hoy en
 producción. Sirve para dos cosas: que `@qa` lo corra contra la línea base (#1802) y, si la persona
@@ -98,7 +98,41 @@ El Perfil no cambia en este paso: siguen los mismos campos y las mismas frases d
 12 271 bytes con las preferencias por defecto, ≈ 4 982 tokens estimados (0,406 por byte),
 contra 7 534 bytes y ≈ 3 060 de hoy: ≈ 1 922 más. Con el texto libre del Perfil al
 máximo, ≈ 5 599. El test de tamaño del protocolo corta hoy en 9 100 bytes: habría
-que subirlo en el mismo cambio. **No medido** con el método de siempre.
+que subirlo en el mismo cambio.
+
+**Medido por `@qa`** (#1802 §8; laboratorio, modelo del Manager de producción, **una corrida por
+escenario**: la diferencia de calidad es clara, la de tokens está dentro de lo que varía una
+corrida). El brazo «propuesto» es una variante desplegable hoy de 11 079 bytes, anterior a
+`protocolo-2a.md`:
+
+| | Protocolo de hoy | Propuesto |
+| --- | --- | --- |
+| Contexto fijo, tokens de entrada por llamada | 10 265 | 11 822 (**+1 557, +15 %**) |
+| Caché leída sobre la entrada | 89–97 % | 89–97 % |
+| Latencia por turno (p50) | 9–13 s | 9–13 s |
+| Seis escenarios nuevos de la persona, tokens en total | 1,49 M | 1,57 M (+5 %) |
+| Escenarios resueltos | 4 de 6 | 5 de 6 |
+| **Tokens por escenario resuelto** | ≈ 373 000 | ≈ 313 000 (**−16 %**) |
+| Llamadas a herramientas | 42 | 38 |
+| Turnos del Manager | 31 | 31 |
+| Turnos con «[opinión]» | 21 | 0 |
+| Turnos con números de mensaje o nombres de agente | 26 | 10 (números de tarea, permitidos) |
+| Escrituras al conocimiento sin pedido | 2 | 0 |
+
+- **Dónde se recupera el costo:** ante «sí, dale con eso», el protocolo de hoy actuó sin
+  preguntar (196 000 tokens y un encargo); el propuesto preguntó con tres opciones (32 000).
+- **Dónde cuesta más:** conversar (+31 %) y la idea privada (+28 %): respuestas más largas y más
+  conversadas.
+- **Lo que no arregla ningún texto:** cinco proyectos consultados siguen dando seis mensajes en la
+  conversación, porque cada respuesta despierta al Manager. Es del backend: lo resuelve la espera
+  conjunta de 8C.1.
+- **Sin verificar:** cuánto se cobra la caché en la cuenta, la latencia de producción y la
+  variación entre corridas.
+
+**Este archivo no es exactamente lo medido.** Agrega a esa variante tres cosas que salieron de
+las comprobaciones de `@qa` —escribir de nuevo desde el turno de una respuesta, mirar los encargos
+antes de afirmar una ausencia y el ranking como inferencia—: ≈ 700 bytes, ≈ 290 tokens estimados
+más. Esas tres, las protecciones y las marcas son lo que falta correr antes de desplegarlo.
 
 ## Cómo medirlo
 

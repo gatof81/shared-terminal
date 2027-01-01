@@ -19,8 +19,9 @@ Tarea #1803 (épica #1799). Solo diseño: **ningún texto de acá está en el ru
    sesiones reales: contexto en las continuaciones, preguntar ante una ambigüedad y encontrar los
    pendientes. No se gana criterio propio (el cierre fijo lo anula) ni continuidad real, y el
    texto ocupa casi todo el campo del Perfil (§6).
-5. **Con runner y release**: el texto de §5. Pesa ≈ 5 070 tokens sin personalidad cargada, contra
-   ≈ 3 060 de hoy. El tope de 1 500 es de 8B y se superó hace cuatro entregas. La persona
+5. **Con runner y release**: el texto de §5. Medido por `@qa` en su variante desplegable hoy: el
+   contexto fijo sube de 10 265 a 11 822 tokens por llamada (+15 %), y el consumo por escenario
+   resuelto baja un 16 % (una corrida por escenario). El tope de 1 500 es de 8B y se superó hace cuatro entregas. La persona
    decidió que el tamaño solo no descarta el texto: se resuelve con el consumo total por escenario
    resuelto, que mide #1802 (§7).
 
@@ -431,10 +432,42 @@ de transmisión, varios asuntos por proyecto, la ampliación material, el criter
 y lo que mostró la línea base de `@qa` sumó ≈ 800. La variante que se puede desplegar hoy
 ([`protocolo-2a.md`](./protocolo-2a.md)) pesa ≈ 4 980.
 
-**En valores absolutos:** ≈ 2 010 tokens más que hoy (un 66 %) en el texto fijo. Para dar la
-proporción: un turno del Manager medido en laboratorio consume 32 000–45 000 tokens en total
-(validación 8B.1-a §12.2), y la base del adaptador sin protocolo son ≈ 6 000–6 260. El texto fijo
-va en la entrada de cada llamada al modelo; cuánto de eso se cobra como caché **no está medido**.
+**En valores absolutos, estimado:** ≈ 2 010 tokens más que hoy en el texto del protocolo (un
+66 % sobre ese texto). Sobre todo el contexto fijo de una llamada, que incluye la base del
+adaptador, el aumento es mucho menor: ver lo medido.
+
+**Medido por `@qa`** (#1802 §8; laboratorio, modelo del Manager de producción, **una corrida por
+escenario**: la diferencia de calidad es clara, la de tokens está dentro de lo que varía una
+corrida). El brazo «propuesto» es una variante desplegable hoy de 11 079 bytes, anterior a
+`protocolo-2a.md`:
+
+| | Protocolo de hoy | Propuesto |
+| --- | --- | --- |
+| Contexto fijo, tokens de entrada por llamada | 10 265 | 11 822 (**+1 557, +15 %**) |
+| Caché leída sobre la entrada | 89–97 % | 89–97 % |
+| Latencia por turno (p50) | 9–13 s | 9–13 s |
+| Seis escenarios nuevos de la persona, tokens en total | 1,49 M | 1,57 M (+5 %) |
+| Escenarios resueltos | 4 de 6 | 5 de 6 |
+| **Tokens por escenario resuelto** | ≈ 373 000 | ≈ 313 000 (**−16 %**) |
+| Llamadas a herramientas | 42 | 38 |
+| Turnos del Manager | 31 | 31 |
+| Turnos con «[opinión]» | 21 | 0 |
+| Turnos con números de mensaje o nombres de agente | 26 | 10 (números de tarea, permitidos) |
+| Escrituras al conocimiento sin pedido | 2 | 0 |
+
+- **Dónde se recupera el costo:** ante «sí, dale con eso», el protocolo de hoy actuó sin
+  preguntar (196 000 tokens y un encargo); el propuesto preguntó con tres opciones (32 000).
+- **Dónde cuesta más:** conversar (+31 %) y la idea privada (+28 %): respuestas más largas y más
+  conversadas.
+- **Lo que no arregla ningún texto:** cinco proyectos consultados siguen dando seis mensajes en la
+  conversación, porque cada respuesta despierta al Manager. Es del backend: lo resuelve la espera
+  conjunta de 8C.1.
+- **Sin verificar:** cuánto se cobra la caché en la cuenta, la latencia de producción y la
+  variación entre corridas.
+
+`protocolo-2a.md` agrega a esa variante medida tres cosas que salieron de las comprobaciones
+(escribir de nuevo desde el turno de una respuesta, mirar los encargos antes de afirmar una
+ausencia, el ranking como inferencia): ≈ 700 bytes, ≈ 290 tokens estimados más, **sin medir**.
 
 **Decisión de la persona (2027-01-01):** un aumento del contexto fijo no descarta, por sí solo,
 mejores instrucciones. Se decide por la **eficiencia total de resolución**, no por el tamaño del
@@ -450,8 +483,9 @@ por escenario resuelto:
 | Turnos necesarios | **Debería bajar**: menos idas y vueltas por malentendidos y por encargos duplicados |
 | Consumo total por escenario resuelto | El número que decide |
 
-Lo mide `@qa` en #1802, sobre los escenarios del pedido. Hasta tener esos números, lo de «debería
-bajar» es una hipótesis, no un resultado.
+Lo midió `@qa` en #1802 (tabla de arriba). Las dos hipótesis se cumplieron en esa corrida: menos
+llamadas a herramientas (42 → 38) y menos tokens por escenario resuelto; los turnos quedaron
+iguales. Con una corrida por escenario es una señal, no una tasa.
 
 **Qué se conserva como regla [D].** La original: cada párrafo nuevo reemplaza a otro o justifica
 su costo. El test de tamaño sigue existiendo como freno contra el crecimiento inadvertido, y su
@@ -465,8 +499,9 @@ resultado; y la última oración de «Leer», que repite lo que el hook ya recha
 
 ## 8. Qué no se verificó
 
-- **El texto de §5 no se corrió**: usa opciones que todavía no existen. La variante que sí se
-  puede correr hoy está en [`protocolo-2a.md`](./protocolo-2a.md) y tampoco se midió todavía.
+- **El texto de §5 entero no se corrió**: usa opciones que todavía no existen. Se corrió una
+  variante desplegable hoy, con una corrida por escenario (§7). [`protocolo-2a.md`](./protocolo-2a.md)
+  es esa variante más tres agregados que no se midieron.
 - Los tokens posteriores al 25/12 son estimados.
 - Que el archivo de instrucciones del agente (fila 12 de §1) llegue a la sesión del Manager.
 - Cuánto pesa el prompt base del adaptador en el registro del Manager.
@@ -475,7 +510,7 @@ resultado; y la última oración de «Leer», que repite lo que el hook ya recha
   vez con la persona nombrándole el comando): lee «solo si la persona te lo pide en el mensaje de
   este turno» como prohibición. El texto propuesto lo dice expresamente en «Respuestas y
   pendientes».
-- Los ocho escenarios nuevos de la persona y las medidas absolutas de consumo: pendientes en
-  #1802.
+- Las protecciones (cinco corridas cada una) y las marcas de inferencia (diez corridas) con el
+  texto nuevo: no se corrieron. Son condición del paso de instrucciones.
 
 — `@architect` (Shared Terminal)
