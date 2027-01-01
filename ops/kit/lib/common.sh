@@ -1137,6 +1137,34 @@ nas_ssh() {
 	echo "ssh -i ${H[NAS_SSH_KEY]} -o BatchMode=yes -o UserKnownHostsFile=${H[NAS_KNOWN_HOSTS]} -o StrictHostKeyChecking=yes -o ConnectTimeout=15"
 }
 
+# offhost_reserve <base> <backup dir> — the bytes a 02b of this LOG still running has yet to write in <base>:
+# what it has not downloaded of the backup yet, plus its restore of that download (du of the workspaces + 2 GiB,
+# the margin its own check asks). 0 when no 02b of this LOG is running. bin/restore-test.sh adds it to its floor:
+# the two run side by side (ops/README.md → Release window) and each one measures only its own need, so without
+# this either could fill the disk halfway through. Running = started detached (its .out) with no .result yet:
+# a unit killed without its result still counts, which only asks for more room, never less. Return 1 when a
+# number cannot be measured.
+offhost_reserve() {
+	local base=$1 bk=$2 total got=0 d n ws
+	[ -e "$LOG/02b-offhost.out" ] && [ ! -e "$LOG/02b-offhost.result" ] || {
+		echo 0
+		return 0
+	}
+	total=$(du -sb -- "$bk" 2>/dev/null | cut -f1)
+	[[ $total =~ ^[0-9]+$ ]] || return 1
+	# Its download, in the directory 02b-offhost.sh names (st-offhost-verify-r<REL>-<UTC>/<backup name>).
+	for d in "$base/st-offhost-verify-r$REL-"*/"$(basename "$bk")"; do
+		[ -d "$d" ] || continue
+		n=$(du -sb -- "$d" 2>/dev/null | cut -f1)
+		[[ $n =~ ^[0-9]+$ ]] || return 1
+		got=$((got + n))
+	done
+	ws=$(du -sb --exclude=.backups --exclude=.acp-runtime -- "$WR" 2>/dev/null | cut -f1)
+	[[ $ws =~ ^[0-9]+$ ]] || return 1
+	[ "$got" -lt "$total" ] || got=$total
+	echo $((total - got + ws + 2 * 1024 * 1024 * 1024))
+}
+
 # ── Detached execution (02b, 04) ─────────────────────────────────────────────
 # detach <step> <max-seconds> <script> <args…> — run the step as a transient systemd unit that survives the
 # SSH session, with its output in <LOG>/<step>.out and its result in <LOG>/<step>.result (written by the

@@ -81,7 +81,9 @@ ledger) y `acp:invariants` (`--counts`); al final levanta la **imagen anterior**
 copia migrada, sin red ni socket de Docker y con un `JWT_SECRET` descartable, y comprueba su `/health` desde adentro de su
 contenedor. Comprueba integridad, ledger antes y después, que cada tabla tenga las filas
 del manifiesto y las conserve tras la migración (salvo las que la release declara borradas) y ninguna violación de
-claves foráneas ni de invariantes. Antes de escribir nada mide el disco contra `RESTORE_TEST_MIN_FREE_GIB`. Al terminar,
+claves foráneas ni de invariantes. Antes de escribir nada mide el disco contra `RESTORE_TEST_MIN_FREE_GIB`, más lo que un
+02b del mismo LOG que sigue corriendo todavía va a escribir en `/var/tmp` (lo que le falta bajar del backup, los workspaces
+y 2 GiB: `offhost_reserve`, `lib/common.sh`), porque los dos corren a la vez. Al terminar,
 pase lo que pase, borra el contenedor de la imagen anterior, el directorio y la imagen, y comprueba que no quedaron: si algo
 quedó, lo dice y el paso termina en FAIL aunque los checks hayan pasado (sin `rollback-evidence.txt`); los logs y las fotos (solo números y hashes) quedan en
 `<LOG>/restore-test-<UTC>/`. Si todo pasó, la imagen anterior respondió y el control del Manager no aplica a ese
@@ -279,7 +281,7 @@ Tipos, todos con regex anclada:
 | `SESSION_IMAGE_MIN_FREE_GIB` ? | Piso de disco de `session-image.sh`: GiB libres en la raíz de Docker, antes del build. Sin él, se niega. |
 | `CLAIM_DRAIN_SECONDS` ? | Segundos que 04 espera, bajo la pausa de claims, a que terminen los mensajes que corren (≤ 1500). Sin ella, el gate se pregunta una vez. |
 | `AUTO_ROLLBACK_DOWN_SECONDS` ? | Segundos desde el reinicio de 04 que el backend tiene que seguir sin responder para que `rollback.sh --auto` vuelva atrás. Sin ella, `--auto` se niega. |
-| `RESTORE_TEST_MIN_FREE_GIB` ? | Piso de disco de `restore-test.sh`: GiB libres en `/var/tmp`, donde restaura, medidos antes de escribir nada. Sin él, `restore-test.sh` se niega (los demás pasos no lo usan). Como todo `host.conf`, cuenta el que congeló 01 en el LOG. |
+| `RESTORE_TEST_MIN_FREE_GIB` ? | Piso de disco de `restore-test.sh`: GiB libres en `/var/tmp`, donde restaura, medidos antes de escribir nada (con un 02b del mismo LOG corriendo, más lo que ese 02b todavía va a escribir ahí). Sin él, `restore-test.sh` se niega (los demás pasos no lo usan). Como todo `host.conf`, cuenta el que congeló 01 en el LOG. |
 | `LAB_MIN_FREE_GIB` ? | Piso de disco de `lab.sh`: GiB libres en `/var/tmp`, donde vive el laboratorio, medidos en `up` antes de escribir y en `run` antes de su backup. Sin él, `lab.sh up` y `run` se niegan. |
 
 ## Registro de recursos

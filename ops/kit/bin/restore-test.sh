@@ -5,7 +5,8 @@
 # rows before its deploy, without them leaving the host and without touching the live database (st-ops
 # `restore-test <id>`; no approval: it writes nothing of production).
 #
-#   1. disk: RESTORE_TEST_MIN_FREE_GIB (host.conf) free where it restores, measured before anything is written;
+#   1. disk: RESTORE_TEST_MIN_FREE_GIB (host.conf) free where it restores, measured before anything is written, plus
+#      what a 02b of this LOG still running has yet to write there (the two run side by side);
 #   2. db:migrate-check on the backup (read-only mount), when the release has a MIGRATION;
 #   3. npm run restore of the backup into <dest>/db and <dest>/ws (no network, no Docker socket);
 #   4. the restored copy: integrity, the ledger at the backup's version, every table with the manifest's rows;
@@ -53,9 +54,15 @@ FLOOR=${H[RESTORE_TEST_MIN_FREE_GIB]-}
 BASE=/var/tmp
 AVAIL=$(df -B1 --output=avail "$BASE" | tail -1 | tr -d ' ')
 [[ $AVAIL =~ ^[0-9]+$ ]] || stop "could not measure the free space of $BASE"
-[ "$AVAIL" -ge $((FLOOR * 1024 * 1024 * 1024)) ] ||
-	stop "$BASE has $((AVAIL / 1073741824)) GiB free, below the floor of $FLOOR GiB (RESTORE_TEST_MIN_FREE_GIB): nothing written"
-echo "  ok: $BASE has $((AVAIL / 1073741824)) GiB free (floor $FLOOR GiB)"
+# A 02b of this LOG still running writes in the same $BASE (offhost_reserve, lib/common.sh): its share goes on top.
+OFFHOST=$(offhost_reserve "$BASE" "$BK") ||
+	stop "02b-offhost is running for this LOG and what it has yet to write in $BASE could not be measured: nothing written"
+NEED=$((FLOOR * 1024 * 1024 * 1024 + OFFHOST))
+WITH=""
+[ "$OFFHOST" = 0 ] || WITH=" plus $(((OFFHOST + 1073741823) / 1073741824)) GiB that 02b-offhost, still running for this LOG, has yet to write there"
+[ "$AVAIL" -ge "$NEED" ] ||
+	stop "$BASE has $((AVAIL / 1073741824)) GiB free, below the floor of $FLOOR GiB (RESTORE_TEST_MIN_FREE_GIB)$WITH: nothing written"
+echo "  ok: $BASE has $((AVAIL / 1073741824)) GiB free (floor $FLOOR GiB$WITH)"
 
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$LOG/restore-test-$STAMP
