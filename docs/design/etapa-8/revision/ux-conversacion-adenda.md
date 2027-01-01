@@ -95,9 +95,13 @@ mensaje de la persona chocan, y un mismo asunto retomado otro día abre otro tem
   de esta conversación». Nada por mensaje.
 - El pie «nada salió» sale de un dato, no de lo que Ada diga: la lectura de encargos de la
   conversación (8C §4.7) vacía desde que se marcó. **[S]**
-- Se desmarca diciéndolo, o desde «⋯» del encabezado. Lo privado puede ser la conversación entera o
-  una idea dentro de ella («lo del rebranding es privado»); en el segundo caso la marca va en el
-  panel, no en el encabezado.
+- **Ponerla** puede hacerlo Ada al interpretar a la persona (es el sentido seguro). **Quitarla** es
+  solo un control de la persona: «⋯» del encabezado → «Dejar de ser privada», o el mismo botón que
+  Ada le acerca en el hilo cuando ella lo dice. Ada nunca la levanta por interpretar un mensaje, ni
+  por algo que lea en un proyecto.
+- Lo privado puede ser la conversación entera o una idea dentro de ella («lo del rebranding es
+  privado»). Si la idea suelta lleva marca visible, o queda solo como comportamiento porque el
+  backend no puede comprobarla, se decide en #1803.
 - Que Ada no transmita lo privado es instrucción (#1803); la interfaz lo hace verificable.
 
 ## 4. Transmisión con procedencia [P]
