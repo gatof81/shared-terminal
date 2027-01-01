@@ -164,7 +164,7 @@ tests, M son uno a tres días.
 | Protección | Hoy | Con el hilo de varias raíces |
 | --- | --- | --- |
 | Bucle de insistencias | 5 por raíz y proyecto (`MANAGER_REQUESTS_MAX`) [C] `agents.ts:691` | Se conserva por (raíz, tema). **Se agrega un tope por tema y por día**, contado en el mismo INSERT: cada mensaje de la persona ya no puede abrir una ronda ilimitada [R] |
-| Duplicados | 409 `manager-already-sent` por raíz y proyecto | Por (raíz, tema). Un segundo tema al mismo proyecto es una decisión explícita de Ada (un envío sin `--continue`), y el 409 de hoy le nombra el existente |
+| Duplicados | 409 `manager-already-sent` por raíz y proyecto | Por (raíz, tema). Por mensaje de la persona, a lo sumo un tema nuevo por proyecto (§9.1); el 409 de hoy le nombra el existente |
 | Presupuesto de cadena (`ACP_MAX_CHAIN` = 40) y profundidad (6) | Por raíz [C] `agents.ts:2592-2598`, `managerSend.ts:203-219` | Sin cambios. Cada mensaje de la persona trae su propio presupuesto, como hoy. El tope por tema del primer renglón es el que impide que un hilo acumule sin fin |
 | Lo que escribe un proyecto no abre encargos (`manager-not-person-turn`) | Desde la respuesta, solo `--again` donde ya encargó bajo esa raíz | Sin cambios: `--continue` exige que el turno sea un mensaje de la persona |
 | Escalada | Sin tarea, trabajo, adjuntos ni tema; Ada no contesta preguntas | `--continue` solo nombra un encargo **propio**, y el tema sale de la fila. `--relay` no es `owner`. La ruta de preguntas sigue siendo solo de la cookie |
@@ -325,10 +325,17 @@ exportador, facturación, accesos y reportes.
 
 | Caso | Qué manda quien envía | Qué impone el backend |
 | --- | --- | --- |
-| Reintento técnico | El mismo envío repetido, o un turno cortado que vuelve a enviar | Repetido en la misma ejecución: devuelve la fila original con `replayed`, como hoy (`managerSend.ts:146-162`). En otro turno bajo la misma raíz: un envío sin `--continue` ni `--new` a un proyecto que ya tiene un X nuevo en esa raíz da `409 already-sent` y nombra ese X. Es la regla de 8C, que queda solo para esto |
+| Reintento técnico | El mismo envío repetido, o un turno cortado que vuelve a enviar | Repetido en la misma ejecución: devuelve la fila original con `replayed`, como hoy (`managerSend.ts:146-162`). En otro turno bajo la misma raíz: un envío sin `--continue` a un proyecto que ya tiene un X nuevo en esa raíz da `409 already-sent` y nombra ese X. Es la regla de 8C, que queda solo para esto |
 | Continuación intencional | `--continue <encargo>` | Un envío por (raíz, X), y `--again` hasta 5. X sale de la fila del encargo, nunca de un argumento (§3 (a)) |
-| Asunto independiente | Un envío sin `--continue` (el primero a ese proyecto en la raíz), o `--new` para un segundo asunto en el mismo mensaje | X nuevo, con un tope de X nuevos por raíz y proyecto, contado en el INSERT |
+| Asunto independiente | Un envío sin `--continue`: el primero a ese proyecto en la raíz | X nuevo. **A lo sumo uno por mensaje de la persona y proyecto**: el índice único `idx_conversations_origin_root (owner_user_id, origin_root_id, project_id)` lo impone mientras el tema vive (`migrations.ts:1388`), y `originTopic` devuelve el existente (`conversations.ts:416-455`) |
 | Ampliación de alcance | `--continue` al mismo X | **No es una distinción de envío:** el backend no puede juzgar si algo es material. Va por el alcance del objetivo (§9.2) |
+
+- **Límite conocido (decisión de `@architect` para la propuesta):** no hay `--new`. Abrir dos asuntos
+  nuevos del mismo proyecto en **un mismo** mensaje de la persona exigiría cambiar ese índice único, y
+  eso es una migración. Sin cambiarlo, el segundo asunto caería en el tema del primero y mezclaría los
+  contextos. Queda en el backlog. Con esto, la continuidad sigue sin migración: por cada mensaje de la
+  persona, a lo sumo un tema nuevo por proyecto, más las continuaciones a temas que ya existen. El
+  segundo asunto se abre en el mensaje siguiente.
 
 - **Lo que le falta a Ada para no confundirse entre asuntos:**
   - `st encargos` agrupado por hilo: el título de X, el último intercambio y si está abierto. Hoy la lista
