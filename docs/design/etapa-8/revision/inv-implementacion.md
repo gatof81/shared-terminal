@@ -1,0 +1,239 @@
+# Revisión del Manager — implementación real: qué impide continuar un encargo y responder una aclaración
+
+> **Tarea:** #1800 (épica #1799). Solo investigación: no cambia código ni producción.
+> **Base:** `main` en `afe1aa6b`. El Manager de ejemplo se llama «Ada».
+> **Marcas:** **[C]** leído en el código (con ancla) · **[P]** probado: lo corrí · **[S]** sin verificar ·
+> **[R]** recomendación mía. Fuera del análisis: 8C.1 (PR #1580), que revisa @architect en #1804.
+
+## 0. En pocas líneas
+
+- **Los dos problemas que vio la persona son reales [C][P].** Cada mensaje suyo a Ada es una raíz nueva. El
+  tema del proyecto, la regla de duplicados, el presupuesto y la línea de encargos del encabezado van **por
+  raíz**. Así, «decile que prefiero la segunda» abre **otro tema**, y el agente destino arranca **otra
+  sesión**, sin lo anterior. El envío del Manager rechaza elegir un tema (`manager-plain-send`).
+- **La aclaración del equipo no puede volver por Ada [C].** Si el equipo pregunta con una tarjeta, la
+  pregunta queda en el tema del proyecto y en Pendientes. Ada no se entera, la conversación con Ada no la
+  muestra, y Ada no la puede contestar (eso último es correcto). Si el equipo pregunta en su texto final,
+  la pregunta sí le llega a Ada, pero la respuesta de la persona vuelve a salir como tema nuevo.
+- **La causa principal no son las instrucciones.** Es el modelo de datos: el encargo se identifica por
+  `(raíz, proyecto)`. Las instrucciones lo reflejan («un encargo por proyecto por mensaje de la persona»),
+  pero cambiarlas solas no alcanza.
+- **El arreglo mínimo no necesita migración:** reutiliza el tema X que ya existe. Hacen falta un argumento
+  del envío para continuar un encargo, la regla de duplicados por (raíz, tema) en vez de (raíz, proyecto) y
+  un tope por tema. Lo formal se resuelve con la tarjeta de la pregunta dibujada en la conversación con Ada,
+  contestada con la cookie de la persona por la ruta que ya existe.
+- **Cross-Project ya había elegido otra clave:** (tema de origen, proyecto). Tiene que ser una sola pieza
+  con el Manager (§6).
+
+## 1. Los comportamientos observados, verificados
+
+| # | Observación | Resultado | Causa principal | Ancla |
+| --- | --- | --- | --- | --- |
+| L1 | Cada pedido nuevo abre una conversación independiente | **Confirmado [P]**. Dos mensajes de la persona en la misma conversación T, los dos a `@arq-a`, producen dos temas X distintos con raíces 1 y 4 y el mismo T | **Límite del modelo de datos**: un tema vivo por `(owner, origin_root_id, project)` | `conversations.ts:416-455` (`originTopic`); índice `idx_conversations_origin_root`, `migrations.ts:1388`; `managerSend.ts:221` |
+| L2 | El Manager no puede elegir el tema | **Confirmado [P]**. `conversationId` en el envío da 403 `manager-plain-send` | **Restricción del backend**, y el hook también lo refleja | `managerSend.ts:36-52`; `manager-hook.mjs:74-80` |
+| L3 | Dentro de un mismo pedido solo se puede insistir | **Confirmado [C]**. `--again` cae en el mismo X (hasta 5), pero solo bajo la misma raíz: la persona no puede provocarlo con un mensaje nuevo | Modelo de datos (la raíz es el mensaje) | `managerSend.ts:183-201`; `agents.ts:2357-2361` |
+| L4 | El agente destino no ve los intercambios anteriores | **Confirmado [C]**. La sesión se elige por conversación (`conv/<X>.json`): un X nuevo es una sesión nueva. Tampoco puede leer la raíz (404) | Modelo de datos (consecuencia de L1) | `runner.mjs:27-33, 59-69`; spec-8c §4.2; test N5 |
+| L5 | El equipo no puede escribirle a Ada | **Confirmado [C]**. 403 `manager-owner-only`, también desde X | Restricción del backend (**correcta**: es la protección N5) | `routes/acp.ts:742-747` |
+| L6 | Una pregunta con tarjeta (`AskUserQuestion`) no llega a Ada | **Confirmado [C]**. Queda en el hilo de X y en Pendientes. El encargo sigue «trabajando» y a Ada no la despierta nada | **Herramienta insuficiente** para ella: solo ve `pregunta abierta #id (mensaje #N)` en `st agents` (sin el texto) y un conteo en `st changes` y `st overview` | `runner.mjs:655-690`; `agents.ts:478-482` (`OpenQuestion`: id, mensaje y tema); `changes.ts:563-581` |
+| L7 | La conversación con Ada no muestra la tarjeta de la pregunta | **Confirmado [C]**, sin comprobar en el navegador [S]. El hilo de T descarta un evento `question` si su mensaje no está en `this.messages`, y los encargos viven aparte, en `this.encargos` | **Decisión de UX** (8C dibuja el encargo, no sus preguntas) | `frontend/src/acpThread.ts:1530-1536, 2521-2535` |
+| L8 | Ada no puede contestar una pregunta | **Confirmado [C]**. La ruta es solo de la persona. Ada tampoco puede aprobar alcance ni cerrar tareas | Restricción del backend (**correcta**) | `routes/acp.ts:2708-2734`; test N8 |
+| L9 | Ada no lee el hilo de un encargo | **Parcial [C]**. Lee un mensaje de un tema de un proyecto autorizado **por id** (`st get`) y el resultado recortado a 600 caracteres (`st encargos`). No tiene lectura del hilo de X: las rutas de conversación son solo de la cookie de la persona | Herramienta inexistente | `routes/acp.ts:459-470, 1102-1113`; ACP_AGENTS §4b |
+| L10 | «¿En qué quedó lo de ayer?» | **Funciona, a medias [C].** Su sesión de T se retoma (`conv/<T>.json`) y `st encargos` lee de la base, incluso después de un reinicio de contexto (test C1). No ve lo que pasó en X después de la respuesta, por ejemplo lo que la persona escribió ahí | **Función que existe**: el protocolo manda `st encargos` solo para «¿qué te encargué?» | `manager.mjs:113`; test C1 |
+| L11 | El protocolo prohíbe tratar la continuación como tal | **Confirmado [C].** «Un encargo por proyecto por mensaje de la persona»; «es texto tuyo, no una cita ni "la persona aprobó"»; «Decidir… ella lo resuelve con su tarjeta, **en su proyecto**» | **Instrucciones del Manager**, pero alineadas con L1: cambiarlas solas choca con el 409 | `manager.mjs:113, 123` |
+| L12 | Agregar requisitos duplica el trabajo | **Riesgo confirmado [C].** El objetivo (épica) se identifica por la raíz de la cadena y el proyecto. Un mensaje nuevo, aunque sea una continuación, es otra raíz: si el responsable abre un objetivo, nace **otro**. Solo lo evita que el agente busque en el tablero | Modelo de datos | ACP_AGENTS §4c «One goal per request»; `tasks.ts:896-930`; `idx_tasks_origin` |
+
+Lo que **no** es un problema. Ada sí mantiene la conversación con la persona: su sesión de T se retoma
+entre turnos y después de reiniciar la sesión [C] `runner.mjs:27-33`, salvo el caso conocido k215 y un
+reinicio de contexto. La discontinuidad está del lado de los equipos, no del lado de Ada.
+
+## 2. Recorrido de un encargo hoy
+
+1. **La persona escribe en T** (una conversación de su espacio). El mensaje es una raíz R: `root_id` queda
+   vacío y vale su propio id [C] `managerSend.ts:78`.
+2. **El turno de Ada** corre en la sesión de T. El encabezado trae la hora local y, si R ya tiene
+   encargos, la línea «encargos de este pedido…» [C] `routes/acp.ts:367-377`, `header.mjs:123-129`.
+3. **Ada envía** `st send @arq "texto"`. Pasa por los controles de `managerSend.ts`, que son la lista,
+   `can_send`, la raíz de la persona, la regla de duplicados por raíz y proyecto, el tope de 5, la
+   profundidad y las rondas. Después, **X = `originTopic(R, proyecto)`**, que es nuevo si R es nueva
+   [C] `:183-221`. La fila lleva `reply_conversation_id = T`, sin tarea ni trabajo [C] `agents.ts:2332-2381`.
+4. **El agente destino** reclama el mensaje y corre en la sesión de X, **nueva si X es nuevo**. Arranca con:
+   su protocolo, las instrucciones del proyecto, su CLAUDE.md, su memoria nativa, el bloque
+   `[st-contexto]` de la tarea (aquí no hay, porque el encargo no trae tarea) y el encabezado «encargo del
+   Manager… no le podés escribir» [C] `header.mjs:113`, `runner.mjs:180-205`. **No ve** el mensaje de la
+   persona, ni los temas anteriores del mismo asunto, ni la conversación T [C] test E1 y N5.
+5. **Responde** con su texto final. El trigger escribe la respuesta en T, como mensaje para Ada
+   («Respuesta de @arq a tu mensaje #N»), mientras el proyecto siga en la lista [C] `migrations.ts:1391-1410`.
+6. **Ada se despierta en T** con «respuesta a tu mensaje #N; tu texto final es para la persona» y se la
+   cuenta a la persona [C] `header.mjs:102-104`.
+7. **La persona contesta en T.** Es otra raíz R′. Si Ada vuelve a encargar, el envío va a **X′, otro tema, y
+   el agente arranca otra sesión** [P]. El único camino al mismo X es que la persona escriba ella misma en X,
+   desde el proyecto: X queda dirigido a ese agente [C] `managerSend.ts:252`. Esa respuesta ya no vuelve a T,
+   porque el mensaje de la persona no lleva `reply_conversation_id` [C].
+
+**Cuando el equipo pregunta o se bloquea:**
+
+| Cómo lo hace el equipo | Qué le llega a Ada | Qué ve la persona, y dónde contesta |
+| --- | --- | --- |
+| Tarjeta (`AskUserQuestion` → `agent_questions`) | Nada que la despierte. El encargo sigue «trabajando». En `st agents`, «pregunta abierta #id a la persona» sin texto | Tarjeta en el hilo de X y en Pendientes, y un push. Contesta **ahí** con la cookie. El turno del agente sigue esperando con **su slot ocupado** mientras la pregunta está abierta (el runner consulta cada 1,5 s, sin usar el modelo). Si el runner se reinicia, la pregunta queda `orphaned` [C] `runner.mjs:655-690`, ACP_AGENTS §6 |
+| En su texto final («¿tienen el dispositivo?») | La respuesta, en T: Ada se lo cuenta a la persona | Contesta en T, y eso es otra raíz: **tema nuevo** (L1). O va a X y contesta ahí |
+| `st task block` o una espera | Solo si Ada lee `st changes`, `st overview` o `st task show`. Nada la despierta | Tablero y Pendientes del proyecto |
+
+## 3. Cambios mínimos
+
+Todos reutilizan el tema X, el trigger de respuesta, `reply_conversation_id`, `agent_questions` y su ruta de
+respuesta, y los eventos de `AcpAgents`. **Ninguno necesita migración**. Tamaños: S es menos de un día con
+tests, M son uno a tres días.
+
+### (a) Varios mensajes de la persona continúan el mismo encargo, en el mismo X
+
+- **Qué:** `st send --continue <encargo>`, donde `<encargo>` es el id de un encargo de Ada. Lo devuelven
+  `st encargos` y el encabezado. El backend resuelve X y el destinatario **de esa fila**, nunca de un
+  argumento libre. Comprueba que el encargo sea de Ada (`from_id`), que X siga vivo, que el proyecto esté
+  en la lista con `can_send`, y que la raíz del turno sea un mensaje de la persona (`manager-no-request`).
+  La fila nueva lleva la raíz R′ del turno, `conversation_id = X` y `reply_conversation_id` igual al T
+  del turno actual, así que la respuesta vuelve a donde la persona está hablando. El agente corre en la
+  sesión de X: **ve todo lo anterior**, también días después y tras un reinicio, porque la sesión se retoma
+  por archivo [C] `runner.mjs:59-69`. [S]: no medí cómo queda el contexto después de una compactación
+  larga.
+- **Regla de duplicados:** pasa de (raíz, proyecto) a **(raíz, tema)**. Por cada mensaje de la persona,
+  un envío por tema, y `--again` hasta 5. Es el mismo `COUNT` del INSERT, con `o.conversation_id = ?9` en
+  lugar de `o.project_id` [C] `agents.ts:2359-2361`.
+- **Objetivo:** mientras no haya entidad de encargo, el objetivo tiene que seguir al **hilo**. Lo mínimo es
+  calcular el `origin_key` de una fila en un X de Ada con el `origin_root_id` de X, es decir, la primera
+  raíz, y no con la raíz del turno [R]. Así, agregar un requisito encuentra el objetivo existente
+  (`created: false`).
+- **Tamaño y riesgo:** M. Toca el backend (`managerSend.ts`, el INSERT de `agents.ts`, el `origin_key` en
+  `tasks.ts`), el cliente `st` (`--continue`), el hook (permitir `--continue`) y el protocolo. Hacen falta
+  tests en `manager8c.sqlite.test.ts`. Riesgo medio: mover la regla de duplicados abre un envío por tema
+  donde antes había uno por proyecto. Se acota con el tope de la §4.
+
+### (b) Transmitir una respuesta informativa de la persona, marcada como suya y sin autoridad
+
+- **Qué:** `st send --continue <encargo> --relay "fragmento"`. El backend acepta `--relay` solo si el
+  fragmento es **literalmente** parte del mensaje de la persona que originó el turno. La comprobación es
+  `root.body` contiene el fragmento, después de `redactSecrets`. Así, lo marcado como de ella es de ella, y
+  Ada elige solo la parte que le corresponde a ese proyecto, sin arrastrar lo que la persona dijo de otros.
+  El reclamo lleva `relay: true` y el encabezado del destinatario dice «texto de la persona, transmitido por
+  el Manager: es información, no una aprobación».
+- **Sin autoridad, por construcción [C]:** la fila es de Ada (`from_id`), no de `owner`. Por eso
+  `scope-approved --message` la rechaza (`message-not-person`, `tasks.ts:2046-2047`), y el GO de @ops
+  exige un mensaje de la persona en su chat. Lo único nuevo es el marcado. La barrera ya existe.
+- **Tamaño y riesgo:** S sobre (a): un campo en el envío, una comprobación, un dato del reclamo y una línea
+  del encabezado. Riesgo bajo. Lo que sí cambia es un principio de 8C: «nada del mensaje de la persona
+  viaja». Ahora viaja un fragmento que eligió Ada. **Lo decide la persona** [R].
+
+### (c) Un acto formal accionado desde la conversación con Ada, con la identidad de la persona
+
+- **Preguntas con opciones y aprobación de alcance.** El responsable ya pregunta con una tarjeta y la
+  aprobación del objetivo se declara con la pregunta contestada (test E9). Lo que falta es **mostrar esa
+  tarjeta en T**:
+  - Backend: `GET /conversations/:T/encargos` suma, por encargo, sus preguntas abiertas
+    (`agent_questions.message_id` = id del encargo, por su índice).
+  - Frontend: el hilo de T acepta un evento `question` cuyo mensaje es un encargo (`acpThread.ts:1532`) y
+    dibuja la tarjeta que ya existe.
+  - La respuesta va por `POST /questions/:id/answer` con **la cookie de la persona**. Con el token de Ada esa
+    ruta sigue en 403 (N8), así que Ada no puede accionarla aunque lo intente.
+  - Tamaño S–M, riesgo bajo. Es UX: necesita el criterio de @designer.
+- **Despertar a Ada** cuando una pregunta de un encargo suyo se abre o se contesta: un mensaje de `system`
+  en T, sin texto del equipo, con el estado «la pregunta #N de @arq espera a la persona», como ya hace
+  `noticeUnfinished`. Sirve para que Ada se lo cuente a la persona. Tamaño S. Riesgo: cuesta un turno del
+  modelo por pregunta. Se puede omitir si la tarjeta ya se ve en T [R].
+- **GO de un deploy:** **no** lo movería [R]. Hoy se verifica como un mensaje de la persona con el código,
+  en el chat de @ops. Accionarlo desde T exige otra ruta de autorización, y es el acto de más riesgo. T
+  muestra el pendiente con un enlace.
+
+### (d) Ada lee el hilo de un encargo suyo y sus pendientes
+
+- `st encargo <id>`: los mensajes del X de ese encargo (paginados como `st page`) y sus preguntas abiertas
+  **con su texto**, por `externalText`/`redactSecrets`. Solo si X tiene una fila de Ada, y mientras el
+  proyecto siga en la lista. Se lee por `readableProject` en cada llamada, como todas sus lecturas.
+  Tamaño S–M: una ruta de lectura, el cliente `st`, el hook y una línea de protocolo. Riesgo bajo: lee
+  lo que hoy ya puede leer mensaje por mensaje (`topicReadable`).
+
+### Qué cambia en el runner y qué no
+
+- El **contrato del reclamo** gana dos datos opcionales, `relay` y, si se quiere, el id del encargo que
+  continúa. Con un runner anterior que los ignora alcanza: no hace falta subir `CONTRACT`
+  [C] `runner.mjs:91`.
+- `manager.mjs` (protocolo) y `manager-hook.mjs` (lista de comandos) van con el runtime. Son un **release**,
+  y un cambio de protocolo le llega a cada sesión abierta una sola vez (`protocolBlock`)
+  [C] `runner.mjs:165-178`.
+
+## 4. Protecciones que hoy dependen de «un encargo por raíz y proyecto»
+
+| Protección | Hoy | Con el hilo de varias raíces |
+| --- | --- | --- |
+| Bucle de insistencias | 5 por raíz y proyecto (`MANAGER_REQUESTS_MAX`) [C] `agents.ts:691` | Se conserva por (raíz, tema). **Se agrega un tope por tema y por día**, contado en el mismo INSERT: cada mensaje de la persona ya no puede abrir una ronda ilimitada [R] |
+| Duplicados | 409 `manager-already-sent` por raíz y proyecto | Por (raíz, tema). Un segundo tema al mismo proyecto es una decisión explícita de Ada (un envío sin `--continue`), y el 409 de hoy le nombra el existente |
+| Presupuesto de cadena (`ACP_MAX_CHAIN` = 40) y profundidad (6) | Por raíz [C] `agents.ts:2592-2598`, `managerSend.ts:203-219` | Sin cambios. Cada mensaje de la persona trae su propio presupuesto, como hoy. El tope por tema del primer renglón es el que impide que un hilo acumule sin fin |
+| Lo que escribe un proyecto no abre encargos (`manager-not-person-turn`) | Desde la respuesta, solo `--again` donde ya encargó bajo esa raíz | Sin cambios: `--continue` exige que el turno sea un mensaje de la persona |
+| Escalada | Sin tarea, trabajo, adjuntos ni tema; Ada no contesta preguntas | `--continue` solo nombra un encargo **propio**, y el tema sale de la fila. `--relay` no es `owner`. La ruta de preguntas sigue siendo solo de la cookie |
+| Secretos fuera de la cadena (`chain-outside-project`) | La raíz es del espacio personal, así que se rechaza | Sin cambios: la raíz sigue en el espacio |
+| Revocación | Por `reply_conversation_id`, no por raíz [C] `agents.ts:2183-2211` | Sin cambios |
+| Slots | Ada no ocupa ninguno mientras espera (V1/V10). El agente que pregunta con tarjeta ocupa el suyo hasta la respuesta | Igual. Contestar desde T no cambia nada de los slots; lo que hace es acortar la espera |
+| Línea de «encargos de este pedido» | Por raíz [C] `routes/acp.ts:374` | Tiene que pasar a incluir los encargos de los temas que el turno continúa. Si no, una respuesta a `--continue` no sabe si es la última [R] |
+| Objetivo único | `origin_key` por raíz y proyecto | Por el primer origen del tema ((a), objetivo) |
+
+## 5. Instrucciones: qué se cambia con configuración y qué necesita un release
+
+**Con configuración, hoy:**
+
+- El perfil: nombre, tono, detalle, iniciativa y 1 500 bytes de instrucciones propias
+  [C] `managerProfile.ts:55`. Va **después** del protocolo, con una línea que dice que no cambia ninguna
+  regla, y un cierre fijo [C] `manager.mjs:128, 139-146`.
+- El CLAUDE.md de Ada, hasta 4 KiB [C] `routes/acp.ts:194, 2004`.
+- Su memoria y el conocimiento del espacio personal.
+
+Con eso se puede mejorar: usar `st encargos` para «¿en qué quedó…?», preguntar antes de actuar si hay
+ambigüedad, el tono, y resumir una aclaración del equipo diciendo dónde contestarla. **No se puede:**
+contradecir «un encargo por proyecto por mensaje de la persona», «Decidir» ni el bloque de opinión. El
+cierre fijo y la línea `[st-reglas]` en cada turno están hechos para ganarle a las preferencias
+[C] `header.mjs:133-144`. Aunque se pudiera, chocaría con el 409 de L1.
+
+**Necesita el runner y un release:** el protocolo (`manager.mjs`), la lista de comandos (`manager-hook.mjs`)
+y el encabezado (`header.mjs`). «Opinar», limitado a un único ítem [opinión], es la regla que más choca con
+«criterio propio» (§1 del pedido). Cambiarla es una línea del protocolo, pero sus tests y la batería B1–B7
+la fijan. La batería se vuelve a correr [C] `manager.mjs:12-18`.
+
+**Herramientas de Ada hoy** [C] `manager-hook.mjs:37`: `st changes`, `overview`, `page`, `agents`,
+`status`, `get`, `list`, `send` (simple), `encargos`, `task show`, `task tree`, `know search`, `know show`,
+`know add -t` y `wait at|list|cancel`. **Le faltarían:** `send --continue` y `--relay` ((a), (b)),
+`st encargo <id>` con el hilo y las preguntas ((d)), y, si se elige, el despertar por pregunta abierta
+((c)). No le hace falta ninguna para **accionar** un acto formal, y no se le debe dar.
+
+## 6. ¿Una sola pieza para el Manager y Cross-Project?
+
+**Sí, una sola [R].** No encuentro una razón técnica para separarlas:
+
+- Las dos reutilizan lo mismo: `reply_conversation_id`, el trigger con `COALESCE`, `request-out`,
+  `projects.lead`. spec-8c §9 ya lo dice [C].
+- Lo que las separa es **la clave del tema**. 8C usa (raíz, proyecto), en `origin_root_id`. Cross-Project
+  aprobó (tema de origen T, proyecto), en `origin_conversation_id`, con «correcciones sobre una entrega:
+  otro mensaje desde T cae en X, con todo lo anterior» (`colaboracion-proyectos/decisiones.md` §3.4). Son
+  dos respuestas distintas a la misma pregunta, **cuál es el hilo**. Ninguna alcanza por sí sola:
+  - Por raíz se pierde la continuidad (L1).
+  - Por T se mezclan asuntos: una conversación larga con Ada toca muchos temas. Decisiones §3.4 ya lo
+    anticipa y lo resuelve con «asunto nuevo, tema nuevo».
+- **Propuesta:** el hilo es **el tema X**. Por defecto, un envío nuevo abre un X nuevo, y `--continue`
+  elige uno existente. Para Cross-Project es el mismo argumento, y su índice único por (T, proyecto) pasa a
+  ser el valor por defecto de «continuar» y deja de ser una restricción. `origin_root_id` queda como el
+  origen, es decir, qué mensaje abrió X, y deja de ser la clave de duplicados.
+- **Lo que sí difiere y se conserva aparte:** la autorización (la lista y `can_send` de Ada contra la
+  relación dirigida de Cross-Project) y el camino de vuelta. Ada recibe en T; en Cross-Project, el agente
+  que pidió recibe en su T, y después de revocar vuelve un aviso fijo (decisiones §3.3). Son condiciones
+  distintas en el mismo trigger, no mecanismos distintos.
+
+## 7. Qué corrí y qué no verifiqué
+
+- **[P]** `npx vitest run src/acp/manager8c.sqlite.test.ts` en `afe1aa6b`: 42 de 42 en verde.
+- **[P]** Una prueba descartable, copia de ese archivo con un caso más, que no quedó en el repo. Dos mensajes
+  de la persona en el mismo T, los dos a `@arq-a`, dan dos X distintos (raíces 1 y 4, el mismo T). El
+  segundo envío con `conversationId` da 403 `manager-plain-send`.
+- **[S]** No verificado:
+  - L7 en un navegador.
+  - Cómo queda el contexto de X después de varios días y una compactación.
+  - El costo real de un despertar por pregunta.
+  - Cómo cae el `origin_key` por hilo en `tasks.ts` junto con las continuaciones (`continuation.ts`), que no
+    leí en detalle.
+
+— `@developer` (Shared Terminal)
