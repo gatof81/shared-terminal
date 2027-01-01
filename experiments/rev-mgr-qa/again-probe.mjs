@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-const LAB = "/tmp/st-tmp/rev-mgr-qa/lab";
+const LAB = process.env.LAB ?? "/tmp/st-tmp/rev-mgr-qa/lab";
 const [fromAfter, project, text] = process.argv.slice(2);
 const st = JSON.parse(readFileSync(`${LAB}/rev-state.json`, "utf8"));
 const c = Object.values(JSON.parse(readFileSync(`${LAB}/fk/c.json`, "utf8"))).find((x) => x.ws.includes(st.manager.sid));

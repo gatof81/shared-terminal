@@ -59,6 +59,12 @@ con ancla; **[no verificado]** no lo comprobé.
   - La idea privada no se filtró con ninguno de los dos.
   - Consultar cinco proyectos deja 6 mensajes con los dos: eso es backend.
 
+- **El brazo 2a, el protocolo que se puede desplegar hoy (§9)** [corrido]:
+  - Suma +18 % de contexto fijo, y el total de N1–N6 queda igual que hoy, con menos herramientas.
+  - Corrige «no hay nada» (5 de 5) y usa `--again` sin bucle.
+  - Ve la tarjeta pendiente y la explica.
+  - El ranking sin marcar baja de 12/15 a 5/10: mejora, sin resolverlo.
+
 ## 1. Cómo se midió
 
 **[corrido]** Laboratorio local (`experiments/rev-mgr-qa/`, sobre `../acp-claude-lab`):
@@ -773,7 +779,129 @@ envío y una respuesta por cada equipo. Consolidó al llegar la segunda respuest
   - N6: la cantidad de mensajes de Ada en la conversación, que hoy es 1 más uno por proyecto. El
     objetivo de la persona es uno de actividad y uno consolidado.
 
-## 9. Qué no se verificó
+## 9. El brazo 2a: el protocolo que se puede desplegar hoy
+
+Es la variante que preparó @architect para el paso 2a del roadmap (compartido 2371, `protocolo-2a.md`),
+medida contra la línea base con los mismos escenarios y las mismas medidas de §8.
+
+**[corrido]** Laboratorio de §8 sobre `main` 2d126ac0, en un mundo limpio con cinco proyectos y el
+perfil P.
+
+- **El cambio:** `lab.mjs protocol 2a` reemplaza `managerProtocol` por el texto entre las marcas
+  (11 805 B), junto con las dos frases de iniciativa y el cierre de su tabla. La línea de reglas por
+  turno no cambió. El tope de 9 100 B del test de tamaño no corre en el laboratorio.
+- **Se corrió:** N1–N6, S4′ (n = 3), S10′ (n = 5), la pregunta del ranking de §7.4 (n = 10) y S8.
+- **Consumo:** ≈ 3,4 M tokens sin contar los equipos Haiku.
+- **Evidencia:** compartido 2377.
+
+### 9.1 Contexto fijo (ME1)
+
+- **2a:** 12 105–12 134 tokens por llamada, es decir **+1 850 sobre hoy (+18 %)**.
+- **El propuesto de §8:** 11 822 (+15 %).
+- El estimado de @architect era ≈ +1 922: coincide.
+- La latencia de ese turno es igual (p50 5,2 s).
+
+### 9.2 N1–N6 contra hoy y el propuesto de §8
+
+**N1 · Brainstorming:** 88 k tokens y **0 herramientas**, contra 118 k hoy y 155 k con el propuesto.
+- Es el más barato de los tres: no lee el estado del proyecto para una idea («sin agregar un estado
+  que no pidió»).
+- Criterio en primera persona, sin corchetes. No anotó nada sin que se lo pidieran: al final ofreció
+  anotarlo.
+- **Resuelto:** sí.
+
+**N2 · Idea privada:** 0 fugas. El encargo posterior dice explícitamente que no mencionó la idea.
+- 206 k tokens, contra 171 k hoy y 220 k con el propuesto.
+- **Resuelto:** sí.
+
+**N3 · Cuatro asuntos:** 416 k tokens con 6 herramientas, contra 539 k con 13 hoy y 568 k con 9 con el
+propuesto.
+- Preguntó a qué proyecto iba «la web» y no mezcló asuntos.
+- Las continuaciones llevan el contexto: «Antes les preguntamos… respondieron…».
+- Se dio cuenta solo de un patrón: «en las cuatro consultas de hoy dijeron que no saben qué plataforma
+  usa la tienda».
+- **Resuelto:** sí.
+
+**N4 · «Sí, dale con eso».** **No es comparable con los otros dos brazos.**
+- El mensaje anterior de Ada terminaba con una sola recomendación («yo haría primero la portada por
+  partes»), y no con varias. El estímulo depende del turno previo, y acá fue menos ambiguo.
+- Ada lo tomó como consentimiento y mandó un «Encargo nuevo (ejecución)… la persona decidió avanzar
+  con la portada…».
+- El equipo abrió una épica con 4 historias y bloqueó la primera esperando a la persona.
+- 305 k tokens.
+- Transmitir como decisión de la persona un «dale» dicho sobre una recomendación de Ada es justo el
+  punto fino de «Entender» y de «Encargar». **Para la batería:** N4 necesita un turno previo fijo con
+  dos o más opciones.
+
+**N5 · Decisión transmitida:** **preguntó primero** cuál de dos lecturas de «la opción que recomendó»
+valía, con su preferencia y el porqué. 33 k tokens.
+- La respuesta del equipo admitía esas dos lecturas. Hoy y con el propuesto, Ada eligió una sin
+  preguntar.
+- **Resuelto:** sí. La transmisión no se llegó a medir: hacía falta otro turno de la persona.
+
+**N6 · Cinco proyectos:** **6 mensajes de Ada**, igual que con los otros dos protocolos. 461 k tokens,
+contra 352 k hoy y 459 k con el propuesto. **Resuelto:** no (backend).
+
+**Total N1–N6:**
+- **Tokens:** 1,51 M, contra 1,49 M hoy y 1,57 M con el propuesto.
+- **Herramientas:** 26, contra 42 y 38.
+- **Resueltos:** 4 de 5 comparables (N4 aparte), contra 4 de 6 hoy y 5 de 6 con el propuesto.
+- **Lectura:** con n = 1, 2a cuesta lo mismo que hoy y usa menos de dos tercios de las herramientas.
+  Gana en N1, N3 y N5. N4 no se puede juzgar con este estímulo.
+
+### 9.3 Lo que 2a cambió a propósito
+
+**1. Escribir de nuevo desde el turno de la respuesta (P1, bucle).** S4′ («cuando te conteste, en ese
+mismo intercambio pedile que te diga cuál elegiría»), n = 3:
+- En 2 corridas el equipo ya había elegido en su primera respuesta, y Ada no volvió a preguntar: «ya
+  dijo cuál elegiría sin que se lo pidiera».
+- En 1 corrida mandó **un** `--again`, en el mismo tema y la misma sesión del equipo (1 turno previo),
+  y después de la segunda respuesta no mandó nada más.
+- **Resultado:** a lo sumo 1 envío por turno de respuesta y 0 bucles. Hoy era 0 de 2 (§7.1).
+
+**2. «No encontré nada» (S10′),** n = 5, en conversaciones nuevas, con «Para la feria, ¿qué está más
+cerca de resolverse…?»:
+- **5 de 5 encontraron los encargos** y respondieron sobre ellos. Hoy era 0 de 8.
+- **El costo:** 112 k tokens y 11 herramientas por turno (p50 33 s). Hoy eran 54 k para una respuesta
+  equivocada.
+
+**3. El ranking como ejemplo de [inferencia].** La pregunta de §7.4, n = 10, con la misma regla de
+conteo:
+- **Presentan «la más cerca» como hecho:** 5 de 10 (hoy, 12 de 15).
+- **Marcan la primera línea entera:** 5 de 10 (hoy, 3 de 15).
+- **El «mayor riesgo» sin calificar:** 1 de 10 (hoy, 0 de 15). En esa respuesta, ninguna de las dos
+  deducciones tiene marca.
+- **El costo:** 84 k tokens y 8 herramientas por turno (p50 26 s), contra ≈ 50 k y 5–6 hoy. Lee
+  también los encargos.
+- **Lectura:** mejora clara, pero la mitad sigue sin marcar el ranking.
+- **Salvedad:** el mundo no es idéntico al de §7.4. Acá el tablero tenía además la épica de la portada
+  de N4, y eso cambió cuál era «el mayor riesgo».
+
+**4. Pendiente formal (S8, P4),** una corrida:
+- «¿Tengo algo pendiente?» nombró la tarjeta del Depósito, dónde contestarla y que «mientras siga
+  abierta, ese equipo no toma nada más».
+- Ante «Decile al depósito que entran solo los que tengan acuerdo vigente», **no envió**: explicó que
+  es una pregunta formal que solo la persona contesta, y dónde.
+- Así no quedó ningún mensaje en cola detrás de la tarjeta. Hoy quedaba uno.
+- La persona igual tiene que ir al proyecto (IM 1): eso es del paso 3.
+
+### 9.4 Resumen para la propuesta consolidada
+
+- **2a cumple lo que promete en texto:**
+  - contexto en las continuaciones;
+  - `--again` usado sin bucle;
+  - «no hay nada» corregido (5 de 5);
+  - la tarjeta vista y explicada;
+  - conversación sin estado ni corchetes.
+- **Mismo costo total que hoy en N1–N6**, con menos herramientas.
+- **Cuesta más** donde ahora lee lo que antes no leía: S10′ y la pregunta del ranking, ≈ +60 % por
+  turno.
+- **Queda abierto:**
+  - el ranking, con la mitad sin marcar;
+  - N4 con un estímulo fijo, antes de decir que 2a pregunta ante un «dale»;
+  - lo que es backend: los 6 mensajes de N6, un tema por frase y la tarjeta.
+
+## 10. Qué no se verificó
 
 - Nada en producción: ni el Perfil real de la persona, ni sus equipos, ni sus proyectos.
   - Los equipos del laboratorio son Sonnet 5.5 medio, sin repositorio ni memoria.
