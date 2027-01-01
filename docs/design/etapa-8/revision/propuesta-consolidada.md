@@ -5,8 +5,8 @@ entregables que pidió la persona. **Solo investigación y diseño: nada está i
 autorizado.** En los ejemplos el Manager es «Ada».
 
 > **Estado: borrador.** Falta la segunda parte de `@qa` (#1802): los ocho escenarios nuevos de la
-> persona y las medidas absolutas de consumo por escenario. Donde un número depende de eso, lo
-> dice. Lo demás está completo.
+> persona y las medidas absolutas de consumo por escenario. Tampoco se corrió todavía el texto
+> nuevo de instrucciones. Donde un número depende de eso, lo dice. Lo demás está completo.
 
 **De dónde sale cada cosa**
 
@@ -15,7 +15,7 @@ autorizado.** En los ejemplos el Manager es «Ada».
 | [`inv-implementacion.md`](./inv-implementacion.md) | `@developer` | Qué impide hoy continuar un encargo, con código y pruebas; cambios mínimos |
 | [`escenarios-conversacionales.md`](./escenarios-conversacionales.md) | `@qa` | Línea base con sesiones reales, doce escenarios, batería |
 | [`ux-conversacion.md`](./ux-conversacion.md), [su adenda](./ux-conversacion-adenda.md) y el [prototipo](./prototipo-conversacion.html) | `@designer` | Experiencia y pantallas, escritorio y teléfono |
-| [`modelo-conceptual.md`](./modelo-conceptual.md), [`instrucciones-manager.md`](./instrucciones-manager.md), [`reconciliacion.md`](./reconciliacion.md) | `@architect` | Modelo, texto completo de instrucciones, reconciliación |
+| [`modelo-conceptual.md`](./modelo-conceptual.md), [`instrucciones-manager.md`](./instrucciones-manager.md), [`protocolo-2a.md`](./protocolo-2a.md), [`reconciliacion.md`](./reconciliacion.md) | `@architect` | Modelo, texto completo de instrucciones, su variante desplegable hoy, reconciliación |
 
 **Qué evidencia hay detrás.** Código leído en `main` (`afe1aa6b`, igual a lo desplegado en lo que
 toca al Manager). Sesiones reales en laboratorio, con el modelo del Manager de producción, **una
@@ -44,6 +44,8 @@ app ni de un iPhone. El texto nuevo de instrucciones **no se probó todavía**.
 | El equipo no ve lo anterior | **Sí** | Cada tema es una sesión nueva del equipo, con 0 turnos previos. El equipo contestó «no encontré la propuesta original» |
 | No puede responder una aclaración dentro del mismo intercambio | **Sí, con una precisión** | Si el equipo pregunta en su texto, la respuesta de la persona sí viaja por Ada, pero a otro tema. Si pregunta con la tarjeta formal, Ada no se entera y no puede contestarla (esto último es correcto) |
 | — | **Hallazgo nuevo** | Mientras una pregunta formal está abierta, ese equipo no atiende nada más: lo que Ada le mande queda en cola. Ada dijo «le mandé» sin aclararlo |
+| — | **Hallazgo nuevo** | En una conversación nueva, ante una pregunta sobre un asunto ya encargado, Ada afirmó «no encontré nada» en 8 de 8: mira el tablero, no sus encargos. Solo los consulta si la frase es «¿en qué quedó…?» o «retomemos…» |
+| — | **Hallazgo nuevo** | Seguir un intercambio dentro del mismo pedido ya es posible y el equipo conserva su sesión, pero Ada no lo hace (0 de 2): lee una línea del protocolo como prohibición |
 
 **Qué funciona bien hoy** (medido): conversar sin delegar, cambiar de proyecto y volver, consolidar
 dos proyectos, retomar tras reiniciar o en una conversación nueva, y convertir en trabajo formal
@@ -113,9 +115,23 @@ Texto completo en `instrucciones-manager.md` §5. Cubre los trece puntos del ped
 **Ninguna regla de texto es una frontera.** Lo que Ada no puede hacer lo rechaza el backend, y la
 personalidad nunca entra en una decisión de permisos (`instrucciones-manager.md` §4).
 
-**Tamaño.** El texto fijo pasa de ≈ 3 060 a ≈ 4 920 tokens estimados (≈ 1 860 más). Como
-referencia, un turno de Ada consume entre 32 000 y 45 000 en total. Se decide por el consumo total
-por escenario resuelto, que mide `@qa`: **pendiente**.
+**Qué se midió ya, con el protocolo de hoy** (`escenarios-conversacionales.md` §7):
+
+- Los criterios nuevos («0 decisiones tomadas», «0 opiniones o ausencias presentadas como hecho»)
+  se pueden contar. Decisiones tomadas: 0 en todos los turnos.
+- Un consejo pedido se recibe 3 de 3, con su porqué; hoy queda encerrado en «Mi lectura».
+- **Una idea se descartó por los datos:** que en la conversación una calificación en palabras
+  reemplazara a las marcas entre corchetes. No mejoró y empeoró la primera línea. Las marcas
+  quedan como están.
+
+**Qué no se midió: el texto nuevo.** Usa opciones que todavía no existen, así que no se pudo
+correr. Por eso hay una variante que sí se puede desplegar hoy, [`protocolo-2a.md`](./protocolo-2a.md),
+lista para que `@qa` la corra contra la línea base. Es el paso 2a del roadmap.
+
+**Tamaño.** El texto fijo pasa de ≈ 3 060 tokens estimados a ≈ 4 980 en la variante de hoy y a
+≈ 5 070 en el texto completo (≈ 2 000 más, un 66 %). Como referencia, un turno de Ada consume
+entre 32 000 y 45 000 en total. Se decide por el consumo total por escenario resuelto:
+**pendiente**.
 
 ## 6. Cambios necesarios en herramientas y backend
 
@@ -177,7 +193,7 @@ Parte del orden de la persona. **Dos ajustes**, los dos para acortar:
 | --- | --- | --- | --- |
 | **0** | Línea base con sesiones reales | Hecha la primera parte; falta la segunda | — |
 | **1** | **Puente**: el texto en el Perfil, permiso de encargar y responsable por proyecto | Solo la persona, desde la interfaz | Su uso |
-| **2a** | **Instrucciones nuevas**: el texto de §5, en su variante sin continuación | Runner y release, con GO | Batería de `@qa`: naturalidad, intervenciones manuales y las siete protecciones |
+| **2a** | **Instrucciones nuevas**: la variante desplegable hoy (`protocolo-2a.md`) | Primero, que `@qa` la mida en laboratorio (no pide release). Después, runner y release, con GO | Batería de `@qa`: naturalidad, intervenciones manuales, las siete protecciones y consumo por escenario |
 | **2b** | **Actividad agrupada** en la conversación | Solo interfaz | Revisión de `@qa` |
 | **3** | **Continuidad y pendientes**: continuar un encargo, leer su hilo, pregunta formal en la conversación, transmisión, privado, Perfil nuevo | Backend con **una** migración chica, runner e interfaz; GO | Un tema por iniciativa en vez de uno por frase; el equipo con su sesión anterior; 0 intervenciones manuales en los escenarios 3, 4, 5 y 8 |
 | **4** | **8C.1 en su forma definitiva**: tipos, ejecución con confirmación, espera conjunta | Backend (PR #1580) e interfaz; GO | Plan de 8C.1 más la batería |
@@ -214,7 +230,13 @@ como costo.
    formal se contesta en el proyecto. «¿Tengo algo pendiente?» cuesta más (≈ 118 000 tokens
    contra ≈ 75 000).
 
-**Recomendación:** usarlo como puente hasta el paso 2a y después retirarlo.
+**Un texto más corto rinde menos.** `@qa` probó otro de 657 bytes sin la frase sobre el contexto:
+mejoró el registro (sin números de mensaje ni comandos) y los pendientes, pero el equipo volvió a
+repreguntar. La frase que hace la diferencia es una: «el equipo no ve nuestra conversación:
+mandale qué le pediste, qué respondió y qué cambia».
+
+**Recomendación:** usar el bloque completo como puente hasta el paso 2a y después retirarlo. Si
+la persona prefiere conservar su texto, sumar al menos esa frase.
 
 **También sin release:** encender el permiso de encargar y elegir el responsable de cada proyecto.
 
@@ -254,7 +276,8 @@ paso 4.
 
 ## Qué no se verificó
 
-- El texto nuevo de instrucciones: ninguna batería corrió sobre él.
+- El texto nuevo de instrucciones: ninguna batería corrió sobre él, ni sobre su variante
+  desplegable hoy. Su tamaño es una estimación.
 - Las medidas absolutas de consumo y los ocho escenarios nuevos: segunda parte de #1802.
 - Nada en producción ni con los proyectos reales de la persona; ningún iPhone.
 - «Días después» fue simulado: sin pausa real ni compactación de una conversación larga.

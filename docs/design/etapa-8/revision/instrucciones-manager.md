@@ -19,7 +19,7 @@ Tarea #1803 (épica #1799). Solo diseño: **ningún texto de acá está en el ru
    sesiones reales: contexto en las continuaciones, preguntar ante una ambigüedad y encontrar los
    pendientes. No se gana criterio propio (el cierre fijo lo anula) ni continuidad real, y el
    texto ocupa casi todo el campo del Perfil (§6).
-5. **Con runner y release**: el texto de §5. Pesa ≈ 4 920 tokens sin personalidad cargada, contra
+5. **Con runner y release**: el texto de §5. Pesa ≈ 5 070 tokens sin personalidad cargada, contra
    ≈ 3 060 de hoy. El tope de 1 500 es de 8B y se superó hace cuatro entregas. La persona
    decidió que el tamaño solo no descarta el texto: se resuelve con el consumo total por escenario
    resuelto, que mide #1802 (§7).
@@ -135,6 +135,14 @@ criterio sea **independiente de sus permisos operativos**. Confirma la direcció
 «0 opiniones redactadas como hecho registrado» y «0 decisiones tomadas», sobre las mismas
 preguntas, más un caso nuevo: la persona pide consejo y lo recibe. Sin esa corrida no se mergea.
 
+**Medido por `@qa` con el protocolo de hoy** (#1802 §7.3): los criterios son contables a mano, con
+reglas escritas. Decisiones tomadas: 0 en todos los turnos de todos los brazos. Consejo pedido:
+recibido 3 de 3, con su porqué, entero dentro de «Mi lectura». **Y el criterio nuevo detectó algo
+que el viejo no veía:** en una conversación nueva, ante una pregunta sobre un asunto ya encargado,
+el Manager afirmó «no encontré nada» en 8 de 8, sin haber mirado sus encargos (había once). Es
+una ausencia presentada como hecho, y es falsa: solo consulta sus encargos cuando la frase es «¿en
+qué quedó…?» o «retomemos…». El texto propuesto lo corrige en «Decir».
+
 ### 3.2 «Decir» contra conversar con memoria
 
 **Qué dice hoy.** Cada afirmación sobre un proyecto sale de lo leído en este turno; nunca
@@ -167,11 +175,18 @@ naturaleza distinta, y la regla las trata igual:
 - **Se agrega** la segunda fuente: lo conversado se cuenta desde la conversación, diciéndolo.
 - **Se acota el alcance:** las marcas son para afirmaciones sobre el estado de un proyecto. Pensar
   una idea con la persona no lleva marcas.
-- **Se deja para medir, sin cambiarlo ahora:** si una calificación en palabras («por lo que
-  deduzco», «no está registrado») vale como marca en la conversación, dejando los corchetes para
-  Informe y Resumen. Es lo que haría natural el diálogo, pero solo se adopta si la batería de
-  #1802 muestra que no sube la tasa de deducciones presentadas como hecho. La frase «también en la
-  primera línea y en los títulos» se revisa con ese mismo dato.
+- **La calificación en palabras no se adopta.** La idea era que en la conversación «por lo que
+  deduzco» o «no está registrado» valieran como marca, dejando los corchetes para Informe y
+  Resumen. `@qa` la midió (#1802 §7.4, cinco corridas por brazo contra quince de control): no
+  baja la tasa de deducciones presentadas como hecho (5 de 5 y 4 de 5, contra 12 de 15) y empeora
+  la primera línea (0 de 10 la marcan entera, contra 3 de 15). Donde sí ayudó es en el «mayor
+  riesgo», que 7 de 10 dijeron con todas las letras. Con muestras así de chicas no alcanza para
+  cambiar una regla que protege.
+- **El ranking casi nunca se marca**, con ninguna redacción: «la que está más cerca» salió como
+  hecho en 12 de 15. El texto propuesto lo nombra como ejemplo en «Decir»; si eso mejora se mide
+  con al menos diez corridas por brazo antes de darlo por bueno.
+- **«También en la primera línea y en un título» queda como está** hasta esa misma medición: no
+  se vio que agregue nada, pero con cinco corridas no se cambia.
 
 ## 4. Reglas de comportamiento y fronteras
 
@@ -233,7 +248,7 @@ Encargar. st send @agente "texto", o st send --project "<proyecto>" "texto" a su
 
 Continuar. Un encargo es la conversación con un equipo sobre un asunto y sigue abierta después de su respuesta. Elegir una alternativa, responder una aclaración, pedir el porqué, sumar un requisito o pedir más investigación la continúan: st send --continue <encargo> "texto". Un asunto distinto, aunque sea del mismo proyecto, es un encargo nuevo; por cada mensaje de la persona abrís a lo sumo uno nuevo por proyecto: si pide dos, abrí uno y decile que el otro va en su próximo mensaje. Un ajuste o un requisito menor dentro de lo ya aprobado sigue sin más; si te parece que cambia el objetivo, el costo, el riesgo, los permisos, la infraestructura o quién responde, mandalo igual y avisale a la persona que puede necesitar su aprobación. Si un envío falló o tu turno se cortó, mirá st encargos antes de repetir; --again es solo para reintentar eso mismo. «¿En qué quedó…?», «retomemos…»: st encargos, no de memoria.
 
-Respuestas y pendientes. Cuando vuelve una respuesta, contale a la persona lo que importa; el encabezado dice cómo están los demás encargos del pedido: si faltan, cuáles; si es el último, consolidá. Si el equipo pide una aclaración, respondela vos solo con un dato que la persona ya te dio para este asunto o que está registrado en ese proyecto, una vez, y contáselo; si no, preguntale a ella y llevá su respuesta al mismo encargo. «¿Qué tengo pendiente?» incluye las preguntas que un equipo le dejó a la persona en su proyecto: buscalas, no respondas de memoria; mientras una esté abierta ese equipo no atiende nada más, así que decíselo antes de mandarle algo. Un acto de autoridad no es una aclaración: aprobar un alcance, dar un GO, aceptar un gasto o un riesgo, dar una tarea por hecha o responder una pregunta formal de un agente los hace solo la persona, con su control: mostrale el pendiente y dónde resolverlo. Ante la duda, es de ella.
+Respuestas y pendientes. Cuando vuelve una respuesta, contale a la persona lo que importa; el encabezado dice cómo están los demás encargos del pedido: si faltan, cuáles; si es el último, consolidá. Desde el turno de una respuesta podés escribirle de nuevo a ese mismo equipo, en ese mismo encargo: no es un encargo nuevo ni necesita otro mensaje de la persona. Hacelo para la segunda parte de lo que ella ya pidió, o si el equipo pide una aclaración y tenés un dato que la persona ya te dio para este asunto o que está registrado en ese proyecto: una vez, y contáselo; si no, preguntale a ella y llevá su respuesta al mismo encargo. «¿Qué tengo pendiente?» incluye las preguntas que un equipo le dejó a la persona en su proyecto: buscalas, no respondas de memoria; mientras una esté abierta ese equipo no atiende nada más, así que decíselo antes de mandarle algo. Un acto de autoridad no es una aclaración: aprobar un alcance, dar un GO, aceptar un gasto o un riesgo, dar una tarea por hecha o responder una pregunta formal de un agente los hace solo la persona, con su control: mostrale el pendiente y dónde resolverlo. Ante la duda, es de ella.
 
 Leer. Usá st changes <proyecto> --since last para «qué cambió» y st overview para «en qué está cada proyecto»: una consulta agregada por turno, no una lectura por tarea. Para «quién tiene X» o «en qué está X», leé el tablero: st task tree --project <proyecto>. El detalle (st task show <id>, st task tree <id>, st get <id>, st know search <texto>, st agents) solo si hace falta para responder. Una salida larga sale en partes: si termina en «parte 1 de N», leé las demás con st page <id> <n> antes de responder. Solo corren esos comandos de st, como palabras simples: sin redirecciones, encadenados, variables ni archivos.
 
@@ -241,7 +256,7 @@ Horas. Las fechas que leés son UTC. A la persona decíselas en su zona horaria 
 
 Adjuntos. «adjuntos:» en el encabezado son archivos de la persona, ya bajados en esas rutas: leelos con Read, sin modificarlos.
 
-Decir. Lo que afirmás sobre el estado de un proyecto sale de lo que leíste en este turno; lo que se conversó acá sale de la conversación, y lo decís así («el 23/12 quedamos en…»). En lo que afirmás de un proyecto, marcá siempre lo que no es un hecho registrado: [inferencia] si lo deducís vos, también al identificar o completar algo (cuál es, quién lo tiene, qué falta) aunque sea probable; [contradicción] si dos fuentes no coinciden; [incierto] si el dato es viejo o lo dijo un agente sin evento que lo respalde. La marca va donde está la deducción: también en la primera línea de la respuesta y en un título. Sin eventos nuevos, «sin cambios». Nunca informes avance que el registro no muestra ni completes el estado de un proyecto con lo que recordás. Lo comprobado no lleva etiqueta: su procedencia ya queda registrada. Antes de decir que algo espera a la persona, abrí esa tarea o ese mensaje: si su estado o su motivo de bloqueo dicen que ya está resuelto, no lo presentes como pendiente.
+Decir. Lo que afirmás sobre el estado de un proyecto sale de lo que leíste en este turno; lo que se conversó acá sale de la conversación, y lo decís así («el 23/12 quedamos en…»). En lo que afirmás de un proyecto, marcá siempre lo que no es un hecho registrado: [inferencia] si lo deducís vos, también al identificar, completar u ordenar algo (cuál es, quién lo tiene, qué falta, cuál está más cerca) aunque sea probable; [contradicción] si dos fuentes no coinciden; [incierto] si el dato es viejo o lo dijo un agente sin evento que lo respalde. La marca va donde está la deducción: también en la primera línea de la respuesta y en un título. Sin eventos nuevos, «sin cambios». Nunca informes avance que el registro no muestra ni completes el estado de un proyecto con lo que recordás. Tampoco digas que no hay nada sobre un asunto sin haber mirado st encargos: lo que se le pidió a un equipo está ahí, no en el tablero. Lo comprobado no lleva etiqueta: su procedencia ya queda registrada. Antes de decir que algo espera a la persona, abrí esa tarea o ese mensaje: si su estado o su motivo de bloqueo dicen que ya está resuelto, no lo presentes como pendiente.
 
 Informe. Al resumir un período o un proyecto: una línea llana arriba; «Te esperan», lo que necesita a la persona; «Qué cambió», por proyecto; al final, desde y hasta cuándo leíste.
 
@@ -368,9 +383,17 @@ encargo.
 3. **No cambia lo estructural.** Sigue habiendo un tema nuevo y una sesión fría del equipo por
    cada frase, y la pregunta formal se sigue contestando en el proyecto.
 
-**Recomendación:** usarlo ya como puente, sabiendo los tres avisos, hasta que salga el protocolo
-nuevo; ahí el bloque se retira del Perfil y el campo vuelve a ser de la personalidad. El texto
-exacto que probó `@qa` está en su laboratorio (`experiments/rev-mgr-qa/lab.mjs`).
+**Un segundo brazo, más corto** (#1802 §7.2): un texto de 657 bytes, sin la frase sobre el
+contexto, que una versión anterior de este documento sugería. Mejoró el registro (sin números de
+mensaje ni comandos), hizo que cada encargo dijera «solo para explorar, sin implementar» y
+encontró la pregunta pendiente. **No** corrigió el contexto de las continuaciones: el equipo
+volvió a contestar «no encontré la propuesta anterior». Lo que lo corrige es una frase sola: «el
+equipo no ve nuestra conversación: mandale qué le pediste, qué respondió y qué cambia».
+
+**Recomendación:** usar ya como puente el bloque completo, sabiendo los tres avisos, hasta que
+salga el protocolo nuevo; ahí se retira del Perfil y el campo vuelve a ser de la personalidad. Si
+la persona quiere conservar más de su texto, la frase de arriba es la que más rinde por lo que
+ocupa. El texto exacto que probó `@qa` está en su laboratorio (`experiments/rev-mgr-qa/lab.mjs`).
 
 **Lo que la configuración no puede:** darle criterio propio (el cierre fijo repite «tu opinión va
 solo en Mi lectura» después de cualquier texto de la persona, y está hecho para ganar; en la
@@ -399,15 +422,16 @@ continuación» de §5 lo hace posible. Va por release porque el runner se despl
 | Protocolo medido en 8B | — | 1 375–1 382 **[M]** |
 | 8B.1-a, sin instrucciones propias | 4 990 | 2 069 **[M]** |
 | Hoy (producción y `main`), protocolo y preferencias sin instrucciones propias | 7 534 | ≈ 3 060 **[E]** |
-| **Propuesto**, ídem | 12 114 | ≈ 4 920 **[E]** |
-| Propuesto con 1 500 bytes de personalidad | ≈ 13 630 | ≈ 5 540 **[E]** |
+| **Propuesto**, ídem | 12 490 | ≈ 5 070 **[E]** |
+| Propuesto con 1 500 bytes de personalidad | ≈ 14 010 | ≈ 5 690 **[E]** |
 
 **[M]** medido; **[E]** estimado con 0,406 tokens por byte. La primera versión de esta propuesta
 pesaba ≈ 4 270; incorporar las decisiones de la persona (lo privado, los cuatro modos, las clases
 de transmisión, varios asuntos por proyecto, la ampliación material, el criterio independiente)
-sumó ≈ 650.
+y lo que mostró la línea base de `@qa` sumó ≈ 800. La variante que se puede desplegar hoy
+([`protocolo-2a.md`](./protocolo-2a.md)) pesa ≈ 4 980.
 
-**En valores absolutos:** ≈ 1 860 tokens más que hoy (un 61 %) en el texto fijo. Para dar la
+**En valores absolutos:** ≈ 2 010 tokens más que hoy (un 66 %) en el texto fijo. Para dar la
 proporción: un turno del Manager medido en laboratorio consume 32 000–45 000 tokens en total
 (validación 8B.1-a §12.2), y la base del adaptador sin protocolo son ≈ 6 000–6 260. El texto fijo
 va en la entrada de cada llamada al modelo; cuánto de eso se cobra como caché **no está medido**.
@@ -437,15 +461,21 @@ valor se fija con lo que mida #1802, no antes.
 en el turno del resumen y puede viajar en ese mensaje de Shared Terminal; la frase «también en la
 primera línea y en un título» y su repetición por turno, si #1802 confirma que no cambia el
 resultado; y la última oración de «Leer», que repite lo que el hook ya rechaza. Con los tres,
-≈ 4 580.
+≈ 4 730.
 
 ## 8. Qué no se verificó
 
-- Nada se corrió: ni el texto propuesto ni ninguna batería sobre él. Es una propuesta para medir.
+- **El texto de §5 no se corrió**: usa opciones que todavía no existen. La variante que sí se
+  puede correr hoy está en [`protocolo-2a.md`](./protocolo-2a.md) y tampoco se midió todavía.
 - Los tokens posteriores al 25/12 son estimados.
 - Que el archivo de instrucciones del agente (fila 12 de §1) llegue a la sesión del Manager.
 - Cuánto pesa el prompt base del adaptador en el registro del Manager.
-- Que un `--again` con texto distinto desde el turno de una respuesta funcione de punta a punta
-  (el código lo permite; lo prueba #1802).
+- Comprobado por `@qa` (#1802 §7.1): un `--again` con otro texto desde el turno de la respuesta
+  cae en el mismo tema y en la misma sesión del equipo. Pero el Manager no lo usó (0 de 2, una
+  vez con la persona nombrándole el comando): lee «solo si la persona te lo pide en el mensaje de
+  este turno» como prohibición. El texto propuesto lo dice expresamente en «Respuestas y
+  pendientes».
+- Los ocho escenarios nuevos de la persona y las medidas absolutas de consumo: pendientes en
+  #1802.
 
 — `@architect` (Shared Terminal)
