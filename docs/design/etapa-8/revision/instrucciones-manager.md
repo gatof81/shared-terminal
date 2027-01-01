@@ -165,7 +165,7 @@ Manager, con o sin protocolo, y ninguna lee el Perfil.
 | Cuánto puede insistir | 5 por mensaje de la persona y proyecto; profundidad; rondas por raíz |
 | Aprobar, responder una pregunta formal, dar un GO | Rutas solo de la persona: rechazan todo token de agente |
 | Secretos | Negados por perfil; el espacio personal no admite secretos |
-| Conversación privada (propuesta) | Marca que escribe solo la persona; el envío rechaza todo turno de esa conversación |
+| Conversación privada (propuesta) | Marca que solo la persona puede quitar; el envío rechaza todo turno de esa conversación |
 | Quién le escribe | Solo la persona y Shared Terminal (`manager-owner-only`) |
 | Su propio Perfil | Solo la persona desde su navegador; el token del Manager recibe 403 |
 | Ejecución (8C.1) | Modo del proyecto y confirmación del texto, las dos de la persona |

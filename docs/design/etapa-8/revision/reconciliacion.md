@@ -160,7 +160,7 @@ informe; acá no se corrió nada.
 | --- | --- | --- |
 | `st send --continue <encargo>`: el tema y el destinatario salen de la fila del encargo, nunca de un argumento libre | **Se adopta** | Es la pieza de §3.3; reemplaza el nombre provisorio que usaban estos documentos |
 | Regla de duplicados por (raíz, tema) para las continuaciones | **Se adopta** | Un envío por mensaje de la persona y tema, y `--again` hasta 5 |
-| La regla de 8C por (raíz, proyecto) queda **solo contra reintentos**; un segundo asunto del mismo proyecto en el mismo mensaje pide `--new`, con tope de temas nuevos por raíz y proyecto (adenda §9.1) | **Se adopta** | Resuelve el riesgo que esta revisión había dejado dicho: abrir otro asunto es siempre explícito y un turno cortado no abre un tema de más. La misma regla sirve a Colaboración entre proyectos |
+| La regla de 8C por (raíz, proyecto) queda **solo contra reintentos**; un segundo asunto del mismo proyecto en el mismo mensaje pide `--new`, con tope de temas nuevos por raíz y proyecto (adenda §9.1) | **Se adopta** | Resuelve el riesgo que esta revisión había dejado dicho: abrir otro asunto es siempre explícito y un turno cortado no abre un tema de más. `@developer` confirmó (#15226) que los topes de cantidad solos no alcanzan: acotan el gasto, no el duplicado por reintento, que haría trabajar dos veces al equipo. La misma regla sirve a Colaboración entre proyectos |
 | `st encargos` agrupado por hilo, y en el encabezado del turno los hilos vivos de esa conversación por proyecto (adenda §9.1) | **Se adopta, con tope** | Es lo que el Manager necesita para no confundir asuntos. Es lectura. La línea del encabezado se paga en cada turno: se acota a los hilos con actividad reciente |
 | Tope por tema y por día, en la misma sentencia del envío | **Se adopta** | Cubre lo que el tope por raíz deja abierto: un hilo que acumula sin fin. El número se fija con la batería de #1802 |
 | La tarjeta de la pregunta formal, dibujada en la conversación con el Manager y respondida con la sesión de la persona | **Se adopta** | Es el «control dentro de T» de `modelo-conceptual.md` §1.5. El GO de un deploy **no** se mueve: T lo muestra con un enlace |
@@ -184,11 +184,14 @@ del mensaje de la persona viaja».
   persona, así que ninguna ruta de aprobación la acepta (`message-not-person`), y el GO sigue
   exigiendo su mensaje con el código en el chat de `@ops`. Transmitir una decisión no aprueba un
   alcance, no da un permiso y no es un GO.
-- **La procedencia queda guardada en la fila** (adenda §9.3 de #1800): la clase y el id del
-  mensaje de la persona que originó el turno. Así la persona ve, a un toque, qué salió redactado
-  por el Manager, qué se transmitió como decisión suya y qué fue literal, y de qué mensaje suyo
-  salió. **Pide una migración chica** (dos columnas anulables): el encabezado solo no alcanza,
-  porque no queda registrado. Como todo cambio de base, va a la persona.
+- **La procedencia queda guardada en la fila** (adenda §9.3 de #1800, corregida por `@developer`
+  en #15226): la clase. Así la persona ve, a un toque, qué salió redactado por el Manager, qué se
+  transmitió como decisión suya y qué fue literal. De qué mensaje suyo salió **ya está
+  registrado**: es la raíz de la fila, que por construcción es su mensaje de ese turno.
+  **Pide una migración chica: una sola columna anulable** en los mensajes. Las que existen no
+  sirven: el tipo de encargo de 8C.1 es otra lista cerrada, y el dato de espera lo leen piezas
+  que suponen filas de Shared Terminal. El encabezado solo no alcanza, porque no queda
+  registrado. Como todo cambio de base, va a la persona.
 - **Qué no se puede comprobar:** que la persona haya pedido «expresamente» el texto literal, ni
   que «solo lo relevante» se cumpla. El envío nunca copia nada por su cuenta: en las tres clases
   el texto lo arma el Manager. Las dos cosas son comportamiento, a la vista en el texto exacto.
@@ -276,6 +279,10 @@ la sentencia que inserta. Una columna, un control, un interruptor: chica, con mi
 - **Ponerla:** la persona, o el Manager cuando ella se lo dice. Es el único sentido en que el
   Manager puede tocarla, y solo en la conversación del turno que corre: cerrar no amplía nada. Lo
   peor que puede causar un texto plantado es una conversación que no envía, que la persona reabre.
+  `@developer` la dimensionó (#15226) escrita **solo** por la persona: chica y de riesgo bajo.
+  Que el Manager también pueda ponerla suma una ruta para su credencial y un comando en su lista;
+  si eso complica, la primera versión sale con el control de la persona solamente y el Manager
+  se lo acerca en la conversación.
 - **Quitarla:** solo la persona, con su control y su sesión. El token del Manager recibe 403.
 - **Qué se muestra:** la marca de conversación, como garantía. Una idea suelta privada dentro de
   una conversación sin marcar es comportamiento del Manager (`modelo-conceptual.md` §1.8): la
