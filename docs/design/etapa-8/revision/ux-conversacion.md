@@ -4,6 +4,10 @@ Tarea #1801 (épica #1799), de `@designer`; revisa `@architect`. Solo diseño: n
 implementa sin la aprobación de la persona. Prototipo: [`prototipo-conversacion.html`](./prototipo-conversacion.html)
 (abrilo desde el repo; escritorio a 1280×800 y teléfono a 390×844). El Manager de ejemplo se llama «Ada».
 
+**Adenda:** [`ux-conversacion-adenda.md`](./ux-conversacion-adenda.md) ajusta este documento con las
+precisiones de la persona (actividad agrupada, asuntos, privacidad, procedencia, identidad). Donde
+difieren, vale la adenda.
+
 **Marcas.** **[C]** leído en el código de `main` (`afe1aa6b`), con su ancla. **[V]** visto en la app
 renderizada: Vite + el backend simulado del e2e (`enableManager()` + `enableEncargos()`), Chromium de
 escritorio 1280×800 y el proyecto `mobile` 390×844. **[S]** leído en una especificación, no en el
