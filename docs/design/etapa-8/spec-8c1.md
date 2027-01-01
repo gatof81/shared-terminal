@@ -110,9 +110,13 @@ La diferencia entre consulta y propuesta es lo que se le pide al equipo, no un p
   sin confirmación. Se guardan en `manager_projects.can_send` como 0, 2 y 3, para que una imagen
   de 8C los lea apagados (§9.5).
 - `PUT /manager/projects` acepta `modes` (`{proyecto: 0|2|3}`, solo proyectos de la lista; si no,
-  `400 bad-projects`); `GET` devuelve `mode`. `sendProjectIds` sigue valiendo para una interfaz de
-  8C: enciende en 2, nunca en 3. Un proyecto que sale de la lista y vuelve empieza en «Solo lee».
-  Nadie gana nada con el deploy.
+  `400 bad-projects`); `GET` devuelve `mode` y sigue trayendo `canSend` (verdadero con 2 o 3).
+  Un proyecto que sale de la lista y vuelve empieza en «Solo lee». Nadie gana nada con el deploy.
+- **Compatibilidad con la interfaz de 8C.** Esa interfaz manda en cada guardado la lista entera
+  de `sendProjectIds`, armada con los `canSend` que leyó, y el PUT de 8C apaga lo que no está
+  (`acp/agents.ts:2150-2155` **[C]**). Con 8C.1, un PUT con `sendProjectIds` deja como está lo
+  que ya tiene 2 o 3, pasa de 0 a 2 lo que está en la lista y a 0 lo que falta. Por ese camino
+  nunca se sube a 3 (V7), y una pestaña vieja no baja un 3 que muestra encendido.
 - Enviar con `--type ejecucion` a un proyecto sin ese modo: `403 manager-execution-off` `{project}`.
 - Con el modo, **el envío no sale**: pasadas las comprobaciones de 8C §4.1, el backend escribe en T
   un **borrador** — una fila ya terminada (`writeDone`), sin turno, con destinatario, proyecto,
@@ -493,8 +497,11 @@ pedido de implementar. Con la columna aparte que esta especificación proponía 
    encabezado, pasar los proyectos a «Solo lee»: lo que está en cola falla y avisa (8C §4.6).
 2. *De emergencia:* ningún paso previo. La delegación queda apagada por los datos; se acepta lo de
    la tabla.
-3. *Al volver a 8C.1:* los modos están como se dejaron. Un proyecto que la persona haya encendido
-   a mano bajo 8C (valor 1) queda en «Consulta y pide propuestas».
+3. *Al volver a 8C.1:* los modos quedan como se dejaron **solo si la persona no guardó Ajustes
+   del Manager bajo 8C**: la imagen de 8C lee 2 y 3 como apagados y, al guardar (aunque sea solo
+   la lista de lectura), los pasa a 0. Es un efecto aceptado, del lado seguro: nunca amplía. Un
+   proyecto que la persona haya encendido a mano bajo 8C (valor 1) queda en «Consulta y pide
+   propuestas». Después de volver, `@ops` le pide a la persona revisar los modos.
 
 **Prueba explícita (R1, en la validación previa al deploy):** con la imagen de 8C sobre la base en
 v69 y proyectos en 2 y en 3: todo envío del Manager da `manager-send-off`; una consulta en cola se
@@ -513,7 +520,7 @@ Se suma a §7. Los marcados **[S]** además con sesiones reales en la validació
 | V4 | Reinicio del backend durante una espera **[S]** | J5, y reinicio entre el cierre y el despertar (J13) |
 | V5 | Revocación con borradores pendientes | Quitar el proyecto de la lista, o bajarlo de modo, con un borrador vivo: confirmar se rechaza, nada sale, y la espera que sostenía se libera |
 | V6 | Confirmaciones concurrentes | Dos `confirm` a la vez y `confirm` contra `discard`: un encargo o ninguno, nunca dos |
-| V7 | Frontend y backend de versiones distintas | Interfaz de 8C.1 contra backend de 8C (Pages publica antes, o un rollback): sin etiqueta ni línea de espera, el selector de modos no cambia permisos, confirmar falla sin efecto. Interfaz de 8C en una pestaña vieja contra backend de 8C.1: su interruptor deja el proyecto en 2, nunca en 3 |
+| V7 | Frontend y backend de versiones distintas | Interfaz de 8C.1 contra backend de 8C (Pages publica antes, o un rollback): sin etiqueta ni línea de espera, el selector de modos no cambia permisos, confirmar falla sin efecto. Interfaz de 8C en una pestaña vieja contra backend de 8C.1: ve encendidos los proyectos en 2 y 3; su interruptor enciende en 2, nunca en 3; guardar sin tocar un proyecto en 3 lo deja en 3, y apagarlo lo pasa a 0. Interfaz de 8C contra backend de 8C sobre la base en v69: guardar Ajustes pasa 2 y 3 a 0 (efecto aceptado, §9.5 paso 3) |
 | V8 | Ninguna espera retiene slots **[S]** | Durante la espera, cero mensajes del Manager corriendo; un mensaje de la persona al Manager en otra conversación corre enseguida (8C V10) |
 | V9 | La consolidación reduce ejecuciones **[S]** | El mismo pedido a N proyectos, sin y con `--joint`: turnos del Manager contados en `agent_messages` (N contra 1) y por la lectura de §9.2 |
 | V10 | El rollback no amplía la delegación | R1 (§9.5) |
