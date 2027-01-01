@@ -33,7 +33,8 @@ persona que originó los encargos).
    recordatorios y las esperas de GitHub), revisada por la ronda que ya corre cada 60 s. El borrador
    de una ejecución es una fila ya terminada en T, como la de un recordatorio. Ni tabla, ni cola,
    ni estado nuevo de mensaje; el reclamo y `waitReason` no se tocan.
-7. **Una migración (v69):** dos columnas y el trigger de respuesta con una condición más. Dos PR:
+7. **Una migración (v69):** una columna, los modos recodificados, un trigger nuevo y el de respuesta
+   con una condición más (§5, §9.5). Dos PR:
    backend (una release, con GO) e interfaz.
 
 ## 1. Lo que hay hoy [C]
@@ -104,12 +105,14 @@ La diferencia entre consulta y propuesta es lo que se le pide al equipo, no un p
 
 **Ejecución: modo del proyecto + confirmación del texto [D]** (resuelve #1759).
 
-- `manager_projects.can_execute`, 0 por defecto, solo con `can_send = 1`. Los tres modos del
-  proyecto, en Ajustes del Manager: **«Solo lee»** · **«Consulta y pide propuestas»** · **«También
-  encarga ejecución, con tu confirmación»**. No hay modo de ejecución sin confirmación.
-- `PUT /manager/projects` acepta `executeProjectIds` (subconjunto de `sendProjectIds`; fuera de él,
-  `400 bad-projects`); `GET` devuelve `canExecute`. Un proyecto que sale de la lista y vuelve
-  empieza en «Solo lee». Nadie gana nada con el deploy.
+- Los tres modos del proyecto, en Ajustes del Manager: **«Solo lee»** · **«Consulta y pide
+  propuestas»** · **«También encarga ejecución, con tu confirmación»**. No hay modo de ejecución
+  sin confirmación. Se guardan en `manager_projects.can_send` como 0, 2 y 3, para que una imagen
+  de 8C los lea apagados (§9.5).
+- `PUT /manager/projects` acepta `modes` (`{proyecto: 0|2|3}`, solo proyectos de la lista; si no,
+  `400 bad-projects`); `GET` devuelve `mode`. `sendProjectIds` sigue valiendo para una interfaz de
+  8C: enciende en 2, nunca en 3. Un proyecto que sale de la lista y vuelve empieza en «Solo lee».
+  Nadie gana nada con el deploy.
 - Enviar con `--type ejecucion` a un proyecto sin ese modo: `403 manager-execution-off` `{project}`.
 - Con el modo, **el envío no sale**: pasadas las comprobaciones de 8C §4.1, el backend escribe en T
   un **borrador** — una fila ya terminada (`writeDone`), sin turno, con destinatario, proyecto,
@@ -266,7 +269,8 @@ Espera conjunta de tu pedido #R: venció el plazo (2 de 3).
 | Objeto | DDL | Para qué |
 | --- | --- | --- |
 | `agent_messages.request_type` | `TEXT` | §2.1 |
-| `manager_projects.can_execute` | `INTEGER NOT NULL DEFAULT 0` | §2.3 |
+| `manager_projects.can_send` | `UPDATE … SET can_send = 2 WHERE can_send = 1` | Los modos, §9.5 |
+| `trg_task_goal_encargo` | `CREATE TRIGGER … BEFORE INSERT ON tasks`: aborta el objetivo de un pedido cuyos encargos a ese proyecto son todos consulta o propuesta | §2.3, §9.5 |
 | `trg_agent_message_reply` | `DROP` + `CREATE`: el de v68 más «y R no tiene una espera `encargos` abierta» | §3.3 |
 
 Sin tabla, sin índice nuevo y sin reconstruir nada: la espera usa los índices de `external_waits`
@@ -279,10 +283,8 @@ y el tipo `encargos` no pide cambio de esquema **[C]**. Sin espera abierta el tr
   despiertan al Manager**; al vencer el plazo, el código anterior la cierra sin entregar y las
   respuestas posteriores vuelven de a una. No se pierde ni se filtra nada; la persona le pregunta
   al Manager y este lee `st encargos`.
-- Una consulta en vuelo pierde la restricción de §2.3 (el encabezado ya se entregó). Un borrador
-  queda como una línea en T que no se puede confirmar.
-- **Rollback planificado:** antes, «Consolidar ahora» en lo que esté esperando. `@ops` lo recuerda.
-  De emergencia: se acepta el efecto. Va al procedimiento de rollback de `docs/DEPLOYMENT.md`.
+- Los modos, las consultas en vuelo, los borradores y el procedimiento para `@ops`: §9.5. En
+  resumen: bajo la imagen de 8C el Manager no puede enviar nada, sin ningún paso manual.
 
 Se prueba antes del deploy con la imagen anterior sobre la base migrada.
 
@@ -290,7 +292,7 @@ Se prueba antes del deploy con la imagen anterior sobre la base migrada.
 
 | PR | Contenido | Talla | Deploy |
 | --- | --- | --- | --- |
-| **1 · backend** | v69; tipo en el envío, en el reclamo y en el encabezado; `encargo-no-implementation` en objetivo y trabajo; `can_execute` en sus rutas; borrador, confirmar y descartar; espera `encargos` (abrir, retener, pasada, despertar, «Consolidar ahora»); tipo, espera y borradores en las lecturas de 8C §4.7 y en `st encargos`; `--type`, `--joint`, `--within` en `st send`; hook y protocolo del Manager; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT.md` | M | Backend + runner, con GO |
+| **1 · backend** | v69; tipo en el envío, en el reclamo y en el encabezado; `encargo-no-implementation` en objetivo y trabajo; los modos en sus rutas; la lectura de medición (§9.2) y `awaitingOwner` (§9.3); borrador, confirmar y descartar; espera `encargos` (abrir, retener, pasada, despertar, «Consolidar ahora»); tipo, espera y borradores en las lecturas de 8C §4.7 y en `st encargos`; `--type`, `--joint`, `--within` en `st send`; hook y protocolo del Manager; `docs/ACP_AGENTS.md`, `docs/API.md`, `docs/SECURITY.md`, `docs/DEPLOYMENT.md` | M | Backend + runner, con GO |
 | **2 · interfaz** | Etiqueta de tipo; tarjeta de borrador; línea de la espera y «Consolidar ahora»; selector de tres modos por proyecto. Criterio de `@designer` antes | S–M | Pages, al mergear |
 
 - Va **después** de que 8C esté en producción y validada (#1754), en su propia release.
@@ -311,7 +313,7 @@ En `acp/manager8c.sqlite.test.ts`, con SQLite real.
 | T6 | La persona confirma; confirma dos veces; el Manager o un agente llaman a confirmar | Un encargo con el texto exacto; la misma fila; 403 |
 | T7 | Confirmar con el modo apagado después, con el proyecto fuera de la lista, con T archivada, con el presupuesto de R agotado, y a las 25 h | Rechazado en cada caso, nada sale |
 | T9 | Borrador pedido desde un turno que no es el mensaje de la persona, a un proyecto sin encargo bajo R | Rechazado al escribirlo (#1773); el encargo confirmado sale con la profundidad del turno + 1 |
-| T8 | Tras migrar | `can_execute = 0` en todos; los encargos de 8C, sin tipo y sin cambios |
+| T8 | Tras migrar | Los proyectos con `can_send = 1` quedan en 2 y ninguno en 3; los encargos de 8C, sin tipo y sin cambios |
 | J1 | `--joint` a A, B y C; responden en orden C, A, B | Cero mensajes al Manager hasta el último; después **uno**, con los tres resultados |
 | J2 | A responde, B falla, C no contesta y vence el plazo | Un despertar: A con texto, B falló, C sin respuesta. C responde después: llega aparte |
 | J3 | A termina mientras el turno del Manager todavía envía a B | No cierra hasta que el turno termina |
@@ -346,5 +348,175 @@ base migrada antes del deploy. El iPhone real lo valida la persona.
 - Cómo dibuja hoy el hilo una fila terminada de Shared Terminal con `wait_json` desconocido (el
   borrador, contra el frontend anterior): se mira en el PR 2.
 - Si 2 h de plazo por defecto es lo que sirve: se ajusta con el piloto.
+
+## 9. Adenda: consideraciones de la persona al aprobar el alcance (#14931)
+
+La persona aprobó el alcance de 8C.1 y pidió seis precisiones. No amplían el alcance; donde esta
+adenda y las secciones anteriores difieren, ya están corregidas arriba. Lo verificado es lectura
+del código de `main` en `d2e601a3`; nada se corrió.
+
+### 9.1 Qué impone el backend y qué pide el encabezado
+
+Bajo una consulta o una propuesta:
+
+| | Lo impone el backend | Lo pide el encabezado (protocolo del equipo) |
+| --- | --- | --- |
+| Crear el objetivo del pedido | **Sí**, rechazado | — |
+| Crear un trabajo nuevo | **Sí**, rechazado | — |
+| Aprobar un alcance para ese pedido | **Sí**, por consecuencia: no hay objetivo donde aprobarlo | — |
+| Usar un trabajo que ya existía | No | Sí |
+| Crear una tarea bajo una épica que ya estaba | No | Sí |
+| Escribir en el checkout principal | No | Sí |
+| Responder con texto y no implementar | No | Sí |
+
+**Regla para todo texto de la interfaz y de la documentación** (nombre del modo, etiqueta de la
+tarjeta, ayuda, `docs/SECURITY.md`): no promete más que la primera columna. Vale «no puede abrir
+un objetivo ni un trabajo nuevo»; no vale «no puede implementar», «solo lectura» ni «sin riesgo».
+El modo se llama «Consulta y pide propuestas» y su ayuda dice: «El equipo recibe el pedido como
+consulta: no puede abrir un objetivo ni un trabajo nuevo por él. Que no implemente por otra vía se
+lo pide el encabezado». `@qa` lo revisa en el PR 2 contra esta tabla. Un solo-lectura real de la
+ejecución queda en backlog (#1783).
+
+### 9.2 Medición del piloto
+
+Con lo que ya se guarda, sin pantalla nueva. El estado de un borrador se deduce de su fila en T:
+
+| Estado | Cómo se sabe |
+| --- | --- |
+| Confirmado | Existe el encargo con la clave `draft:<id>`; la diferencia de fechas es cuánto tardó la persona |
+| Descartado | La marca que deja «Descartar» (o `replaced`, si lo pisó un borrador nuevo) |
+| Vencido | Ni lo uno ni lo otro, y pasaron 24 h: se calcula al leer, no se escribe |
+| Vivo | El resto |
+
+Una lectura, `GET /api/acp/manager/encargos/stats?since=<fecha>` (la persona, o el Manager para
+contárselo), devuelve: borradores por estado; encargos por tipo; y por cada espera cerrada, su
+motivo (`all`, `deadline`, `owner`, cancelada), cuántos encargos agrupó y cuántos llegaron aparte
+después. De ahí sale el número que importa: **despertares evitados** = encargos agrupados −
+esperas que despertaron. No hace falta ningún dato nuevo más allá de la marca de descarte, que
+§2.3 ya pide. Es una lectura ocasional, acotada por `since`: no corre en cada cambio.
+
+### 9.3 Una decisión de la persona pedida por un proyecto durante una espera conjunta
+
+**Comprobado en el código [C]:**
+
+- **Una pregunta del equipo a la persona no pasa por el Manager ni por la espera.** Se guarda en
+  `agent_questions`, atada al mensaje que el agente está corriendo (`acp/agents.ts:3230-3250`),
+  publica su evento y dispara el push «@agente te pregunta», que abre el tema del proyecto
+  (`acp/push.ts:173-184`); la pantalla del proyecto trae las preguntas de sus mensajes
+  (`routes/acp.ts:1811-1816`). La espera conjunta solo retiene lo que escriben el trigger de
+  respuesta y `noticeUnfinished`: una pregunta no es ninguna de las dos cosas.
+- **Mientras la pregunta está abierta, el encargo sigue corriendo:** la espera no cierra por
+  «todos terminaron» y la consolidación no se corta. El plazo sí corre: si vence, el bloque dice
+  «sin respuesta: sigue trabajando» y la respuesta llega aparte.
+- **La aprobación de alcance** se da contestando una pregunta o con un mensaje de la persona en el
+  proyecto (`acp/tasks.ts:1909-1985`): ninguno de los dos caminos toca la espera. Solo aplica a
+  encargos de ejecución (bajo una consulta no hay objetivo).
+- **Una tarea bloqueada no avisa a la persona hoy, con o sin 8C.1:** el push de tareas solo cubre
+  una épica terminada (`acp/push.ts:276-299`). El bloqueo se ve en el tablero del proyecto y en
+  `st overview` del Manager (`acp/changes.ts:671-700`). La espera no lo retiene ni lo empeora.
+
+**El hueco que sí abre la espera conjunta:** si el equipo pide la decisión **en su texto final**
+(«necesito que apruebes X») en vez de preguntar, ese texto es el resultado del encargo. En 8C el
+Manager se despertaba y se lo contaba a la persona; con espera conjunta queda en la tarjeta, sin
+aviso, hasta el cierre.
+
+**Qué se hace, chico [D]:**
+
+- El encabezado de los tres tipos suma: «Si necesitás una decisión de la persona, preguntásela
+  (llega enseguida); no la dejes en tu texto final».
+- La lectura de encargos (8C §4.7) suma `awaitingOwner` por encargo: hay una pregunta abierta en
+  un mensaje de R en ese proyecto (por los índices de raíz y de pregunta por mensaje). La tarjeta
+  dice **«Espera una decisión tuya en ‹proyecto›»** con el enlace al tema. Sin modelo; se
+  actualiza con el evento de pregunta que ya se publica.
+- Detectar una decisión pedida en el texto final pediría un modelo: no se hace. La tarjeta muestra
+  el resultado apenas llega y la persona tiene «Consolidar ahora».
+
+**No comprobado:** que Pendientes (la vista global) liste una pregunta hecha en un tema abierto
+por un encargo igual que cualquier otra del proyecto — leí el backend, no la vista; `@qa` lo mira
+con una sesión real. Avisar por push de una tarea bloqueada por la persona sería un cambio aparte.
+
+### 9.4 Plazos: criterio para el Manager
+
+2 h por defecto, sin controles nuevos. Texto para el protocolo (`acp-runtime/manager.mjs`):
+
+> Espera conjunta (`--joint`): usala cuando la persona pide una conclusión de varios proyectos.
+> Elegí `--within` según lo que pedís: una consulta que se contesta leyendo, 15 a 30 min; una
+> propuesta o una investigación, 2 h (el valor por defecto) y hasta 6 h si es grande; ejecución,
+> hasta el tope de 24 h, o sin espera conjunta si va a llevar más. Si la persona dijo para cuándo
+> lo quiere, ese es el plazo. Decile siempre hasta cuándo esperás.
+
+### 9.5 Rollback a 8C: no amplía la delegación
+
+**Comprobado [C]:** la imagen de 8C solo deja encargar con `can_send` **igual a 1**: la lista
+(`acp/agents.ts:2108`), la condición dentro del `INSERT` (`:2352`), el motivo del rechazo (`:2410`)
+y la revocación (`:2202`). Y en 8C un encargo no lleva tipo: quien puede recibir, puede recibir un
+pedido de implementar. Con la columna aparte que esta especificación proponía al principio
+(`can_execute`), un proyecto en «Consulta y pide propuestas» tenía `can_send = 1`: **al volver a
+8C habría quedado habilitado para recibir ejecución sin confirmación.** Se cambia.
+
+**Mecanismo [D]: los modos se codifican en `can_send` con valores que 8C lee como apagado.**
+
+| `can_send` | Modo | Lo que lee la imagen de 8C |
+| --- | --- | --- |
+| 0 | Solo lee | Apagado |
+| 1 | (solo lo escribe 8C) | Encendido — 8C.1 lo lee como 2 |
+| 2 | Consulta y pide propuestas | **Apagado** |
+| 3 | También encarga ejecución, con confirmación | **Apagado** |
+
+- v69 pasa los `1` existentes a `2`. El código de 8C.1 nunca escribe `1`.
+- La interfaz de 8C.1 cambia el modo con un campo nuevo (`modes`), no con `sendProjectIds`: contra
+  un backend de 8C no cambia nada (8C ignora el campo y, sin `sendProjectIds`, no toca permisos:
+  `acp/agents.ts:2150` **[C]**).
+- Resultado: tras un rollback, planificado o de emergencia, **el Manager no puede enviar nada** a
+  ningún proyecto hasta que 8C.1 vuelva. No depende de ningún paso manual.
+- **El rechazo de crear el objetivo va en la base**, como trigger de v69 (`RAISE(ABORT)`, el patrón
+  de `migrations.ts:1516-1542`), y el código lo traduce al 409: una consulta ya entregada o en
+  cola sigue sin poder abrir objetivo bajo la imagen de 8C (ahí se ve como un error, no como el
+  409). El rechazo de crear un trabajo vive en el código y **se pierde** durante el rollback.
+
+**Lo que está en vuelo al volver a 8C:**
+
+| Qué | Bajo la imagen de 8C |
+| --- | --- |
+| Envío nuevo del Manager | `manager-send-off` en todos los proyectos |
+| Consulta o propuesta en cola | Se entrega con el encabezado de 8C (sin «no implementes»). No puede abrir objetivo; sí podría crear un trabajo |
+| Consulta o propuesta corriendo | Ya recibió su encabezado; lo mismo |
+| Ejecución confirmada, en cola o corriendo | Sigue: la persona ya confirmó el texto |
+| Borrador sin confirmar | Línea inerte en T: la ruta de confirmar no existe. **No sale** |
+| Espera conjunta abierta | Los resultados quedan en las tarjetas y no despiertan; al vencer, 8C la cierra sin entregar y lo posterior vuelve de a uno |
+| Espera cerrada sin despertar escrito | No comprobado qué hace la entrega genérica de 8C con ella: entra en la prueba |
+
+**Procedimiento para `@ops`** (va a `docs/DEPLOYMENT.md` con el PR 1):
+
+1. *Planificado, antes de volver:* pedirle a la persona «Consolidar ahora» en las esperas abiertas
+   y enviar o descartar los borradores. Para que ninguna consulta en cola se entregue sin su
+   encabezado, pasar los proyectos a «Solo lee»: lo que está en cola falla y avisa (8C §4.6).
+2. *De emergencia:* ningún paso previo. La delegación queda apagada por los datos; se acepta lo de
+   la tabla.
+3. *Al volver a 8C.1:* los modos están como se dejaron. Un proyecto que la persona haya encendido
+   a mano bajo 8C (valor 1) queda en «Consulta y pide propuestas».
+
+**Prueba explícita (R1, en la validación previa al deploy):** con la imagen de 8C sobre la base en
+v69 y proyectos en 2 y en 3: todo envío del Manager da `manager-send-off`; una consulta en cola se
+entrega y su destinatario no puede crear el objetivo; un borrador no produce ningún mensaje; una
+espera abierta vence sin error y la ronda sigue corriendo con una espera cerrada sin entregar.
+
+### 9.6 Validación: lo que tiene que quedar probado
+
+Se suma a §7. Los marcados **[S]** además con sesiones reales en la validación de `@qa`.
+
+| # | Qué | Cómo |
+| --- | --- | --- |
+| V1 | Sin despertares duplicados | J4, J13: la pasada repetida y la ronda cortada dejan un solo mensaje por espera |
+| V2 | Resultados concurrentes con «Consolidar ahora» | J12: cada resultado llega exactamente una vez, en el bloque o aparte; dos toques seguidos, un despertar |
+| V3 | Respuestas tardías **[S]** | J2: después del plazo llegan de a una y el bloque ya las había nombrado «sin respuesta» |
+| V4 | Reinicio del backend durante una espera **[S]** | J5, y reinicio entre el cierre y el despertar (J13) |
+| V5 | Revocación con borradores pendientes | Quitar el proyecto de la lista, o bajarlo de modo, con un borrador vivo: confirmar se rechaza, nada sale, y la espera que sostenía se libera |
+| V6 | Confirmaciones concurrentes | Dos `confirm` a la vez y `confirm` contra `discard`: un encargo o ninguno, nunca dos |
+| V7 | Frontend y backend de versiones distintas | Interfaz de 8C.1 contra backend de 8C (Pages publica antes, o un rollback): sin etiqueta ni línea de espera, el selector de modos no cambia permisos, confirmar falla sin efecto. Interfaz de 8C en una pestaña vieja contra backend de 8C.1: su interruptor deja el proyecto en 2, nunca en 3 |
+| V8 | Ninguna espera retiene slots **[S]** | Durante la espera, cero mensajes del Manager corriendo; un mensaje de la persona al Manager en otra conversación corre enseguida (8C V10) |
+| V9 | La consolidación reduce ejecuciones **[S]** | El mismo pedido a N proyectos, sin y con `--joint`: turnos del Manager contados en `agent_messages` (N contra 1) y por la lectura de §9.2 |
+| V10 | El rollback no amplía la delegación | R1 (§9.5) |
+| V11 | Una pregunta del equipo durante la espera **[S]** | Llega por push y se ve en el proyecto sin pasar por el Manager; la tarjeta dice «Espera una decisión tuya»; la espera no cierra ni se corta |
 
 — `@architect` (Shared Terminal)
