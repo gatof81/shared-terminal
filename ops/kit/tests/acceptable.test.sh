@@ -41,6 +41,7 @@ code() { bash -c 'source "$1/lib/common.sh"; approval_code_ok "$2"' _ "$HERE" "$
 ok "owner-approval.sh checks the code with approval_code_ok, and nowhere else" '[ "$(grep -c "approval_code_ok" "$HERE/bin/owner-approval.sh")" = 2 ] && grep -qE "^approval_code_ok \"\\\$3\" \|\| usage " "$HERE/bin/owner-approval.sh" && ! grep -qE "=~.*\[0-9a-f\]" "$HERE/bin/owner-approval.sh"'
 ok "admits a deploy's code" 'code r45-0a1b2c3 && code r1-abcdef0 && code r9999-0000000'
 ok "admits an accepted verify's code" 'code r45-0a1b2c3-verify-fail-${H}-bug901 && code r1-abcdef0-verify-fail-000000000000-bug1 && code r45-0a1b2c3-verify-fail-${H}-bug999999'
+ok "admits an accepted acceptance's code (#1788)" 'code r53-0a1b2c3-acceptance-fail-${H}-bug1787 && code r1-abcdef0-acceptance-fail-000000000000-bug1'
 ok "admits a rollback's code" 'code r45-0a1b2c3-rollback && code r9999-0000000-rollback'
 ok "admits settling a step and closing a release" 'code r45-0a1b2c3-settle && code r45-0a1b2c3-close'
 ok "admits enabling the automatic rollback" 'code r45-0a1b2c3-auto-rollback && code r9999-0000000-auto-rollback'
@@ -58,6 +59,8 @@ for bad in '' r45 r045-0a1b2c3 r0-0a1b2c3 r10000-0a1b2c3 r45-0a1b2c 'r45-0a1b2c3
 	r45-0a1b2c3-verify-fail-${H}2-bug901 r45-0a1b2c3-verify-fail-${H^^}-bug901 \
 	r45-0a1b2c3-verify-fail-${H}-bug0 r45-0a1b2c3-verify-fail-${H}-bug1234567 \
 	r45-0a1b2c3-verify-fail-${H}-bug r45-0a1b2c3-verify-fail-${H}-bug901x \
+	r45-0a1b2c3-acceptance-fail-${H} r45-0a1b2c3-acceptance-fail-${H}-bug0 r45-0a1b2c3-acceptance-${H}-bug901 \
+	r45-0a1b2c3-acceptance-fail-${H}-bug901-close r45-0a1b2c3-deploy-fail-${H}-bug901 \
 	r45-0a1b2c3-accept-${H}-bug901 r45-0a1b2c3-bug901 'r45-0a1b2c3
 r46-0a1b2c3'; do
 	ok "rejects the code [$bad]" '! code "$bad"'

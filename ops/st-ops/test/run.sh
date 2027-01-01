@@ -1134,6 +1134,119 @@ expect_rc 2 "accept on a cancelled request" st qa accept "$idO" 6202
 expect_out "ERROR request: request is cancelled" "cancelled: accept"
 rm -f "$T/v05.sh" "$T/fail-05"
 
+# ── Accepting a failed acceptance (#1788): deploy OK, verify OK, 06 FAIL; the request already closed ──
+expect_rc 0 "propose Q" propose "$base" "$two"
+idQ=$(new_id)
+dQ=$ST_OPS_STATE/requests/$idQ
+expect_rc 0 "deploy Q" upto_deploy "$idQ"
+touch "$T/fail-06"
+expect_rc 1 "chain Q: verify OK, acceptance FAIL" st qa chain "$idQ"
+rm "$T/fail-06"
+expect_rc 0 "result Q" st qa result "$idQ"
+expect_out "^state: closed failed acceptance$" "Q closed by 06's FAIL"
+arq() { printf '%s\n' "${2:-$REASON}" | st "${3:-qa}" accept-request "$idQ" "$1"; }
+stepsQ=$(stepsum "$idQ")
+expect_rc 2 "accept-request Q: no bug" st qa accept-request "$idQ" </dev/null
+expect_rc 2 "accept-request Q: bug not a number" arq abc
+expect_rc 2 "accept-request Q: no reason" st qa accept-request "$idQ" 1787 </dev/null
+expect_out "ERROR reason" "Q: no reason"
+expect_rc 2 "accept-request Q: identity without agent" arq 1787 "" ops2
+conf off
+expect_rc 2 "accept-request Q: write verbs off" arq 1787
+conf on
+# 06's FAIL as the kit printed it, nothing else: a step the owner settled (outcome never known) is not one.
+cp "$dQ/steps/acceptance" "$T/keep-acc"; echo "FAIL settled by the owner (message 1)" >"$dQ/steps/acceptance"
+expect_rc 2 "accept-request Q: a settled acceptance" arq 1787
+expect_out "^ERROR not-acceptable: acceptance is FAIL settled" "settled refused"
+cp "$T/keep-acc" "$dQ/steps/acceptance"
+cp "$dQ/steps/acceptance.out" "$T/keep-acc-out"; echo "trailing" >>"$dQ/steps/acceptance.out"
+expect_rc 2 "accept-request Q: an output that does not end in 06's RESULT" arq 1787
+cp "$T/keep-acc-out" "$dQ/steps/acceptance.out"
+# Verify must have been OK.
+cp "$dQ/steps/verify" "$T/keep-ver"; echo "FAIL rc=1" >"$dQ/steps/verify"
+expect_rc 2 "accept-request Q: verify not OK" arq 1787
+expect_out "^ERROR order: verify is FAIL rc=1: only a failed acceptance after a verify OK" "verify FAIL refused"
+cp "$T/keep-ver" "$dQ/steps/verify"
+[[ ! -e $dQ/accept-request && ! -e $dQ/accepted && $(stepsum "$idQ") == "$stepsQ" ]] && ok || ko "refused accept-requests on Q left a trace"
+# The approval lapsed and the kit moved on (the next release's kit-update): neither matters, nothing runs.
+kit_move
+echo $(($(date -u +%s) + $(cat "$T/tick") + 21700)) >"$T/now"
+: >"$T/kit.log"
+expect_rc 0 "accept-request Q" arq 1787
+rm "$T/now"
+asum=$(sha256sum <"$dQ/steps/acceptance.out" | cut -d' ' -f1)
+h=$(printf '%s\n%s\n%s\n' "$asum" 1787 "$(printf '%s\n' "$REASON" | sha256sum | cut -d' ' -f1)" | sha256sum | cut -c1-12)
+codeQ="r7-${two:0:7}-acceptance-fail-$h-bug1787"
+expect_out "^accept-request $idQ: acceptance FAIL rc=1 after deploy OK and verify OK, bug #1787$" "accept-request Q: what is accepted"
+expect_out "^RESULT 06-acp-acceptance FAIL rc=1$" "accept-request Q: 06's failed lines"
+expect_line "  $REASON" "accept-request Q: the reason"
+expect_out "^Owner: .*OK $codeQ$" "the code names the acceptance"
+[[ ! -s $T/kit.log && $(stepsum "$idQ") == "$stepsQ" ]] && ok || ko "accept-request Q ran the kit or touched steps/"
+expect_rc 0 "result Q pending" st qa result "$idQ"
+expect_out "^state: closed failed acceptance$" "pending: still failed acceptance"
+expect_out "^accept-request: pendiente de la firma de la persona · bug #1787 · OK $codeQ$" "pending request shown"
+atQ=$(cat "$dQ/accept-request/request-at")
+appr 6301 architect qa request yes $((atQ + 10))
+expect_rc 2 "accept Q: written by an agent" st qa accept "$idQ" 6301
+appr 6301 owner qa request no $((atQ + 10))
+expect_rc 2 "accept Q: not OK <code>" st qa accept "$idQ" 6301
+appr 6301 owner qa request yes $((atQ - 600))
+expect_rc 2 "accept Q: an OK older than the request" st qa accept "$idQ" 6301
+appr "$(cat "$dQ/approved/message")" owner qa request yes $((atQ + 10))
+expect_rc 2 "accept Q: the deploy's approval message" st qa accept "$idQ" "$(cat "$dQ/approved/message")"
+appr 6301 owner qa request yes $((atQ + 10))
+cp "$dQ/steps/acceptance.out" "$T/keep-acc-out"; sed -i '1i tampered' "$dQ/steps/acceptance.out"
+expect_rc 2 "accept Q: 06's output changed since the request" st qa accept "$idQ" 6301
+cp "$T/keep-acc-out" "$dQ/steps/acceptance.out"
+[[ ! -e $dQ/accepted ]] && ok || ko "a refused accept on Q wrote the record"
+expect_rc 0 "accept Q" st qa accept "$idQ" 6301
+grep -qx "owner-approval.sh 6301 qa $codeQ" "$T/kit.log" && ok || ko "accept Q asks for the acceptance code"
+expect_out "acceptance stays FAIL rc=1, bug #1787; the request is closed accepted-with-failure acceptance$" "accept Q output"
+[[ $(stepsum "$idQ") == "$stepsQ" && $(cat "$dQ/closed") == "failed acceptance" ]] && ok || ko "accept Q touched steps/ or closed"
+[[ $(cat "$dQ/accepted/step") == acceptance && $(cat "$dQ/accepted/message") == 6301 && $(cat "$dQ/accepted/acceptance-sha256") == "$asum" &&
+	! -e $dQ/accepted/backup-note && ! -e $dQ/accept-request ]] && ok || ko "the record of Q: $(ls "$dQ/accepted")"
+expect_rc 0 "result Q" st qa result "$idQ"
+expect_out "^state: closed accepted-with-failure acceptance$" "the final state"
+expect_out "^step acceptance: FAIL$" "acceptance still FAIL"
+expect_out "^accepted: acceptance FAIL rc=1 · firmado por la persona \(mensaje 6301\) · [0-9T:-]+Z · bug #1787$" "result: accepted line"
+expect_no "closed done|acceptance: OK|acceptance OK" "result Q never says done or acceptance OK"
+expect_rc 0 "result Q accept" st qa result "$idQ" accept
+expect_out "^step: acceptance$" "result accept: the step"
+expect_out "^code: $codeQ$" "result accept: the code"
+expect_no "^accepted-ids:" "result accept: no ids for 06"
+expect_rc 0 "request-text Q" st qa request-text "$idQ"
+expect_no "done|acceptance: OK" "request-text Q never says done"
+expect_rc 2 "accept-request Q once accepted" arq 1787
+expect_out "already accepted: acceptance's recorded outcome stands" "accepted once"
+appr 6302 owner qa request yes $((atQ + 20))
+expect_rc 2 "accept Q twice" st qa accept "$idQ" 6302
+mkdir "$T/aside"
+for d in "$ST_OPS_STATE"/requests/*; do [[ ${d##*/} > $idQ ]] && mv "$d" "$T/aside/"; done
+expect_rc 0 "status after Q" st qa status
+mv "$T/aside"/* "$ST_OPS_STATE/requests/" 2>/dev/null; rmdir "$T/aside"
+expect_out "^last-request: $idQ closed accepted-with-failure acceptance \(bug #1787\)$" "status: Q"
+lastQ=$(
+	# shellcheck source-path=SCRIPTDIR source=../lib/st-ops-lib.sh
+	source "$here/lib/st-ops-lib.sh"
+	last_done_request
+)
+[[ $lastQ == "$dQ" ]] && ok || ko "Q is the last origin: $lastQ"
+expect_rc 0 "propose after Q" propose "$two" "$three"
+expect_out "^from-accepted: $idQ acceptance FAIL, bug #1787$" "propose: from-accepted acceptance"
+cancel_active
+git -C "$KITDIR" reset -q --hard "$kgood"
+# What stays refused: a deploy FAIL (acceptance never ran), an accepted verify whose acceptance then failed (N).
+expect_rc 0 "propose R" propose "$base" "$two"
+idR=$(new_id)
+touch "$T/fail-04"
+upto_deploy "$idR" >/dev/null 2>&1
+rm "$T/fail-04"
+expect_rc 2 "accept-request after a failed deploy" st qa accept-request "$idR" 1787 <<<"$REASON"
+expect_out "ERROR request: request is closed failed deploy" "deploy FAIL refused"
+expect_rc 2 "accept-request on N (verify accepted, acceptance FAIL)" st qa accept-request "$idN" 1787 <<<"$REASON"
+expect_out "already accepted: verify's recorded outcome stands" "N refused"
+cancel_active
+
 # The key's old name is refused (the install renames it).
 conf on SIGNED_VERBS
 expect_rc 2 "SIGNED_VERBS is an unknown key" st qa status
@@ -1947,6 +2060,16 @@ rdreq "$idACF" "failed acceptance" "$two" "$LOG32"
 mkdir "$RD_STATE/requests/$idACF/accepted"; echo 547 >"$RD_STATE/requests/$idACF/accepted/bug"
 expect_rc 0 "release-data with a later failed acceptance" st qa release-data
 expect_out "^# FROM_ACCEPTED=$idACC verify-fail bug=546$" "failed acceptance after accept does not count"
+# #1788: a newer request closed `failed acceptance` whose acceptance the owner accepted is the origin, with the same proofs.
+idAAF=20261205T120000Z-${co_head:0:12}
+rdreq "$idAAF" "failed acceptance" "$co_head" "$LOG31"
+mkdir "$RD_STATE/requests/$idAAF/accepted"; echo 1787 >"$RD_STATE/requests/$idAAF/accepted/bug"; echo acceptance >"$RD_STATE/requests/$idAAF/accepted/step"
+expect_rc 0 "release-data from an accepted failed acceptance" st qa release-data
+expect_out "^FROM=$co_head$" "accepted acceptance: FROM"
+expect_out "^P_DIST_FILE=$LOG31/new-image-dist-all.txt$" "accepted acceptance: P_DIST"
+expect_out "^# P_DIST_MATCHES_RUNNING=yes$" "accepted acceptance: the running dist is checked"
+expect_out "^# FROM_ACCEPTED=$idAAF acceptance-fail bug=1787$" "accepted acceptance: FROM_ACCEPTED"
+rm -r "${RD_STATE:?}/requests/$idAAF"
 rm -r "${RD_STATE:?}/requests/$idACC" "${RD_STATE:?}/requests/$idACF"
 expect_rc 0 "release-data from a done request" st qa release-data
 expect_no "FROM_ACCEPTED" "no FROM_ACCEPTED from a request closed done"

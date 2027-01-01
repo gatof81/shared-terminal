@@ -13,6 +13,7 @@
 # Usage: bash bin/owner-approval.sh <message id> <agent name> <approval code>
 #   <approval code> = r<RELEASE>-<sha7 of TARGET>, as st-ops prints it for a deploy, or
 #   r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N> for accepting a failed verify (7P·2), or
+#   r<RELEASE>-<sha7>-acceptance-fail-<12 hex>-bug<N> for accepting a failed acceptance (#1788), or
 #   r<RELEASE>-<sha7>-rollback|-settle|-close for a release's rollback, settling a step or closing it,
 #   kit-<sha7> (moving the kit), img-<sha7> (the session image) or clean-<12 hex> (a cleanup plan); nothing else
 #   (approval_code_ok, lib/common.sh).

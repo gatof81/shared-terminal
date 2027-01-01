@@ -471,10 +471,24 @@ settle() { # $1 = request dir
 	return 0
 }
 
+# Which step's failure the owner accepted (accepted/step; a record without one is 7P·2's, of verify), or nothing.
+accepted_step() { # $1 = request dir
+	[[ -d $1/accepted ]] || return 1
+	cat "$1/accepted/step" 2>/dev/null || echo verify
+}
+# How a closed request closed. `closed` is written once, by settle; the owner's acceptance of a failed 06 (#1788)
+# comes after it and is read on top of it, never written into it: `failed acceptance` stays the record of what 06 did.
+closed_as() { # $1 = request dir
+	local c
+	c=$(<"$1/closed")
+	[[ $c == "failed acceptance" && $(accepted_step "$1") == acceptance ]] && c="accepted-with-failure acceptance"
+	echo "$c"
+}
+
 request_state() { # $1 = request dir
 	settle "$1"
 	if [[ -e $1/cancelled ]]; then echo cancelled
-	elif [[ -e $1/closed ]]; then echo "closed $(<"$1/closed")"
+	elif [[ -e $1/closed ]]; then echo "closed $(closed_as "$1")"
 	elif [[ ! -e $1/approved ]] && request_expired "$1/request.txt"; then echo expired
 	# An approved request left halfway stops blocking once its approval lapsed — unless a step's outcome is still
 	# unknown: that one waits for root.
@@ -688,21 +702,27 @@ classify_verify() { # $1 = request dir
 	ACCEPT_IDS=$out
 }
 
-# The code the owner writes: release, exact commit, and 12 hex of (sha256 of verify.out, bug, sha256 of the reason).
-# "verify-fail" and the bug in plain sight: it cannot be mistaken for a deploy approval (`r<NN>-<sha7>`).
-accept_code() { # $1 = request dir, $2 = bug, $3 = reason file
+# The code the owner writes: release, exact commit, and 12 hex of (sha256 of the step's output, bug, sha256 of the
+# reason). "<step>-fail" and the bug in plain sight: it cannot be mistaken for a deploy approval (`r<NN>-<sha7>`),
+# nor an accepted verify for an accepted acceptance.
+accept_code() { # $1 = request dir, $2 = bug, $3 = reason file, $4 = step (verify | acceptance)
 	local v r h
-	v=$(sha256sum <"$1/steps/verify.out" | cut -d' ' -f1)
+	v=$(sha256sum <"$1/steps/$4.out" | cut -d' ' -f1)
 	r=$(sha256sum <"$3" | cut -d' ' -f1)
 	h=$(printf '%s\n%s\n%s\n' "$v" "$2" "$r" | sha256sum | cut -c1-12)
-	printf '%s-verify-fail-%s-bug%s' "$(approval_code "$1/request.txt")" "$h" "$2"
+	printf '%s-%s-fail-%s-bug%s' "$(approval_code "$1/request.txt")" "$4" "$h" "$2"
 }
 
-# What both verbs need before they look at the output. Sets D and ACCEPT_IDS.
+# What both verbs need before they look at the output. Sets D, ACCEPT_STEP and (verify) ACCEPT_IDS.
 accept_gate() { # $1 = request id
 	[[ $WRITE_VERBS == on ]] || die disabled "write verbs are off on this host (install stage 1)"
 	[[ -n $ST_OPS_AGENT ]] || die message "identity $ST_OPS_IDENT has no agent: only an agent's owner can sign to it"
 	with_lock
+	is_request_id "$1" || die usage "invalid request id"
+	D=$(request_dir "$1")
+	[[ -f $D/request.txt ]] || die request "no such request"
+	if [[ $(step_outcome "$D" acceptance) == FAIL ]]; then ACCEPT_STEP=acceptance; acceptance_fail_gate; return 0; fi
+	ACCEPT_STEP=verify
 	open_request "$1"
 	[[ -e $D/approved ]] || die approval "request not approved by the owner"
 	approval_expired "$D" && die approval "the owner's approval lapsed"
@@ -712,6 +732,36 @@ accept_gate() { # $1 = request id
 	[[ $(step_outcome "$D" acceptance) == NONE ]] || die order "acceptance already ran"
 	assert_request_inputs "$D"
 	classify_verify "$D"
+}
+
+# What the record keeps as the accepted outcome: verify's (repeatable, `FAIL rc=<n>`), or 06's record with its rc.
+accept_outcome() { # $1 = request dir, $2 = step
+	if [[ $2 == verify ]]; then step_outcome "$1" verify; else cat "$1/steps/acceptance"; fi
+}
+
+# #1788: a request whose 06 failed, accepted as it stands (the owner decided to stay on that release). The request
+# closed `failed acceptance` when 06 answered, so this runs on a closed request: nothing is run again and nothing of
+# steps/ changes; the record only makes the request an origin for release-data (deploy OK and verify OK were proven
+# before 06, and last_done_request still checks that the checkout and the running dist are that release's). Hence,
+# unlike a verify FAIL: no lapse of the approval and no kit at the request's commit (both exist so that a step runs
+# under what the owner approved, and none runs; the kit usually moved on before the next release, k244), and no list
+# (06 has no ids: the owner signs its whole output, by its sha256, with the bug that explains it).
+acceptance_fail_gate() {
+	local rec
+	[[ -e $D/cancelled ]] && die request "request is cancelled"
+	[[ -e $D/rollback ]] && die request "request was rolled back: it no longer says what runs"
+	[[ -e $D/accepted ]] && die request "already accepted: $(accepted_step "$D")'s recorded outcome stands"
+	[[ -e $D/approved ]] || die approval "request not approved by the owner"
+	any_running "$D" && die order "a step's outcome is still unknown (RUNNING): root reviews it"
+	[[ $(step_outcome "$D" deploy) == OK ]] || die order "deploy has not finished OK"
+	rec=$(step_outcome "$D" verify)
+	[[ $rec == OK ]] || die order "verify is $rec: only a failed acceptance after a verify OK can be accepted"
+	[[ $(request_state "$D") == "closed failed acceptance" ]] || die order "request is $(request_state "$D")"
+	# 06's own FAIL, as the kit printed it: not a step the owner settled as FAIL (settle: its outcome was never known).
+	rec=$(cat "$D/steps/acceptance" 2>/dev/null || true)
+	[[ $rec == "FAIL rc="* && -f $D/steps/acceptance.out &&
+		$(tail -n 1 "$D/steps/acceptance.out") == "RESULT 06-acp-acceptance $rec" ]] ||
+		die not-acceptable "acceptance is $rec: not a FAIL that 06 printed (its output must end in RESULT 06-acp-acceptance FAIL rc=<the recorded rc>)"
 }
 
 # ── The chain after deploy: verify, then acceptance, without the operator ──
@@ -862,14 +912,15 @@ app_facts() {
 		{ APP_WHY="unexpected docker inspect answer"; return 1; }
 }
 
-# The newest request closed `done` or `accepted-with-failure verify` (its deploy and acceptance passed; the owner
-# accepted its verify FAIL): request ids start with their UTC time, the glob is in order. Read as recorded.
+# The newest request closed `done`, `accepted-with-failure verify` (its deploy and acceptance passed; the owner
+# accepted its verify FAIL) or `accepted-with-failure acceptance` (deploy and verify passed; the owner accepted its
+# acceptance FAIL, #1788): request ids start with their UTC time, the glob is in order. Read as recorded.
 # A request that was rolled back (rollback/: the kit restarted the app on the old image) no longer says what runs.
 last_done_request() {
 	local d last=''
 	for d in "$ST_OPS_STATE"/requests/*/; do
 		[[ -f $d/closed && ! -e $d/cancelled && ! -e $d/rollback ]] || continue
-		[[ $(<"$d/closed") == "done" || $(<"$d/closed") == "accepted-with-failure verify" ]] && last=${d%/}
+		case $(closed_as "$d") in "done" | "accepted-with-failure verify" | "accepted-with-failure acceptance") last=${d%/} ;; esac
 	done
 	[[ -n $last ]] && echo "$last"
 }
@@ -942,7 +993,7 @@ verb_release_data() {
 	# running dist.
 	local dist=''
 	if d=$(last_done_request); then
-		[[ -f $d/accepted/bug ]] && rd_put FROM_ACCEPTED "$(basename "$d") verify-fail bug=$(<"$d/accepted/bug")"
+		[[ -f $d/accepted/bug ]] && rd_put FROM_ACCEPTED "$(basename "$d") $(accepted_step "$d")-fail bug=$(<"$d/accepted/bug")"
 		target=$(request_field "$d/request.txt" target) && is_sha "$target" || target=''
 		log=$(cat "$d/log" 2>/dev/null || true)
 		f=$log/new-image-dist-all.txt
@@ -2165,8 +2216,10 @@ st-ops verbs:
   approve <id> <message id>           the owner's chat message "OK <code>" to this agent; enables the writing steps
   step <id> <step> [<message id>]     next step, in order: backup offhost rollback-proof deploy acceptance
   verify <id>                         kit 05 (read-only), after deploy OK, until the request closes; repeatable, required before acceptance
-  accept-request <id> <bug>           a failed verify whose failures are all on the kit's list; reason on stdin; prints the code
-  accept <id> <message id>            the owner's chat message "OK <that code>" to this agent; enables acceptance, never done
+  accept-request <id> <bug>           a failed verify whose failures are all on the kit's list, or a failed acceptance after
+                                      deploy and verify OK (closed included); reason on stdin; prints the code
+  accept <id> <message id>            the owner's chat message "OK <that code>" to this agent; enables acceptance (verify)
+                                      or makes the request an origin (acceptance); never done
   chain <id>                          after deploy: wait for it, then verify, then acceptance (step deploy starts it);
                                       notifies the owner when it ends or stops (/etc/st-ops/notify-url)
   result <id> [<step>|accept|...]     state of a request; verify/acceptance/restore-test/rollback: their output; a detached step: its .result; accept: the record
@@ -2239,7 +2292,7 @@ verb_propose() {
 	from=$(data_value "$tmp" FROM '^[0-9a-f]{40}$') || { rm -f "$tmp"; die data "need exactly one FROM=<40 hex>"; }
 	# Only when this release starts where that accepted one left the checkout: otherwise it is not this one's origin.
 	prev=$(last_done_request) && [[ -f $prev/accepted/bug && $(request_field "$prev/request.txt" target) == "$from" ]] &&
-		accepted="$(basename "$prev") verify FAIL, bug #$(<"$prev/accepted/bug")"
+		accepted="$(basename "$prev") $(accepted_step "$prev") FAIL, bug #$(<"$prev/accepted/bug")"
 	target=$(data_value "$tmp" TARGET '^[0-9a-f]{40}$') || { rm -f "$tmp"; die data "need exactly one TARGET=<40 hex>"; }
 	data_value "$tmp" P_DIST_FILE "$P_DIST_FILE_RE" >/dev/null || { rm -f "$tmp"; die data "P_DIST_FILE must be one line naming <kit LOG>/new-image-dist-all.txt"; }
 	why=$(release_data_check "$tmp") || { rm -f "$tmp"; die data "$why"; }
@@ -2270,7 +2323,7 @@ verb_propose() {
 		echo "release: r$rel"
 		echo "release-conf-sha256: $sum"
 		echo "from: $from"
-		# The release this one starts from closed with its verify FAIL accepted: said in the text the owner approves.
+		# The release this one starts from closed with its verify or acceptance FAIL accepted: said in the text the owner approves.
 		[[ -n $accepted ]] && echo "from-accepted: $accepted"
 		echo "target: $target"
 		echo "kit-head: $head"
@@ -2548,14 +2601,16 @@ verb_verify() {
 	return "$STEP_RC"
 }
 
-# The operator asks to accept a failed verify. Changes nothing of the deploy: it only leaves the request (the last
-# one counts while nobody signed) and prints the code the owner signs, with what the owner signs it for.
+# The operator asks to accept a failed verify, or a failed acceptance (#1788). Changes nothing of the deploy: it only
+# leaves the request (the last one counts while nobody signed) and prints the code the owner signs, with what the
+# owner signs it for.
 verb_accept_request() {
 	(($# == 2)) || die usage "accept-request <id> <bug>   (the reason on stdin)"
 	is_request_id "$1" || die usage "invalid request id"
 	[[ $2 =~ ^[1-9][0-9]{0,5}$ ]] || die usage "bug: 1 to 6 digits, the number of the board's bug that explains the failure"
-	local tmp n code
+	local tmp n code s
 	accept_gate "$1"
+	s=$ACCEPT_STEP
 	tmp=$(mktemp -d "$D/accept-request.XXXXXX")
 	head -c $((ACCEPT_REASON_MAX + 1)) >"$tmp/reason"
 	n=$(wc -c <"$tmp/reason")
@@ -2565,17 +2620,34 @@ verb_accept_request() {
 	n=$(LC_ALL=C grep -anm1 '[^[:print:]]' "$tmp/reason" | cut -d: -f1 || true)
 	[[ -z $n ]] || { rm -rf "$tmp"; die reason "non-ASCII or control byte at line $n of the reason (it is ASCII)"; }
 	echo "$2" >"$tmp/bug"
-	step_outcome "$D" verify >"$tmp/verify-outcome"
-	sha256sum <"$D/steps/verify.out" | cut -d' ' -f1 >"$tmp/verify-sha256"
-	printf '%s\n' "$ACCEPT_IDS" >"$tmp/ids"
-	grep -E '^  FAIL\[' "$D/steps/verify.out" >"$tmp/fail-lines"
+	echo "$s" >"$tmp/step"
+	accept_outcome "$D" "$s" >"$tmp/$s-outcome"
+	sha256sum <"$D/steps/$s.out" | cut -d' ' -f1 >"$tmp/$s-sha256"
+	if [[ $s == verify ]]; then
+		printf '%s\n' "$ACCEPT_IDS" >"$tmp/ids"
+		grep -E '^  FAIL\[' "$D/steps/verify.out" >"$tmp/fail-lines"
+	else
+		# 06 marks no ids: what the owner reads are its lines that say FAIL (the code signs the whole output).
+		grep -a 'FAIL' "$D/steps/acceptance.out" | LC_ALL=C tr -c '[:print:]\n' '?' >"$tmp/fail-lines" || true
+	fi
 	now_epoch >"$tmp/request-at"
 	echo "$ST_OPS_IDENT" >"$tmp/request-by"
 	echo "$ST_OPS_AGENT" >"$tmp/request-agent"
-	code=$(accept_code "$D" "$2" "$tmp/reason")
+	code=$(accept_code "$D" "$2" "$tmp/reason" "$s")
 	echo "$code" >"$tmp/code"
 	rm -rf "$D/accept-request"
 	mv -T "$tmp" "$D/accept-request"
+	if [[ $s == acceptance ]]; then
+		echo "accept-request $1: acceptance $(<"$D/accept-request/acceptance-outcome") after deploy OK and verify OK, bug #$2"
+		echo "failed lines (steps/acceptance.out sha256 $(<"$D/accept-request/acceptance-sha256")):"
+		cat "$D/accept-request/fail-lines"
+		echo "reason (signed as written):"
+		sed 's/^/  /' "$D/accept-request/reason"
+		echo "nothing runs again: the request stays closed, as 'accepted-with-failure acceptance' (never done), and release-data takes it as the origin"
+		echo "Owner:            a chat message to the operator saying: OK $code"
+		echo "Operator:         ssh st-ops accept $1 <id of that message>"
+		return 0
+	fi
 	echo "accept-request $1: verify $(<"$D/accept-request/verify-outcome"), bug #$2"
 	echo "failed checks, all on the kit's list, with their backup checks ok in the same run:"
 	sed 's/^/  /' "$D/accept-request/ids"
@@ -2594,14 +2666,16 @@ verb_accept() {
 	(($# == 2)) || die usage "accept <id> <message id>   (the owner's chat message: OK <acceptance code>)"
 	is_request_id "$1" || die usage "invalid request id"
 	is_msg_id "$2" || die usage "invalid message id"
-	local r tmp code
+	local r tmp code s
 	accept_gate "$1"
 	r=$D/accept-request
 	[[ -d $r ]] || die request "no pending accept-request (a later verify voids it): run accept-request"
-	[[ $(sha256sum <"$D/steps/verify.out" | cut -d' ' -f1) == "$(<"$r/verify-sha256")" &&
-		$(step_outcome "$D" verify) == "$(<"$r/verify-outcome")" ]] || die request "verify's output is not the one requested"
-	[[ $ACCEPT_IDS == "$(<"$r/ids")" ]] || die not-acceptable "the classification changed since accept-request"
-	code=$(accept_code "$D" "$(<"$r/bug")" "$r/reason")
+	s=$ACCEPT_STEP
+	[[ $(cat "$r/step" 2>/dev/null || echo verify) == "$s" ]] || die request "the pending accept-request is not for $s"
+	[[ $(sha256sum <"$D/steps/$s.out" | cut -d' ' -f1) == "$(<"$r/$s-sha256")" &&
+		$(accept_outcome "$D" "$s") == "$(<"$r/$s-outcome")" ]] || die request "$s's output is not the one requested"
+	[[ $s == acceptance || $ACCEPT_IDS == "$(<"$r/ids")" ]] || die not-acceptable "the classification changed since accept-request"
+	code=$(accept_code "$D" "$(<"$r/bug")" "$r/reason" "$s")
 	[[ $code == "$(<"$r/code")" ]] || die request "the request's code no longer matches what it names"
 	owner_signs "$2" "$ST_OPS_AGENT" "$code" "$(<"$r/request-at")" ||
 		die approval "message $2 is not the owner's \"OK $code\" to $ST_OPS_AGENT written after the accept-request"
@@ -2611,10 +2685,15 @@ verb_accept() {
 	now_epoch >"$tmp/at"
 	echo "$ST_OPS_IDENT" >"$tmp/by"
 	echo "$ST_OPS_AGENT" >"$tmp/agent"
-	echo "if 06 passes, the pre-deploy backup stays only on the NAS (06's retention)" >"$tmp/backup-note"
+	[[ $s == verify ]] && echo "if 06 passes, the pre-deploy backup stays only on the NAS (06's retention)" >"$tmp/backup-note"
 	# -T: never INTO an existing accepted/ (the lock and accept_gate already exclude one; written once).
 	mv -T "$tmp" "$D/accepted"
 	rm -rf "$r"
+	if [[ $s == acceptance ]]; then
+		echo "accepted $1 by the owner's message $2: acceptance stays $(<"$D/accepted/acceptance-outcome"), bug #$(<"$D/accepted/bug"); the request is $(request_state "$D")"
+		echo "nothing ran: release-data takes it as the origin, with the same proofs; never done"
+		return 0
+	fi
 	echo "accepted $1 by the owner's message $2: verify stays $(<"$D/accepted/verify-outcome"), bug #$(<"$D/accepted/bug"); next: step $1 acceptance"
 	echo "with acceptance OK the request closes 'accepted-with-failure verify', never done"
 }
@@ -2663,7 +2742,8 @@ verb_result() {
 		echo "rollback: not run; attempts that moved nothing: $(find "$d/rollback-attempts" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 	fi
 	if [[ -d $d/accepted ]]; then
-		echo "accepted: verify $(<"$d/accepted/verify-outcome") · firmado por la persona (mensaje $(<"$d/accepted/message")) · $(date -u -d "@$(<"$d/accepted/at")" +%FT%TZ) · bug #$(<"$d/accepted/bug")"
+		s=$(accepted_step "$d")
+		echo "accepted: $s $(<"$d/accepted/$s-outcome") · firmado por la persona (mensaje $(<"$d/accepted/message")) · $(date -u -d "@$(<"$d/accepted/at")" +%FT%TZ) · bug #$(<"$d/accepted/bug")"
 	elif [[ -d $d/accept-request ]]; then
 		echo "accept-request: pendiente de la firma de la persona · bug #$(<"$d/accept-request/bug") · OK $(<"$d/accept-request/code")"
 	fi
@@ -2673,12 +2753,12 @@ verb_result() {
 			[[ -d $r ]] || r=$d/accept-request
 			[[ -d $r ]] || die result "no accept-request nor acceptance for this request"
 			[[ $r == */accepted ]] && echo "record: accepted (written once)" || echo "record: accept-request (pending, not signed)"
-			for f in code bug verify-outcome verify-sha256 request-by request-agent message by agent; do
+			for f in step code bug verify-outcome verify-sha256 acceptance-outcome acceptance-sha256 request-by request-agent message by agent; do
 				[[ -f $r/$f ]] && echo "$f: $(<"$r/$f")"
 			done
 			[[ -f $r/request-at ]] && echo "requested: $(date -u -d "@$(<"$r/request-at")" +%FT%TZ)"
 			[[ -f $r/at ]] && echo "signed: $(date -u -d "@$(<"$r/at")" +%FT%TZ)"
-			echo "accepted-ids:"; sed 's/^/  /' "$r/ids"
+			[[ -f $r/ids ]] && { echo "accepted-ids:"; sed 's/^/  /' "$r/ids"; }
 			echo "failed-lines:"; sed 's/^/  /' "$r/fail-lines"
 			echo "reason:"; sed 's/^/  /' "$r/reason"
 			[[ -f $r/backup-note ]] && echo "backup: $(<"$r/backup-note")"

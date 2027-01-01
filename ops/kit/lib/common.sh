@@ -297,13 +297,14 @@ mint_token() {
 
 # approval_code_ok <code> — the codes st-ops asks the owner to write (owner-approval.sh): a deploy's
 # `r<RELEASE>-<sha7>`, an accepted failed verify's `r<RELEASE>-<sha7>-verify-fail-<12 hex>-bug<N>` (7P·2,
-# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it), a release's
+# ops/st-ops/README.md: accept_code; the bug, 1 to 6 digits, as `accept-request` takes it) and an accepted failed
+# acceptance's `r<RELEASE>-<sha7>-acceptance-fail-<12 hex>-bug<N>` (#1788), a release's
 # `r<RELEASE>-<sha7>-rollback`, `-settle`, `-close` and `-auto-rollback` (the chain's automatic rollback enabled), the
 # kit's `kit-<sha7>`, the session image's `img-<sha7>` and a cleanup plan's `clean-<12 hex>`. Each one names what it approves: the body must be exactly `ok <code>`, so
 # an OK for a deploy never approves its rollback, nor a kit update a session image. Nothing else: the code goes
 # into the SELECT's comparison as a parameter, but a loose shape would let one code pass for another.
 approval_code_ok() {
-	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-verify-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5}|-rollback|-settle|-close|-auto-rollback)?$ ||
+	[[ $1 =~ ^r[1-9][0-9]{0,3}-[0-9a-f]{7}(-(verify|acceptance)-fail-[0-9a-f]{12}-bug[1-9][0-9]{0,5}|-rollback|-settle|-close|-auto-rollback)?$ ||
 		$1 =~ ^(kit|img)-[0-9a-f]{7}$ || $1 =~ ^clean-[0-9a-f]{12}$ ]]
 }
 
