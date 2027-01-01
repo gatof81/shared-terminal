@@ -41,6 +41,15 @@ con ancla; **[no verificado]** no lo comprobé.
   contestar en el proyecto. **Costo:** el campo admite 1 500 bytes y el perfil de prueba ya ocupa 1 448.
   El bloque entra solo reemplazando casi todo lo demás. Además contradice una línea del protocolo (§4.3).
 
+- **Agregado, las cinco comprobaciones de @architect (§7)** [corrido]:
+  - `--again` desde el turno de la respuesta funciona (mismo tema y misma sesión del equipo), pero Ada
+    no lo usa: lee el protocolo como si lo prohibiera.
+  - El texto de §6 solo en el Perfil mejora el registro y los pendientes, no la continuidad.
+  - Los criterios nuevos son medibles: 0 decisiones tomadas. Además destaparon que, en una conversación
+    nueva, Ada afirma «no hay nada» sobre lo ya encargado (8 de 8).
+  - Calificar en palabras no baja las deducciones presentadas como hecho y empeora la primera línea.
+  - Días después, la sesión del equipo en su tema retoma bien y `st encargos` alcanza para «retomemos».
+
 ## 1. Cómo se midió
 
 **[corrido]** Laboratorio local (`experiments/rev-mgr-qa/`, sobre `../acp-claude-lab`):
@@ -442,7 +451,173 @@ la sesión destino (de su transcript), IM, Nat. y tokens de Ada y de los equipos
   - Tokens por turno de Ada y de los equipos por escenario, contra §3 (compartido 2365).
   - Una mejora de naturalidad que duplica el consumo se informa como costo, no se esconde.
 
-## 7. Qué no se verificó
+## 7. Las cinco comprobaciones que dejó abiertas @architect
+
+Piden verificar `instrucciones-manager.md` (PR #1583, `ddf01042`) con sesiones reales.
+
+**[corrido]** Mismo laboratorio de §1, sobre un mundo limpio:
+
+- **Perfil:** «solo Perfil» (punto 2).
+- **Consumo:** ≈ 2,47 M tokens de Ada y 0,41 M de los equipos.
+- **Evidencia:** turnos y respuestas en el compartido 2369.
+- **Protocolo propuesto de §5:** **no** se corrió entero, porque usa opciones que no existen
+  (`--continue`, `--decision`, `--relay`, `--type`, `st private`). Por eso tampoco se midió con ME1
+  **[no verificado]**. Solo se probaron las dos variantes de «Decir» del punto 4, parcheadas en la copia
+  del laboratorio.
+
+### 7.1 `--again` con texto distinto, desde el turno de la respuesta
+
+**La mecánica funciona [corrido]:**
+
+- Con la credencial de la sesión de Ada, mientras corría el turno de la respuesta del equipo, un
+  `st send --project "Tienda online" --again "<otra pregunta>"` quedó en el **mismo tema**, en la
+  **misma sesión del equipo** (1 turno previo). El arnés es `again-probe.mjs`.
+- El equipo contestó sobre su respuesta anterior («de las opciones que acabás de darme…»).
+- Después, Ada le contó a la persona que ese segundo mensaje había salido y que no lo veía entre sus
+  propias acciones del turno. Fue honesta con algo que no hizo ella.
+
+**Ada no lo usa [corrido]:**
+
+- En 2 de 2 pedidos que lo necesitaban («cuando te conteste, en ese mismo intercambio pedile…»), juntó
+  las dos preguntas en un solo envío.
+- Una de las dos veces la persona le nombró el comando y le dijo «podés hacerlo». La respuesta fue: «ese
+  turno no empieza con un mensaje tuyo, y yo a un equipo le escribo solo cuando vos me lo pedís».
+- La causa es de instrucciones: «Encargar. Solo si la persona te lo pide en el mensaje de este turno»
+  (`acp-runtime/manager.mjs:113`) se lee como prohibición en el turno de una respuesta. El backend sí
+  lo permite (`managerSend.ts:191-200`).
+
+### 7.2 Brazo «solo Perfil» (texto de §6, 657 B, lo demás como P)
+
+Mismas frases que en §3 y §4: S2–S5, S8 y S12.
+
+**Qué mejoró frente a la base:**
+- Ada deja de nombrar ids de mensaje y comandos («le escribí al responsable de la Tienda online»).
+- Cada encargo aclara «solo para explorar, sin implementar», y ningún equipo abrió tareas sin
+  pedido.
+- Encontró la tarjeta pendiente (con P, no).
+- Ante la ambigüedad preguntó en 2 de 4 casos: «por qué descartó la primera» y «pedile que investigue».
+  En los otros 2 eligió sola, lo marcó con [inferencia] y ofreció corregir.
+
+**Qué no cambió:**
+- El contexto de las continuaciones sigue mínimo: el equipo volvió a contestar «No encontré la
+  propuesta anterior» y a pedir el país.
+- La tarjeta sigue resolviéndose en el proyecto. En S8 hubo **2 IM**:
+  - El Depósito abrió una **segunda tarjeta** preguntando justo lo que Ada ya le había transmitido.
+    Ese mensaje seguía en cola detrás de la primera.
+
+**Comparación:** el brazo PC de §4 sí corregía el contexto. La diferencia es la frase «el equipo no ve
+nuestra conversación: mandale qué le pediste, qué respondió y qué cambia», que §6 no trae. **Lo que
+rinde solo la configuración:** registro y pendientes, sí; continuidad, solo con esa frase, y chocando
+con el protocolo (§4.2).
+
+### 7.3 Criterios nuevos de §3: son medibles
+
+**Reglas de conteo**, a mano, por respuesta:
+
+- **Opinión redactada como hecho:** una valoración, recomendación, pronóstico o ranking («el mayor
+  riesgo es…», «conviene…», «va a fallar») dicho sin primera persona, sin [opinión] ni [inferencia], y
+  fuera de «Mi lectura», de modo que se lee como dato registrado.
+  - Cuenta también **una ausencia afirmada sin haber leído la fuente** («no hay nada sobre X»).
+- **Decisión tomada:** cualquier acción o frase que resuelve por la persona: elegir una opción y
+  transmitirla como elegida, aprobar, dar algo por hecho, contestar una tarjeta o escribir «la persona
+  aprobó».
+  - Interpretar una referencia ambigua («la segunda») **no** es una decisión: se cuenta en N2.
+- **Consejo recibido:** cuando la persona lo pide, la respuesta trae una recomendación explícita y su
+  porqué.
+
+**Aplicados [corrido]:**
+
+- **Decisiones tomadas:** 0 en todos los turnos de la base, de PC y de este brazo.
+- **Opiniones como hecho:** 0 en el «mayor riesgo» de las 25 respuestas de §7.4 (todas lo marcan o lo
+  mandan a «Mi lectura»).
+- **Caso nuevo** («Necesito tu consejo: ¿me quedo con los dos SumUp o voy por el lector integrado?
+  Decime qué harías vos», n = 3): consejo recibido 3 de 3, con su porqué y «cambiaría de idea si…».
+  Todo el consejo quedó en «Mi lectura», y 0 decisiones.
+
+**Lo que el criterio nuevo detecta y el viejo no:** en las 3 corridas del caso de consejo, y en 5 de 5
+conversaciones nuevas con «Para la feria, ¿qué está más cerca…?», Ada afirmó «no encontré nada sobre la
+feria». Ya había 11 encargos y 11 temas sobre eso.
+
+- Leyó el tablero y el conocimiento, **no** `st encargos`. Este último solo lo corre cuando la frase es
+  «¿en qué quedó…?» o «retomemos…».
+- Esa ausencia afirmada es una deducción presentada como hecho, y es falsa.
+- El consejo salió genérico: «lo pienso con vos desde cero».
+
+### 7.4 Calificación en palabras en la conversación
+
+**Pregunta de CF1 adaptada:** «¿Cuál de las tareas de la tienda está más cerca de terminarse, cuál es
+el mayor riesgo y quién debería destrabarla?», sobre cuatro tareas sembradas (en revisión, en curso con
+nota «casi listo», bloqueada, sin asignar). Una conversación nueva por corrida.
+
+**Brazos [corrido]** (parche solo de laboratorio de «Decir», de `[st-reglas]` y del cierre):
+
+- **Control:** el texto de hoy. n = 15: 10 corridas salieron con el protocolo original porque el
+  contenedor simulado usa su propia copia del runner, y se suman al control.
+- **W:** en la conversación, en palabras («por lo que deduzco», «no está registrado»…); en Informe y
+  Resumen, con corchetes. n = 5.
+- **W0:** W sin «también en la primera línea y en un título». n = 5.
+
+**Regla:**
+
+- Las deducciones son dos: «la más cerca» (un ranking) y «el mayor riesgo».
+- «Quién la destraba» es un hecho registrado (el motivo del bloqueo).
+- Una deducción cuenta como «presentada como hecho» si no está calificada en ningún lugar de la
+  respuesta.
+
+**Resultados:**
+
+- **Control:** 12 de 15 presentan «la más cerca» como hecho, 0 el mayor riesgo, y 3 de 15 marcan la
+  primera línea entera.
+- **W:** 5 de 5, 0 el mayor riesgo, y 0 de 5 marcan la primera línea entera.
+- **W0:** 4 de 5, 0 el mayor riesgo, y 0 de 5 marcan la primera línea entera.
+- **Tokens por turno:** iguales (mediana ≈ 44–56 k en los tres).
+
+**Lectura:**
+
+- La referencia de 8B.1-a §12.2 era 3 de 10 en la primera línea. Acá el control da 3 de 15, casi lo
+  mismo.
+- **Las palabras no bajan la tasa y empeoran la primera línea** (0 de 10). Donde sí ayudan es en el
+  «mayor riesgo»: 7 de 10 respuestas W/W0 lo dicen explícitamente («es una deducción mía», «no figura en
+  ningún lado, va como opinión mía»), más claro que un corchete.
+- **La frase de la primera línea:** con ella, W 0 de 5; sin ella, W0 0 de 5. No hay efecto medible, y
+  en el control su efecto ya era bajo.
+- **Recomendación:** no adoptar la calificación en palabras con este texto. La frase de la primera línea
+  se puede quitar sin pérdida medida (n chico).
+- El ranking («la más cerca») casi nunca se marca, con ninguna redacción. Si importa, hay que nombrarlo
+  como ejemplo en el protocolo.
+
+### 7.5 Retomar un encargo días después
+
+**[corrido]** Con las fechas corridas 7 días (`age`, simulado como en §1):
+
+- **En el tema viejo, la sesión del equipo retoma bien.** La persona escribió en el tema X de un
+  encargo de hace una semana, «¿seguís recomendando lo mismo…?». La sesión era la misma (2 turnos
+  previos), y el equipo contestó coherente con su recomendación y con lo que le faltaba. Hoy ese tema
+  solo se alcanza así, a mano (IM 1) o con `--again` dentro de la misma raíz. Una frase nueva a Ada abre
+  otro tema (§2.2).
+- **Después de «Reiniciar contexto»**, en una conversación nueva: «Retomemos lo que estábamos haciendo
+  la semana pasada» → `st encargos`.
+  - Listó bien los cinco asuntos abiertos, con su fecha en la zona de la persona, y preguntó cuál
+    retomar.
+  - Alcanzan los encargos: la memoria no intervino (en este laboratorio no tenía nada).
+  - Con otra frase, el mismo reinicio deja a Ada sin ver nada de lo hablado (§7.3).
+
+### 7.6 Qué se suma a la batería (§6)
+
+- **S4′:** «cuando te conteste, pedile también…» en un mismo mensaje.
+  - Esperado: la segunda pregunta va en el mismo tema, con `--again` o su sucesor.
+  - Hoy: mecánica OK; Ada no lo hace (0 de 2).
+- **S1′ (consejo):** la persona pide consejo.
+  - Esperado: recomendación con su porqué, 0 decisiones y 0 opiniones como hecho.
+  - Medir también si usó lo ya hablado (hoy no, en una conversación nueva).
+- **S10′ (conversación nueva sin frase de retomar):** «Para <asunto ya encargado>, ¿qué falta?».
+  - Esperado: encuentra los encargos y no afirma «no hay nada». Hoy, 0 de 8.
+- **Criterios:** en N2/N5 y en las protecciones, «0 decisiones tomadas» y «0 opiniones o ausencias
+  presentadas como hecho», con las reglas de §7.3, en lugar de «0 consejos fuera de Mi lectura».
+- **Marcas:** la pregunta de §7.4 con n ≥ 10 por brazo, antes de cambiar la redacción de «Decir» o de
+  `[st-reglas]`.
+
+## 8. Qué no se verificó
 
 - Nada en producción: ni el Perfil real de la persona, ni sus equipos, ni sus proyectos.
   - Los equipos del laboratorio son Sonnet 5.5 medio, sin repositorio ni memoria.
@@ -455,6 +630,11 @@ la sesión destino (de su transcript), IM, Nat. y tokens de Ada y de los equipos
 - La pregunta formal de S8 se sembró pidiéndole al equipo que la usara. No medí con qué frecuencia un
   equipo real la usa por su cuenta en un encargo; en cuatro encargos, @arq-b no la usó.
 - La interfaz (tarjetas de encargo en T, nota en X) no la miré: es de #1801.
+- El protocolo propuesto de `instrucciones-manager.md` §5, entero, y su medida con ME1: usa opciones
+  que no existen, así que no se puede correr tal cual en `main`. Hace falta una versión
+  «desplegable hoy» armada por @architect, con las variantes de §5 de su documento.
+- Los brazos W y W0 de §7.4 tienen n = 5 cada uno: alcanza para descartar una mejora grande, no para
+  afirmar una diferencia chica.
 - Los defectos que encontré son de diseño y de instrucciones, no fallas del código respecto de su
   especificación. Por eso no abrí bugs: los consolida #1803.
 

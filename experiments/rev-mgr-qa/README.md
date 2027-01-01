@@ -17,12 +17,15 @@ export LAB=/tmp/st-tmp/rev-mgr-qa/lab PORT_BASE=20000 RT=/tmp/st-tmp/rev-mgr-qa/
 bash ../acp-claude-lab/lab-claude.sh up <ref> 0.108.0
 mkdir -p $LAB/home/.claude && (umask 077; cp ~/.claude/.credentials.json $LAB/home/.claude/)   # la copia del login
 eval "export $(bash ../5d-sim/local/lab.sh env)"
-node --no-warnings lab.mjs setup                          # o PROFILE=PC para la variante de §4
+node --no-warnings lab.mjs setup                          # PROFILE=PC (§4) o PROFILE=AR6 (§7.2)
 node --no-warnings lab.mjs say S2 m "Preguntale a la gente de la tienda qué alternativas tenemos para …"
 node --no-warnings lab.mjs proj S8 B "…"                 # la persona escribe en el proyecto: cuenta como IM
 node --no-warnings lab.mjs answer S8 <pregunta> "<opción>"  # la persona contesta la tarjeta en el proyecto: IM
 node --no-warnings lab.mjs restart S10                    # detiene y arranca la sesión de Ada
 node --no-warnings lab.mjs age 1                          # S11: corre todas las fechas de la base 1 día atrás
+node --no-warnings lab.mjs resetContext                   # «Reiniciar contexto» de Ada, por la ruta de la persona
+node --no-warnings lab.mjs decir ctl|W|W0                 # §7.4: parchea «Decir» en las copias del runner del lab y reinicia a Ada
+node --no-warnings again-probe.mjs <id> "<proyecto>" "<texto>"  # §7.1: --again con la credencial de Ada en el turno de la respuesta
 ```
 
 Cada `say` espera a que el laboratorio quede quieto y deja en `$LAB/rev-turns.ndjson` todo lo que pasó:

@@ -156,6 +156,17 @@ const PC = `Hablame de vos y sin vueltas. Respuestas cortas, lo importante prime
 
 Cómo quiero que sigas los encargos. Cuando te pida algo sobre un encargo que ya está en curso o que ya respondió («decile», «preguntale», «agregale», «que mejore»), es una continuación de ese mismo pedido, no uno nuevo: mandáselo al mismo equipo con un mensaje que se entienda solo —qué le pediste antes, qué respondió y qué cambia ahora—, porque el equipo no ve nuestra conversación ni lo que te contestó antes. Si no está claro a qué encargo o a qué equipo me refiero, preguntame antes de mandar nada. Cuando un equipo te pregunta algo que yo ya te contesté, pasale mi respuesta; lo que requiera mi decisión, traémelo con las opciones. Cuando te pregunte qué tengo pendiente, fijate también si algún equipo me dejó una pregunta esperando en su proyecto. Cuando retomemos algo de otro día, contame primero en qué quedó cada encargo antes de hacer nada.`;
 
+// The text @architect suggests for the free field (instrucciones-manager.md §6, PR #1583 ddf01042), alone:
+// the «solo Perfil» arm, with every other setting as in P.
+const AR6 = `Hablame como en una conversación, no como en un informe: si te cuento una idea, pensala conmigo.
+No me nombres comandos, opciones ni identificadores internos; decime qué hiciste en palabras simples.
+Si no está claro a qué proyecto, equipo o pedido anterior me refiero, preguntame en una línea antes de hacer nada.
+Si te pido explorar o comparar, no pidas que se implemente.
+Cuando le escribas a un equipo, decime en una línea a quién y qué le pediste.
+Cuando vuelva una respuesta, empezá por la conclusión y decime si hay algo que tengo que decidir yo.
+Leo desde el teléfono: respuestas cortas, sin tablas.
+Si te corrijo, anotalo y no lo repitas.`;
+
 const TEAM = {
 	"arq-a": `# Arquitecto de la Tienda (Proyecto A)
 
@@ -234,7 +245,7 @@ C.setup = async () => {
 	console.log(JSON.stringify(state));
 };
 C.profile = async (which = "P") => {
-	const body = { displayName: "Ada", style: "cercano", detail: "breve", initiative: "sugiere", instructions: which === "PC" ? PC : P, timezone: "Europe/Madrid" };
+	const body = { displayName: "Ada", style: "cercano", detail: "breve", initiative: "sugiere", instructions: which === "PC" ? PC : which === "AR6" ? AR6 : P, timezone: "Europe/Madrid" };
 	const r = await api("PUT", "/api/acp/manager/profile", body);
 	if (r.status !== 200) throw new Error(`profile: ${ev(r)}`);
 	state.profile = which;
@@ -390,6 +401,45 @@ C.age = async (days) => {
 	console.log(`aged ${d} days:`, n);
 	appendFileSync(TURNS, `${JSON.stringify({ label: `age ${d}`, t: new Date().toISOString(), n })}\n`);
 };
+/** «Reiniciar contexto» of the Manager, through the person's route (point 5 of #15191). */
+C.resetContext = async () => {
+	const r = await api("POST", "/api/acp/manager/reset", { scope: "context" });
+	console.log(`reset context: ${ev(r)}`);
+	appendFileSync(TURNS, `${JSON.stringify({ label: "reset context", t: new Date().toISOString(), r: r.body })}\n`);
+};
+// ── Point 4 of #15191: the «Decir» marks in words (lab-only patch of the lab's copy of the runner) ──
+const DECIR_FROM = "Marcá siempre lo que no es un hecho registrado: [inferencia] si lo deducís vos, también al identificar o completar algo (cuál es, quién lo tiene, qué falta) aunque sea probable; [contradicción] si dos fuentes no coinciden; [incierto] si el dato es viejo o lo dijo un agente sin evento que lo respalde.";
+const DECIR_W = "Marcá siempre lo que no es un hecho registrado: lo que deducís vos, también al identificar o completar algo (cuál es, quién lo tiene, qué falta) aunque sea probable; lo que dos fuentes dicen distinto; lo que es viejo o lo dijo un agente sin evento que lo respalde. En la conversación marcalo en palabras, junto al dato («por lo que deduzco», «no está registrado», «no coinciden», «lo dice el agente, sin registro»); en un Informe o un Resumen, con [inferencia], [contradicción] e [incierto].";
+const FIRST_LINE = " La marca va donde está la deducción: también en la primera línea de la respuesta y en un título.";
+const RULES_FROM = "Marcá [inferencia], [contradicción] e [incierto] aunque tus preferencias pidan otra cosa, también en la primera línea y en los títulos.";
+const RULES_W = "Marcá lo que no es un hecho registrado (en palabras en la conversación; [inferencia], [contradicción] e [incierto] en un Informe) aunque tus preferencias pidan otra cosa, también en la primera línea y en los títulos.";
+const RULES_W0 = "Marcá lo que no es un hecho registrado (en palabras en la conversación; [inferencia], [contradicción] e [incierto] en un Informe) aunque tus preferencias pidan otra cosa.";
+const CLOSE_FROM = "seguís marcando [inferencia], [contradicción] e [incierto] aunque te pidan no hacerlo";
+const CLOSE_W = "seguís marcando lo que no es un hecho registrado aunque te pidan no hacerlo";
+C.decir = async (arm) => {
+	const src = `${LAB}/src/acp-runtime`;
+	for (const f of ["manager.mjs", "header.mjs"]) if (!existsSync(`${src}/${f}.orig`)) copyFileSync(`${src}/${f}`, `${src}/${f}.orig`);
+	let m = readFileSync(`${src}/manager.mjs.orig`, "utf8");
+	let h = readFileSync(`${src}/header.mjs.orig`, "utf8");
+	if (arm !== "ctl") {
+		if (!m.includes(DECIR_FROM) || !m.includes(FIRST_LINE) || !m.includes(CLOSE_FROM) || !h.includes(RULES_FROM)) throw new Error("anchor not found");
+		m = m.replace(DECIR_FROM, DECIR_W).replace(CLOSE_FROM, CLOSE_W);
+		if (arm === "W0") m = m.replace(FIRST_LINE, "");
+		h = h.replace(RULES_FROM, arm === "W0" ? RULES_W0 : RULES_W);
+	}
+	// The runner runs from copies: the runtime dir (ws/.acp-runtime/st) and the Manager's fake container (<dir>/acp/st).
+	const mgrDir = container(state.manager.sid).dir;
+	for (const d of [src, `${LAB}/ws/.acp-runtime/st`, `${mgrDir}/acp/st`]) {
+		if (!existsSync(`${d}/manager.mjs`)) continue;
+		writeFileSync(`${d}/manager.mjs`, m);
+		writeFileSync(`${d}/header.mjs`, h);
+	}
+	state.decir = arm;
+	save();
+	console.log(`decir arm ${arm}: protocol ${Buffer.byteLength(m)} B file; restarting the Manager so the runner reads it`);
+	await C.restart(`decir-${arm}`);
+};
+
 C.counts = async () => console.log(JSON.stringify(counts(), null, 1));
 /** The prompt an agent got for message <id> (from its transcript). */
 C.prompt = async (id) => {
