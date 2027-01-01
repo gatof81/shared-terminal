@@ -90,7 +90,8 @@ centro lo corrijo a **a un toque**: la garantía es que exista y sea exacto, no 
 | **3 · Trabajos vinculados** | Trabajos formales nacidos de esta conversación: avance, qué te espera, enlace a su lugar | La misma hoja/panel, sección «Trabajos vinculados» |
 | **4 · Trazabilidad** | Cada mensaje Ada↔equipo con su texto exacto, numerado por intercambio y con lo que lo motivó («2 · preferiste la segunda»). «Detalle técnico» plegado: agente, tema, tipo, espera, ids. «Abrir en el proyecto ›» | «Ver el intercambio» en el panel, o tocar la línea de actividad cuando el asunto tiene uno solo |
 
-- **La línea de actividad** es un solo renglón de 36 px de alto, no una tarjeta: «**Plataforma
+- **La línea de actividad** es un solo renglón, no una tarjeta: 36 px de alto en escritorio y
+  44 px de área táctil en el teléfono (DESIGN.md, tamaños táctiles), aunque se vea igual de fina: «**Plataforma
   web** respondió · 10:26 ›», «**Plataforma web** · mismo asunto, 2.º intercambio ›», «**2
   proyectos** · 1 de 2 respondió ›». Cambia sola con los eventos que ya llegan por `/ws/acp`.
   El punto de color (ámbar en curso, verde respondió) siempre va con la palabra.
@@ -225,6 +226,10 @@ horaria (`frontend/src/managerProfileSection.ts:307-469`). **[C]** Propuesta (D6
 - **#1803 (`@architect`)**: la identidad del asunto independiente de la raíz (§3); que una pregunta
   del equipo llegue a la conversación y la respuesta vuelva al mismo intercambio (§4; #1797, #1772);
   si Ada puede contestar una aclaración con algo confirmado; el protocolo de opinión (§6).
+- **Para la consolidación (#1803), señalado en la revisión:** una pregunta hecha con tarjeta deja
+  esperando al equipo hasta que se contesta esa tarjeta, sea informativa o no; el recuadro neutro de
+  §4 solo vale si escribirle a Ada la cierra. Y «se la paso tal cual» depende de cómo se decida
+  transmitir y marcar el texto de la persona: el texto final de la interfaz sale de ahí.
 - **Persona**: si la tarjeta con el texto exacto pasa de «a la vista» a «a un toque» (§1); si
   el borrador de ejecución de 8C.1 se mantiene como decisión formal en el hilo (§4); si suma
   «Opinión» al Perfil (§6).
