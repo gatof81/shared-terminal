@@ -393,7 +393,7 @@ Con lo que ya se guarda, sin pantalla nueva. El estado de un borrador se deduce 
 | Vivo | El resto |
 
 Una lectura, `GET /api/acp/manager/encargos/stats?since=<fecha>` (la persona, o el Manager para
-contárselo), devuelve: borradores por estado; encargos por tipo; y por cada espera cerrada, su
+contárselo; al Manager, solo sus propios encargos y solo cuentas, sin textos), devuelve: borradores por estado; encargos por tipo; y por cada espera cerrada, su
 motivo (`all`, `deadline`, `owner`, cancelada), cuántos encargos agrupó y cuántos llegaron aparte
 después. De ahí sale el número que importa: **despertares evitados** = encargos agrupados −
 esperas que despertaron. No hace falta ningún dato nuevo más allá de la marca de descarte, que
@@ -431,7 +431,8 @@ aviso, hasta el cierre.
 - La lectura de encargos (8C §4.7) suma `awaitingOwner` por encargo: hay una pregunta abierta en
   un mensaje de R en ese proyecto (por los índices de raíz y de pregunta por mensaje). La tarjeta
   dice **«Espera una decisión tuya en ‹proyecto›»** con el enlace al tema. Sin modelo; se
-  actualiza con el evento de pregunta que ya se publica.
+  actualiza con el evento de pregunta que ya se publica. En la lectura del Manager no aparece para
+  un proyecto que salió de su lista, igual que el texto del resultado (8C §4.6).
 - Detectar una decisión pedida en el texto final pediría un modelo: no se hace. La tarjeta muestra
   el resultado apenas llega y la persona tiene «Consolidar ahora».
 
@@ -469,8 +470,13 @@ pedido de implementar. Con la columna aparte que esta especificación proponía 
 
 - v69 pasa los `1` existentes a `2`. El código de 8C.1 nunca escribe `1`.
 - La interfaz de 8C.1 cambia el modo con un campo nuevo (`modes`), no con `sendProjectIds`: contra
-  un backend de 8C no cambia nada (8C ignora el campo y, sin `sendProjectIds`, no toca permisos:
-  `acp/agents.ts:2150` **[C]**).
+  un backend de 8C no cambia ningún modo (8C ignora el campo y, sin `sendProjectIds`, no toca
+  permisos: `acp/agents.ts:2150` **[C]**). Pero no es sin efecto: ver la advertencia de abajo.
+- **Advertencia (#1789):** bajo la imagen de 8C, todo guardado de la lista del Manager (con o sin
+  `sendProjectIds`, desde cualquier interfaz) y todo archivo de un proyecto corre la revocación
+  (`acp/agents.ts:2158`, `routes/projects.ts:86` **[C]**), que falla los encargos en cola de todo
+  proyecto que no tenga `can_send = 1` (`acp/agents.ts:2202`) con aviso en T. Con los modos en 2
+  o 3, eso son todos. Nunca amplía; se acepta y se documenta.
 - Resultado: tras un rollback, planificado o de emergencia, **el Manager no puede enviar nada** a
   ningún proyecto hasta que 8C.1 vuelva. No depende de ningún paso manual.
 - **El rechazo de crear el objetivo va en la base**, como trigger de v69 (`RAISE(ABORT)`, el patrón
@@ -483,9 +489,10 @@ pedido de implementar. Con la columna aparte que esta especificación proponía 
 | Qué | Bajo la imagen de 8C |
 | --- | --- |
 | Envío nuevo del Manager | `manager-send-off` en todos los proyectos |
-| Consulta o propuesta en cola | Se entrega con el encabezado de 8C (sin «no implementes»). No puede abrir objetivo; sí podría crear un trabajo |
+| Consulta o propuesta en cola | Se entrega con el encabezado de 8C (sin «no implementes»). No puede abrir objetivo; sí podría crear un trabajo. Sigue, salvo que bajo la imagen de 8C la persona cambie la lista del Manager o archive un proyecto: ahí fallan todas las que están en cola para proyectos en modo 2 o 3, con aviso en la conversación (nunca amplía) |
 | Consulta o propuesta corriendo | Ya recibió su encabezado; lo mismo |
-| Ejecución confirmada, en cola o corriendo | Sigue: la persona ya confirmó el texto |
+| Ejecución confirmada, en cola | Sigue, salvo que bajo la imagen de 8C la persona cambie la lista del Manager o archive un proyecto: ahí fallan todas las que están en cola para proyectos en modo 2 o 3, con aviso en la conversación (nunca amplía) |
+| Ejecución confirmada, corriendo | Sigue: la persona ya confirmó el texto |
 | Borrador sin confirmar | Línea inerte en T: la ruta de confirmar no existe. **No sale** |
 | Espera conjunta abierta | Los resultados quedan en las tarjetas y no despiertan; al vencer, 8C la cierra sin entregar y lo posterior vuelve de a uno |
 | Espera cerrada sin despertar escrito | No comprobado qué hace la entrega genérica de 8C con ella: entra en la prueba |
@@ -495,9 +502,12 @@ pedido de implementar. Con la columna aparte que esta especificación proponía 
 1. *Planificado, antes de volver:* pedirle a la persona «Consolidar ahora» en las esperas abiertas
    y enviar o descartar los borradores. Para que ninguna consulta en cola se entregue sin su
    encabezado, pasar los proyectos a «Solo lee»: lo que está en cola falla y avisa (8C §4.6).
-2. *De emergencia:* ningún paso previo. La delegación queda apagada por los datos; se acepta lo de
+2. *Mientras se esté en 8C:* no tocar Ajustes del Manager ni archivar proyectos. Cualquiera de
+   las dos cosas falla todos los encargos en cola, también las ejecuciones ya confirmadas (con
+   aviso en T; nunca amplía).
+3. *De emergencia:* ningún paso previo. La delegación queda apagada por los datos; se acepta lo de
    la tabla.
-3. *Al volver a 8C.1:* los modos quedan como se dejaron **solo si la persona no guardó Ajustes
+4. *Al volver a 8C.1:* los modos quedan como se dejaron **solo si la persona no guardó Ajustes
    del Manager bajo 8C**: la imagen de 8C lee 2 y 3 como apagados y, al guardar (aunque sea solo
    la lista de lectura), los pasa a 0. Es un efecto aceptado, del lado seguro: nunca amplía. Un
    proyecto que la persona haya encendido a mano bajo 8C (valor 1) queda en «Consulta y pide
@@ -506,7 +516,9 @@ pedido de implementar. Con la columna aparte que esta especificación proponía 
 **Prueba explícita (R1, en la validación previa al deploy):** con la imagen de 8C sobre la base en
 v69 y proyectos en 2 y en 3: todo envío del Manager da `manager-send-off`; una consulta en cola se
 entrega y su destinatario no puede crear el objetivo; un borrador no produce ningún mensaje; una
-espera abierta vence sin error y la ronda sigue corriendo con una espera cerrada sin entregar.
+espera abierta vence sin error y la ronda sigue corriendo con una espera cerrada sin entregar; un
+PUT de la lista del Manager con encargos en cola (una consulta y una ejecución confirmada) falla
+los dos con aviso en T y no cambia ningún modo.
 
 ### 9.6 Validación: lo que tiene que quedar probado
 
@@ -520,7 +532,7 @@ Se suma a §7. Los marcados **[S]** además con sesiones reales en la validació
 | V4 | Reinicio del backend durante una espera **[S]** | J5, y reinicio entre el cierre y el despertar (J13) |
 | V5 | Revocación con borradores pendientes | Quitar el proyecto de la lista, o bajarlo de modo, con un borrador vivo: confirmar se rechaza, nada sale, y la espera que sostenía se libera |
 | V6 | Confirmaciones concurrentes | Dos `confirm` a la vez y `confirm` contra `discard`: un encargo o ninguno, nunca dos |
-| V7 | Frontend y backend de versiones distintas | Interfaz de 8C.1 contra backend de 8C (Pages publica antes, o un rollback): sin etiqueta ni línea de espera, el selector de modos no cambia permisos, confirmar falla sin efecto. Interfaz de 8C en una pestaña vieja contra backend de 8C.1: ve encendidos los proyectos en 2 y 3; su interruptor enciende en 2, nunca en 3; guardar sin tocar un proyecto en 3 lo deja en 3, y apagarlo lo pasa a 0. Interfaz de 8C contra backend de 8C sobre la base en v69: guardar Ajustes pasa 2 y 3 a 0 (efecto aceptado, §9.5 paso 3) |
+| V7 | Frontend y backend de versiones distintas | Interfaz de 8C.1 contra backend de 8C (Pages publica antes, o un rollback): sin etiqueta ni línea de espera, el selector de modos no cambia ningún modo, confirmar falla sin efecto; pero ese guardado (como cualquier cambio de la lista o un archivo de proyecto bajo 8C) falla los encargos en cola de los proyectos en 2 o 3, con aviso en T (§9.5, advertencia). Interfaz de 8C en una pestaña vieja contra backend de 8C.1: ve encendidos los proyectos en 2 y 3; su interruptor enciende en 2, nunca en 3; guardar sin tocar un proyecto en 3 lo deja en 3, y apagarlo lo pasa a 0. Interfaz de 8C contra backend de 8C sobre la base en v69: guardar Ajustes pasa 2 y 3 a 0 (efecto aceptado, §9.5 paso 4) |
 | V8 | Ninguna espera retiene slots **[S]** | Durante la espera, cero mensajes del Manager corriendo; un mensaje de la persona al Manager en otra conversación corre enseguida (8C V10) |
 | V9 | La consolidación reduce ejecuciones **[S]** | El mismo pedido a N proyectos, sin y con `--joint`: turnos del Manager contados en `agent_messages` (N contra 1) y por la lectura de §9.2 |
 | V10 | El rollback no amplía la delegación | R1 (§9.5) |
