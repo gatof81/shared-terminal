@@ -28,7 +28,9 @@ Colaboración entre proyectos no está autorizada.
   Recomendación: construirlo una sola vez, como pieza común.
 - **Lo que cambia de visibilidad** es casi todo lo de 8C.1 y las tarjetas de 8C: siguen
   existiendo, pero dejan de ocupar la conversación por defecto. Eso lo define `@designer` (#1801).
-- **Ningún orquestador, cola, tabla ni estado de mensaje nuevo.**
+- **Ningún orquestador, cola, tabla ni estado de mensaje nuevo.** La continuidad no pide
+  migración. Dos decisiones de la persona sí piden una chica cada una, de columnas que se agregan:
+  la procedencia de lo transmitido (§5.2) y la marca de conversación privada (§5.5).
 
 ## 1. 8C: qué se conserva y qué cambia
 
@@ -147,8 +149,9 @@ a eso.
 
 Llegaron después de escribir lo anterior: el informe de `@developer` (#1800, PR #1581,
 [`inv-implementacion.md`](./inv-implementacion.md)) y su revisión del PR #1580 (#1804). **Confirman
-el modelo** —el hilo de un encargo es el tema X, sin migración, y una sola pieza con Colaboración
-entre proyectos— y lo precisan. Lo que `@developer` probó corriendo está marcado **[P]** en su
+el modelo** —el hilo de un encargo es el tema X, la continuidad no pide migración, y es una sola
+pieza con Colaboración entre proyectos— y lo precisan. La adenda §9 de ese informe responde a las
+decisiones de la persona y está incorporada en §5.1, §5.2, §5.3 y §5.5. Lo que `@developer` probó corriendo está marcado **[P]** en su
 informe; acá no se corrió nada.
 
 ### 5.1 Lo que se adopta de #1800
@@ -156,7 +159,9 @@ informe; acá no se corrió nada.
 | Propuesta de #1800 | Veredicto | Nota |
 | --- | --- | --- |
 | `st send --continue <encargo>`: el tema y el destinatario salen de la fila del encargo, nunca de un argumento libre | **Se adopta** | Es la pieza de §3.3; reemplaza el nombre provisorio que usaban estos documentos |
-| Regla de duplicados por (raíz, tema) en vez de (raíz, proyecto) | **Se adopta** | Un segundo tema al mismo proyecto pasa a ser una decisión explícita del Manager |
+| Regla de duplicados por (raíz, tema) para las continuaciones | **Se adopta** | Un envío por mensaje de la persona y tema, y `--again` hasta 5 |
+| La regla de 8C por (raíz, proyecto) queda **solo contra reintentos**; un segundo asunto del mismo proyecto en el mismo mensaje pide `--new`, con tope de temas nuevos por raíz y proyecto (adenda §9.1) | **Se adopta** | Resuelve el riesgo que esta revisión había dejado dicho: abrir otro asunto es siempre explícito y un turno cortado no abre un tema de más. La misma regla sirve a Colaboración entre proyectos |
+| `st encargos` agrupado por hilo, y en el encabezado del turno los hilos vivos de esa conversación por proyecto (adenda §9.1) | **Se adopta, con tope** | Es lo que el Manager necesita para no confundir asuntos. Es lectura. La línea del encabezado se paga en cada turno: se acota a los hilos con actividad reciente |
 | Tope por tema y por día, en la misma sentencia del envío | **Se adopta** | Cubre lo que el tope por raíz deja abierto: un hilo que acumula sin fin. El número se fija con la batería de #1802 |
 | La tarjeta de la pregunta formal, dibujada en la conversación con el Manager y respondida con la sesión de la persona | **Se adopta** | Es el «control dentro de T» de `modelo-conceptual.md` §1.5. El GO de un deploy **no** se mueve: T lo muestra con un enlace |
 | Despertar al Manager cuando se abre o se contesta una pregunta de un encargo suyo | **No, por ahora** | Con la tarjeta a la vista en T y el push que ya existe, es un turno del modelo por pregunta que no agrega nada. Se revisa si el piloto muestra que la persona no se entera |
@@ -179,9 +184,14 @@ del mensaje de la persona viaja».
   persona, así que ninguna ruta de aprobación la acepta (`message-not-person`), y el GO sigue
   exigiendo su mensaje con el código en el chat de `@ops`. Transmitir una decisión no aprueba un
   alcance, no da un permiso y no es un GO.
-- **La clase queda registrada en el mensaje** y se ve en la trazabilidad: la persona sabe, a un
-  toque, qué salió redactado por el Manager, qué se transmitió como decisión suya y qué fue
-  literal.
+- **La procedencia queda guardada en la fila** (adenda §9.3 de #1800): la clase y el id del
+  mensaje de la persona que originó el turno. Así la persona ve, a un toque, qué salió redactado
+  por el Manager, qué se transmitió como decisión suya y qué fue literal, y de qué mensaje suyo
+  salió. **Pide una migración chica** (dos columnas anulables): el encabezado solo no alcanza,
+  porque no queda registrado. Como todo cambio de base, va a la persona.
+- **Qué no se puede comprobar:** que la persona haya pedido «expresamente» el texto literal, ni
+  que «solo lo relevante» se cumpla. El envío nunca copia nada por su cuenta: en las tres clases
+  el texto lo arma el Manager. Las dos cosas son comportamiento, a la vista en el texto exacto.
 - **La comprobación literal queda donde sirve.** En la clase 3 la persona pidió palabras exactas,
   así que exigir coincidencia literal es natural. En la clase 2 no: ella habla en segunda persona
   («decile que prefiero la segunda») y lo que hay que mandar es otra frase.
@@ -208,9 +218,30 @@ las responsabilidades. Con los mecanismos que ya existen.
 | El objetivo ya está cerrado | Abre **otro** objetivo en el mismo tema: es trabajo nuevo sobre algo entregado | La de un objetivo nuevo |
 | La persona o el equipo dicen que es otro asunto | **Encargo nuevo**, con su tema y su objetivo | La suya |
 
-**Quién decide si es material:** el equipo que lleva el objetivo, con los seis criterios de la
-persona en su protocolo. El Manager avisa su lectura y no decide. Ante la duda, es material. No se
-agrega ningún mecanismo: es la aprobación de alcance existente, pedida una vez más.
+**Quién decide si es material:** el coordinador del equipo que lleva el objetivo, con los seis
+criterios de la persona en sus instrucciones. El Manager avisa su lectura y no decide. Ante la
+duda, es material.
+
+**Lo que ya existe cubre casi todo [C]** (adenda §9.2 de #1800): lo que cuelga de un objetivo
+aprobado es ejecutable sin otra aprobación, así que los ajustes menores no piden nada; el
+presupuesto de un objetivo solo lo sube la persona; y permisos, infraestructura y producción ya
+van a ella por la política del proyecto y por el GO. **El hueco:** una parte nueva bajo un
+objetivo aprobado **hereda** su aprobación, y un alcance aprobado no se puede retirar. Hoy nada
+obliga a pedirla de nuevo.
+
+**Cómo se cierra el hueco: en dos pasos [D].**
+
+1. **Primero, sin código:** ante una ampliación material, el coordinador abre la parte nueva como
+   una historia, le pregunta a la persona con la tarjeta de siempre (que con §5.1 se ve en la
+   conversación con el Manager) y la deja bloqueada hasta la respuesta. Es una regla de las
+   instrucciones del proyecto. Los costos y la producción ya están protegidos por el backend.
+2. **Si el piloto muestra que un equipo se la saltea:** el evento `scope-required` de #1800 sobre
+   la historia, que hace que el backend trate ese subárbol como sin alcance hasta su propia
+   aprobación. No pide migración, pero toca la única consulta que decide si algo es ejecutable
+   (`ACTIONABLE_SQL`), que leen la continuidad y la interfaz: riesgo medio.
+
+Se empieza por el primero porque la persona pidió usar lo que existe y porque el segundo cambia
+una pieza central para un caso que todavía no se vio fallar.
 
 En datos: el origen del objetivo se calcula con la primera raíz del tema mientras ese objetivo esté
 abierto, y con la raíz del turno cuando ya está cerrado. Así «agregale esta condición» encuentra el
@@ -224,6 +255,8 @@ raíz, un mensaje posterior de ejecución quedaría rechazado. La comprobación 
 
 ### 5.4 Las piezas de 8C.1 que dependen de la raíz
 
+(La marca de conversación privada está en §5.5.)
+
 | Pieza | Qué pasa hoy (PR #1580) | Decisión |
 | --- | --- | --- |
 | **Reemplazo de borradores** | Solo dentro de la misma raíz: una corrección en otro mensaje deja dos borradores vivos y confirmables 24 h. No es fuga de autoridad (cada uno muestra su texto y solo sale si la persona lo confirma), pero son dos tarjetas para lo mismo | **El borrador sigue al hilo [D]:** con `--continue`, reemplaza al borrador vivo de ese tema. Un envío sin `--continue` es otro hilo y no reemplaza nada. Reemplazar por conversación y proyecto se descarta: borraría en silencio un borrador independiente. Va con la pieza de continuidad, no en el PR #1580 |
@@ -233,6 +266,17 @@ raíz, un mensaje posterior de ejecución quedaría rechazado. La comprobación 
 
 **Sobre el PR #1580:** el veredicto de #1804 no cambia. El backend de 8C.1 es aditivo y puede
 mergearse; lo de esta sección se resuelve en la pieza de continuidad, que es posterior.
+
+### 5.5 Conversación privada
+
+Adenda §9.4 de #1800, que **se recomienda [D]**: una marca «privada» por conversación con el
+Manager, escrita solo por la persona desde su navegador (el token del Manager recibe 403). Con
+ella, el envío rechaza todo lo que salga de un turno de esa conversación, también en la sentencia
+que inserta. Una columna, un control, un interruptor: chica, con migración.
+
+Es una frontera de verdad, y por eso vale más que una regla de texto. No cubre una idea suelta en
+una conversación sin marcar ni lo que el Manager lleve en su memoria a otra conversación: eso
+queda en sus instrucciones (`modelo-conceptual.md` §1.8). Las dos las revierte solo la persona.
 
 ## 6. Qué no se verificó
 

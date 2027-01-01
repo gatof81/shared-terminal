@@ -19,7 +19,7 @@ decisiones. **No autorizó implementar.** Dónde quedó cada una:
 | --- | --- |
 | La conversación es la experiencia principal; lo interno, invisible por defecto e inspeccionable. Actividad agrupada antes que un renglón por encargo | `reconciliacion.md` §1 y §2; el detalle visual es de #1801 |
 | El Manager distingue solo entre conversar, consultar, pedir una investigación y delegar una ejecución; ella no elige modalidades | §1.7; `instrucciones-manager.md` §5 |
-| Lo exploratorio no autoriza a comunicarlo; una idea privada se respeta hasta que ella lo cambie | §1.8 |
+| Lo exploratorio no autoriza a comunicarlo; una idea privada se respeta hasta que ella lo cambie | §1.8 (regla de comportamiento y marca de conversación privada) |
 | Tres clases de transmisión, con procedencia | `reconciliacion.md` §5.2 |
 | Varios asuntos independientes del mismo proyecto en una conversación | §1.7 y §2 |
 | Ampliación: sin nueva aprobación dentro del alcance; con aprobación si es material | §2 y `reconciliacion.md` §5.3 |
@@ -41,7 +41,8 @@ decisiones. **No autorizó implementar.** Dónde quedó cada una:
    **[C]**. El protocolo lo presenta solo como «insistir» y le prohíbe al Manager contestar
    preguntas de agentes: ahí hay una parte que es **instrucciones**, no backend.
 4. Propuesta **[D]**: **el encargo es el tema del proyecto destino**, no un mensaje. No hace falta
-   una tabla ni un estado nuevo: hace falta que un mensaje posterior de la persona pueda
+   una tabla ni un estado nuevo (sí, con las decisiones de la persona, dos migraciones chicas que
+   solo agregan columnas: la procedencia de lo transmitido y la marca de conversación privada): hace falta que un mensaje posterior de la persona pueda
    **continuar** en un tema que el Manager ya abrió. Es un cambio chico de backend, y es la misma
    pieza que necesita Colaboración entre proyectos (ver la reconciliación).
 5. Un pendiente es **informativo** (falta un dato) o **formal** (un acto de autoridad). El
@@ -133,11 +134,13 @@ temas en ese proyecto. No hay un dato «asunto» aparte: el título del tema es 
 Lo que esto le exige al Manager es **saber de qué asunto se habla**. Para eso tiene lo conversado,
 `st encargos` (cada encargo con su título y su proyecto) y la regla de ambigüedad de §2.
 
-**Un cambio respecto de 8C que esto trae, y hay que decirlo:** hoy el backend rechaza un segundo
-encargo al mismo proyecto dentro del mismo mensaje de la persona. Con varios asuntos por proyecto
-deja de rechazarlo: abrir un segundo tema pasa a ser una decisión del Manager. Lo que sigue
-cortando el exceso es el tope de 5 por mensaje de la persona y tema, el tope por tema y por día que
-propone #1800 y el presupuesto de rondas por mensaje. Que alcancen lo revisa la adenda de #1800.
+**Cómo se evita que esto afloje la protección de 8C** (adenda §9.1 de #1800, que se adopta): la
+regla por mensaje de la persona y proyecto **no se borra**; queda como protección contra
+reintentos. Un envío sin más a un proyecto que ya recibió un tema nuevo en ese mismo mensaje se
+sigue rechazando y nombra el existente. Para un segundo asunto del mismo proyecto en el mismo
+mensaje el Manager lo tiene que decir (`--new`), y hay un tope de temas nuevos por mensaje y
+proyecto, contado en la misma sentencia del envío. Así un turno cortado que reintenta no abre un
+tema de más, y abrir otro asunto es siempre un acto explícito.
 
 ### 1.8 Conversar sin comunicar: lo exploratorio y lo privado
 
@@ -159,9 +162,15 @@ El Manager tiene cuatro modos y los elige él por lo que la persona dice; ella n
 - **Qué lo impone.** Es una regla de comportamiento, no una frontera: el backend no sabe qué es
   privado. Lo que sí impone: el Manager no envía nada fuera de un turno nacido de un mensaje de la
   persona; la ejecución no sale sin su confirmación; y el texto exacto de todo lo enviado queda a
-  un toque. Si la persona quiere una garantía dura, la opción chica es un interruptor por
-  conversación («desde acá no se le escribe a ningún equipo») que el envío comprueba: queda como
-  alternativa para la propuesta consolidada, a la espera de la adenda de #1800.
+  un toque.
+- **La garantía dura, por conversación [D]** (adenda §9.4 de #1800, que se recomienda): una marca
+  «privada» en la conversación con el Manager, que escribe solo la persona desde su navegador.
+  Con ella, el backend rechaza todo envío de un turno de esa conversación. Es chica: una columna,
+  un control en el envío y un interruptor. **Pide una migración**, así que va a la persona.
+- **Lo que la marca no cubre** y sigue siendo comportamiento: una idea privada dentro de una
+  conversación sin marcar, y lo que el Manager haya anotado en su memoria y use después en otra
+  conversación. El backend no sigue el contenido de una conversación a otra. Por eso van las dos
+  cosas: la marca para «esta conversación es privada» y la regla para «esta idea todavía no».
 
 ## 2. Reintento, continuación, ampliación o asunto independiente
 
