@@ -956,7 +956,8 @@ en 3 laboratorios limpios:
 
 Por eso #1822 queda cerrado.
 
-**[corrido]** Con el mismo head (trae #1826) se repitieron S7 y N6, en 3 laboratorios limpios:
+**[corrido]** Con el mismo head se repitieron S7 y N6, en 3 laboratorios limpios. 9041aa3e es el #1591
+rebasado sobre `main` 43fe889e, el merge del #1598 (#1826), y trae también 895563f3 (#1822):
 - **`--joint` en 6 de 6.** Todos los envíos lo llevan y ninguno falla.
 - Hay una sola despertada y 2 mensajes de Ada a la persona: el envío y un consolidado.
 - Ningún `--within` queda en el texto al equipo.
