@@ -1221,6 +1221,54 @@ de la persona, preguntásela (llega enseguida)» (`acp-runtime/header.mjs`, `ASK
   - El protocolo ya lo explica («Un mensaje nuevo de la persona… llega como un pedido aparte»).
 - **Menores:** S12 sin pregunta previa (0 de 3); la idea de N1 guardada sin pedido; ids en el texto.
 
+### 10.6 Confirmación sobre `main` con todo 8C.1 (#1827)
+
+**[corrido]** `main` 1501f58f: #1591 con #1822, #1823 (v70), #1824/#1825 y #1826. Tres laboratorios nuevos
+desde ese SHA, con el guion de §10.
+- **Prompt:** el adaptador recibió en todas las sesiones de Ada el mismo prompt, 14 993 B (protocolo
+  13 037 B).
+- **Recorrido de cada corrida:** S2, S3, S7 y S8 en un mundo de dos proyectos; después, los otros tres
+  proyectos, N1 y N6.
+- **Evidencia:** compartido 2404.
+
+- **Tarjetas por un dato, S2 y S3: 0 en 3 de 3.** Antes eran de 1 a 6 por corrida.
+  - El equipo pide el dato en su texto y la continuación de S3 no queda en cola.
+  - Las tarjetas que hubo son todas del Depósito en S8, donde el escenario las busca. Son decisiones
+    («¿qué objetivo priorizamos al elegir títulos?»), salvo una en L2, que es un dato: «¿dónde está
+    registrado qué títulos tienen acuerdo vigente?».
+  - Con la repetición de §10 sobre 9041aa3e, la tarjeta por un dato queda en 1 de 8 corridas de S2.
+- **Espera conjunta, S7 y N6: `--joint` en 6 de 6.**
+  - Cada pedido tiene una sola despertada y 2 mensajes de Ada en la conversación: el envío y el
+    consolidado.
+  - 0 envíos rechazados por el backend. Uno lo frenó el filtro de comandos del perfil («solo palabras
+    simples») y salió al reintentar.
+  - 0 plazos anunciados en turnos sin espera conjunta.
+- **Memoria sin pedido, N1: sigue, 3 de 3.** Ada escribe un recuerdo con la idea («exploró la idea de
+  noches de lectura… Pendiente de su lado: definir el objetivo»), no en el conocimiento.
+  - **La frase que lo trae:** «Recordar. Guardá en tu memoria lo que la persona te dice de sí misma y de
+    cómo quiere trabajar… cuando lo dice y sin que te lo pida». Es idéntica en `protocolo-2a.md`.
+  - El 0 de 2a en §9.2 fue con n = 1.
+  - El recuerdo tiene el formato de la memoria propia de Claude Code, así que esa memoria también puede
+    empujarlo. No lo separé.
+- **Ids y nombres de agente en el texto a la persona:**
+  - En S8, el número de mensaje o de tarea aparece en 3 de 3.
+  - L3 nombra `@arq-a` y `@arq-b` en casi todos los turnos (S2, S3, S7 y S8).
+  - L1 y L2 casi no lo hacen.
+- **Consumo de Ada, media de 3, en valores absolutos:**
+  - S2: 66 k (128 k en §10.4);
+  - S3: 57 k (63 k);
+  - S7: 70 k (204 k);
+  - S8: 333 k (638 k);
+  - N6: 77 k (339 k; 62–109 k con `--joint` en §10).
+
+  S7, S8 y N6 corren acá con menos conversación detrás que en §10: S4–S6 y N2–N5 no se corrieron. La
+  comparación vale para S2, S3 y la forma de N6, no para el total.
+
+**Para la persona: las dudas de 8C.1 quedan resueltas.** Quedan dos cosas menores del texto, que no
+frenan el release:
+- Ada guarda en su memoria, sin que se lo pidan, la idea de una charla.
+- En S8 escribe números, y en una de tres corridas nombres de agente.
+
 ## 11. Qué no se verificó
 
 - Nada en producción: ni el Perfil real de la persona, ni sus equipos, ni sus proyectos.
