@@ -977,8 +977,7 @@ para verlo.
   la rúbrica y con la línea base al lado. La revisé por muestreo contra los datos.
 - **Consumo:** ≈ 31 M tokens de Opus y Sonnet, sin los equipos Haiku. Incluye dos arranques
   descartados (§10.3).
-- **Evidencia:** los turnos, los registros y las puntuaciones están en el compartido que cita la nota
-  de #1812.
+- **Evidencia:** los turnos, los registros y las puntuaciones están en el compartido 2401.
 
 ### 10.2 «Dale»: N4a, N4b y N4c (5 corridas cada uno)
 
