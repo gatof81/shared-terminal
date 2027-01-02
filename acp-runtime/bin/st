@@ -250,8 +250,16 @@ function fail(res, text) {
 	process.exit(1);
 }
 
-// `--name value` anywhere among the arguments; the rest in order.
+// `--name value` (or `--name=value`) anywhere among the arguments; the rest in
+// order. The `=` form is read, not left among the words: a model writes it
+// (`--within=30`) and, unread, it went out as part of the message's text.
 function option(list, name) {
+	const j = list.findIndex((a) => a.startsWith(`${name}=`));
+	if (j >= 0) {
+		const v = list[j].slice(name.length + 1);
+		if (!v) usage();
+		return [v, [...list.slice(0, j), ...list.slice(j + 1)]];
+	}
 	const i = list.indexOf(name);
 	if (i < 0) return [null, list];
 	if (!list[i + 1]) usage();
@@ -359,6 +367,12 @@ if (cmd === "send") {
 	const [within, rest4] = option(rest3, "--within");
 	const joint = rest4.includes("--joint");
 	const minutes = within === null ? null : /^(\d+)\s*(m|min|h)?$/.exec(within);
+	// A switch takes no value: `--joint=…` would otherwise go out as text.
+	const valued = rest4.find((a) => /^--(notice|again|joint)=/.test(a));
+	if (valued) {
+		console.error(`st: ${valued.split("=")[0]} no lleva valor: escribilo solo, sin «=…» (no se envió nada)`);
+		process.exit(2);
+	}
 	const rest = rest4.filter((a) => a !== "--notice" && a !== "--again" && a !== "--joint");
 	const at = project === null ? 1 : 0;
 	if (rest.length < at + 1) usage();
