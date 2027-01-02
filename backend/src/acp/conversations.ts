@@ -86,6 +86,8 @@ export interface ConversationRow {
 	pinned_at: string | null;
 	/** A Manager's request opened it (8C, v68): the person's message it came from. */
 	origin_root_id: number | null;
+	/** Private since (v71, spec-continuidad §8); NULL = not private. */
+	private_at: string | null;
 }
 
 /**

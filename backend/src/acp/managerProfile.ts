@@ -20,6 +20,9 @@ const MANAGER_INITIATIVES = ["pregunta", "sugiere"] as const;
 export type ManagerStyle = (typeof MANAGER_STYLES)[number];
 export type ManagerDetail = (typeof MANAGER_DETAILS)[number];
 export type ManagerInitiative = (typeof MANAGER_INITIATIVES)[number];
+/** «Te cuestiona» (v71, spec-continuidad §9), in `manager_profile.challenge`. */
+export const MANAGER_CHALLENGES = ["poco", "motivo", "mucho"] as const;
+export type ManagerChallenge = (typeof MANAGER_CHALLENGES)[number];
 
 export interface ManagerProfile {
 	displayName: string;

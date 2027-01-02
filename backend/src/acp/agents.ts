@@ -34,6 +34,7 @@ import { claimPause } from "./claimPause.js";
 import { maxContinuationsFromEnv } from "./continuation.js";
 import {
 	DEFAULT_MANAGER_PROFILE,
+	type ManagerChallenge,
 	type ManagerProfile,
 	type ProfilePatch,
 } from "./managerProfile.js";
@@ -180,6 +181,10 @@ interface ManagerProfileRow {
 	digest_cover: string;
 	quiet_from: string;
 	quiet_to: string;
+	/** «Quién es», in the person's words (v71); '' = none. */
+	identity: string;
+	/** «Te cuestiona» (v71). */
+	challenge: ManagerChallenge;
 	updated_at: string;
 }
 
@@ -285,6 +290,10 @@ export interface MessageRow {
 	reply_conversation_id: string | null;
 	/** A Manager's request (v69, 8C.1): what it asks; NULL = a notice, 8C's, or not a Manager's request. */
 	request_type: EncargoType | null;
+	/** A Manager's request (v71): how it was written; NULL = drafted by the Manager. */
+	provenance: Provenance | null;
+	/** The person's message to the Manager (v71): NULL = deduce it, `new`, `none` or a thread's id. */
+	thread_choice: string | null;
 	/** 1 = the person sent it to "the whole team" (one row per agent, resolved at send). */
 	team: number;
 	/** The person reviewed this `uncertain` run without requeueing it (v27). */
@@ -695,6 +704,12 @@ export const MANAGER_REQUESTS_MAX = 5;
 /** What a Manager's request asks (8C.1 §2.1); `st send` without `--type` is a `consulta`. */
 export const ENCARGO_TYPES = ["consulta", "propuesta", "ejecucion"] as const;
 export type EncargoType = (typeof ENCARGO_TYPES)[number];
+/**
+ * How a Manager's request was written (v71, spec-continuidad §4): `decision`, `literal`
+ * or `auto`; NULL in `agent_messages.provenance` = drafted by the Manager.
+ */
+export const PROVENANCES = ["decision", "literal", "auto"] as const;
+export type Provenance = (typeof PROVENANCES)[number];
 /**
  * A project's mode on the Manager's list (8C.1 §2.3), in `manager_projects.can_send`:
  * 0 «Solo lee», 2 «Consulta y pide propuestas», 3 «También encarga ejecución, con

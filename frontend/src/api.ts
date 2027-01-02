@@ -2105,6 +2105,10 @@ export interface AcpMessage {
 	reply_conversation_id?: string | null;
 	/** A Manager's request (v69, 8C.1): consulta | propuesta | ejecucion; null = a notice or one of 8C. */
 	request_type?: "consulta" | "propuesta" | "ejecucion" | null;
+	/** A Manager's request (v71): decision | literal | auto; null = drafted by the Manager. Not read yet. */
+	provenance?: "decision" | "literal" | "auto" | null;
+	/** The person's message to the Manager (v71): null = deduce it, `new`, `none` or a thread's id. Not read yet. */
+	thread_choice?: string | null;
 	/** Sent to the whole team ("Todo el equipo"): 1 on each row of that post. */
 	team?: number | null;
 	/** An `uncertain` run the person marked reviewed ("Dar por revisada"). */
