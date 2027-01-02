@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo · 8C.1 — encargos con criterio, en la conversación</title>
+<!-- Prototipo estático de ux-8c1.md (tarea #1815). Datos ficticios: el Manager se llama «Ada»; los
+     proyectos «Plataforma web», «App móvil» y «Facturación». Usa los tokens reales de la app: abrilo
+     desde el repo. Escritorio a 1280×800 (#d-…), teléfono a 390×844 (#p-…), y #p320 a 320 px.
+     Es un prototipo, no código de la app: los nombres de clase no son los del PR de interfaz. -->
+<link rel="stylesheet" href="../../../frontend/src/styles/tokens.css">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--c-bg); color: var(--c-text); font-family: var(--font-ui); }
+body { font-size: var(--fs-m); line-height: var(--lh-ui); }
+button, select { font: inherit; color: inherit; }
+p { margin: 0; }
+.screen { display: none; height: 100vh; overflow: hidden; }
+.screen:target { display: flex; }
+#index { padding: var(--s-5); max-width: 56rem; }
+body:has(.screen:target) #index { display: none; }
+#index li { margin: var(--s-1) 0; font-size: var(--fs-base); }
+a { color: var(--c-accent); text-decoration: none; }
+.muted { color: var(--c-muted); } .t2 { color: var(--c-text-2); } .small { font-size: var(--fs-s); }
+
+/* ── Shell mínimo ─────────────────────────────── */
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.side { width: 296px; flex: none; background: var(--c-surface); border-right: 1px solid var(--c-border); padding: var(--s-3); display: flex; flex-direction: column; gap: 2px; }
+.side .r { padding: var(--s-2); border-radius: var(--radius-s); min-height: 40px; display: flex; flex-direction: column; justify-content: center; }
+.side .r.sel { background: var(--c-accent-bg); }
+.side .r b { font-weight: 600; } .side .r span { font-size: var(--fs-s); color: var(--c-muted); }
+.thead { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-5); border-bottom: 1px solid var(--c-border); min-height: 57px; flex: none; }
+.thead b { font-size: var(--fs-l); }
+.thread { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-3); }
+.thread > * { max-width: 44rem; }
+.comp { flex: none; margin: 0 var(--s-5) var(--s-4); border: 1px solid var(--c-border-control); border-radius: var(--radius-m); background: var(--c-surface-2); min-height: 52px; padding: var(--s-3); color: var(--c-muted); font-size: var(--fs-base); }
+.me { align-self: flex-end; background: var(--c-user-bg); border: 1px solid var(--c-user-border); border-radius: 14px 14px 4px 14px; padding: var(--s-3) var(--s-4); font-size: var(--fs-base); line-height: var(--lh-read); max-width: 34rem; }
+.ai { display: flex; gap: var(--s-3); align-items: flex-start; }
+.av { width: 2rem; height: 2rem; border-radius: 50%; display: inline-grid; place-items: center; color: var(--c-white); font-size: var(--fs-s); font-weight: 600; background: hsl(265 45% 32%); flex: none; }
+.ai .bd { flex: 1; min-width: 0; font-size: var(--fs-base); line-height: var(--lh-read); display: flex; flex-direction: column; gap: var(--s-2); }
+.ai .who { font-size: var(--fs-s); color: var(--c-muted); }
+.btn { min-height: 36px; padding: 0 var(--s-3); border-radius: var(--radius-s); border: 1px solid var(--c-border-control); background: var(--c-surface-2); color: var(--c-text); font-size: var(--fs-m); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; }
+.btn.primary { background: var(--c-ok-bg); border-color: var(--c-ok-bg); color: var(--c-white); font-weight: 600; }
+.btn.sm { min-height: 32px; font-size: var(--fs-s); }
+.link { color: var(--c-accent); background: none; border: 0; padding: 0; font-size: inherit; cursor: pointer; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.busy { background: var(--c-warn); } .dot.warn { background: var(--c-warn); box-shadow: 0 0 0 3px rgba(var(--c-warn-rgb), .25); } .dot.ok { background: var(--c-ok); } .dot.off { background: var(--c-muted); }
+
+/* ── 1. Actividad del turno ───────────────────── */
+.act { align-self: stretch; max-width: 40rem; border-radius: var(--radius-m); background: var(--c-surface-2); border: 1px solid var(--c-border-soft); display: flex; flex-direction: column; }
+.act > .h { display: flex; align-items: center; gap: var(--s-2); min-height: 36px; padding: var(--s-1) var(--s-3); font-size: var(--fs-s); color: var(--c-muted); background: none; border: 0; text-align: left; cursor: pointer; width: 100%; border-radius: var(--radius-m); }
+.act > .h .tx { flex: 1; min-width: 0; }
+.act > .h b { color: var(--c-text); font-weight: 600; }
+.act > .h .need { color: var(--c-warn); font-weight: 600; white-space: nowrap; }
+.act > .h .dot { align-self: flex-start; margin-top: calc((1lh - 8px) / 2 + var(--s-1)); }
+.act > .h .chev { color: var(--c-muted); flex: none; }
+.act .list { border-top: 1px solid var(--c-border-soft); display: flex; flex-direction: column; }
+.pr { border-top: 1px solid var(--c-border-soft); }
+.pr:first-child { border-top: 0; }
+.pr > .h { display: flex; align-items: baseline; gap: var(--s-3); min-height: 40px; padding: var(--s-2) var(--s-3); width: 100%; background: none; border: 0; text-align: left; cursor: pointer; font-size: var(--fs-m); }
+.pr > .h .pn { color: var(--c-text); font-weight: 600; min-width: 8.5rem; }
+.pr > .h .ty { color: var(--c-muted); font-size: var(--fs-s); min-width: 5.5rem; }
+.pr > .h .st { color: var(--c-text-2); flex: 1; }
+.pr > .h .st.warn { color: var(--c-warn); font-weight: 600; }
+.pr > .h .st.bad { color: var(--c-err-text); }
+.pr > .h .tm { color: var(--c-muted); font-size: var(--fs-s); }
+.pr > .h .chev { color: var(--c-muted); }
+.pr .go { padding: 0 var(--s-3) var(--s-2); font-size: var(--fs-m); }
+.pr .open { padding: var(--s-1) var(--s-3) var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); }
+.lbl { font-size: var(--fs-s); color: var(--c-text-2); font-weight: 600; }
+.sunk { background: var(--c-bg); border: 1px solid var(--c-border-soft); border-radius: var(--radius-s); padding: var(--s-2) var(--s-3); font-size: var(--fs-base); line-height: var(--lh-read); color: var(--c-text); white-space: pre-wrap; }
+.fold { font-size: var(--fs-m); color: var(--c-text-2); }
+.row-a { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; }
+.tech { font-size: var(--fs-s); color: var(--c-muted); }
+.act .ft { border-top: 1px solid var(--c-border-soft); display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); font-size: var(--fs-s); color: var(--c-text-2); flex-wrap: wrap; }
+.act .ft .sp { flex: 1; }
+
+/* ── 2. El pie de la respuesta ────────────────── */
+/* Texto corrido, no flex: en 320 px un nombre largo parte como una frase (con flex se rompía en columnas). */
+.foot { display: inline-block; text-align: left; line-height: var(--lh-ui); align-self: flex-start; min-height: 28px; padding: 0 var(--s-1); margin-left: calc(-1 * var(--s-1)); color: var(--c-muted); font-size: var(--fs-s); background: none; border: 0; border-radius: var(--radius-s); cursor: pointer; }
+.foot b { color: var(--c-text); font-weight: 600; }
+.quiet { align-self: flex-start; font-size: var(--fs-s); color: var(--c-muted); display: flex; gap: var(--s-2); align-items: center; }
+
+/* ── 3. Decisión tuya ─────────────────────────── */
+.dec { border: 2px solid var(--c-warn); border-radius: var(--radius-m); background: var(--c-surface); display: flex; flex-direction: column; max-width: 40rem; align-self: stretch; }
+.dec .top { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4) var(--s-2); }
+.seal { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px solid var(--c-warn); color: var(--c-warn); font-weight: 700; font-size: var(--fs-s); flex: none; }
+.dec .top .k { font-weight: 700; font-size: var(--fs-base); }
+.dec .sub { padding: 0 var(--s-4) var(--s-3); font-size: var(--fs-base); color: var(--c-text-2); border-bottom: 1px solid var(--c-border); }
+.dec .sub b { color: var(--c-text); }
+.dec .bdy { padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
+.dec dl { margin: 0; display: grid; grid-template-columns: 8rem 1fr; gap: var(--s-2) var(--s-3); font-size: var(--fs-base); line-height: var(--lh-read); }
+.dec dt { color: var(--c-text-2); font-weight: 600; font-size: var(--fs-m); }
+.dec dd { margin: 0; }
+.dec .ctl { display: flex; gap: var(--s-2); flex-wrap: wrap; padding: 0 var(--s-4) var(--s-3); }
+.dec .ctl .btn { min-height: 40px; font-size: var(--fs-base); }
+.dec .pie { padding: var(--s-2) var(--s-4) var(--s-3); font-size: var(--fs-s); color: var(--c-text-2); border-top: 1px solid var(--c-border-soft); }
+.dec .err { color: var(--c-err-text); font-size: var(--fs-m); font-weight: 600; }
+.dec.closed { border-color: var(--c-border-control); }
+.dec.closed .seal { border-color: var(--c-muted); color: var(--c-muted); }
+.sys { align-self: flex-start; font-size: var(--fs-m); color: var(--c-text-2); border: 1px solid var(--c-border-soft); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); line-height: var(--lh-read); }
+.sys .ok { margin-right: var(--s-1); } .sys .link { margin-left: var(--s-2); white-space: nowrap; }
+.sys .ok { color: var(--c-ok); font-weight: 700; }
+
+/* ── 4. Ajustes del Manager → Proyectos ───────── */
+.pf { flex: 1; overflow: auto; padding: var(--s-4) var(--s-5); display: flex; flex-direction: column; gap: var(--s-4); max-width: 46rem; }
+.pf h1 { font-size: var(--fs-title); margin: 0; }
+.pf h2 { font-size: var(--fs-l); margin: 0; }
+.help { font-size: var(--fs-m); color: var(--c-text-2); line-height: var(--lh-read); display: flex; flex-direction: column; gap: var(--s-2); }
+.help b { color: var(--c-text); }
+.pj { border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-2); }
+.pj .cb { display: flex; gap: var(--s-2); align-items: center; font-weight: 600; font-size: var(--fs-base); min-height: 36px; }
+.pj .cb i { width: 18px; height: 18px; border-radius: 4px; border: 2px solid var(--c-accent); background: var(--c-accent); display: inline-grid; place-items: center; color: var(--c-white); font-style: normal; font-size: 12px; }
+.pj .cb i.off { background: none; border-color: var(--c-border-control); }
+.pj .fl { display: flex; flex-direction: column; gap: var(--s-1); padding-left: calc(18px + var(--s-2)); }
+.pj label { font-size: var(--fs-s); color: var(--c-text-2); font-weight: 600; }
+.pj .selrow { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; }
+select { min-height: 36px; border: 1px solid var(--c-border-control); border-radius: var(--radius-s); background: var(--c-surface-2); padding: 0 var(--s-3); font-size: var(--fs-m); min-width: 22rem; }
+.saved { font-size: var(--fs-s); color: var(--c-ok-muted); }
+.ferr { font-size: var(--fs-s); color: var(--c-err-text); }
+.acc { border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-3) var(--s-4); background: var(--c-surface); }
+.acc ul { margin: var(--s-2) 0 0; padding-left: 1.2rem; font-size: var(--fs-m); color: var(--c-text-2); line-height: var(--lh-read); }
+.acc li.new { color: var(--c-text); }
+
+/* ── Tema del proyecto (X) ────────────────────── */
+.xcard { border: 1px solid var(--c-border); border-radius: var(--radius-m); background: var(--c-surface); padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-2); max-width: 40rem; }
+.xcard .h { font-size: var(--fs-s); color: var(--c-muted); }
+.xcard .h b { color: var(--c-text); font-weight: 600; }
+
+/* ── Teléfono ─────────────────────────────────── */
+.ph { width: 390px; height: 844px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--c-border); overflow: hidden; }
+.ph.w320 { width: 320px; }
+.phh { display: flex; align-items: center; gap: var(--s-2); min-height: 52px; padding: 0 var(--s-3); border-bottom: 1px solid var(--c-border); background: var(--c-surface); flex: none; }
+.phh b { font-size: var(--fs-l); }
+.ph .thread { padding: var(--s-3); }
+.ph .ai .av { display: none; }
+.ph .me { max-width: 88%; }
+.ph .comp { margin: 0 var(--s-2) var(--s-2); }
+.ph .act > .h { min-height: 44px; font-size: var(--fs-m); }
+.ph .pr > .h { min-height: 44px; flex-wrap: wrap; row-gap: 0; }
+.ph .pr > .h .pn { min-width: 0; }
+.ph .pr > .h .ty { min-width: 0; }
+.ph .pr > .h .st { flex-basis: 100%; order: 3; }
+.ph .pr > .h .tm { order: 2; margin-left: auto; }
+.ph .pr > .h .chev { order: 2; }
+.ph .btn, .ph .btn.sm { min-height: 44px; }
+.ph .go .link, .ph .tech { min-height: 44px; display: inline-flex; align-items: center; }
+.ph .foot { min-height: 44px; padding-block: var(--s-2); }
+.ph .act .ft { flex-direction: column; align-items: stretch; }
+.ph .act .ft .btn { width: 100%; }
+.ph .dec dl { grid-template-columns: 1fr; gap: 2px; }
+.ph .dec dd { margin-bottom: var(--s-2); }
+.ph .dec .ctl { flex-direction: column; }
+.ph .dec .ctl .btn { width: 100%; min-height: 44px; }
+.ph .pf { padding: var(--s-3); }
+.ph select { min-width: 0; width: 100%; min-height: 44px; font-size: var(--fs-base); }
+.ph .pj .fl { padding-left: 0; }
+.note { margin: var(--s-4); align-self: flex-start; max-width: 26rem; font-size: var(--fs-m); color: var(--c-text-2); background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); line-height: var(--lh-read); }
+</style>
+</head>
+<body>
+
+<div id="index">
+<h1>8C.1 — encargos con criterio, en la conversación</h1>
+<p class="t2">Prototipo de <code>ux-8c1.md</code> (#1815). Datos ficticios.</p>
+<ul>
+<li><a href="#d-plegado">Escritorio · actividad plegada (1 y 3 proyectos, espera conjunta)</a></li>
+<li><a href="#d-uno">Escritorio · un solo proyecto: abrir el renglón ya lo trae desplegado</a></li>
+<li><a href="#d-abierto">Escritorio · actividad abierta, un proyecto desplegado, «espera tu decisión»</a></li>
+<li><a href="#d-pie">Escritorio · terminado: el pie de la respuesta, plegado y abierto</a></li>
+<li><a href="#d-decision">Escritorio · «Decisión tuya» viva y sus cierres</a></li>
+<li><a href="#d-modos">Escritorio · Ajustes del Manager → Proyectos</a></li>
+<li><a href="#d-x">Escritorio · tema del proyecto (X)</a></li>
+<li><a href="#p-plegado">Teléfono · actividad plegada con «espera tu decisión»</a></li>
+<li><a href="#p-abierto">Teléfono · actividad abierta</a></li>
+<li><a href="#p-decision">Teléfono · «Decisión tuya»</a></li>
+<li><a href="#p-rechazo">Teléfono · no se envió · autorizada · descartada</a></li>
+<li><a href="#p-modos">Teléfono · modos</a></li>
+<li><a href="#p320">320 px · nada recortado</a></li>
+</ul>
+</div>
+
+<!-- ═════════════ Escritorio ═════════════ -->
+
+<section class="screen" id="d-plegado">
+<nav class="side"><div class="r sel"><b>Ada</b><span>Revisión de la semana</span></div><div class="r"><b>Plataforma web</b><span>2 temas</span></div><div class="r"><b>App móvil</b><span>1 tema</span></div><div class="r"><b>Facturación</b><span>tranquilo</span></div></nav>
+<div class="main">
+<header class="thead"><b>Revisión de la semana</b><span class="muted small">con Ada</span></header>
+<div class="thread">
+	<div class="me">¿Plataforma web ya tiene el exportador de pagos listo para probar?</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:52</span><p>Le pregunto al equipo de Plataforma web y te cuento.</p></div></div>
+	<div class="act"><button class="h" aria-expanded="false"><span class="dot busy"></span><span class="tx">Esperando a <b>Plataforma web</b></span><span class="chev">▾</span></button></div>
+	<div class="me">Y de paso: pedile a los tres equipos una propuesta para la revisión de costos del mes que viene. Consolidá todo junto.</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:58</span><p>Les pido una propuesta a Plataforma web, App móvil y Facturación. Espero a que contesten los tres, hasta las 18:30, y te traigo una sola respuesta.</p></div></div>
+	<div class="act"><button class="h" aria-expanded="false"><span class="dot busy"></span><span class="tx">Esperando a <b>3 proyectos</b> · 1 de 3 · hasta las 18:30</span><span class="chev">▾</span></button></div>
+</div>
+<div class="comp">Escribile a Ada…</div>
+</div>
+<aside class="note">Plegado por defecto, un renglón por mensaje tuyo, bajo el último mensaje de Ada de ese pedido. El verbo es siempre «Esperando a»: qué pidió lo dice Ada con sus palabras.</aside>
+</section>
+
+<section class="screen" id="d-uno">
+<nav class="side"><div class="r sel"><b>Ada</b><span>Revisión de la semana</span></div><div class="r"><b>Plataforma web</b><span>2 temas</span></div><div class="r"><b>App móvil</b><span>1 tema</span></div><div class="r"><b>Facturación</b><span>tranquilo</span></div></nav>
+<div class="main">
+<header class="thead"><b>Revisión de la semana</b><span class="muted small">con Ada</span></header>
+<div class="thread">
+	<div class="me">¿Plataforma web ya tiene el exportador de pagos listo para probar?</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:52</span><p>Le pregunto al equipo de Plataforma web y te cuento.</p></div></div>
+	<div class="act">
+		<button class="h" aria-expanded="true"><span class="dot busy"></span><span class="tx">Esperando a <b>Plataforma web</b></span><span class="chev">▴</span></button>
+		<div class="list">
+			<div class="pr"><div class="h" style="display:flex;align-items:baseline;gap:var(--s-3);min-height:40px;padding:var(--s-2) var(--s-3);font-size:var(--fs-m)"><span class="ty" style="color:var(--c-muted);font-size:var(--fs-s)">Consulta</span><span class="st" style="color:var(--c-text-2);flex:1">en cola</span><span class="tm" style="color:var(--c-muted);font-size:var(--fs-s)">11:52</span></div>
+				<div class="open">
+					<span class="lbl">Lo que le escribió Ada</span>
+					<div class="sunk">¿El exportador de pagos ya está listo para probar? Si falta algo, decime qué y para cuándo lo estimás. Respondé con texto; no hace falta abrir nada.</div>
+					<div class="row-a"><button class="btn sm">Cancelar</button><button class="link tech">Detalle técnico ▸</button></div>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+<div class="comp">Escribile a Ada…</div>
+</div>
+<aside class="note">Con un solo proyecto, abrir el renglón ya lo trae desplegado: el texto exacto queda a un toque. No hay un segundo nivel que tocar ni se repite el nombre del proyecto. Con dos o más, cada proyecto se despliega aparte. Vale igual para el pie «Le escribió a Plataforma web ▾».</aside>
+</section>
+
+<section class="screen" id="d-abierto">
+<nav class="side"><div class="r sel"><b>Ada</b><span>Revisión de la semana</span></div><div class="r"><b>Plataforma web</b><span>2 temas</span></div><div class="r"><b>App móvil</b><span>espera tu decisión</span></div><div class="r"><b>Facturación</b><span>tranquilo</span></div></nav>
+<div class="main">
+<header class="thead"><b>Revisión de la semana</b><span class="muted small">con Ada</span></header>
+<div class="thread">
+	<div class="me">Y de paso: pedile a los tres equipos una propuesta para la revisión de costos del mes que viene. Consolidá todo junto.</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:58</span><p>Les pido una propuesta a Plataforma web, App móvil y Facturación. Espero a que contesten los tres, hasta las 18:30, y te traigo una sola respuesta.</p></div></div>
+	<div class="act">
+		<button class="h" aria-expanded="true"><span class="dot warn"></span><span class="tx">Esperando a <b>3 proyectos</b> · 1 de 3 · hasta las 18:30 · <span class="need">1 espera tu decisión</span></span><span class="chev">▴</span></button>
+		<div class="list">
+			<div class="pr"><button class="h" aria-expanded="true"><span class="pn">Plataforma web</span><span class="ty">Propuesta</span><span class="st">respondió</span><span class="tm">12:10</span><span class="chev">▴</span></button>
+				<div class="open">
+					<span class="lbl">Lo que le escribió Ada</span>
+					<div class="sunk">Necesito una propuesta para la revisión de costos del mes que viene: qué gastos del proyecto se pueden bajar y cuánto, sin tocar producción. Respondé con la propuesta; no implementes nada todavía.</div>
+					<span class="lbl">Respuesta del equipo</span>
+					<div class="fold">@architect: Tres puntos: bajar el plan de la base de pruebas, apagar los entornos de vista previa… <button class="link">Ver entera ▾</button></div>
+					<button class="link tech" style="align-self:flex-start">Detalle técnico ▸</button>
+				</div>
+			</div>
+			<div class="pr"><button class="h" aria-expanded="false"><span class="pn">App móvil</span><span class="ty">Propuesta</span><span class="st warn">espera tu decisión</span><span class="tm">12:04</span><span class="chev">▾</span></button>
+				<div class="go"><a class="link" href="#">Responder en App móvil ›</a></div>
+			</div>
+			<div class="pr"><button class="h" aria-expanded="false"><span class="pn">Facturación</span><span class="ty">Propuesta</span><span class="st">en cola</span><span class="tm">11:58</span><span class="chev">▾</span></button></div>
+		</div>
+		<div class="ft"><span>Espera hasta las 18:30</span><span class="sp"></span><button class="btn sm">Consolidar ahora</button></div>
+	</div>
+</div>
+<div class="comp">Escribile a Ada…</div>
+</div>
+<aside class="note">Abierto: un renglón por proyecto con tipo, estado y hora. Tocar uno muestra el texto exacto que salió (entero), la respuesta plegada, «Cancelar» si sigue en cola y el detalle técnico. «Consolidar ahora» solo con espera conjunta abierta.</aside>
+</section>
+
+<section class="screen" id="d-pie">
+<nav class="side"><div class="r sel"><b>Ada</b><span>Revisión de la semana</span></div><div class="r"><b>Plataforma web</b><span>2 temas</span></div><div class="r"><b>App móvil</b><span>1 tema</span></div><div class="r"><b>Facturación</b><span>tranquilo</span></div></nav>
+<div class="main">
+<header class="thead"><b>Revisión de la semana</b><span class="muted small">con Ada</span></header>
+<div class="thread">
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 12:04</span><p>Plataforma web dice que el exportador está listo para probar en la vista previa; falta la clave por cliente.</p><button class="foot" aria-expanded="false">Le escribió a <b>Plataforma web</b> · 12:04 ▾</button></div></div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 14:31</span><p>Contestaron los tres. En resumen: se pueden bajar unos 140 USD al mes sin tocar producción. Plataforma web y Facturación proponen lo mismo para la base de pruebas; App móvil sugiere…</p>
+		<button class="foot" aria-expanded="true">Le escribió a <b>3 proyectos</b> · leyó 2 fuentes ▴</button>
+		<div class="act" style="background:var(--c-surface)"><div class="list" style="border-top:0">
+			<div class="pr"><button class="h"><span class="pn">Plataforma web</span><span class="ty">Propuesta</span><span class="st">respondió</span><span class="tm">12:10</span><span class="chev">▾</span></button></div>
+			<div class="pr"><button class="h"><span class="pn">App móvil</span><span class="ty">Propuesta</span><span class="st">respondió</span><span class="tm">13:45</span><span class="chev">▾</span></button></div>
+			<div class="pr"><button class="h"><span class="pn">Facturación</span><span class="ty">Propuesta</span><span class="st">respondió</span><span class="tm">14:20</span><span class="chev">▾</span></button></div>
+		</div><div class="ft"><span>Fuentes: tablero de Plataforma web · costos de noviembre</span></div></div>
+	</div></div>
+	<div class="quiet">Cancelaste los 2 encargos ▾</div>
+</div>
+<div class="comp">Escribile a Ada…</div>
+</div>
+<aside class="note">Cuando todo terminó y Ada contestó, el renglón vivo se va y queda un pie del tamaño de la hora. Reemplaza a «Cómo llegó a esto»: «Le escribió a» vale también para una ejecución. Abierto, la misma lista con los estados finales.</aside>
+</section>
+
+<section class="screen" id="d-decision">
+<nav class="side"><div class="r sel"><b>Ada</b><span>Exportador de pagos</span></div><div class="r"><b>Plataforma web</b><span>2 temas</span></div></nav>
+<div class="main">
+<header class="thead"><b>Exportador de pagos</b><span class="muted small">con Ada</span></header>
+<div class="thread">
+	<div class="me">Dale, que Plataforma web agregue la clave por cliente al exportador.</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 10:31</span><p>Preparé el pedido para Plataforma web. Sale cuando lo autorices.</p></div></div>
+	<section class="dec" role="region" aria-label="Decisión tuya: autorizar una ejecución en Plataforma web">
+		<div class="top"><span class="seal" aria-hidden="true">✓</span><span class="k">Decisión tuya</span></div>
+		<div class="sub">Autorizar una ejecución · <b>Plataforma web</b></div>
+		<div class="bdy">
+			<dl>
+				<dt>Qué autorizás</dt><dd>Que Plataforma web haga lo que dice este texto.</dd>
+				<dt>No incluye</dt><dd>Aprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Plataforma web.</dd>
+			</dl>
+			<div><span class="lbl">Texto exacto que va a salir</span>
+			<div class="sunk" style="margin-top:var(--s-1)">Agregá la clave por cliente al exportador de pagos: cada cliente usa la suya, con el mismo límite de 60 pedidos por minuto. Abrí el PR cuando esté; no hace falta panel de administración.</div></div>
+		</div>
+		<div class="ctl"><button class="btn primary">Autorizar y enviar</button><button class="btn">Descartar</button></div>
+		<div class="pie">Lo autorizás vos y queda a tu nombre. Vence mañana a las 10:31.</div>
+	</section>
+	<div class="sys"><span class="ok">✓</span>Autorizaste la ejecución · Plataforma web · 09:12 <button class="link">Ver texto ▾</button></div>
+	<div class="sys">Descartaste la ejecución · App móvil <button class="link">Ver texto ▾</button></div>
+	<div class="sys">La ejecución para Facturación venció sin autorizar <button class="link">Ver texto ▾</button></div>
+</div>
+<div class="comp">Escribile a Ada…</div>
+</div>
+<aside class="note">No es un mensaje de Ada: es un bloque aparte y todo lo que dice sale del código o de un dato. Ada opina arriba, en su mensaje. Resuelto, se reduce a una línea (abajo, tres ejemplos).</aside>
+</section>
+
+<section class="screen" id="d-modos">
+<nav class="side"><div class="r"><b>Perfil</b></div><div class="r sel"><b>Proyectos</b></div><div class="r"><b>Acceso</b></div><div class="r"><b>Resúmenes</b></div></nav>
+<div class="main">
+<header class="thead"><b>Ajustes de Ada</b></header>
+<div class="pf">
+	<h1>Proyectos</h1>
+	<div class="help">
+		<p>Ada lee los proyectos que marques. Para cada uno elegís qué le puede encargar.</p>
+		<p><b>«Consulta y pide propuestas»:</b> el equipo recibe el pedido como consulta: no puede abrir un objetivo ni un trabajo nuevo por él. Que no implemente por otra vía se lo pide el encabezado.</p>
+		<p><b>«También encarga ejecución»:</b> además puede pedirle que haga algo, pero el pedido no sale hasta que lo autorices en la conversación.</p>
+	</div>
+	<div class="pj"><div class="cb"><i>✓</i>Plataforma web</div><div class="fl"><label for="m1">Qué le puede encargar</label><div class="selrow"><select id="m1"><option>También encarga ejecución, con tu confirmación</option></select><span class="saved">Guardado</span></div></div></div>
+	<div class="pj"><div class="cb"><i>✓</i>App móvil</div><div class="fl"><label for="m2">Qué le puede encargar</label><div class="selrow"><select id="m2"><option>Consulta y pide propuestas</option></select></div></div></div>
+	<div class="pj"><div class="cb"><i>✓</i>Facturación</div><div class="fl"><label for="m3">Qué le puede encargar</label><div class="selrow"><select id="m3"><option>Solo lee</option></select><span class="ferr">No se guardó: sin conexión. Volvé a elegir.</span></div></div></div>
+	<div class="pj"><div class="cb"><i class="off"></i>Venture Studio</div></div>
+</div>
+</div>
+<aside class="note">Un select de tres valores por proyecto marcado, guardado por campo, sin confirmación. Reemplaza al tilde «Puede encargarle trabajo». Un proyecto desmarcado no muestra el select.</aside>
+</section>
+
+<section class="screen" id="d-x">
+<nav class="side"><div class="r"><b>Ada</b></div><div class="r sel"><b>Plataforma web</b><span>Revisión de costos</span></div></nav>
+<div class="main">
+<header class="thead"><b>Revisión de costos del mes que viene</b><span class="muted small">Plataforma web</span></header>
+<div class="thread">
+	<div class="xcard"><div class="h"><b>Propuesta</b> del Manager · pedida por vos desde «Revisión de la semana» · 11:58</div><div class="sunk">Necesito una propuesta para la revisión de costos del mes que viene: qué gastos del proyecto se pueden bajar y cuánto, sin tocar producción. Respondé con la propuesta; no implementes nada todavía.</div></div>
+	<div class="ai"><span class="av" style="background:hsl(25 45% 32%)">A</span><div class="bd"><span class="who">@architect · 12:10 · respondió</span><p>Tres puntos: bajar el plan de la base de pruebas, apagar los entornos de vista previa fuera de horario…</p></div></div>
+</div>
+</div>
+<aside class="note">En el tema del proyecto el tipo es dato: primera palabra de la línea de la tarjeta («Propuesta del Manager»). Un encargo de 8C, sin tipo, queda como hoy.</aside>
+</section>
+
+<!-- ═════════════ Teléfono ═════════════ -->
+
+<section class="screen" id="p-plegado">
+<div class="ph"><header class="phh"><span class="muted">‹</span><b>Revisión de la semana</b></header>
+<div class="thread">
+	<div class="me">Pedile a los tres equipos una propuesta para la revisión de costos del mes que viene. Consolidá todo junto.</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:58</span><p>Les pido una propuesta a Plataforma web, App móvil y Facturación. Espero a que contesten los tres, hasta las 18:30, y te traigo una sola respuesta.</p></div></div>
+	<div class="act"><button class="h" aria-expanded="false"><span class="dot warn"></span><span class="tx">Esperando a <b>3 proyectos</b> · 1 de 3 · hasta las 18:30 · <span class="need">1 espera tu decisión</span></span><span class="chev">▾</span></button></div>
+</div>
+<div class="comp">Escribile a Ada…</div></div>
+<aside class="note">Teléfono: el renglón mide 44 px y parte en dos líneas en vez de recortar. El ámbar aparece solo mientras un equipo te espera.</aside>
+</section>
+
+<section class="screen" id="p-abierto">
+<div class="ph"><header class="phh"><span class="muted">‹</span><b>Revisión de la semana</b></header>
+<div class="thread">
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:58</span><p>Les pido una propuesta a los tres. Espero hasta las 18:30.</p></div></div>
+	<div class="act">
+		<button class="h" aria-expanded="true"><span class="dot warn"></span><span class="tx">Esperando a <b>3 proyectos</b> · 1 de 3 · hasta las 18:30 · <span class="need">1 espera tu decisión</span></span><span class="chev">▴</span></button>
+		<div class="list">
+			<div class="pr"><button class="h" aria-expanded="true"><span class="pn">Plataforma web</span><span class="ty">Propuesta</span><span class="st">respondió</span><span class="tm">12:10</span><span class="chev">▴</span></button>
+				<div class="open">
+					<span class="lbl">Lo que le escribió Ada</span>
+					<div class="sunk">Necesito una propuesta para la revisión de costos del mes que viene: qué gastos del proyecto se pueden bajar y cuánto, sin tocar producción. Respondé con la propuesta; no implementes nada todavía.</div>
+					<div class="fold">@architect: Tres puntos: bajar el plan de la base de pruebas… <button class="link">Ver entera ▾</button></div>
+					<button class="link tech" style="align-self:flex-start">Detalle técnico ▸</button>
+				</div>
+			</div>
+			<div class="pr"><button class="h"><span class="pn">App móvil</span><span class="ty">Propuesta</span><span class="st warn">espera tu decisión</span><span class="tm">12:04</span><span class="chev">▾</span></button>
+				<div class="go"><a class="link" href="#">Responder en App móvil ›</a></div></div>
+			<div class="pr"><button class="h"><span class="pn">Facturación</span><span class="ty">Propuesta</span><span class="st">en cola</span><span class="tm">11:58</span><span class="chev">▾</span></button></div>
+		</div>
+		<div class="ft"><span>Espera hasta las 18:30</span><button class="btn sm">Consolidar ahora</button></div>
+	</div>
+</div>
+<div class="comp">Escribile a Ada…</div></div>
+<aside class="note">Cada renglón de proyecto: nombre, tipo y hora arriba; el estado en su propia línea. «Consolidar ahora» ocupa el ancho, 44 px.</aside>
+</section>
+
+<section class="screen" id="p-decision">
+<div class="ph"><header class="phh"><span class="muted">‹</span><b>Exportador de pagos</b></header>
+<div class="thread">
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 10:31</span><p>Preparé el pedido para Plataforma web. Sale cuando lo autorices.</p></div></div>
+	<section class="dec" role="region" aria-label="Decisión tuya: autorizar una ejecución en Plataforma web">
+		<div class="top"><span class="seal" aria-hidden="true">✓</span><span class="k">Decisión tuya</span></div>
+		<div class="sub">Autorizar una ejecución · <b>Plataforma web</b></div>
+		<div class="bdy">
+			<dl>
+				<dt>Qué autorizás</dt><dd>Que Plataforma web haga lo que dice este texto.</dd>
+				<dt>No incluye</dt><dd>Aprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Plataforma web.</dd>
+			</dl>
+			<div><span class="lbl">Texto exacto que va a salir</span>
+			<div class="sunk" style="margin-top:var(--s-1)">Agregá la clave por cliente al exportador de pagos: cada cliente usa la suya, con el mismo límite de 60 pedidos por minuto. Abrí el PR cuando esté; no hace falta panel de administración.</div></div>
+		</div>
+		<div class="ctl"><button class="btn primary">Autorizar y enviar</button><button class="btn">Descartar</button></div>
+		<div class="pie">Lo autorizás vos y queda a tu nombre. Vence mañana a las 10:31.</div>
+	</section>
+</div>
+<div class="comp">Escribile a Ada…</div></div>
+<aside class="note">Teléfono: botones apilados a ancho completo, 44 px, «Autorizar y enviar» primero. El texto exacto nunca se pliega.</aside>
+</section>
+
+<section class="screen" id="p-rechazo">
+<div class="ph"><header class="phh"><span class="muted">‹</span><b>Exportador de pagos</b></header>
+<div class="thread">
+	<section class="dec closed" role="region" aria-label="Decisión tuya: autorizar una ejecución en Plataforma web">
+		<div class="top"><span class="seal" aria-hidden="true">✓</span><span class="k">Decisión tuya</span></div>
+		<div class="sub">Autorizar una ejecución · <b>Plataforma web</b></div>
+		<div class="bdy">
+			<p class="err" role="alert">No se envió: pusiste Plataforma web en «Consulta y pide propuestas».</p>
+			<div><span class="lbl">Texto exacto</span>
+			<div class="sunk" style="margin-top:var(--s-1)">Agregá la clave por cliente al exportador de pagos: cada cliente usa la suya, con el mismo límite de 60 pedidos por minuto.</div></div>
+		</div>
+		<div class="ctl"><button class="btn">Descartar</button></div>
+	</section>
+	<div class="sys"><span class="ok">✓</span>Autorizaste la ejecución · Plataforma web · 09:12 <button class="link">Ver texto ▾</button></div>
+	<div class="sys">Descartaste la ejecución · App móvil <button class="link">Ver texto ▾</button></div>
+	<div class="sys">Reemplazada por una nueva · Facturación <button class="link">Ver texto ▾</button></div>
+</div>
+<div class="comp">Escribile a Ada…</div></div>
+<aside class="note">Rechazado al autorizar: el bloque queda, sin «Autorizar y enviar», con la razón en palabras y solo «Descartar». Lo resuelto queda como una línea de sistema.</aside>
+</section>
+
+<section class="screen" id="p-modos">
+<div class="ph"><header class="phh"><span class="muted">‹</span><b>Proyectos</b></header>
+<div class="pf">
+	<div class="help"><p>Ada lee los proyectos que marques. Para cada uno elegís qué le puede encargar.</p></div>
+	<div class="pj"><div class="cb"><i>✓</i>Plataforma web</div><div class="fl"><label for="q1">Qué le puede encargar</label><select id="q1"><option>También encarga ejecución, con tu confirmación</option></select><span class="saved">Guardado</span></div></div>
+	<div class="pj"><div class="cb"><i>✓</i>App móvil</div><div class="fl"><label for="q2">Qué le puede encargar</label><select id="q2"><option>Consulta y pide propuestas</option></select></div></div>
+	<div class="pj"><div class="cb"><i>✓</i>Facturación</div><div class="fl"><label for="q3">Qué le puede encargar</label><select id="q3"><option>Solo lee</option></select><span class="ferr">No se guardó: sin conexión. Volvé a elegir.</span></div></div>
+	<div class="acc"><b>Qué no puede hacer</b><ul><li class="new">Mandar un pedido de ejecución sin tu autorización.</li><li>…</li></ul></div>
+</div></div>
+<aside class="note">Teléfono: el select a ancho completo, 44 px y 16 px (no hace zoom en iOS).</aside>
+</section>
+
+<section class="screen" id="p320">
+<div class="ph w320"><header class="phh"><span class="muted">‹</span><b>Revisión de la semana</b></header>
+<div class="thread">
+	<div class="act"><button class="h"><span class="dot warn"></span><span class="tx">Esperando a <b>3 proyectos</b> · 1 de 3 · hasta mañana 09:10 · <span class="need">1 espera tu decisión</span></span><span class="chev">▾</span></button>
+		<div class="list">
+			<div class="pr"><button class="h"><span class="pn">Plataforma web de clientes mayoristas</span><span class="ty">Ejecución</span><span class="st">trabajando</span><span class="tm">12:10</span><span class="chev">▾</span></button></div>
+			<div class="pr"><button class="h"><span class="pn">App móvil</span><span class="ty">Consulta</span><span class="st warn">espera tu decisión</span><span class="tm">12:04</span><span class="chev">▾</span></button><div class="go"><a class="link" href="#">Responder en App móvil ›</a></div></div>
+			<div class="pr"><button class="h"><span class="pn">Facturación</span><span class="ty">Propuesta</span><span class="st bad">falló: el equipo no estaba disponible</span><span class="tm">11:58</span><span class="chev">▾</span></button></div>
+		</div>
+		<div class="ft"><span>Espera hasta mañana 09:10</span><button class="btn sm">Consolidar ahora</button></div>
+	</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><p>…</p><button class="foot">Le escribió a <b>Plataforma web de clientes mayoristas</b> · leyó 3 fuentes ▾</button></div></div>
+</div></div>
+</section>
+
+</body>
+</html>
