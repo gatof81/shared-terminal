@@ -23,8 +23,8 @@
  * requests and write the wake-up (key `encargos:<wait>`), then `delivered`.
  * From the close on, the trigger writes what ends one by one again, and the
  * block reads each request together with whether its reply or notice is
- * already written (one statement): that one goes as «te llega aparte»,
- * without its text. So each result reaches the Manager exactly once. A round
+ * already written (one statement): that one goes as «te llega aparte» (or
+ * «ya te llegó aparte», written before the wait opened), without its text. So each result reaches the Manager exactly once. A round
  * cut between the steps is resumed from the closed rows with `delivery` NULL
  * (the key prevents a second wake-up); while it is NULL, T stays in use
  * (`wait-open`). The generic expiry and delivery skip this kind.
@@ -70,6 +70,8 @@ interface BlockRow {
 	result_text: string | null;
 	listed: number;
 	answered_apart: number;
+	/** Its reply was written before the wait opened: the Manager already read it. */
+	answered_before: number;
 }
 
 export class EncargoWaits {
@@ -363,18 +365,24 @@ export class EncargoWaits {
 		}
 		const rootId = Number(w.ref);
 		// One statement: each request's state and whether its reply or notice is
-		// already written are read together (J12).
+		// already written are read together (J12). While the wait is open no reply
+		// is written (the reply trigger), so one that exists came either before it
+		// opened — the Manager read it then — or after the close. Both stamps are
+		// strftime('%Y-%m-%dT%H:%M:%fZ'): they compare as text.
 		const rows = await dbQuery<BlockRow>(
 			`SELECT m.id, m.to_id, m.project_id, p.name AS project_name, m.state, m.note, m.cancelled_at, m.result_text,
 				EXISTS (SELECT 1 FROM manager_projects mp WHERE mp.owner_user_id = m.owner_user_id AND mp.project_id = m.project_id) AS listed,
 				EXISTS (SELECT 1 FROM agent_messages x INDEXED BY idx_agent_messages_reply
-					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply') AS answered_apart
+					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply') AS answered_apart,
+				EXISTS (SELECT 1 FROM agent_messages x INDEXED BY idx_agent_messages_reply
+					WHERE x.owner_user_id = m.owner_user_id AND x.reply_to = m.id AND x.kind = 'reply'
+					AND x.created_at <= ?4) AS answered_before
 			 FROM agent_messages m INDEXED BY idx_agent_messages_root
 			 LEFT JOIN projects p ON p.project_id = m.project_id AND p.owner_user_id = m.owner_user_id
 			 WHERE m.owner_user_id = ?1 AND m.root_id = ?2 AND m.from_id = ?3 AND m.kind = 'request'
 				AND m.reply_conversation_id IS NOT NULL AND m.notice = 0
 			 ORDER BY m.id`,
-			[w.owner_user_id, rootId, manager.name],
+			[w.owner_user_id, rootId, manager.name, w.created_at],
 		);
 		const drafts = await this.pendingDrafts(w.owner_user_id, manager.name, rootId);
 		const why = (w.reason as JointReason) in REASON_TEXT ? (w.reason as JointReason) : "all";
@@ -443,6 +451,8 @@ export function blockText(
 	const parts: Array<{ at: number; m: BlockRow }> = [];
 	for (const m of rows) {
 		if (!m.listed) fixed.push(line(m, "salió de tu lista: no se muestra su resultado."));
+		else if (m.answered_before)
+			fixed.push(line(m, "respondió antes de la espera: ya te llegó aparte."));
 		else if (m.answered_apart) fixed.push(line(m, "terminó después del cierre: te llega aparte."));
 		else if (m.state === "done") parts.push({ at: fixed.push("") - 1, m });
 		else if (m.cancelled_at) fixed.push(line(m, "cancelado."));

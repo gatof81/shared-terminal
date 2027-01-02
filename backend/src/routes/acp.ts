@@ -691,10 +691,13 @@ export function buildAcpRouter({
 				)
 					return void res.status(400).json({ error: "bad-joint" });
 				const within = raw.within ?? null;
+				// Its own error: bad-within with the range read as a range problem to
+				// the Manager, which then retried a value that was already valid.
+				if (within !== null && raw.joint !== true)
+					return void res.status(400).json({ error: "within-needs-joint" });
 				if (
 					within !== null &&
-					(raw.joint !== true ||
-						typeof within !== "number" ||
+					(typeof within !== "number" ||
 						!Number.isInteger(within) ||
 						within < JOINT_MIN ||
 						within > JOINT_MAX)

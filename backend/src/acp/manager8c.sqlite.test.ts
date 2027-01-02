@@ -2051,6 +2051,25 @@ describe("8C.1 · la espera conjunta", () => {
 		expect(String(woke?.body)).toContain(`#${b.json.id} · sin respuesta`);
 	});
 
+	it("J13 a result already delivered before the wait opened goes in the block as «ya te llegó aparte», without its text", async () => {
+		const turn = await managerTurn();
+		const a = await turn.send({ to: "arq-a", body: "A" });
+		await settle("arq-a", (await claim("arq-a")) as Claimed, "done", "texto-de-A");
+		expect(managerRows(turn.t).filter((m) => m.reply_to === a.json.id)).toHaveLength(1);
+		const b = await turn.send({ to: "arq-b", body: "B", joint: true });
+		await turn.end();
+		const mark = lastId();
+		await settle("arq-b", (await claim("arq-b")) as Claimed, "done", "texto-de-B");
+		await round();
+		const woke = wakeUps(turn.t, mark).find((m) => m.from_id === "system");
+		const body = String(woke?.body);
+		expect(body).toContain(`#${a.json.id} · respondió antes de la espera: ya te llegó aparte.`);
+		expect(body).not.toContain("texto-de-A");
+		expect(body).not.toContain("después del cierre");
+		expect(body).toContain("texto-de-B");
+		expect(b.status).toBe(201);
+	});
+
 	it("J14 the wake-up with R's budget spent: written anyway and counted; the --again after it is 409 chain-budget", async () => {
 		const turn = await managerTurn();
 		await turn.send({ to: "arq-a", body: "A", joint: true });
@@ -2077,12 +2096,15 @@ describe("8C.1 · la espera conjunta", () => {
 		}
 	});
 
-	it("--within: 5 min to 24 h, only with --joint (400 bad-within); a later send does not move the deadline", async () => {
+	it("--within: 5 min to 24 h (400 bad-within), only with --joint (400 within-needs-joint); a later send does not move the deadline", async () => {
 		const turn = await managerTurn();
+		expect(await turn.send({ to: "arq-a", body: "x", within: 30 })).toMatchObject({
+			status: 400,
+			error: "within-needs-joint",
+		});
 		for (const bad of [
 			{ joint: true, within: 4 },
 			{ joint: true, within: 1441 },
-			{ within: 30 },
 			{ joint: true, within: "2h" },
 		])
 			expect(
