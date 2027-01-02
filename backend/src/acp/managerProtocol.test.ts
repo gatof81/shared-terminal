@@ -156,6 +156,19 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		expect(t).toContain("«¿Qué te encargué?»: st encargos, no de memoria.");
 	});
 
+	it("8C.1: --within only with --joint, --joint only to gather two or more projects, and no deadline announced without it (#1826)", async () => {
+		const t = (await load()).managerProtocol("manager");
+		expect(t).toContain(
+			"--joint: cuando la persona pide una conclusión de dos o más proyectos que vas a juntar en una sola respuesta; no para uno solo ni para preguntas independientes.",
+		);
+		expect(t).toContain("Solo con --joint va --within, el plazo de esa espera");
+		expect(t).toContain(
+			"Con espera conjunta, decile hasta cuándo esperás; sin ella no hay plazo: no anuncies ninguno.",
+		);
+		expect(t).not.toContain("Decile siempre hasta cuándo esperás");
+		expect(t).not.toContain("Elegí --within");
+	});
+
 	it("the fixed close is the last thing, with instructions and without (#1375)", async () => {
 		const m = await load();
 		const close =

@@ -409,6 +409,30 @@ describe("st send and st encargos for the Manager (8C)", () => {
 		for (const k of ["type", "joint", "within"]) expect(sentBodies.at(-1)).not.toHaveProperty(k);
 	});
 
+	it("#1826: --opción=valor is read as the option, never sent as text; a switch with a value is refused", async () => {
+		await st(
+			"send",
+			"--project=Proyecto A",
+			"--type=propuesta",
+			"--joint",
+			"--within=30",
+			"¿estado?",
+		);
+		expect(sentBodies.at(-1)).toEqual({
+			project: "Proyecto A",
+			body: "¿estado?",
+			type: "propuesta",
+			joint: true,
+			within: 30,
+			clientId: expect.any(String),
+		});
+		const n = sentBodies.length;
+		const r = await st("send", "@arq-a", "--joint=true", "x");
+		expect(r.code).toBe(2);
+		expect(r.err).toContain("--joint no lleva valor");
+		expect(sentBodies.length).toBe(n);
+	});
+
 	it("manager-already-sent says which request and how to repeat it on purpose", async () => {
 		const r = await st("send", "@arq-a", "ya encargado");
 		expect(r.code).toBe(1);
