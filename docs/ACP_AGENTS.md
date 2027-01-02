@@ -2447,6 +2447,10 @@ ahora»).
   waits by reason, results held and come apart, wake-ups, and **despertares evitados** = held −
   wake-ups. An occasional read bounded by `since`.
 
+## 4k.3 Continuity (paso 4)
+
+Design and decisions: `docs/design/etapa-8/spec-continuidad.md`. Base: v71 — `agent_messages.provenance` and `thread_choice`, `conversations.private_at`, `projects.purpose` and `purpose_proposal`, `manager_profile.identity` and `challenge` (columns only; the closed lists `PROVENANCES` and `MANAGER_CHALLENGES` live in the code). No path reads or writes them yet.
+
 ## 4l. Project instructions (#1709, v65)
 
 One optional text per project, written by the person in **Ajustes del proyecto › Instrucciones

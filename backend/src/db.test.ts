@@ -484,6 +484,42 @@ describe("migrateDb ledger (#349)", () => {
 		expect(await recorded()).toEqual(ALL);
 	});
 
+	it("v71 (#1870) adds the seven continuity columns, with their defaults, to a v70 database", async () => {
+		const added = [
+			["agent_messages", "provenance"],
+			["agent_messages", "thread_choice"],
+			["conversations", "private_at"],
+			["projects", "purpose"],
+			["projects", "purpose_proposal"],
+			["manager_profile", "identity"],
+			["manager_profile", "challenge"],
+		] as const;
+		for (const [t, c] of added) await dbQuery(`ALTER TABLE ${t} DROP COLUMN ${c}`);
+		await forget(71);
+		await migrateDb();
+		const info = async (t: string) =>
+			(
+				await dbQuery<{ name: string; type: string; notnull: number; dflt_value: string | null }>(
+					`PRAGMA table_info(${t})`,
+				)
+			).results;
+		const got: Record<string, unknown> = {};
+		for (const [t, c] of added) {
+			const col = (await info(t)).find((x) => x.name === c);
+			got[`${t}.${c}`] = col && [col.type, col.notnull, col.dflt_value];
+		}
+		expect(got).toEqual({
+			"agent_messages.provenance": ["TEXT", 0, null],
+			"agent_messages.thread_choice": ["TEXT", 0, null],
+			"conversations.private_at": ["TEXT", 0, null],
+			"projects.purpose": ["TEXT", 1, "''"],
+			"projects.purpose_proposal": ["TEXT", 0, null],
+			"manager_profile.identity": ["TEXT", 1, "''"],
+			"manager_profile.challenge": ["TEXT", 1, "'motivo'"],
+		});
+		expect(await recorded()).toEqual(ALL);
+	});
+
 	it("versions are unique and strictly ascending (append-only guard)", () => {
 		expect(ALL).toEqual([...ALL].sort((a, b) => a - b));
 		expect(new Set(ALL).size).toBe(ALL.length);

@@ -1389,6 +1389,24 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of ENCARGO_GOAL_V70_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Continuidad (#1870; spec-continuidad §2): columns only — no row, index
+		// or trigger changes, so the previous image runs over them unaware. No
+		// path reads or writes them yet (B2–B6). The closed lists live in the
+		// code, not in a CHECK, as request_type's: PROVENANCES, MANAGER_CHALLENGES.
+		version: 71,
+		description:
+			"Continuidad: agent_messages.provenance and thread_choice, conversations.private_at, projects.purpose and purpose_proposal, manager_profile.identity and challenge (#1870)",
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "provenance TEXT");
+			await addColumnIfMissing("agent_messages", "thread_choice TEXT");
+			await addColumnIfMissing("conversations", "private_at TEXT");
+			await addColumnIfMissing("projects", "purpose TEXT NOT NULL DEFAULT ''");
+			await addColumnIfMissing("projects", "purpose_proposal TEXT");
+			await addColumnIfMissing("manager_profile", "identity TEXT NOT NULL DEFAULT ''");
+			await addColumnIfMissing("manager_profile", "challenge TEXT NOT NULL DEFAULT 'motivo'");
+		},
+	},
 ];
 
 /**
