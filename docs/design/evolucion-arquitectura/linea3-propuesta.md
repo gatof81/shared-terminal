@@ -218,12 +218,11 @@ se perdió se libera sola; esperas y recordatorios viven en la base y se entrega
 - Memoria e instrucciones del agente: lectura por el disco montado (L1-ev §1.3).
 - Backup y restauración: archivan desde la raíz local de workspaces
   (`backend/src/backup.ts:71`).
-- El control de disco libre antes de crear un trabajo (`backend/src/acp/works.ts:364`): mira el
-  disco del Core [inferido].
 - La identidad del contenedor por la ruta de su bind (L3-ev §4).
 
-**Qué no se rompe si existe el worker:** Git y las escrituras de Files, que ya corren dentro del
-contenedor; pasarían por el worker en lugar del socket local [inferido].
+**Qué no se rompe si existe el worker:** Git, las escrituras de Files y el control de disco libre
+antes de crear un trabajo (`backend/src/acp/works.ts:334`, `:363`), que ya corren dentro del
+contenedor de sesión; pasarían por el worker en lugar del socket local [inferido].
 
 **Opciones, sin elegir infraestructura:**
 
