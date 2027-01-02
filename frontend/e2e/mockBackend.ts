@@ -336,6 +336,8 @@ export const MANAGER_IDS = {
 export const JOINT_PROJECTS = {
 	app: "6b1f2c3d-0000-4000-8000-0000000000c1",
 	pagos: "6b1f2c3d-0000-4000-8000-0000000000c2",
+	/** `enableDraftOn`: the project of the execution draft. */
+	billing: "6b1f2c3d-0000-4000-8000-0000000000c3",
 };
 /** The joint wait's end (today 18:30 of the page's clock, UTC) and the draft's (tomorrow 18:30). */
 export const JOINT_UNTIL = "2026-10-31T18:30:00.000Z";
@@ -4048,7 +4050,7 @@ export class MockBackend {
 
 	/**
 	 * 8C.1 on top of enableEncargos: the Manager wrote an execution request
-	 * for Plataforma web (mode 3) that waits for the person in T: its row (a
+	 * for Facturación (mode 3) that waits for the person in T: its row (a
 	 * `system` message) and its draft. The draft's id is returned.
 	 */
 	enableDraft(): number {
@@ -4058,7 +4060,25 @@ export class MockBackend {
 
 	/** The draft of `enableDraft` on a T already seeded (`enableEncargos` or `enableJoint`). */
 	enableDraftOn(): number {
-		this.managerModes.set(PROJECT_IDS.web, 3);
+		// Another project than the requests already sent: the backend allows
+		// one request per root and project (@designer, #15403).
+		this.projects.push({
+			projectId: JOINT_PROJECTS.billing,
+			ownerUserId: "u-alice",
+			name: "Facturación",
+			createdAt: iso(-6900),
+		});
+		this.managerProjects.push(JOINT_PROJECTS.billing);
+		this.managerModes.set(JOINT_PROJECTS.billing, 3);
+		this.acpConversations.push({
+			id: "c0000000-0000-4000-8000-0000000000b4",
+			projectId: JOINT_PROJECTS.billing,
+			title: "Formato de fecha del exportador",
+			createdAt: iso(1426),
+			archivedAt: null,
+			readAt: iso(1426),
+			recipients: { agents: ["eva"] },
+		});
 		const web = this.acpMessages.find(
 			(m) => m.reply_conversation_id === MANAGER_IDS.encargos && m.project_id === PROJECT_IDS.web,
 		)!;
@@ -4075,16 +4095,16 @@ export class MockBackend {
 			created_at: iso(1425),
 			started_at: iso(1425),
 			finished_at: iso(1425),
-			result_text: `Encargo de ejecución para «Plataforma web» (@arq), espera tu confirmación:\n\n${DRAFT_TEXT}`,
+			result_text: `Encargo de ejecución para «Facturación» (@eva), espera tu confirmación:\n\n${DRAFT_TEXT}`,
 			wait_json: JSON.stringify({ kind: "encargo-draft" }),
 		});
 		this.encargoDrafts.push({
 			id: row.id,
 			rootId,
 			conversationId: MANAGER_IDS.encargos,
-			to: "arq",
-			projectId: PROJECT_IDS.web,
-			projectName: "Plataforma web",
+			to: "eva",
+			projectId: JOINT_PROJECTS.billing,
+			projectName: "Facturación",
 			type: "ejecucion",
 			body: DRAFT_TEXT,
 			joint: false,

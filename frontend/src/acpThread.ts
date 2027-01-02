@@ -2747,8 +2747,15 @@ export class AcpThread {
 		];
 		const detailId = `mgr-act-d-${key.replace(/\W/g, "")}-${e.id}`;
 		if (single) {
-			const row = el("div", "mgr-act-head");
-			row.append(...cells);
+			// One project: the line (or the foot) already names it (ux-8c1 §1):
+			// «Consulta · en cola · 10:23», running text.
+			const row = el("p", "mgr-act-head is-single");
+			const parts = [
+				e.type ? el("span", "mgr-act-type", TYPE_WORD[e.type]) : null,
+				el("span", e.awaitingOwner ? "mgr-act-state is-warn" : "mgr-act-state", stateWord),
+				el("span", "mgr-act-time", time(e.finishedAt ?? e.createdAt)),
+			].filter((x) => x !== null);
+			for (const [i, x] of parts.entries()) row.append(...(i ? [" · ", x] : [x]));
 			li.append(row);
 		} else {
 			const row = el("button", "mgr-act-head");

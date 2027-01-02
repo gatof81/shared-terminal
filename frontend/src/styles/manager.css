@@ -1254,6 +1254,10 @@ p.mp-access-foot {
   color: var(--c-muted);
   text-align: start;
 }
+.mgr-act-head.is-single {
+  display: block;
+  margin: 0;
+}
 button.mgr-act-head {
   cursor: pointer;
   border-radius: var(--radius-s);

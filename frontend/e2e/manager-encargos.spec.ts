@@ -55,8 +55,9 @@ test.describe("Manager · the turn's activity in T (8C.1)", () => {
 		await expect(line).toHaveAttribute("aria-expanded", "true");
 		const item = page.locator(".mgr-act-item");
 		await expect(item).toHaveCount(1);
-		await expect(item.locator(".mgr-act-proj")).toHaveText("Plataforma web");
-		await expect(item.locator(".mgr-act-type")).toHaveText("Consulta");
+		// One project: the line names it; its row does not repeat it (ux-8c1 §1).
+		await expect(item.locator(".mgr-act-proj")).toHaveCount(0);
+		await expect(item.locator(".mgr-act-head")).toHaveText(/^Consulta · en cola · \d\d:\d\d$/);
 		await expect(item.locator(".mgr-act-state")).toHaveText("en cola");
 		// One project: open at once, the exact text whole (@architect #15316).
 		await expect(item.locator(".acp-encargo-text")).toHaveText(ENCARGO_TEXT);
@@ -266,7 +267,7 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		draft = backend.enableDraft();
 	});
 
-	const REGION = "Decisión tuya: autorizar una ejecución en Plataforma web";
+	const REGION = "Decisión tuya: autorizar una ejecución en Facturación";
 
 	test("the block: fixed words, the exact text whole; authorised, one line and the request in the activity", async ({
 		app,
@@ -277,10 +278,10 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		const block = page.getByRole("region", { name: REGION });
 		await expect(block.locator(".mgr-decision-title")).toHaveText("Decisión tuya");
 		await expect(block.locator(".mgr-decision-sub")).toHaveText(
-			"Autorizar una ejecución · Plataforma web",
+			"Autorizar una ejecución · Facturación",
 		);
 		await expect(block.locator(".mgr-decision-terms")).toHaveText(
-			"Qué autorizásQue Plataforma web haga lo que dice este texto.No incluyeAprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Plataforma web.",
+			"Qué autorizásQue Facturación haga lo que dice este texto.No incluyeAprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Facturación.",
 		);
 		await expect(block.locator(".acp-encargo-text")).toHaveText(DRAFT_TEXT);
 		await expect(block.locator(".mgr-decision-foot")).toHaveText(
@@ -290,9 +291,9 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		await expect.poll(() => backend.encargoCalls).toEqual([["confirm", draft]]);
 		await expect(page.getByRole("region", { name: REGION })).toHaveCount(0);
 		await expect(page.locator(".mgr-decision-done .acp-note-line")).toHaveText(
-			/^✓ Autorizaste la ejecución · Plataforma web · \d\d:\d\d$/,
+			/^✓ Autorizaste la ejecución · Facturación · \d\d:\d\d$/,
 		);
-		await expect(page.locator(LINE)).toHaveText("Actividad: Esperando a Plataforma web · 0 de 2▾");
+		await expect(page.locator(LINE)).toHaveText("Actividad: Esperando a 2 proyectos · 0 de 2▾");
 		await page.locator(LINE).click();
 		await expect(page.locator(".mgr-act-type")).toHaveText(["Consulta", "Ejecución"]);
 		expect(app.errors).toEqual([]);
@@ -308,7 +309,7 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		const block = page.getByRole("region", { name: REGION });
 		await block.getByRole("button", { name: "Autorizar y enviar" }).click();
 		await expect(block.locator(".mgr-decision-refused")).toHaveText(
-			"No se envió: pusiste Plataforma web en «Consulta y pide propuestas».",
+			"No se envió: pusiste Facturación en «Consulta y pide propuestas».",
 		);
 		await expect(block.locator(".mgr-decision-refused")).toHaveAttribute("role", "alert");
 		await expect(block.getByRole("button")).toHaveText(["Descartar"]);
@@ -324,7 +325,7 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		await expect.poll(() => backend.encargoCalls).toEqual([["discard", draft]]);
 		const done = page.locator(".mgr-decision-done");
 		await expect(done.locator(".acp-note-line")).toHaveText(
-			"Descartaste la ejecución · Plataforma web",
+			"Descartaste la ejecución · Facturación",
 		);
 		await done.locator("summary", { hasText: "Ver texto" }).click();
 		await expect(done.locator(".acp-encargo-text")).toHaveText(DRAFT_TEXT);
