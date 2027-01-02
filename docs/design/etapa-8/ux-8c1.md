@@ -45,6 +45,8 @@ El proyecto o la cuenta en `--c-text` 600; el resto `--c-muted`. El verbo es sie
 
 **Abierto** (`aria-expanded`): un renglón por proyecto con **nombre · tipo · estado · hora**.
 
+![Escritorio: un solo proyecto, abierto y ya desplegado con el texto exacto y Cancelar](https://raw.githubusercontent.com/gatof81/shared-terminal/c4f92e592c26fad3c363d55b83c9bbe14a781ca8/ux-8c1/d-uno.png)
+
 ![Escritorio: abierto, Plataforma web desplegado con el texto exacto; App móvil espera tu decisión](https://raw.githubusercontent.com/gatof81/shared-terminal/533ea5a9990a24f8198b1f568fb44f587d866cc9/ux-8c1/d-abierto.png)
 
 - **Tipo**: «Consulta», «Propuesta» o «Ejecución», `--fs-s` `--c-muted`. Acá sí, como dato. Un
@@ -54,7 +56,9 @@ El proyecto o la cuenta en `--c-text` 600; el resto `--c-muted`. El verbo es sie
   que lleva al tema del encargo (`conversationId`).
 - **Hora**: de la respuesta, o del envío si todavía no hay.
 
-Tocar un proyecto lo despliega en el lugar:
+Tocar un proyecto lo despliega en el lugar. **Con un solo proyecto, abrir el renglón ya lo trae
+desplegado**: el texto exacto queda a un toque, sin un segundo nivel ni el nombre repetido (ajuste
+de `@architect`, #15315). Con dos o más, cada proyecto se despliega aparte. Lo desplegado muestra:
 
 - **Lo que le escribió Ada**: el texto exacto, entero, `--fs-base` `--c-text`, en la caja hundida
   (la `acp-encargo-text` de 8C). Nunca resumido.
@@ -82,7 +86,8 @@ esto ▾»**:
 
 `--fs-s` `--c-muted`, el nombre en `--c-text`; sin fondo; 44 px táctil. **Es texto corrido, no
 flex**: con flex, un nombre largo en 320 px se partía en tres columnas (lo vi en la captura). Abierto
-muestra la lista del §1 con estados finales, sin «Consolidar ahora», y debajo las fuentes. «Le
+muestra la lista del §1 con estados finales, sin «Consolidar ahora» (con un solo proyecto, ya
+desplegado), y debajo las fuentes. «Le
 escribió a» y no «Consultó a»: vale también para una ejecución.
 
 Bordes:
@@ -220,7 +225,8 @@ las rutas `confirm`, `discard` y `encargos/wake`.
 
 ## 9. Qué reviso en el PR 2 (#1780)
 
-Capturas escritorio y teléfono de cada pantalla del prototipo, con los mismos estados. Teclado: Tab
+Capturas escritorio y teléfono de cada pantalla del prototipo, con los mismos estados (incluido el
+renglón abierto con un solo proyecto, ya desplegado). Teclado: Tab
 por renglón → proyecto → Cancelar / Consolidar ahora; Enter y Espacio despliegan. 320 px: nada
 recortado. iPhone real: lo valida la persona.
 

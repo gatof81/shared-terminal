@@ -165,6 +165,7 @@ select { min-height: 36px; border: 1px solid var(--c-border-control); border-rad
 <p class="t2">Prototipo de <code>ux-8c1.md</code> (#1815). Datos ficticios.</p>
 <ul>
 <li><a href="#d-plegado">Escritorio · actividad plegada (1 y 3 proyectos, espera conjunta)</a></li>
+<li><a href="#d-uno">Escritorio · un solo proyecto: abrir el renglón ya lo trae desplegado</a></li>
 <li><a href="#d-abierto">Escritorio · actividad abierta, un proyecto desplegado, «espera tu decisión»</a></li>
 <li><a href="#d-pie">Escritorio · terminado: el pie de la respuesta, plegado y abierto</a></li>
 <li><a href="#d-decision">Escritorio · «Decisión tuya» viva y sus cierres</a></li>
@@ -196,6 +197,31 @@ select { min-height: 36px; border: 1px solid var(--c-border-control); border-rad
 <div class="comp">Escribile a Ada…</div>
 </div>
 <aside class="note">Plegado por defecto, un renglón por mensaje tuyo, bajo el último mensaje de Ada de ese pedido. El verbo es siempre «Esperando a»: qué pidió lo dice Ada con sus palabras.</aside>
+</section>
+
+<section class="screen" id="d-uno">
+<nav class="side"><div class="r sel"><b>Ada</b><span>Revisión de la semana</span></div><div class="r"><b>Plataforma web</b><span>2 temas</span></div><div class="r"><b>App móvil</b><span>1 tema</span></div><div class="r"><b>Facturación</b><span>tranquilo</span></div></nav>
+<div class="main">
+<header class="thead"><b>Revisión de la semana</b><span class="muted small">con Ada</span></header>
+<div class="thread">
+	<div class="me">¿Plataforma web ya tiene el exportador de pagos listo para probar?</div>
+	<div class="ai"><span class="av">A</span><div class="bd"><span class="who">Ada · 11:52</span><p>Le pregunto al equipo de Plataforma web y te cuento.</p></div></div>
+	<div class="act">
+		<button class="h" aria-expanded="true"><span class="dot busy"></span><span class="tx">Esperando a <b>Plataforma web</b></span><span class="chev">▴</span></button>
+		<div class="list">
+			<div class="pr"><div class="h" style="display:flex;align-items:baseline;gap:var(--s-3);min-height:40px;padding:var(--s-2) var(--s-3);font-size:var(--fs-m)"><span class="ty" style="color:var(--c-muted);font-size:var(--fs-s)">Consulta</span><span class="st" style="color:var(--c-text-2);flex:1">en cola</span><span class="tm" style="color:var(--c-muted);font-size:var(--fs-s)">11:52</span></div>
+				<div class="open">
+					<span class="lbl">Lo que le escribió Ada</span>
+					<div class="sunk">¿El exportador de pagos ya está listo para probar? Si falta algo, decime qué y para cuándo lo estimás. Respondé con texto; no hace falta abrir nada.</div>
+					<div class="row-a"><button class="btn sm">Cancelar</button><button class="link tech">Detalle técnico ▸</button></div>
+				</div>
+			</div>
+		</div>
+	</div>
+</div>
+<div class="comp">Escribile a Ada…</div>
+</div>
+<aside class="note">Con un solo proyecto, abrir el renglón ya lo trae desplegado: el texto exacto queda a un toque. No hay un segundo nivel que tocar ni se repite el nombre del proyecto. Con dos o más, cada proyecto se despliega aparte. Vale igual para el pie «Le escribió a Plataforma web ▾».</aside>
 </section>
 
 <section class="screen" id="d-abierto">
