@@ -127,6 +127,31 @@ Son las de INV §2.1. Desde `cc3bc6f1` no cambió la lista del hook [C]
   credencial de máquina: el Exec API usa la cookie JWT (`docs/EXEC_API.md`, «Trust model»). Lo busqué
   con grep de `api_tokens|apiToken`, sin resultados.
 
+### 4.1 La cuenta de Claude del contenedor
+
+Esta credencial es otra: es la del modelo, no la del Core.
+
+- **Cómo se obtiene:** con el login oficial del CLI. La persona lo corre desde «Conectar cuenta», que
+  abre una pestaña de terminal en la sesión con el comando que anuncia el adaptador
+  (`terminal-auth`), o con `claude` y `/login` en la terminal. Shared Terminal no tiene un OAuth
+  propio [C] (`acp-runtime/runner.mjs:765-779`; `acp/agents.ts:3765-3770`).
+- **Dónde queda:** en `~/.claude/.credentials.json` de la sesión, que es
+  `<workspace>/.st/claude-state/`, en claro con `chmod 600` [C] (`session-image/entrypoint.sh:277`;
+  `docs/SECURITY.md:170-171`).
+- **Alternativa:** una variable secreta `CLAUDE_CODE_OAUTH_TOKEN` en la sesión
+  [cit] (`docs/ACP_AGENTS.md` §7). Sin verificar que llegue al proceso del runner: se lanza por
+  `docker exec` con un entorno propio (`acp/agents.ts:4069-4078`).
+- **Cómo lo sabe el Core:**
+  - el adaptador contesta `authRequired` y el runner devuelve el mensaje, que queda `pending`
+    («esperando login»);
+  - el backend lo deduce de los eventos de actividad (`authRequired`);
+  - el runner vigila el archivo cada segundo y reinicia el adaptador cuando cambia.
+
+  [C] `acp-runtime/runner.mjs:1459, 1662-1669`; `acp-runtime/authWait.mjs:1-15`;
+  `acp/agents.ts:4008-4015`.
+- **Sin verificar:** qué tipo de cuenta es, cuándo vence y cómo se renueva. Lo decide el CLI y no
+  está en este repo. No abrí ninguna credencial.
+
 **Lo que no existe para una credencial de servicio:** un emisor que no sea el lanzamiento por exec,
 un alcance que no derive de un agente atado a una sesión, la revocación y la rotación por agente,
 el vencimiento y un registro de uso [C/I].
