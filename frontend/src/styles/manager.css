@@ -191,14 +191,12 @@
 .mgr-answer.is-prov-open .mgr-prov {
   display: inline;
 }
+/* Running text, not flex: at 320 px a long name split a flex row into columns (ux-8c1 §2). */
 .mgr-prov-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-1) var(--s-3);
+  display: block;
   margin-top: var(--s-2);
 }
-/* The answer's one foot (8C.1, criterio 2383 §2): as quiet as the time, the project in --c-text. */
+/* The answer's one foot (8C.1, ux-8c1 §2): as quiet as the time, the project in --c-text. */
 .mgr-prov-btn {
   min-height: 2rem;
   padding: 0;
@@ -1121,7 +1119,7 @@ p.mp-access-foot {
     min-height: 44px;
   }
 }
-/* «Qué le puede encargar» (8C.1, criterio 2383 §4): under its project, in at the name's level (CMP-16). */
+/* «Qué le puede encargar» (8C.1, ux-8c1 §4): under its project, in at the name's level (CMP-16). */
 .mp-mode {
   display: flex;
   flex-direction: column;
@@ -1163,7 +1161,7 @@ p.mp-access-foot {
   }
 }
 
-/* ── The turn's activity (8C.1, criterio 2383 §1) ─────────────────────────
+/* ── The turn's activity (8C.1, ux-8c1 §1) ─────────────────────────
    One live line per person's message under its last answer: folded, a row
    of --c-surface-2; open, a row per project (CMP-11), each opening what went
    out. Never cut: at 320 px it takes two lines. */
@@ -1209,6 +1207,11 @@ p.mp-access-foot {
 .mgr-act-warn {
   color: var(--c-warn);
   font-weight: 600;
+  white-space: nowrap;
+}
+/* The one amber: its dot with a halo while a team waits for the person. */
+.mgr-act-text .chip.tone-warn::before {
+  box-shadow: 0 0 0 3px rgba(var(--c-warn-rgb), 0.25);
 }
 .mgr-act-caret {
   flex: none;
@@ -1216,6 +1219,11 @@ p.mp-access-foot {
 @media (pointer: coarse) {
   .mgr-act-row {
     min-height: 44px;
+  }
+}
+@media (max-width: 600px) {
+  .mgr-act-row {
+    font-size: var(--fs-m);
   }
 }
 .mgr-act-list {
@@ -1232,7 +1240,8 @@ p.mp-access-foot {
 }
 .mgr-act-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+  grid-template-areas: "proj type state time caret";
   align-items: center;
   gap: var(--s-1) var(--s-3);
   width: 100%;
@@ -1255,6 +1264,7 @@ button.mgr-act-head {
   }
 }
 .mgr-act-proj {
+  grid-area: proj;
   font-weight: 600;
   color: var(--c-text);
   overflow-wrap: anywhere;
@@ -1264,15 +1274,25 @@ button.mgr-act-head {
   font-weight: 600;
 }
 .mgr-act-time {
+  grid-area: time;
   font-variant-numeric: tabular-nums;
 }
-/* A phone: the project on its line, the kind, state and time under it. */
+.mgr-act-type {
+  grid-area: type;
+}
+.mgr-act-state {
+  grid-area: state;
+}
+.mgr-act-head > .mgr-act-caret {
+  grid-area: caret;
+}
+/* A phone: name · kind · time · ▾ above, the state under them (ux-8c1 §6). */
 @media (max-width: 480px) {
   .mgr-act-head {
-    grid-template-columns: auto auto minmax(0, 1fr);
-  }
-  .mgr-act-proj {
-    grid-column: 1 / -1;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      "proj type time caret"
+      "state state state state";
   }
 }
 .mgr-act-item > .mgr-act-link,
@@ -1337,7 +1357,7 @@ button.mgr-act-head {
   }
 }
 
-/* ── «Decisión tuya» (8C.1, criterio 2383 §3) ───────────────────────────
+/* ── «Decisión tuya» (8C.1, ux-8c1 §3) ───────────────────────────
    Not a message of the Manager: a block of its own in the draft's place, a
    2 px --c-warn frame and a round seal with the word (shape + word, COL-3). */
 .mgr-decision-box {

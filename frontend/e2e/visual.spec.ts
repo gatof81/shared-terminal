@@ -661,7 +661,7 @@ test.describe("visual", () => {
 		await shot(page, "manager-provenance");
 	});
 
-	// 8C.1 (#1780, criterio 2383 §8): the turn's activity open with a project
+	// 8C.1 (#1780, ux-8c1 §8): the turn's activity open with a project
 	// open and a team waiting for the person; «Decisión tuya» live under it.
 	test("Manager: the turn's activity open, and «Decisión tuya»", async ({ app, backend, page }) => {
 		backend.enableManager();

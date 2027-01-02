@@ -3,6 +3,7 @@ import type { AcpEncargo, AcpEncargoDraft, AcpEncargoWait, AcpMessage } from "./
 import {
 	activityPlan,
 	decisionFoot,
+	decisionNot,
 	draftLine,
 	footWords,
 	refusalText,
@@ -129,7 +130,6 @@ describe("rowWords", () => {
 	it("«Esperando a …»: the project, or the count of projects with how many finished", () => {
 		const one = rowWords(a([enc(1)]), NOW);
 		expect(one.lead + one.who + one.rest).toBe("Esperando a Proyecto 1");
-		expect(one.aria).toBe("Actividad: esperando a Proyecto 1");
 		const three = rowWords(a([enc(1, { state: "done" }), enc(2), enc(3)]), NOW);
 		expect(three.who).toBe("3 proyectos");
 		expect(three.rest).toBe(" · 1 de 3");
@@ -140,9 +140,6 @@ describe("rowWords", () => {
 	it("with a joint wait: until when, and a draft still to authorise", () => {
 		const w = rowWords(a([enc(1), enc(2)], wait(), 1), NOW);
 		expect(w.rest).toBe(" · 0 de 2 · hasta las 18:30 · 1 sin autorizar");
-		expect(w.aria).toBe(
-			"Actividad: esperando a 2 proyectos, 0 de 2, hasta las 18:30, 1 sin autorizar",
-		);
 	});
 
 	it("a team waiting for the person: amber, said, in the live region too", () => {
@@ -196,12 +193,21 @@ describe("words", () => {
 			"Reemplazada por una nueva · Plataforma web",
 		);
 		expect(draftLine({ ...d, state: "live" }, null)).toBeNull();
-		expect(refusalText("draft-expired", "Plataforma web")).toBe(
-			"No se envió: Venció: pasaron 24 h.",
+		expect(refusalText("draft-expired", "Plataforma web", "Ada")).toBe(
+			"No se envió: venció (pasaron 24 h).",
 		);
-		expect(refusalText("manager-execution-off", "Plataforma web")).toBe(
-			"No se envió: Sacaste la ejecución de Plataforma web.",
+		expect(refusalText("manager-execution-off", "Plataforma web", "Ada")).toBe(
+			"No se envió: pusiste Plataforma web en «Consulta y pide propuestas».",
 		);
-		expect(refusalText(undefined, "Plataforma web")).toBeNull();
+		expect(refusalText("manager-revoked", "Plataforma web", "Ada")).toBe(
+			"No se envió: sacaste Plataforma web de los proyectos de Ada.",
+		);
+		expect(refusalText("manager-too-many", "Plataforma web", "Ada")).toBe(
+			"No se envió: este mensaje ya tiene demasiados pedidos en curso.",
+		);
+		expect(decisionNot("Plataforma web")).toBe(
+			"Aprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Plataforma web.",
+		);
+		expect(refusalText(undefined, "Plataforma web", "Ada")).toBeNull();
 	});
 });

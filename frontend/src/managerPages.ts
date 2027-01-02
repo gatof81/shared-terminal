@@ -18,7 +18,6 @@
 // failure is said inside the dialog, which stays open.
 
 import { openManagerDraft } from "./acpConversation.js";
-import { saveErrorText } from "./acpModel.js";
 import { effortRow, modelRow, onAgentSaved } from "./acpSettings.js";
 import { acpAgentsList, onAcpAgentsRead, readAcpAgents } from "./acpStatusFeed.js";
 import {
@@ -74,6 +73,7 @@ import {
 	memoryGroup,
 	memoryIndexToggle,
 	memoryLineText,
+	modeSaveError,
 	NO_INDEX,
 	REMOVED_TEXT,
 	resetContextText,
@@ -396,7 +396,7 @@ function projectsSection(authorised: AcpManager["projects"]): HTMLElement {
 		list.append(row);
 		// What it may ask is a permission of its own (8C.1 §2.3), only on a project it reads.
 		const read = allowed.get(p.projectId);
-		if (read) list.append(modeField(p.projectId, p.name, read.mode));
+		if (read) list.append(modeField(p.projectId, read.mode));
 		if (removed?.projectId === p.projectId) list.append(removedNote(removed));
 	}
 	if (live.length === 0)
@@ -467,7 +467,7 @@ async function toggleProject(projectId: string, name: string, on: boolean): Prom
  * lowering it is the safe way (what was queued fails, T says so). A value
  * chosen and not saved survives a repaint; a failure is said under the field.
  */
-function modeField(projectId: string, name: string, mode: AcpManagerMode): HTMLElement {
+function modeField(projectId: string, mode: AcpManagerMode): HTMLElement {
 	const box = el("div", "mp-mode");
 	const id = `mp-mode-${projectId}`;
 	const label = el("label", "mp-mode-label", "Qué le puede encargar");
@@ -479,7 +479,7 @@ function modeField(projectId: string, name: string, mode: AcpManagerMode): HTMLE
 	select.value = String(modeDraft.get(projectId) ?? mode);
 	select.disabled = savingProjects;
 	const save = button("Guardar", "btn sm", () => {
-		void saveMode(projectId, name, Number(select.value) as AcpManagerMode);
+		void saveMode(projectId, Number(select.value) as AcpManagerMode);
 	});
 	save.dataset.ctl = `mode-save:${projectId}`;
 	save.hidden = select.value === String(mode);
@@ -515,7 +515,7 @@ function modeField(projectId: string, name: string, mode: AcpManagerMode): HTMLE
 }
 
 /** «Guardar» of a project's mode: the same whole-list write, with `modes` naming it. */
-async function saveMode(projectId: string, name: string, mode: AcpManagerMode): Promise<void> {
+async function saveMode(projectId: string, mode: AcpManagerMode): Promise<void> {
 	modeSaid = null;
 	if (modeError?.projectId === projectId) modeError = null;
 	await saveProjects(
@@ -531,7 +531,7 @@ async function saveMode(projectId: string, name: string, mode: AcpManagerMode): 
 			modeDraft.delete(projectId);
 			modeError = {
 				projectId,
-				text: saveErrorText(`lo que le puede encargar a ${name}`, err),
+				text: modeSaveError(err),
 				fresh: true,
 			};
 		},

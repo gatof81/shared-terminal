@@ -1904,7 +1904,7 @@ h3.acp-inbox-proj {
 	margin: 0 0 12px;
 }
 
-/* ── The Manager's requests (8C, 8C.1 criterio 2383) ─────────────────────
+/* ── The Manager's requests (8C, 8C.1 ux-8c1) ─────────────────────
    What went out is read whole, in the main colour, in a sunk box (DEC-21):
    in T inside the turn's activity and «Decisión tuya» (manager.css), in X
    the Manager's request never folded, its kind as the first words. */
@@ -1923,6 +1923,9 @@ h3.acp-inbox-proj {
 .acp-encargo-kind {
 	margin: 2px 0 0;
 	font-size: var(--fs-s);
+	color: var(--c-muted);
+}
+.acp-encargo-kind strong {
 	font-weight: 600;
 	color: var(--c-text);
 }

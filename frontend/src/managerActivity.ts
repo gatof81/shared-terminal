@@ -1,5 +1,5 @@
 // managerActivity.ts — the Manager's requests in the person's conversation T
-// (8C.1, criterio 2383 §1–§3), by data, never by the model's text: which
+// (8C.1, ux-8c1 §1–§3), by data, never by the model's text: which
 // requests of a person's message (its root R) are still the turn's live
 // activity and under which item that line goes, which went to the foot of an
 // answer, and every word the line, the foot and «Decisión tuya» say. A leaf:
@@ -33,7 +33,7 @@ export interface RootActivity {
 }
 
 /**
- * An answer's foot (criterio 2383 §2): the requests it answered, and their
+ * An answer's foot (ux-8c1 §2): the requests it answered, and their
  * list as the live line opens it (the thread builds it).
  */
 export interface ActivityFoot {
@@ -159,14 +159,12 @@ export interface RowWords {
 	rest: string;
 	/** « · 1 espera tu decisión»: the only amber of the line, while it lasts. */
 	warn: string;
-	/** The button's whole name (A11Y-5). */
-	aria: string;
 	/** What the polite live region says: the count and the decision only. */
 	live: string;
 	tone: "busy" | "warn" | "off";
 }
 
-/** The live line of R, folded (criterio 2383 §1). The verb is always «Esperando a»: the kind is not in the thread. */
+/** The live line of R, folded (ux-8c1 §1). The verb is always «Esperando a»: the kind is not in the thread. */
 export function rowWords(a: RootActivity, now: number): RowWords {
 	const n = a.live.length;
 	if (!a.wait && a.live.every((e) => !!e.cancelledAt)) {
@@ -176,7 +174,6 @@ export function rowWords(a: RootActivity, now: number): RowWords {
 			who,
 			rest: "",
 			warn: "",
-			aria: `Actividad: cancelaste ${who}`,
 			live: "",
 			tone: "off",
 		};
@@ -198,14 +195,13 @@ export function rowWords(a: RootActivity, now: number): RowWords {
 		who,
 		rest,
 		warn: warn ? ` · ${warn}` : "",
-		aria: `Actividad: ${[`esperando a ${who}`, count, until, drafts, warn].filter(Boolean).join(", ")}`,
 		live: [count, warn].filter(Boolean).join(", "),
 		tone: asking > 0 ? "warn" : "busy",
 	};
 }
 
 /**
- * An answer's foot (criterio 2383 §2), one for what it wrote and what it read:
+ * An answer's foot (ux-8c1 §2), one for what it wrote and what it read:
  * «Le escribió a Plataforma web · 12:04», «Le escribió a 2 proyectos · leyó 3
  * fuentes», «Leyó 3 fuentes» («Sin fuentes» when its labels name none). «Le
  * escribió a», never «Consultó a»: it is also true of an execution.
@@ -226,7 +222,7 @@ export function footWords(
 	};
 }
 
-// ── «Decisión tuya» (criterio 2383 §3) ──────────────────────────────────────
+// ── «Decisión tuya» (ux-8c1 §3) ──────────────────────────────────────
 //
 // Every word of the block is the code's or a datum's (reconciliación §5.6):
 // what the Manager thinks of it is in its own message, above, never inside.
@@ -234,7 +230,12 @@ export function footWords(
 export const DECISION_TITLE = "Decisión tuya";
 export const DECISION_SUB = "Autorizar una ejecución · ";
 export const decisionWhat = (project: string) => `Que ${project} haga lo que dice este texto.`;
-export const DECISION_NOT = "Deploy, gastos nuevos ni credenciales.";
+/**
+ * What 8C.1 does guarantee (spec-8c1 §0.3): the scope is still the person's
+ * in the project. Not «deploy, gastos, credenciales» — project policy, not the backend's.
+ */
+export const decisionNot = (project: string) =>
+	`Aprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en ${project}.`;
 export function decisionFoot(expiresAt: string, now: number): string {
 	const { d, day } = dayOf(expiresAt, now);
 	const due =
@@ -264,20 +265,25 @@ export function draftLine(d: AcpEncargoDraft, confirmedAt: string | null): strin
 }
 
 /**
- * Why «Autorizar y enviar» sent nothing, from the server's code; null = not
- * known (no answer, a 5xx): the thread reads the drafts again instead.
+ * Why «Autorizar y enviar» sent nothing, from the server's code (ux-8c1 §3);
+ * null = not known (no answer, a 5xx): the thread reads the drafts again
+ * instead. Not stored by the backend: a reload shows the block live again.
  */
-export function refusalText(code: string | undefined, project: string): string | null {
+export function refusalText(
+	code: string | undefined,
+	project: string,
+	manager: string,
+): string | null {
 	const why: Record<string, string> = {
-		"manager-execution-off": `Sacaste la ejecución de ${project}.`,
-		"manager-send-off": `Pusiste ${project} en "Solo lee".`,
-		"manager-revoked": `Quitaste ${project} del Manager.`,
-		"draft-expired": "Venció: pasaron 24 h.",
-		"draft-discarded": "Ya estaba descartada.",
-		"conversation-archived": "Archivaste esta conversación.",
-		"chain-budget": "Este pedido ya llegó al tope de pedidos entre agentes.",
-		"manager-already-sent": "Ya había salido un encargo igual.",
-		"manager-too-many": "Este pedido ya llegó al tope de encargos.",
+		"manager-execution-off": `pusiste ${project} en «Consulta y pide propuestas».`,
+		"manager-send-off": `pusiste ${project} en «Solo lee».`,
+		"draft-expired": "venció (pasaron 24 h).",
+		"draft-discarded": "ya estaba descartada.",
+		"conversation-archived": "archivaste esta conversación.",
+		"manager-revoked": `sacaste ${project} de los proyectos de ${manager}.`,
+		"manager-already-sent": `ya le mandaste un pedido a ${project} desde este mensaje.`,
+		"chain-budget": "este mensaje ya tiene demasiados pedidos en curso.",
+		"manager-too-many": "este mensaje ya tiene demasiados pedidos en curso.",
 	};
 	const said = code ? why[code] : undefined;
 	return said ? `No se envió: ${said}` : null;

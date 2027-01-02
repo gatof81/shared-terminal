@@ -15,7 +15,7 @@ export const REMOVED_TEXT = (name: string, couldSend = false) =>
 	}`;
 
 /**
- * «Qué le puede encargar» (8C.1 §9.1, criterio 2383 §4): the three modes as
+ * «Qué le puede encargar» (8C.1 §9.1, ux-8c1 §4): the three modes as
  * the backend codes them. Their help promises no more than what the backend
  * refuses (a goal and a new work under a consulta); the rest is the header's.
  */
@@ -24,6 +24,19 @@ export const MODE_WORDS: ReadonlyArray<[0 | 2 | 3, string]> = [
 	[2, "Consulta y pide propuestas"],
 	[3, "También encarga ejecución, con tu confirmación"],
 ];
+/** A mode that did not save (ux-8c1 §4): the field goes back to the saved value. */
+export function modeSaveError(err: unknown): string {
+	const status = (err as { status?: unknown } | null)?.status;
+	const why =
+		typeof status !== "number" || status === 0
+			? "no hay conexión con el servidor"
+			: status === 400
+				? "el servidor no aceptó ese valor"
+				: status >= 500
+					? `el servidor respondió con un error (${status})`
+					: "el servidor no lo confirmó";
+	return `No se guardó: ${why}. Volvé a elegir.`;
+}
 export const MODE_HELP = [
 	"«Consulta y pide propuestas»: el equipo recibe el pedido como consulta: no puede abrir un objetivo ni un trabajo nuevo por él. Que no implemente por otra vía se lo pide el encabezado.",
 	"«También encarga ejecución»: además puede pedirle que haga algo, pero el pedido no sale hasta que lo autorices en la conversación.",

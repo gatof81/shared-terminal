@@ -1,4 +1,4 @@
-// Etapa 8C (#1753) and 8C.1 (#1780, criterio 2383): the Manager asks the
+// Etapa 8C (#1753) and 8C.1 (#1780, ux-8c1): the Manager asks the
 // projects. In the person's conversation with it (T) no request is a row:
 // a person's message gets one live line — «Esperando a Plataforma web ▾» —
 // under the Manager's last answer to it while its requests go on, opening a
@@ -46,10 +46,10 @@ test.describe("Manager · the turn's activity in T (8C.1)", () => {
 		await expect(page.locator(ROWS)).toHaveCount(2);
 		await expect(page.locator(".acp-encargo")).toHaveCount(0);
 		const line = page.locator(`${ROWS}.acp-result ${LINE}`);
-		await expect(line).toHaveText("Esperando a Plataforma web▾");
-		await expect(line).toHaveAccessibleName("Actividad: esperando a Plataforma web");
+		await expect(line).toHaveText("Actividad: Esperando a Plataforma web▾");
+		await expect(line).toHaveAccessibleName("Actividad: Esperando a Plataforma web");
 		await expect(line).toHaveAttribute("aria-expanded", "false");
-		// The kind is not in the thread (criterio 2383 §1).
+		// The kind is not in the thread (ux-8c1 §1).
 		await expect(line).not.toContainText("Consulta");
 		await line.click();
 		await expect(line).toHaveAttribute("aria-expanded", "true");
@@ -111,7 +111,7 @@ test.describe("Manager · the turn's activity in T (8C.1)", () => {
 			.toEqual([[id, "cancel"]]);
 		await expect(item.locator(".mgr-act-state")).toHaveText("cancelado antes de empezar");
 		await expect(item.getByRole("button", { name: /Cancelar/ })).toHaveCount(0);
-		await expect(page.locator(LINE)).toHaveText("Cancelaste el encargo▴");
+		await expect(page.locator(LINE)).toHaveText("Actividad: Cancelaste el encargo▴");
 	});
 
 	test("V7 · already started: the server says so and the row stops offering «Cancelar»", async ({
@@ -167,8 +167,8 @@ test.describe("Manager · the turn's activity in T (8C.1)", () => {
 		);
 		const req = thread.locator(".acp-consult", { hasText: ENCARGO_TEXT });
 		await expect(req.locator(".acp-msg-to")).toHaveText("pedido a @arq");
-		// X is level 4: there the kind is data (criterio 2383 §6).
-		await expect(req.locator(".acp-encargo-kind")).toHaveText("Consulta del Manager");
+		// X is level 4: there the kind is data (ux-8c1 §6).
+		await expect(req.locator(".acp-encargo-kind")).toHaveText(/^Consulta del Manager/);
 		await expect(req.getByRole("button", { name: /Ver detalle/ })).toHaveCount(0);
 		await expect(req).toBeInViewport();
 		if (app.mobile) await page.getByRole("link", { name: "Volver al proyecto" }).click();
@@ -189,9 +189,9 @@ test.describe("Manager · a request to three projects under a joint wait (8C.1)"
 		backend.enableJoint();
 		await openT(page, app);
 		const line = page.locator(LINE);
-		await expect(line).toHaveText("Esperando a 3 proyectos · 1 de 3 · hasta las 18:30▾");
+		await expect(line).toHaveText("Actividad: Esperando a 3 proyectos · 1 de 3 · hasta las 18:30▾");
 		await expect(line).toHaveAccessibleName(
-			"Actividad: esperando a 3 proyectos, 1 de 3, hasta las 18:30",
+			"Actividad: Esperando a 3 proyectos · 1 de 3 · hasta las 18:30",
 		);
 		await expect(page.locator(".mgr-act [aria-live=polite]")).toHaveText("1 de 3");
 		await line.click();
@@ -216,7 +216,7 @@ test.describe("Manager · a request to three projects under a joint wait (8C.1)"
 		await expect(page.locator(".mgr-act-until")).toHaveText("Espera hasta las 18:30");
 		await page.getByRole("button", { name: "Consolidar ahora" }).click();
 		await expect.poll(() => backend.encargoCalls.map((c) => c[0])).toEqual(["wake"]);
-		await expect(line).toHaveText("Esperando a 3 proyectos · 1 de 3▴");
+		await expect(line).toHaveText("Actividad: Esperando a 3 proyectos · 1 de 3▴");
 		await expect(page.getByRole("button", { name: "Consolidar ahora" })).toHaveCount(0);
 		expect(app.errors).toEqual([]);
 	});
@@ -280,7 +280,7 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 			"Autorizar una ejecución · Plataforma web",
 		);
 		await expect(block.locator(".mgr-decision-terms")).toHaveText(
-			"Qué autorizásQue Plataforma web haga lo que dice este texto.No incluyeDeploy, gastos nuevos ni credenciales.",
+			"Qué autorizásQue Plataforma web haga lo que dice este texto.No incluyeAprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Plataforma web.",
 		);
 		await expect(block.locator(".acp-encargo-text")).toHaveText(DRAFT_TEXT);
 		await expect(block.locator(".mgr-decision-foot")).toHaveText(
@@ -292,13 +292,13 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		await expect(page.locator(".mgr-decision-done .acp-note-line")).toHaveText(
 			/^✓ Autorizaste la ejecución · Plataforma web · \d\d:\d\d$/,
 		);
-		await expect(page.locator(LINE)).toHaveText("Esperando a Plataforma web · 0 de 2▾");
+		await expect(page.locator(LINE)).toHaveText("Actividad: Esperando a Plataforma web · 0 de 2▾");
 		await page.locator(LINE).click();
 		await expect(page.locator(".mgr-act-type")).toHaveText(["Consulta", "Ejecución"]);
 		expect(app.errors).toEqual([]);
 	});
 
-	test("refused when sent: the block stays without its buttons and says why", async ({
+	test("refused when sent: the block stays with the reason and only «Descartar»", async ({
 		app,
 		backend,
 		page,
@@ -308,9 +308,10 @@ test.describe("Manager · «Decisión tuya»: authorising an execution (8C.1)", 
 		const block = page.getByRole("region", { name: REGION });
 		await block.getByRole("button", { name: "Autorizar y enviar" }).click();
 		await expect(block.locator(".mgr-decision-refused")).toHaveText(
-			"No se envió: Sacaste la ejecución de Plataforma web.",
+			"No se envió: pusiste Plataforma web en «Consulta y pide propuestas».",
 		);
-		await expect(block.getByRole("button")).toHaveCount(0);
+		await expect(block.locator(".mgr-decision-refused")).toHaveAttribute("role", "alert");
+		await expect(block.getByRole("button")).toHaveText(["Descartar"]);
 		await expect(block.locator(".acp-encargo-text")).toHaveText(DRAFT_TEXT);
 	});
 
@@ -379,7 +380,7 @@ test.describe("Ajustes · what it may ask and the lead (8C.1 §2.3, 8C §4.11)",
 		await save.click();
 		const error = page.locator(".mp-mode .acp-set-error");
 		await expect(error).toHaveText(
-			"No se pudo cambiar lo que le puede encargar a Plataforma web: el servidor respondió con un error (502). Volvé a intentar en unos segundos.",
+			"No se guardó: el servidor respondió con un error (502). Volvé a elegir.",
 		);
 		await expect(mode).toHaveValue("3");
 		// Reading Proyecto B: its field appears, in «Solo lee»; no mode moves.

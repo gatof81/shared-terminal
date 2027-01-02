@@ -121,10 +121,10 @@ import {
 	type ActivityFoot,
 	type ActivityPlan,
 	activityPlan,
-	DECISION_NOT,
 	DECISION_SUB,
 	DECISION_TITLE,
 	decisionFoot,
+	decisionNot,
 	decisionWhat,
 	draftLine,
 	type RootActivity,
@@ -559,7 +559,7 @@ export class AcpThread {
 	 */
 	decor: ThreadDecor | null = null;
 	/**
-	 * The Manager's topics (8C §4.7, 8C.1 criterio 2383): the requests it sent
+	 * The Manager's topics (8C §4.7, 8C.1 ux-8c1): the requests it sent
 	 * from this topic to the projects' agents. They live in each project's
 	 * topic (X), so they are read apart (`GET …/encargos`, with R's drafts and
 	 * joint waits) and never drawn as rows: a person's message R gets one live
@@ -2494,9 +2494,18 @@ export class AcpThread {
 		// Cancelled, or failed with its note: read whole, it is short history (#406).
 		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
 		said.append(head);
-		// X is level 4: there the kind is data (criterio 2383 §6).
-		if (encargo && m.request_type)
-			said.append(el("p", "acp-encargo-kind", `${TYPE_WORD[m.request_type]} del Manager`));
+		// X is level 4: there the kind is data (ux-8c1 §5).
+		if (encargo && m.request_type) {
+			// «Propuesta del Manager · pedida por vos desde «…»» (ux-8c1 §5): the
+			// origin's title only when this page knows it.
+			const kind = el("p", "acp-encargo-kind");
+			const from = m.reply_conversation_id ? this.titleOf(m.reply_conversation_id) : null;
+			kind.append(
+				el("strong", undefined, TYPE_WORD[m.request_type]),
+				` del Manager${from ? ` · pedida por vos desde «${from}»` : ""}`,
+			);
+			said.append(kind);
+		}
 		said.append(
 			stopped || !fold
 				? agentText(m.body)
@@ -2635,7 +2644,7 @@ export class AcpThread {
 	}
 
 	/**
-	 * R's live line (criterio 2383 §1): one button, folded by default —
+	 * R's live line (ux-8c1 §1): one button, folded by default —
 	 * «Esperando a Plataforma web · 1 de 3 · hasta las 18:30» — that opens the
 	 * list of its projects. The count and the decision in a polite live region;
 	 * never news (the Manager's answer is).
@@ -2650,14 +2659,22 @@ export class AcpThread {
 		btn.type = "button";
 		btn.dataset.focus = key;
 		btn.setAttribute("aria-expanded", String(open));
-		btn.setAttribute("aria-label", w.aria);
 		const id = `mgr-act-${a.rootId}`;
 		btn.setAttribute("aria-controls", id);
+		// Its name is what it shows, after a hidden «Actividad:» (A11Y-5; axe's
+		// label-content-name-mismatch): no aria-label that says it otherwise.
 		const text = el("span", "mgr-act-text");
-		text.append(el("span", `chip bare tone-${w.tone}`), w.lead, el("strong", undefined, w.who));
+		text.append(
+			el("span", "visually-hidden", "Actividad: "),
+			el("span", `chip bare tone-${w.tone}`),
+			w.lead,
+			el("strong", undefined, w.who),
+		);
 		if (w.rest) text.append(el("span", "mgr-act-rest", w.rest));
 		if (w.warn) text.append(el("span", "mgr-act-warn", w.warn));
-		btn.append(text, el("span", "mgr-act-caret", open ? "▴" : "▾"));
+		const caret = el("span", "mgr-act-caret", open ? "▴" : "▾");
+		caret.setAttribute("aria-hidden", "true");
+		btn.append(text, caret);
 		btn.addEventListener("click", () => {
 			if (this.actOpen.has(key)) this.actOpen.delete(key);
 			else this.actOpen.add(key);
@@ -2740,7 +2757,9 @@ export class AcpThread {
 			row.setAttribute("aria-expanded", String(open));
 			row.setAttribute("aria-controls", detailId);
 
-			row.append(...cells);
+			const caret = el("span", "mgr-act-caret", open ? "▴" : "▾");
+			caret.setAttribute("aria-hidden", "true");
+			row.append(...cells, caret);
 			row.addEventListener("click", () => {
 				if (this.encOpen.has(e.id)) this.encOpen.delete(e.id);
 				else this.encOpen.add(e.id);
@@ -2846,7 +2865,7 @@ export class AcpThread {
 	}
 
 	/**
-	 * «Decisión tuya · Autorizar una ejecución» (criterio 2383 §3), in the
+	 * «Decisión tuya · Autorizar una ejecución» (ux-8c1 §3), in the
 	 * draft's place: every word is the code's or the draft's. Past its time it
 	 * is one system line with «Ver texto»; refused when sent, the block stays
 	 * without its buttons and says why.
@@ -2856,7 +2875,8 @@ export class AcpThread {
 		const confirmedAt = d.confirmedId
 			? (this.encargos.get(d.confirmedId)?.e.createdAt ?? null)
 			: null;
-		const line = refused ? null : draftLine(d, confirmedAt);
+		// Refused when sent, it stays a block until it is discarded (ux-8c1 §3), even past its time.
+		const line = refused && d.state === "expired" ? null : draftLine(d, confirmedAt);
 		if (line !== null) {
 			const art = el("article", "acp-msg acp-system acp-topic-note mgr-decision-done");
 			nameArticle(art, "Shared Terminal", m.created_at);
@@ -2887,32 +2907,38 @@ export class AcpThread {
 			el("dt", undefined, "Qué autorizás"),
 			el("dd", undefined, decisionWhat(d.projectName)),
 			el("dt", undefined, "No incluye"),
-			el("dd", undefined, DECISION_NOT),
+			el("dd", undefined, decisionNot(d.projectName)),
 		);
 		const text = el("div", "acp-encargo-text");
 		text.append(agentText(d.body));
 		region.append(head, sub, what, text);
+		// Refused: the reason, no «Autorizar y enviar», «Descartar» kept (ux-8c1 §3).
 		if (refused) {
-			const no = el("p", "mgr-decision-refused", refused);
-			no.setAttribute("role", "alert");
-			region.append(no);
-		} else {
-			const busy = this.draftBusy.get(d.id) ?? null;
-			const acts = el("div", "mgr-decision-acts");
+			const why = el("p", "mgr-decision-refused", refused);
+			why.setAttribute("role", "alert");
+			region.append(why);
+		}
+		const busy = this.draftBusy.get(d.id) ?? null;
+		const acts = el("div", "mgr-decision-acts");
+		const no = el("button", "btn", "Descartar");
+		no.type = "button";
+		no.dataset.focus = `draft:${d.id}:no`;
+		no.disabled = busy !== null || this.readOnly;
+		if (busy === "discard") no.setAttribute("aria-busy", "true");
+		no.addEventListener("click", () => void this.decideDraft(d, "discard"));
+		if (!refused) {
 			const ok = el("button", "btn primary", "Autorizar y enviar");
 			ok.type = "button";
 			ok.dataset.focus = `draft:${d.id}:ok`;
-			const no = el("button", "btn", "Descartar");
-			no.type = "button";
-			no.dataset.focus = `draft:${d.id}:no`;
-			ok.disabled = no.disabled = busy !== null || this.readOnly;
+			ok.disabled = no.disabled;
 			if (busy === "confirm") ok.setAttribute("aria-busy", "true");
-			if (busy === "discard") no.setAttribute("aria-busy", "true");
 			ok.addEventListener("click", () => void this.decideDraft(d, "confirm"));
-			no.addEventListener("click", () => void this.decideDraft(d, "discard"));
-			acts.append(ok, no);
-			region.append(acts, el("p", "mgr-decision-foot", decisionFoot(d.expiresAt, Date.now())));
+			acts.append(ok);
 		}
+		acts.append(no);
+		region.append(acts);
+		if (!refused)
+			region.append(el("p", "mgr-decision-foot", decisionFoot(d.expiresAt, Date.now())));
 		art.append(region);
 		return art;
 	}
@@ -2932,7 +2958,7 @@ export class AcpThread {
 		} catch (err) {
 			if (gen !== this.gen) return;
 			const code = (err as { code?: string }).code;
-			const said = verb === "confirm" ? refusalText(code, d.projectName) : null;
+			const said = verb === "confirm" ? refusalText(code, d.projectName, managerLabel()) : null;
 			if (said) this.draftRefused.set(d.id, said);
 			// 409 draft-not-live and anything unknown: the drafts as they are now say it.
 			else if (code !== "draft-not-live")

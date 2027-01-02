@@ -8,7 +8,7 @@
 // and drawn one of two ways: what needs care gets a mark with its word at
 // the start of the line; the rest shows nothing until the answer's one foot
 // — «Le escribió a Plataforma web · 12:04 ▾», «Leyó 3 fuentes ▾» (8C.1,
-// criterio 2383 §2) — is opened, which adds each line's provenance at its
+// ux-8c1 §2) — is opened, which adds each line's provenance at its
 // end and, under the answer, the requests it answered (the live line's list)
 // and the sources. Closed by default and per message; not kept.
 //
