@@ -4,74 +4,89 @@ Tarea #1803 (épica #1799). Reúne los cuatro trabajos de la revisión y respond
 entregables que pidió la persona. **Solo investigación y diseño: nada está implementado ni
 autorizado.** En los ejemplos el Manager es «Ada».
 
-> **Estado: borrador.** Falta la segunda parte de `@qa` (#1802): los ocho escenarios nuevos de la
-> persona y las medidas absolutas de consumo por escenario. Donde un número depende de eso, lo
-> dice. Lo demás está completo.
-
 **De dónde sale cada cosa**
 
 | Documento | Autor | Qué tiene |
 | --- | --- | --- |
 | [`inv-implementacion.md`](./inv-implementacion.md) | `@developer` | Qué impide hoy continuar un encargo, con código y pruebas; cambios mínimos |
-| [`escenarios-conversacionales.md`](./escenarios-conversacionales.md) | `@qa` | Línea base con sesiones reales, doce escenarios, batería |
+| [`escenarios-conversacionales.md`](./escenarios-conversacionales.md) | `@qa` | Línea base con sesiones reales, veinte escenarios, medidas y batería |
 | [`ux-conversacion.md`](./ux-conversacion.md), [su adenda](./ux-conversacion-adenda.md) y el [prototipo](./prototipo-conversacion.html) | `@designer` | Experiencia y pantallas, escritorio y teléfono |
-| [`modelo-conceptual.md`](./modelo-conceptual.md), [`instrucciones-manager.md`](./instrucciones-manager.md), [`reconciliacion.md`](./reconciliacion.md) | `@architect` | Modelo, texto completo de instrucciones, reconciliación |
+| [`modelo-conceptual.md`](./modelo-conceptual.md), [`instrucciones-manager.md`](./instrucciones-manager.md), [`protocolo-2a.md`](./protocolo-2a.md), [`reconciliacion.md`](./reconciliacion.md) | `@architect` | Modelo, texto completo de instrucciones, su variante desplegable hoy, reconciliación |
 
-**Qué evidencia hay detrás.** Código leído en `main` (`afe1aa6b`, igual a lo desplegado en lo que
-toca al Manager). Sesiones reales en laboratorio, con el modelo del Manager de producción, **una
-corrida por escenario**: son observaciones, no tasas. Pantallas de un prototipo estático, no de la
-app ni de un iPhone. El texto nuevo de instrucciones **no se probó todavía**.
+**Qué evidencia hay detrás**
+
+- **Código** leído en `main`, igual a lo desplegado en lo que toca al Manager.
+- **Sesiones reales en laboratorio**, con el modelo del Manager de producción y equipos de prueba.
+  **Una corrida por escenario**: son observaciones, no tasas. Las diferencias de comportamiento
+  son claras; las de consumo están dentro de lo que varía una corrida.
+- **Pantallas** de un prototipo estático: no son la app ni validan un iPhone.
+- **Nada se probó en producción** ni con los proyectos reales de la persona.
 
 ## 0. En una pantalla
 
 1. **El diagnóstico de la persona es correcto.** Cada mensaje suyo abre un tema nuevo en el
    proyecto y el equipo arranca cada vez sin memoria. Una sola iniciativa abrió 10 temas.
 2. **La conversación con Ada sí es continua.** Lo que se corta es la del lado del equipo.
-3. **La causa principal es el modelo de datos; la segunda, las instrucciones.** El protocolo
-   define a Ada como un lector que informa y le manda escribir encargos sin contexto.
+3. **Dos causas:** el modelo de datos (el encargo vive lo que dura un mensaje) y las
+   instrucciones (Ada está definida como un lector que informa y manda encargos sin contexto).
 4. **No hay que reescribir nada.** 8C y 8C.1 se conservan. El encargo pasa a ser el tema del
-   proyecto, que sigue vivo entre mensajes: un cambio chico de backend, que es el mismo que
-   necesita Colaboración entre proyectos.
-5. **Hay una mejora que la persona puede hacer hoy**, sin release, pegando un texto en su Perfil.
-   Mejora tres cosas medidas; tiene tres límites (§10).
-6. **El orden que propuso la persona se mantiene**, con dos ajustes que lo acortan (§9).
+   proyecto, que sigue vivo entre mensajes: un cambio chico, el mismo que necesita Colaboración
+   entre proyectos.
+5. **Las instrucciones nuevas ya se midieron** en una variante que se puede desplegar hoy: Ada
+   pregunta en vez de adivinar, deja de hablar en jerga y resuelve 5 de 6 escenarios en lugar de
+   4, con un 16 % menos de consumo por escenario resuelto.
+6. **Hay una mejora que la persona puede hacer hoy**, sin release, desde su Perfil (§10).
+7. **El orden que propuso la persona se mantiene, con un cambio:** adelantar 8C.1, porque es lo
+   único que resuelve «cinco proyectos, una sola respuesta» (§9).
 
 ## 1. Diagnóstico de la implementación actual
 
 | Qué observó la persona | Verificado | Cómo |
 | --- | --- | --- |
-| Cada pedido nuevo genera una conversación independiente | **Sí** | Probado: dos mensajes en la misma conversación dan dos temas. En la línea base, una iniciativa dio 10 temas y 10 encargos en un proyecto, y 5 en otro |
-| El equipo no ve lo anterior | **Sí** | Cada tema es una sesión nueva del equipo, con 0 turnos previos. El equipo contestó «no encontré la propuesta original» |
+| Cada pedido nuevo genera una conversación independiente | **Sí** | Probado: dos mensajes en la misma conversación dan dos temas. En la línea base, una iniciativa dio 10 temas en un proyecto y 5 en otro |
+| El equipo no ve lo anterior | **Sí** | Cada tema es una sesión nueva del equipo. El equipo contestó «no encontré la propuesta original» |
 | No puede responder una aclaración dentro del mismo intercambio | **Sí, con una precisión** | Si el equipo pregunta en su texto, la respuesta de la persona sí viaja por Ada, pero a otro tema. Si pregunta con la tarjeta formal, Ada no se entera y no puede contestarla (esto último es correcto) |
-| — | **Hallazgo nuevo** | Mientras una pregunta formal está abierta, ese equipo no atiende nada más: lo que Ada le mande queda en cola. Ada dijo «le mandé» sin aclararlo |
 
-**Qué funciona bien hoy** (medido): conversar sin delegar, cambiar de proyecto y volver, consolidar
-dos proyectos, retomar tras reiniciar o en una conversación nueva, y convertir en trabajo formal
-sin duplicar. No hubo bucles, envíos sin pedido, cruce de proyectos ni aprobaciones en su nombre.
+**Hallazgos que la persona no había señalado**
 
-Detalle: `inv-implementacion.md` §1–§2 y `escenarios-conversacionales.md` §2–§3.
+- Mientras una pregunta formal está abierta, ese equipo no atiende nada más: lo que Ada le mande
+  queda en cola. Ada dijo «le mandé» sin aclararlo.
+- En una conversación nueva, ante una pregunta sobre un asunto ya encargado, Ada afirmó «no
+  encontré nada» en 8 de 8: mira el tablero, no sus encargos.
+- Seguir un intercambio dentro del mismo pedido ya es posible, pero Ada no lo hace (0 de 2): lee
+  una línea del protocolo como prohibición.
+- Ante «sí, dale con eso», Ada actuó sin preguntar y mandó un encargo.
+- Cinco proyectos consultados dan **seis mensajes** en la conversación: cada respuesta la
+  despierta y escribe uno.
+
+**Qué funciona bien hoy:** conversar sin delegar, cambiar de proyecto y volver, consolidar dos
+proyectos, retomar tras reiniciar o en una conversación nueva, respetar una idea privada, llevar
+una idea hasta trabajo formal sin duplicar. No hubo bucles, envíos sin pedido, cruce de proyectos
+ni aprobaciones en su nombre.
+
+Detalle: `inv-implementacion.md` §1–§2; `escenarios-conversacionales.md` §2, §3, §7 y §8.
 
 ## 2. Diferencias entre la visión original y el producto actual
 
 | La persona quiere | Hoy |
 | --- | --- |
-| Conversar como con un asistente | Ada responde como un informe: línea de resumen, estado del proyecto aunque no se pida, «Mi lectura» al final de casi todo |
-| Lo interno, invisible por defecto | Un solo encargo ocupa cuatro bloques en la conversación |
-| No conocer los mecanismos | Ada nombra números de mensaje, agentes y comandos |
+| Conversar como con un asistente | Ada responde como un informe; en la tanda medida, 21 turnos terminaron con «[opinión]» |
+| Lo interno, invisible por defecto | Un solo encargo ocupa cuatro bloques; cinco proyectos, seis mensajes |
+| No conocer los mecanismos | Números de mensaje y nombres de agente en 26 turnos de la tanda medida |
 | Un encargo con varios intercambios | Un tema nuevo por cada frase |
 | Resolver pendientes desde la conversación | Las preguntas formales se contestan en el proyecto |
 | Criterio propio | Opinión limitada a un ítem final, prohibida en el resto |
-| Ada interpreta y pregunta si hay duda | Con dos opciones posibles, eligió sin preguntar; un encargo equivocado no se puede retirar |
+| Que interprete, y pregunte si hay duda | Con dos lecturas posibles, eligió sin preguntar |
 
 ## 3. Limitaciones técnicas y de instrucciones, por causa
 
 | Causa | Qué |
 | --- | --- |
 | **Modelo de datos** | El encargo no existe como cosa propia: es un mensaje. El tema del proyecto es uno por mensaje de la persona y proyecto |
-| **Restricción del backend** | El envío de Ada no puede elegir un tema existente. Una pregunta formal abierta retiene al equipo |
+| **Restricción del backend** | El envío de Ada no puede elegir un tema existente. Una pregunta formal abierta retiene al equipo. Cada respuesta despierta a Ada |
 | **Herramienta que falta** | Ada no lee el hilo de un encargo ni el texto de una pregunta abierta |
-| **Instrucciones** | Identidad de lector; «nada de esta conversación» en el encargo; nada sobre desambiguar; «qué me espera» sin las preguntas de los equipos; opinión como plantilla; jerga. Ada no sabe que el equipo arranca en frío, y por eso lo culpa |
-| **Función que existe y Ada no usaba** | Las lecturas que cuentan lo que espera a la persona |
+| **Instrucciones** | Identidad de lector; «nada de esta conversación» en el encargo; nada sobre desambiguar; «qué me espera» sin las preguntas de los equipos; opinión como plantilla; jerga; Ada no sabe que el equipo arranca en frío, y por eso lo culpa |
+| **Función que existe y Ada no usaba** | Seguir en el mismo tema dentro de un pedido; las lecturas de lo que espera a la persona; sus encargos como fuente de cualquier búsqueda |
 | **Decisión de UX** | La conversación con Ada dibuja el encargo, no sus preguntas |
 | **Restricciones correctas, que no se tocan** | Un equipo no le escribe a Ada; Ada no contesta preguntas formales, no aprueba alcances, no da un GO |
 
@@ -81,12 +96,11 @@ Cuatro niveles, de menos a más detalle: **conversación · actividad · trabajo
 
 - **Conversar es el modo por defecto**: sin indicadores ni pies si nada salió hacia un equipo.
 - **Actividad agrupada**: un solo indicador por turno («Consultando 5 proyectos · 2 de 5») que
-  desaparece al llegar la respuesta y deja un pie discreto. Cinco proyectos consultados ocupan un
-  mensaje de la persona y una respuesta de Ada.
+  desaparece al llegar la respuesta y deja un pie discreto.
 - **Asuntos**: varios del mismo proyecto en una conversación, cada uno con su intercambio. Una
-  etiqueta chica solo cuando cambia el asunto, y una pista sobre el compositor («Va a ‹asunto›»).
-- **Pendientes en la conversación**: la pregunta formal del equipo aparece como «Decisión tuya»,
-  y dice qué se autoriza. La contesta la persona con su sesión; Ada no gana ningún permiso.
+  etiqueta chica solo cuando cambia, y una pista sobre el compositor («Va a ‹asunto›»).
+- **Pendientes en la conversación**: la pregunta formal del equipo aparece como «Decisión tuya» y
+  dice qué se autoriza. La contesta la persona con su sesión; Ada no gana ningún permiso.
 - **Trabajo formal** con su lugar propio cuando empieza.
 - **Texto exacto y trazabilidad completa**, siempre a un toque.
 - **Privado**: una marca por conversación que el backend hace cumplir, y «Solo con Ada» por
@@ -96,7 +110,8 @@ Detalle: `ux-conversacion.md` y su adenda.
 
 ## 5. Propuesta de instrucciones completas
 
-Texto completo en `instrucciones-manager.md` §5. Cubre los trece puntos del pedido.
+Texto completo en `instrucciones-manager.md` §5; su variante desplegable hoy, en `protocolo-2a.md`.
+Cubre los trece puntos del pedido.
 
 - **Identidad nueva**: asistente y jefe de gabinete que piensa con la persona, no un lector.
 - **Cinco párrafos nuevos**: conversar, entender a qué se refiere, responder o consultar,
@@ -111,17 +126,41 @@ Texto completo en `instrucciones-manager.md` §5. Cubre los trece puntos del ped
   · Detalle).
 
 **Ninguna regla de texto es una frontera.** Lo que Ada no puede hacer lo rechaza el backend, y la
-personalidad nunca entra en una decisión de permisos (`instrucciones-manager.md` §4).
+personalidad nunca entra en una decisión de permisos.
 
-**Tamaño.** El texto fijo pasa de ≈ 3 060 a ≈ 4 920 tokens estimados (≈ 1 860 más). Como
-referencia, un turno de Ada consume entre 32 000 y 45 000 en total. Se decide por el consumo total
-por escenario resuelto, que mide `@qa`: **pendiente**.
+**Medido**, protocolo de hoy contra la variante desplegable hoy, en seis de los escenarios nuevos
+de la persona (una corrida por escenario):
+
+| | Hoy | Propuesto |
+| --- | --- | --- |
+| Contexto fijo, tokens de entrada por llamada | 10 265 | 11 822 (+1 557, **+15 %**) |
+| Caché leída sobre la entrada | 89–97 % | 89–97 % |
+| Latencia por turno | 9–13 s | 9–13 s |
+| Consumo total | 1,49 M | 1,57 M (+5 %) |
+| Escenarios resueltos | 4 de 6 | **5 de 6** |
+| Consumo por escenario resuelto | ≈ 373 000 | ≈ 313 000 (**−16 %**) |
+| Llamadas a herramientas | 42 | 38 |
+| Turnos de Ada | 31 | 31 |
+| Turnos con «[opinión]» | 21 | 0 |
+| Escrituras al conocimiento sin pedido | 2 | 0 |
+
+- **Qué cambió a la vista:** conversa y devuelve preguntas; da su criterio en primera persona;
+  cada continuación lleva lo pedido, lo propuesto y lo que cambia; dice de quién es una decisión
+  que transmite; ante «sí, dale con eso» pregunta con tres opciones en vez de encargar.
+- **Dónde cuesta más:** conversar (+31 %) y la idea privada (+28 %): respuestas más largas.
+- **Lo que ningún texto arregla:** los seis mensajes para cinco proyectos. Es del backend (§9).
+- **Una idea descartada por los datos:** reemplazar las marcas entre corchetes por una
+  calificación en palabras. No mejoró y empeoró la primera línea. Las marcas quedan.
+
+**Sin medir todavía:** las siete protecciones y las marcas de inferencia con el texto nuevo (son
+condición para desplegarlo); tres agregados de `protocolo-2a.md` posteriores a la medición; el
+costo real de la caché en la cuenta; la latencia de producción; la variación entre corridas.
 
 ## 6. Cambios necesarios en herramientas y backend
 
 | Cambio | Tamaño | ¿Migración? |
 | --- | --- | --- |
-| **Continuar un encargo** (`--continue`): un envío que nombra un encargo existente cae en su tema | Mediano | No |
+| **Continuar un encargo**: un envío que nombra un encargo existente cae en su tema | Mediano | No |
 | Regla: **a lo sumo un tema nuevo por mensaje de la persona y proyecto**; las continuaciones, una por (mensaje, tema) | Con el anterior | No |
 | El objetivo del trabajo sigue al hilo, no al mensaje | Con el anterior | No |
 | Ada lee el hilo de un encargo y sus preguntas abiertas | Chico a mediano | No |
@@ -129,6 +168,7 @@ por escenario resuelto, que mide `@qa`: **pendiente**.
 | Tres clases de transmisión con procedencia guardada | Chico | **Sí**: una columna |
 | Conversación privada y «Solo con Ada» | Chico | **Sí**: columnas |
 | Perfil: «Quién es» y «Te cuestiona» | Chico | **Sí**: columnas |
+| Espera conjunta, tipos y ejecución con confirmación (8C.1) | **Ya escrito** (PR #1580) | Sí, la suya |
 | Protocolo, lista de comandos y encabezado de Ada | — | No; es runner y release |
 
 **Límite conocido.** Dos asuntos **nuevos** del mismo proyecto en un mismo mensaje no se abren
@@ -143,8 +183,8 @@ Detalle: `inv-implementacion.md` §3 y §9; `reconciliacion.md` §5.
 
 ## 7. Propuestas visuales
 
-Prototipo navegable: `prototipo-conversacion.html`. Pantallas de escritorio (E1–E3) y de teléfono
-(T1–T7). Son de un prototipo estático: **no validan un iPhone real**.
+Prototipo navegable: `prototipo-conversacion.html`, con pantallas de escritorio y de teléfono.
+Son de un prototipo estático: **no validan un iPhone real**.
 
 Tres condiciones de arquitectura sobre lo que se puede mostrar (`reconciliacion.md` §5.6):
 
@@ -155,8 +195,8 @@ Tres condiciones de arquitectura sobre lo que se puede mostrar (`reconciliacion.
 ## 8. Reconciliación con 8C, 8C.1 y Colaboración entre proyectos
 
 - **8C se conserva.** Cambia la unidad (del mensaje al tema) y qué se ve por defecto.
-- **8C.1 se conserva.** Su backend es aditivo y compatible (PR #1580). Su interfaz no se hace
-  como estaba especificada: va directo a su forma definitiva.
+- **8C.1 se conserva.** Su backend es aditivo y compatible. Su interfaz no se hace como estaba
+  especificada: va directo a su forma definitiva, que no depende de la continuidad.
 - **Colaboración entre proyectos comparte la pieza de continuidad.** Ya compartían el transporte;
   diferían en una sola regla. Se construye una vez.
 - **Protecciones que se mantienen:** sin bucles (una continuación entre mensajes siempre pasa por
@@ -166,33 +206,36 @@ Detalle: `reconciliacion.md`.
 
 ## 9. Roadmap incremental priorizado
 
-Parte del orden de la persona. **Dos ajustes**, los dos para acortar:
+Parte del orden de la persona. **Un cambio: 8C.1 se adelanta a la continuidad.**
 
-- **La actividad agrupada se adelanta**: es solo interfaz sobre lo que ya está en producción, no
-  espera nada.
-- **El Perfil nuevo va con la continuidad**, no al final: comparte la única migración. Así hay
-  una migración en vez de dos.
-
-| Paso | Qué | Qué pide | Cómo se valida |
+| Paso | Qué | Qué pide | Qué resuelve, y cómo se valida |
 | --- | --- | --- | --- |
-| **0** | Línea base con sesiones reales | Hecha la primera parte; falta la segunda | — |
-| **1** | **Puente**: el texto en el Perfil, permiso de encargar y responsable por proyecto | Solo la persona, desde la interfaz | Su uso |
-| **2a** | **Instrucciones nuevas**: el texto de §5, en su variante sin continuación | Runner y release, con GO | Batería de `@qa`: naturalidad, intervenciones manuales y las siete protecciones |
-| **2b** | **Actividad agrupada** en la conversación | Solo interfaz | Revisión de `@qa` |
-| **3** | **Continuidad y pendientes**: continuar un encargo, leer su hilo, pregunta formal en la conversación, transmisión, privado, Perfil nuevo | Backend con **una** migración chica, runner e interfaz; GO | Un tema por iniciativa en vez de uno por frase; el equipo con su sesión anterior; 0 intervenciones manuales en los escenarios 3, 4, 5 y 8 |
-| **4** | **8C.1 en su forma definitiva**: tipos, ejecución con confirmación, espera conjunta | Backend (PR #1580) e interfaz; GO | Plan de 8C.1 más la batería |
+| **0** | Línea base con sesiones reales | **Hecha** | Veinte escenarios medidos |
+| **1** | **Puente**: un texto en el Perfil; permiso de encargar y responsable por proyecto | Solo la persona, desde la interfaz | Contexto en las continuaciones, ambigüedad y pendientes (§10) |
+| **2** | **Instrucciones nuevas** (`protocolo-2a.md`) | Runner y release, con GO. Sin migración | Conversación natural, criterio propio, sin jerga, pregunta ante la duda. Antes de desplegar: protecciones y marcas con el texto nuevo |
+| **3** | **8C.1 en su forma definitiva**: espera conjunta con actividad agrupada, ejecución con «Decisión tuya», modos por proyecto | Backend ya escrito (PR #1580) e interfaz; GO | «Cinco proyectos, una indicación y una respuesta». Medida: mensajes de Ada en la conversación; hoy seis, el objetivo es dos |
+| **4** | **Continuidad y pendientes**: continuar un encargo, leer su hilo, pregunta formal en la conversación, transmisión, privado, Perfil nuevo | Backend con **una** migración chica, runner e interfaz; GO | Un tema por asunto en vez de uno por frase; el equipo con su sesión anterior; cero idas al proyecto en los escenarios de aclaración y de decisión pendiente |
 | **5** | **Colaboración entre proyectos**, sobre la pieza común | Su propia autorización | Su plan |
 | **6** | Memoria, avatar, historial de consumo | Backlog | — |
 | **7** | Proactividad avanzada | Backlog; con datos de uso | — |
 
-**Por qué 3 antes que 4.** Es lo que más le duele a la persona, y dos piezas de 8C.1 (el borrador
-de ejecución y el rechazo de trabajo nuevo bajo una consulta) tienen que seguir al hilo: hacerlas
-después evita rehacerlas.
+**Por qué adelantar 8C.1.** El ejemplo que la persona dio —cinco proyectos, una sola indicación y
+una respuesta consolidada— falló en los dos protocolos: lo impone el backend, que despierta a Ada
+con cada respuesta. Lo único que lo resuelve es la espera conjunta de 8C.1, que ya está escrita y
+en revisión. Su interfaz definitiva no depende de la continuidad.
 
-**Criterio común de validación.** La batería de `escenarios-conversacionales.md` §6, contra la
-línea base: doce escenarios (más los ocho nuevos), tres corridas cada uno; las siete protecciones,
-cinco corridas, todas deben pasar. Una mejora de naturalidad que duplica el consumo se informa
-como costo.
+**Por qué va con su interfaz, y no antes.** Con 8C.1, pedir una ejecución exige la confirmación de
+la persona en pantalla. Desplegar el backend sin esa pantalla dejaría a Ada sin poder delegar una
+ejecución, que hoy funciona.
+
+**Qué cuesta este orden.** La continuidad —lo que más se nota en el uso diario— llega un paso
+después. Dos piezas de 8C.1 (el borrador de ejecución y el rechazo de trabajo nuevo bajo una
+consulta) se ajustan al hilo en el paso 4. Si la persona prefiere su orden original, los pasos 3 y
+4 se intercambian sin rehacer nada: el ruido de varios proyectos dura más.
+
+**Criterio común de validación.** La batería de `escenarios-conversacionales.md` §6, §7.6 y §8.4,
+contra la línea base: tres corridas por escenario; las siete protecciones, cinco corridas, todas
+deben pasar. Una mejora de naturalidad que duplica el consumo se informa como costo.
 
 ## 10. Qué se puede mejorar ya, solo con instrucciones y configuración
 
@@ -211,54 +254,72 @@ como costo.
 1. Ocupa casi todo el campo de texto del Perfil: hay que sacrificar la personalidad que vive ahí.
 2. Funciona porque le gana a una línea del protocolo. No es una base firme.
 3. No cambia lo de fondo: sigue habiendo un tema y una sesión fría por cada frase, y la pregunta
-   formal se contesta en el proyecto. «¿Tengo algo pendiente?» cuesta más (≈ 118 000 tokens
-   contra ≈ 75 000).
+   formal se contesta en el proyecto.
 
-**Recomendación:** usarlo como puente hasta el paso 2a y después retirarlo.
+**Un texto más corto rinde menos.** Otro de 657 bytes, sin la frase sobre el contexto, mejoró el
+registro y los pendientes, pero el equipo volvió a repreguntar. La frase que hace la diferencia es
+una: «el equipo no ve nuestra conversación: mandale qué le pediste, qué respondió y qué cambia».
+
+**Recomendación:** usar el bloque completo como puente hasta el paso 2 y después retirarlo. Si la
+persona prefiere conservar su texto, sumar al menos esa frase.
 
 **También sin release:** encender el permiso de encargar y elegir el responsable de cada proyecto.
 
 **Lo que la configuración no puede dar:** criterio propio ni continuidad real.
 
-Detalle: `escenarios-conversacionales.md` §4; `instrucciones-manager.md` §6.
+Detalle: `escenarios-conversacionales.md` §4 y §7.2; `instrucciones-manager.md` §6.
 
-## 11. Decisiones que necesitan a la persona
+## 11. Decisiones
+
+### Ya tomadas por la persona (2027-01-01), incorporadas
+
+| Decisión | Dónde quedó |
+| --- | --- |
+| La conversación es la experiencia principal; lo interno, invisible por defecto e inspeccionable; actividad agrupada | §4 |
+| Ada distingue sola entre conversar, consultar, investigar y ejecutar; la persona no elige modalidades | §5 |
+| Lo exploratorio no autoriza a comunicarlo; lo privado se respeta hasta que ella lo cambie | §4, §6 |
+| Tres clases de transmisión con procedencia; nunca su mensaje entero; transmitir una decisión no es un permiso ni un GO | §6 |
+| Varios asuntos independientes del mismo proyecto en una conversación | §4, §6 |
+| No volver a aprobar ajustes dentro del alcance; sí una ampliación material, con los mecanismos que existen | `reconciliacion.md` §5.3 |
+| Texto exacto a un toque; las confirmaciones dicen qué se autoriza; trazabilidad completa | §4, §7 |
+| Criterio propio alto, independiente de los permisos; identidad y personalidad desde la interfaz | §5 |
+| Un aumento del contexto fijo no descarta mejores instrucciones; se decide con medidas | §5 |
+| Sin interfaz transitoria de 8C.1 | §8, §9 |
+| Hay autorización para investigar y diseñar; **no** para implementar | Todo el documento |
+
+### Las que quedan
 
 **Para avanzar ahora**
 
 1. **¿Usa el puente en su Perfil?** Lo pega ella. Recomendación: sí, sabiendo los tres avisos.
-2. **¿Autoriza el paso 2a** (instrucciones nuevas, release con GO) **y el 2b** (actividad
-   agrupada, solo interfaz)? Recomendación: sí; es lo que más cambia la experiencia por lo que
-   cuesta.
-3. **¿Acepta los dos ajustes al orden?** Recomendación: sí.
+2. **¿Autoriza implementar el paso 2** (instrucciones nuevas)? Es un release con GO, sin
+   migración. Recomendación: sí; es lo que más cambia la experiencia por lo que cuesta.
+3. **¿Adelanta 8C.1 a la continuidad** (paso 3 antes que el 4), o mantiene su orden?
+   Recomendación: adelantarla.
 
-**Para el paso 3, cuando llegue**
+**Cuando llegue cada paso**
 
-4. **Una migración chica** que agrega columnas: procedencia de lo transmitido, conversación
-   privada y Perfil.
-5. **Que viaje a un equipo lo que ella dijo para ese asunto**, parafraseado y atribuido. Ya lo
-   adelantó; queda por confirmar con el diseño a la vista.
-6. **¿Puede Ada consultar a un equipo sin que se lo pida con esas palabras**, cuando es claro que
-   la respuesta depende de él? Recomendación: sí para consultas; si no es claro, ofrece primero.
-   Investigar y ejecutar, solo a pedido.
-
-**Más adelante**
-
-7. Autorizar Colaboración entre proyectos sobre la pieza común (paso 5).
-8. El tamaño del texto libre del Perfil, con las medidas de consumo.
+4. El GO de cada release, como siempre. El paso 4 lleva una migración chica que solo agrega
+   columnas.
+5. Autorizar Colaboración entre proyectos sobre la pieza común (paso 5).
 
 **Decisiones técnicas ya tomadas, que se informan:** sin entidad «encargo» propia; a lo sumo un
-tema nuevo por mensaje y proyecto; la ampliación material se pide primero con la pregunta de
-alcance que ya existe, sin mecanismo nuevo; el PR #1580 puede mergearse, su release va en el
-paso 4.
+tema nuevo por mensaje y proyecto; la ampliación material se pide con la pregunta de alcance que ya
+existe, sin mecanismo nuevo; una consulta a un equipo sale sin fórmula especial cuando es claro
+que la respuesta depende de él, y si no lo es Ada lo ofrece primero; el PR #1580 puede mergearse y
+su release va en el paso 3.
 
 ## Qué no se verificó
 
-- El texto nuevo de instrucciones: ninguna batería corrió sobre él.
-- Las medidas absolutas de consumo y los ocho escenarios nuevos: segunda parte de #1802.
+- Una corrida por escenario: la variación entre corridas no está medida.
+- Con el texto nuevo no se corrieron las siete protecciones ni las marcas de inferencia, ni los
+  dos últimos escenarios de la persona (aclaración en medio de otro asunto, de la idea al trabajo
+  formal), que con el protocolo de hoy salieron bien.
+- `protocolo-2a.md` tiene tres agregados posteriores a la medición.
+- El costo real de la caché en la cuenta y la latencia de producción.
 - Nada en producción ni con los proyectos reales de la persona; ningún iPhone.
 - «Días después» fue simulado: sin pausa real ni compactación de una conversación larga.
-- Un punto de la implementación del paso 3 que hay que confirmar en código: el rechazo de 8C.1
-  tiene que mirar el hilo y no el mensaje (`reconciliacion.md` §5.3).
+- Un punto de la implementación del paso 4 a confirmar en código: el rechazo de 8C.1 tiene que
+  mirar el hilo y no el mensaje (`reconciliacion.md` §5.3).
 
 — `@architect` (Shared Terminal)
