@@ -236,6 +236,23 @@ body:has(.screen:target) #index { display: none; }
 .note { position: fixed; left: var(--s-3); bottom: var(--s-3); max-width: 272px; font-size: var(--fs-s); color: var(--c-text-2); background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-m); padding: var(--s-2) var(--s-3); line-height: var(--lh-read); }
 .ph-s .note { position: static; margin: var(--s-4); align-self: flex-start; max-width: 26rem; font-size: var(--fs-m); }
 .note b { color: var(--c-text); }
+
+/* ── F3 · privada ── */
+.priv { display: inline-flex; align-items: center; gap: 6px; min-height: 1.5rem; padding: 0 9px; border-radius: var(--radius-m); font-size: var(--fs-s); font-weight: 600; border: 1px dashed var(--c-border-control); color: var(--c-text); white-space: nowrap; }
+.me-cap { align-self: flex-end; margin-top: calc(-1 * var(--s-2)); }
+.mline { align-self: center; font-size: var(--fs-s); color: var(--c-text-2); }
+/* ── Nivel 4: las cuatro procedencias ── */
+.xch { display: flex; flex-direction: column; gap: var(--s-3); }
+.xm { display: flex; flex-direction: column; gap: 4px; padding-left: var(--s-3); border-left: 2px solid var(--c-border); }
+.xm.in { border-left-color: hsl(25 45% 45%); }
+.xm .h { font-size: var(--fs-s); color: var(--c-muted); display: flex; gap: var(--s-2); align-items: center; flex-wrap: wrap; }
+.xm .b { font-size: var(--fs-base); line-height: var(--lh-read); color: var(--c-text); }
+.xm .nb { font-size: var(--fs-s); color: var(--c-text-2); line-height: var(--lh-read); }
+.xnum { font-size: var(--fs-s); font-weight: 600; color: var(--c-text-2); }
+.pv.lit { border-color: var(--c-accent); color: var(--c-accent); }
+.panel { width: 400px; flex: none; border-left: 1px solid var(--c-border); background: var(--c-surface); display: flex; flex-direction: column; min-height: 0; }
+.panel .phd { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-3); min-height: 57px; border-bottom: 1px solid var(--c-border); font-weight: 600; font-size: var(--fs-l); flex: none; }
+.panel .pb { flex: 1; overflow: auto; padding: var(--s-3) var(--s-4); display: flex; flex-direction: column; gap: var(--s-3); }
 </style>
 </head>
 <body>
@@ -254,6 +271,8 @@ body:has(.screen:target) #index { display: none; }
 </ul>
 <h2>Ajustes de lo ya diseñado</h2>
 <ul>
+<li><a href="#d-traza">D8 · El intercambio de un asunto: las cuatro procedencias, lado a lado</a></li>
+<li><a href="#d-private">D9 · Conversación privada y un mensaje «Solo con Ada»</a> · <a href="#p-private">teléfono</a></li>
 <li><a href="#d-which">D7 · Dos asuntos del mismo proyecto: Ada pregunta y no sale nada; el selector abierto</a> · <a href="#p-pick">teléfono</a></li>
 </ul>
 </div>
@@ -460,6 +479,68 @@ body:has(.screen:target) #index { display: none; }
 	</div>
 	<div class="note"><b>Teléfono.</b> Hoja desde abajo; cada opción 52 px. Elegir cierra la hoja y vale solo para el próximo mensaje.</div>
 </section>
+
+
+<section class="screen" id="d-traza">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side-ada"></div>
+		<main class="main">
+			<div data-part="thead-t"></div>
+			<div class="thread" data-part="thread-t"></div>
+			<div data-part="comp-hint"></div>
+		</main>
+		<aside class="panel"><div class="phd"><button class="ibtn" aria-label="Volver a Asuntos">‹</button><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">¿Cuándo sale el exportador de pagos?</span><button class="ibtn" aria-label="Cerrar">×</button></div><div class="pb" data-part="traza"></div></aside>
+	</div>
+	<div class="note"><b>Procedencias.</b> Cada mensaje que salió al equipo lleva una sola marca, forma + palabra, de un dato del backend. Lo que dijiste vos está en tu burbuja, en la conversación.</div>
+</section>
+
+<section class="screen" id="d-private">
+	<div data-part="hdr"></div>
+	<div class="body">
+		<div data-part="side-ada"></div>
+		<main class="main">
+			<div class="thead"><div><div class="ttl">Cobrar por uso</div><div class="sub">con Ada</div></div><span class="priv" title="Privada desde las 15:40 · nada salió desde entonces">Privada</span><span class="sp"></span><button class="ibtn" aria-label="Más">⋯</button></div>
+			<div class="thread" data-part="thread-private"></div>
+			<div class="comp"><div class="ctx"><span class="hint" style="cursor:default"><b>Solo con Ada</b>&nbsp;· conversación privada</span></div><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div>
+		</main>
+	</div>
+	<div class="note"><b>F3 · Privada.</b> La pone y la quita solo la persona, desde «⋯». Se ve en el encabezado y en el compositor; «nada salió» se cuenta con los encargos desde la marca. Arriba, un mensaje «Solo con Ada» de antes de marcarla.</div>
+</section>
+
+<section class="screen ph-s" id="p-private">
+	<div class="phone-frame">
+		<div class="ph-hdr"><button class="ibtn" aria-label="Volver">‹</button><div class="tt"><b>Cobrar por uso</b><span>con Ada · <span class="priv" style="min-height:1.25rem">Privada</span></span></div><button class="ibtn" aria-label="Más">⋯</button></div>
+		<div class="thread" data-part="thread-private"></div>
+		<div class="comp"><div class="ctx"><span class="hint" style="cursor:default;min-height:32px"><b>Solo con Ada</b>&nbsp;· conversación privada</span></div><div class="in"><span aria-hidden="true">+</span><span class="sp">Escribile a Ada…</span><span>➤</span></div></div>
+	</div>
+	<div class="note"><b>Teléfono.</b> «Privada» va en la línea de abajo del título, para no cortarlo. La pista del compositor no abre nada: en una conversación privada no hay a dónde elegir.</div>
+</section>
+
+<template id="t-thread-private">
+	<div class="day">Hoy</div>
+	<div class="me">Antes de contarlo: ¿qué te parece cobrar por uso en vez de abono?</div>
+	<span class="priv me-cap">Solo con Ada</span>
+	<div class="ai"><span class="av ada">A</span><div class="bd"><p>Te cuestiono dos cosas antes de entusiasmarnos: castiga a tus mejores clientes y te obliga a medir algo que hoy no medís.</p></div></div>
+	<div class="mline">Marcaste la conversación privada · 15:40</div>
+	<div class="me">Sigamos con esto acá. ¿Y un plan chico con tope?</div>
+	<div class="ai"><span class="av ada">A</span><div class="bd"><p>Resuelve lo mismo y es bastante más simple. Si querés, lo pensamos con números.</p></div></div>
+</template>
+
+<template id="t-traza">
+	<p class="small t2">Lo que salió en tu nombre, con su procedencia.</p>
+	<div class="xch">
+		<span class="xnum">1 · 12:02 · preguntaste cuándo sale</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv">Redactado por Ada</span></span><span class="b">¿Cuándo sale el exportador de pagos? Fecha estimada y qué falta.</span></div>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv dec-t">Tu decisión, transmitida</span></span><span class="b">Decisión de la persona: los montos van en centavos, como en facturación.</span><span class="nb">Transmite una decisión tuya. No aprueba un alcance ni da un GO.</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> preguntó · 12:09</span><span class="b">¿Los montos del CSV van con decimales o en centavos?</span></div>
+		<span class="xnum">2 · 12:15 · sin un mensaje tuyo</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv auto">Sin consultarte</span></span><span class="b">En centavos, enteros y sin separador: la persona lo pidió así para este exportador.</span><span class="nb">Es información de Ada, no una decisión tuya ni una aprobación. 1.ª de 2 seguidas.</span></div>
+		<div class="xm in"><span class="h"><span class="aname arq">Plataforma web</span> respondió · 12:31</span><span class="b">Listo para el jueves. Falta probarlo con un mes de datos reales.</span></div>
+		<span class="xnum">3 · 12:44 · pediste pasar tus palabras</span>
+		<div class="xm"><span class="h"><span class="aname ada">Ada</span> al equipo <span class="pv lit">Tu texto literal</span></span><span class="b">Publicalo el jueves.<br>Texto de la persona, transmitido a su pedido: «Prefiero que salga el jueves y lo probamos en vivo.»</span><span class="nb">Tus palabras, tal cual. No aprueban un alcance ni dan un GO.</span></div>
+	</div>
+</template>
 
 <!-- ═════════════ Piezas ═════════════ -->
 <template id="t-hdr"><header class="hdr"><button class="ibtn" aria-label="Menú">≡</button><span class="brand">Shared Terminal</span><span class="sp"></span><button class="ibtn" aria-label="Pendientes (2)">▤<span class="n">2</span></button></header></template>
@@ -694,7 +775,7 @@ const fill = (root) => {
 		if (!t) continue;
 		const frag = t.content.cloneNode(true);
 		fill(frag);
-		if (["thread", "pf", "db", "shb"].some((c) => slot.classList.contains(c)) || slot.classList.contains("menu")) slot.append(frag);
+		if (["thread", "pf", "db", "shb", "pb"].some((c) => slot.classList.contains(c)) || slot.classList.contains("menu")) slot.append(frag);
 		else slot.replaceWith(frag);
 	}
 };

@@ -31,8 +31,14 @@ Ningún iPhone: eso lo valida la persona.
    línea del pedido de Ada (§4.1); con dos asuntos en juego no sale nada y el selector es la forma
    de elegir con datos (§4.3); **la pregunta formal deja de ser un recuadro dentro del mensaje de
    Ada** y pasa a ser un bloque «Decisión tuya» con los controles de la pregunta (§5).
-5. **Perfil:** alcanza con la adenda §5, con tres precisiones (§6).
-6. **Pido a `@architect`** cuatro datos chicos y una línea de protocolo (§8).
+5. **Procedencias (F2):** cuatro marcas, forma + palabra, en el intercambio; en la conversación, tu
+   burbuja, el pie y la línea «sin consultarte» (§6).
+6. **Privada y «Solo con Ada» (F3):** la marca la pone y la quita solo la persona; «nada salió» se
+   cuenta con datos y dice la excepción cuando la hay (§7).
+7. **Perfil:** alcanza con la adenda §5, con tres precisiones (§8).
+8. **Pido a `@architect`** cuatro datos chicos y una línea de protocolo (§10).
+9. **Legibilidad:** nada de lectura por debajo de `--fs-s`; lo que se autoriza o se lee entero, en
+   `--fs-base`; en el teléfono ayudas a `--fs-m`; contrastes de los tokens, ≥ 4,5:1.
 
 ---
 
@@ -72,7 +78,7 @@ de clientes (login, pagos, exportaciones).»
 `--c-surface` con borde, `role="group"` nombrada por su título:
 
 - Título: «**Propuesta del responsable**» (`--fs-s` 600 `--c-text-2`). Sin nombre ni fecha: la
-  columna no los guarda (§8, punto 4).
+  columna no los guarda (§10, punto 4).
 - El texto, entero, `--fs-base` `--c-text`, con `textContent`. Es texto de un agente que ya pasó por
   `redactSecrets` **[C, spec §6.2]**.
 - Nota fija: «‹Ada› no la ve hasta que la uses.» Lo impone el backend: la propuesta nunca sale por
@@ -152,11 +158,11 @@ de Pendientes, en el de la fila de Ada y en el de «Requiere tu decisión» (spe
 | Parte | Texto | De dónde sale |
 | --- | --- | --- |
 | Marco y sello | Borde 2 px `--c-warn`, sello ✓, «**Decisión tuya**» | código |
-| Subtítulo | «Autorizar una ejecución · **Plataforma web** › ‹título del asunto›»; sin hilo (asunto nuevo): «Autorizar una ejecución · **Plataforma web** · asunto nuevo» | `projectName`; el título, de un dato que pido (§8.1) |
+| Subtítulo | «Autorizar una ejecución · **Plataforma web** › ‹título del asunto›»; sin hilo (asunto nuevo): «Autorizar una ejecución · **Plataforma web** · asunto nuevo» | `projectName`; el título, de un dato que pido (§10.1) |
 | Qué autorizás | «Que Plataforma web haga lo que dice este texto.» | código + `projectName` |
 | No incluye | «Aprobar su alcance: si el equipo abre un objetivo, lo aprobás vos en Plataforma web.» | código |
 | Texto exacto | Rótulo «Texto exacto que saldrá»; el cuerpo entero, caja hundida, `--fs-base`, nunca plegado | `draft.body` |
-| Marca de procedencia | Junto al rótulo, solo si aplica: «Incluye tu decisión, transmitida» (borde punteado) o «Incluye tu texto literal» (borde de acento) | `provenance` del borrador (§8.1) |
+| Marca de procedencia | Junto al rótulo, solo si aplica: «Incluye tu decisión, transmitida» (borde punteado) o «Incluye tu texto literal» (borde de acento) | `provenance` del borrador (§10.1) |
 | Botones | «Autorizar y enviar» (`.btn.primary`) · «Descartar» (`.btn`) | — |
 | Pie | «Lo autorizás vos y queda a tu nombre. Vence mañana a las 12:48.» | `expiresAt` |
 
@@ -188,7 +194,7 @@ de Pendientes, en el de la fila de Ada y en el de «Requiere tu decisión» (spe
 | Código | Razón |
 | --- | --- |
 | `conversation-archived`, con T archivada | «No se envió: archivaste esta conversación.» (como hoy) |
-| `conversation-archived`, con T sin archivar (se archivó el asunto, spec §5.1) | «No se envió: el asunto se archivó en Plataforma web. Pedile a ‹Ada› que lo mande de nuevo.» La interfaz sabe si T está archivada; mejor un código propio (§8.2) |
+| `conversation-archived`, con T sin archivar (se archivó el asunto, spec §5.1) | «No se envió: el asunto se archivó en Plataforma web. Pedile a ‹Ada› que lo mande de nuevo.» La interfaz sabe si T está archivada; mejor un código propio (§10.2) |
 | `manager-already-sent` | «No se envió: ya le mandaste un pedido a ese asunto desde este mensaje.» |
 | `manager-thread-cap` | «No se envió: ese asunto ya recibió demasiados pedidos hoy. Probá mañana.» |
 | `no-lead` | «No se envió: Plataforma web no tiene responsable. Elegilo en sus ajustes ›» **[H]**: que la confirmación lo devuelva |
@@ -280,7 +286,7 @@ cambia de asunto respecto del mensaje anterior. **Se precisa de dónde sale** (c
 **Cambia respecto del prototipo.** El prototipo usaba nombres cortos y limpios («Login con
 passkeys»). El título real es la **primera línea del pedido de Ada** (`originTitle`, spec §3.4): «¿Cuándo
 sale el exportador de pagos?», «Login con passkeys: fecha y qué falta». Así se ve en el prototipo
-nuevo. Se lee, pero como pregunta, y puede ser larga. Pido una línea de protocolo (§8.5) para que la
+nuevo. Se lee, pero como pregunta, y puede ser larga. Pido una línea de protocolo (§10.5) para que la
 primera línea de un asunto nuevo funcione como título; la interfaz no lo inventa ni lo resume.
 
 ### 4.2 La pista «Va a ‹asunto›» y el selector
@@ -379,7 +385,76 @@ mismo componente. Teléfono: opciones y botones de 44 px, «Responder» a lo anc
 
 ---
 
-## 6. Perfil (F5)
+## 6. Las procedencias, lado a lado (F2)
+
+![Escritorio: el intercambio de un asunto con las cuatro marcas](https://raw.githubusercontent.com/gatof81/shared-terminal/059d5e2679a9910c7c12f144712b6b213d8162c3/ux-continuidad/d-traza.png)
+
+Extiende la adenda §4 con la cuarta clase. **Cada mensaje que salió a un equipo lleva una sola marca**,
+de `provenance` (un dato que pone el backend), nunca del texto de Ada:
+
+| Quién habla | En la conversación (nivel 1) | En el intercambio (nivel 4) |
+| --- | --- | --- |
+| **La persona** | Su burbuja, como siempre. No viaja a nadie si Ada no la cita | No aparece como mensaje al equipo; sí la frase que motivó cada intercambio («1 · 12:02 · preguntaste cuándo sale») |
+| **Ada, redactado por ella** (`NULL`) | Pie «Le escribió a **Plataforma web** · 12:02 ▾» | «Redactado por Ada»: borde lleno, neutro |
+| **Ada transmite tu decisión** (`decision`) | Pie «Le pasó **tu decisión** a Plataforma web · 12:11 ▾» | «Tu decisión, transmitida»: borde de rayas. Debajo, fijo: «Transmite una decisión tuya. No aprueba un alcance ni da un GO.» |
+| **Ada transmite tus palabras** (`literal`) | Pie «Le pasó **tus palabras** a Plataforma web · 12:44 ▾» | «Tu texto literal»: borde y texto de acento. El bloque fijo que agrega el backend («Texto de la persona, transmitido a su pedido: «…»») se ve tal cual. Debajo: «Tus palabras, tal cual. No aprueban un alcance ni dan un GO.» |
+| **Ada sin consultarte** (`auto`) | **Su línea propia** (§3), no un pie | «Sin consultarte»: borde de puntos, más grueso. Debajo: «Es información de Ada, no una decisión tuya ni una aprobación. 1.ª de 2 seguidas.» |
+
+- **Por qué es inequívoco.** Forma y palabra distintas en las cuatro (no solo color, COL-3); en la
+  conversación, la autónoma es la única que aparece **sin** un mensaje tuyo arriba y con una línea
+  propia. Ninguna tiene marco ámbar, sello ni botones: eso es solo de «Decisión tuya», lo único que
+  acciona una aprobación.
+- **El pie cambia de voz** respecto de la adenda («Le pasé tu decisión», en primera persona de Ada):
+  pasa a la tercera persona de ux-8c1 §2 («Le escribió a», «Le pasó tu decisión a»), porque es la
+  interfaz la que habla, desde un dato. Con clases mezcladas en un mismo pie, manda la más fuerte
+  (`literal` > `decision` > redactado).
+- «reenviado» (un `--again`) sigue como en la adenda: solo en el nivel 4.
+- **El panel por asunto** es el de la adenda (E1): «Te espera» arriba (preguntas y borradores, con su
+  número), después los asuntos por proyecto con la palabra de `threads[].state` y su `lastAt`
+  («respondió · 12:31», «sin novedades hace 5 días»), y «Ver ›» al intercambio. Sale entero de
+  `threads` y `questions`; nada lo resume un modelo.
+
+## 7. Conversación privada y «Solo con Ada» (F3)
+
+![Escritorio: conversación privada con un mensaje «Solo con Ada» de antes](https://raw.githubusercontent.com/gatof81/shared-terminal/059d5e2679a9910c7c12f144712b6b213d8162c3/ux-continuidad/d-private.png)
+
+La adenda §3 sigue, con el cambio de la spec §15.2: **la marca la pone y la quita solo la persona**.
+Ada no tiene botón ni atajo: si se lo pedís, te dice dónde está.
+
+**Poner y quitar.** «⋯» del encabezado → «**Hacer privada**» / «**Dejar de ser privada**».
+
+- Poner: sin confirmación (es el sentido seguro). Deja en el hilo la línea de sistema «Marcaste la
+  conversación privada · 15:40», de `private_at`.
+- Quitar: confirmación simple (CMP-14), con texto honesto: «¿Dejar de ser privada? Desde tu próximo
+  mensaje, Ada puede volver a escribirles a los equipos desde acá, y puede usar lo que conversaron.»
+  Botones «Dejar de ser privada» · «Cancelar». Deja «Dejó de ser privada · 16:05». **No** dice que lo
+  anterior queda a salvo: Ada lee toda la conversación, y eso no lo impide ningún dato.
+- Error al guardar: toast con «Reintentar» (el resultado no está a la vista) y la marca no cambia.
+- Con la credencial de Ada la ruta da 403; la interfaz no tiene nada que mostrar de eso.
+
+**Dónde se ve la marca** (dos lugares quietos, nada por mensaje):
+
+- **Encabezado:** chip «Privada» con borde de rayas (`--c-text`, no ámbar). En el teléfono va en la
+  línea de abajo del título («con Ada · Privada») para no cortarlo. Su `title` y nombre accesible:
+  «Privada desde las 15:40 · nada salió desde entonces».
+- **Compositor:** la pista pasa a «**Solo con Ada** · conversación privada», quieta: no abre el
+  selector, porque no hay a dónde elegir.
+
+**«Nada salió» sale de un dato**: los encargos de T con fecha posterior a `private_at`. Si hay uno —
+un borrador escrito antes de la marca y autorizado después, que la spec §8.1 permite— el texto no
+miente: «Privada desde las 15:40 · salió 1 ejecución que autorizaste». Lo que ya estaba en curso al
+marcarla sigue y su respuesta vuelve (spec §13.1): se ve en su renglón, como siempre.
+
+**«Solo con Ada» en un mensaje** (`thread_choice = none`, elegido en el selector, §4.2): debajo de la
+burbuja de la persona, alineado a la derecha, el mismo chip de rayas «Solo con Ada». Es garantía de
+ese mensaje: el backend rechaza todo lo que salga bajo él. Queda también al recargar (se guarda).
+
+**Lo que no es garantía y no se dibuja como tal:** una idea que la persona pide no compartir en una
+conversación sin marca. Es comportamiento de Ada: sin chip, sin «nada salió» (adenda §3).
+
+![Teléfono: privada, con «Privada» bajo el título](https://raw.githubusercontent.com/gatof81/shared-terminal/059d5e2679a9910c7c12f144712b6b213d8162c3/ux-continuidad/p-private.png)
+
+## 8. Perfil (F5)
 
 Alcanza con la adenda §5. Tres precisiones contra la spec §9:
 
@@ -399,7 +474,7 @@ adenda, no de la spec §9: quedan fuera de F5 salvo que `@architect` los sume. S
 
 ---
 
-## 7. Las tres condiciones (spec §11, `reconciliacion.md` §5.6), pantalla por pantalla
+## 9. Las tres condiciones (spec §11, `reconciliacion.md` §5.6), pantalla por pantalla
 
 1. **Lo que dice un control de autorización sale del código o de un dato.**
 2. **La etiqueta de asunto, solo de un dato.**
@@ -414,15 +489,17 @@ adenda, no de la spec §9: quedan fuera de F5 salvo que `@architect` los sume. S
 | D5 Conversación | ✔ La pregunta: marco y pie de código, texto del equipo sin cambios, controles de la tarjeta | ✔ Etiquetas de `thread.title`; ninguna de un mensaje que solo conversa | ✔ No muestra «privada» |
 | D6 Sin consultarte | ✔ La línea sale de `provenance = auto`, no del texto de Ada; «no es una decisión tuya» y el tope los impone el backend | ✔ El proyecto, del encargo | ✔ En T privada o «Solo con Ada» no hay línea porque no hay envío |
 | D7 Lista corta y selector | ✔ El selector no autoriza; elige el hilo del mensaje (`thread_choice`) | ✔ Los asuntos del selector salen de `threads`; la pregunta de Ada es conversación, no etiqueta | ✔ «Solo con Ada» se muestra como garantía porque `none` la impone. Ninguna otra opción la promete |
+| D8 Procedencias | ✔ Cada marca sale de `provenance`; las líneas fijas de debajo son código | ✔ El título del panel, de `thread.title` | — |
+| D9 Privada | ✔ «Nada salió» se cuenta con los encargos desde `private_at` y dice la excepción | — | ✔ El chip y la pista solo con `private_at`; «Solo con Ada» solo con `thread_choice = none`. Una idea privada sin marca no muestra nada |
 | Perfil | ✔ «No le da permisos» y «No encarga nada que no le pidas»: barreras de §12 | — | — |
 
-**Donde no se cumpliría, lo evito:** la adenda decía «Ada (o ella misma) marca la conversación
-privada»; con la decisión 2 de la spec §15, la marca la pone **solo la persona** («⋯ › Privada»). F3
-sigue la adenda §3 con ese cambio: sin botón que Ada acerque para ponerla.
+**Donde no se cumplía, lo corrijo:** la adenda decía «Ada (o ella misma) marca la conversación
+privada» y ponía «nada salió» en un pie del mensaje de Ada; con la spec §15.2 la marca es solo de la
+persona, y «nada salió» va en el encabezado, contado con datos (§7).
 
 ---
 
-## 8. Lo que pido a `@architect` (datos chicos; no cambian la migración)
+## 10. Lo que pido a `@architect` (datos chicos; no cambian la migración)
 
 1. **`POST /inbox` → `drafts[]`**: además de lo de `DraftView`, el título del hilo (`thread: {title} |
    null`), el título y el id de T, y `provenance`. Sin el título, el subtítulo dice solo el proyecto.
@@ -439,13 +516,13 @@ Todo lo demás sale de campos de la spec §11: `thread {id,title}`, `provenance`
 `threads[].state|lastAt`, `questions`, `private`, `purpose`, `purposeProposal`, `hasLead`,
 `identity`, `challenge`, `initiative`.
 
-## 9. Qué reviso en F1–F5
+## 11. Qué reviso en F1–F5
 
 Capturas de escritorio y teléfono de cada pantalla con los mismos estados; teclado (Tab y Enter en la
 línea autónoma, flechas en el selector, Escape); 320 px sin nada recortado salvo la pista; lector de
 pantalla en la línea autónoma y en los bloques. El iPhone real lo valida la persona.
 
-## 10. Qué no se verificó
+## 12. Qué no se verificó
 
 - **Nada de esto se vio en la app**: no hay backend ni interfaz de la continuidad. Las capturas son del
   prototipo estático en Chromium de escritorio (1280×800 y 360×800), no de WebKit ni de un iPhone.
