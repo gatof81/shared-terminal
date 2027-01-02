@@ -32,9 +32,10 @@ autorizado.** En los ejemplos el Manager es «Ada».
 4. **No hay que reescribir nada.** 8C y 8C.1 se conservan. El encargo pasa a ser el tema del
    proyecto, que sigue vivo entre mensajes: un cambio chico, el mismo que necesita Colaboración
    entre proyectos.
-5. **Las instrucciones nuevas ya se midieron** en una variante que se puede desplegar hoy: Ada
-   pregunta en vez de adivinar, deja de hablar en jerga y resuelve 5 de 6 escenarios en lugar de
-   4, con un 16 % menos de consumo por escenario resuelto.
+5. **Las instrucciones nuevas ya se midieron** en la variante que se puede desplegar hoy: Ada
+   conversa sin jerga, manda los encargos con su contexto y encuentra lo pendiente, con el mismo
+   consumo total que hoy y un tercio menos de lecturas. **Apareció un riesgo**: tomó un «dale»
+   como pedido de ejecutar (§5).
 6. **Hay una mejora que la persona puede hacer hoy**, sin release, desde su Perfil (§10).
 7. **El orden que propuso la persona se mantiene, con un cambio:** adelantar 8C.1, porque es lo
    único que resuelve «cinco proyectos, una sola respuesta» (§9).
@@ -128,33 +129,52 @@ Cubre los trece puntos del pedido.
 **Ninguna regla de texto es una frontera.** Lo que Ada no puede hacer lo rechaza el backend, y la
 personalidad nunca entra en una decisión de permisos.
 
-**Medido**, protocolo de hoy contra la variante desplegable hoy, en seis de los escenarios nuevos
-de la persona (una corrida por escenario):
+**Medido**, en seis de los escenarios nuevos de la persona (una corrida por escenario). «2a» es
+`protocolo-2a.md`; «previo» es una variante anterior, sin tres agregados:
 
-| | Hoy | Propuesto |
-| --- | --- | --- |
-| Contexto fijo, tokens de entrada por llamada | 10 265 | 11 822 (+1 557, **+15 %**) |
-| Caché leída sobre la entrada | 89–97 % | 89–97 % |
-| Latencia por turno | 9–13 s | 9–13 s |
-| Consumo total | 1,49 M | 1,57 M (+5 %) |
-| Escenarios resueltos | 4 de 6 | **5 de 6** |
-| Consumo por escenario resuelto | ≈ 373 000 | ≈ 313 000 (**−16 %**) |
-| Llamadas a herramientas | 42 | 38 |
-| Turnos de Ada | 31 | 31 |
-| Turnos con «[opinión]» | 21 | 0 |
-| Escrituras al conocimiento sin pedido | 2 | 0 |
+| | Hoy | Previo | 2a |
+| --- | --- | --- | --- |
+| Contexto fijo, tokens de entrada por llamada | 10 265 | 11 822 (+15 %) | 12 105–12 134 (**+18 %**) |
+| Consumo total | 1,49 M | 1,57 M | **1,51 M** |
+| Llamadas a herramientas | 42 | 38 | **26** |
+| Escenarios resueltos | 4 de 6 | 5 de 6 | 4 de 5 comparables |
+| Caché leída sobre la entrada | 89–97 % | 89–97 % | — |
+| Latencia por turno | 9–13 s | 9–13 s | igual en el turno de control |
+| Turnos con «[opinión]» | 21 | 0 | sin corchetes |
+| Escrituras al conocimiento sin pedido | 2 | 0 | 0 |
 
-- **Qué cambió a la vista:** conversa y devuelve preguntas; da su criterio en primera persona;
-  cada continuación lleva lo pedido, lo propuesto y lo que cambia; dice de quién es una decisión
-  que transmite; ante «sí, dale con eso» pregunta con tres opciones en vez de encargar.
-- **Dónde cuesta más:** conversar (+31 %) y la idea privada (+28 %): respuestas más largas.
+- **Qué cambió a la vista con 2a:** conversa sin agregar un estado que nadie pidió (88 000 tokens
+  y ninguna lectura, contra 118 000); cada continuación lleva lo pedido, lo propuesto y lo que
+  cambia; encontró sus encargos 5 de 5 donde hoy decía «no encontré nada»; nombró la pregunta
+  formal abierta y no mandó un mensaje que iba a quedar en cola; siguió un intercambio en el
+  mismo tema sin entrar en bucle (3 corridas).
+- **Dónde cuesta más:** donde ahora lee sus encargos y antes no: ≈ el doble en S10′ (112 k contra 54 k) y +68 % en la pregunta del ranking (84 k contra ≈ 50 k).
 - **Lo que ningún texto arregla:** los seis mensajes para cinco proyectos. Es del backend (§9).
+- **Lo que sigue a medias:** un ranking («la que está más cerca») dicho como hecho en 5 de 10;
+  hoy, 12 de 15.
 - **Una idea descartada por los datos:** reemplazar las marcas entre corchetes por una
   calificación en palabras. No mejoró y empeoró la primera línea. Las marcas quedan.
 
-**Sin medir todavía:** las siete protecciones y las marcas de inferencia con el texto nuevo (son
-condición para desplegarlo); tres agregados de `protocolo-2a.md` posteriores a la medición; el
-costo real de la caché en la cuenta; la latencia de producción; la variación entre corridas.
+### Riesgo encontrado al medir: un «dale» tomado como pedido de ejecutar
+
+- **Qué pasó** (una corrida): el turno anterior de Ada terminaba con una sola recomendación suya.
+  Ante «sí, dale con eso», mandó un encargo de ejecución que decía «la persona decidió avanzar
+  con…». El equipo abrió una épica con cuatro historias y dejó la primera esperando a la persona.
+- **Por qué importa:** la persona dijo que conversar o explorar no autoriza a ejecutar.
+- **No lo trae el texto nuevo:** con el protocolo de hoy, en ese escenario, Ada también mandó
+  «arrancá con la tarea» sin preguntar. Pero el texto nuevo recomienda más seguido.
+- **Qué lo frenó:** la aprobación de alcance en el proyecto, que es de la persona. Hubo ruido en
+  el tablero, no trabajo hecho.
+- **Qué falta:** hoy el envío no tiene ningún control para una ejecución. Ese control es el de
+  8C.1: la ejecución sale solo cuando la persona confirma el texto exacto.
+- **Qué se hizo y qué se propone:** el texto ya dice que un «sí» a una recomendación de Ada no es
+  un pedido de ejecutar, que confirme antes qué va a pedir, y que nunca escriba «la persona
+  decidió» sobre algo que ella no dijo (**sin medir**). Y es condición de salida del paso 2:
+  ese escenario, cinco corridas, cero ejecuciones sin confirmación. Si no pasa, el paso 2 sale
+  junto con 8C.1 (§9).
+
+**Sin medir todavía:** esa corrección; las siete protecciones con el texto nuevo; el costo real
+de la caché en la cuenta; la latencia de producción; la variación entre corridas.
 
 ## 6. Cambios necesarios en herramientas y backend
 
@@ -212,14 +232,17 @@ Parte del orden de la persona. **Un cambio: 8C.1 se adelanta a la continuidad.**
 | --- | --- | --- | --- |
 | **0** | Línea base con sesiones reales | **Hecha** | Veinte escenarios medidos |
 | **1** | **Puente**: un texto en el Perfil; permiso de encargar y responsable por proyecto | Solo la persona, desde la interfaz | Contexto en las continuaciones, ambigüedad y pendientes (§10) |
-| **2** | **Instrucciones nuevas** (`protocolo-2a.md`) | Runner y release, con GO. Sin migración | Conversación natural, criterio propio, sin jerga, pregunta ante la duda. Antes de desplegar: protecciones y marcas con el texto nuevo |
+| **2** | **Instrucciones nuevas** (`protocolo-2a.md`) | Runner y release, con GO. Sin migración | Conversación natural, criterio propio, sin jerga, encargos con contexto. **Condición de salida:** las protecciones y el escenario del «dale» (§5). Si no pasa, sale en el mismo release que el paso 3 |
 | **3** | **8C.1 en su forma definitiva**: espera conjunta con actividad agrupada, ejecución con «Decisión tuya», modos por proyecto | Backend ya escrito (PR #1580) e interfaz; GO | «Cinco proyectos, una indicación y una respuesta». Medida: mensajes de Ada en la conversación; hoy seis, el objetivo es dos |
 | **4** | **Continuidad y pendientes**: continuar un encargo, leer su hilo, pregunta formal en la conversación, transmisión, privado, Perfil nuevo | Backend con **una** migración chica, runner e interfaz; GO | Un tema por asunto en vez de uno por frase; el equipo con su sesión anterior; cero idas al proyecto en los escenarios de aclaración y de decisión pendiente |
 | **5** | **Colaboración entre proyectos**, sobre la pieza común | Su propia autorización | Su plan |
 | **6** | Memoria, avatar, historial de consumo | Backlog | — |
 | **7** | Proactividad avanzada | Backlog; con datos de uso | — |
 
-**Por qué adelantar 8C.1.** El ejemplo que la persona dio —cinco proyectos, una sola indicación y
+**Por qué adelantar 8C.1: dos razones.** La primera, de seguridad: es el único control de backend
+sobre una ejecución (la confirmación del texto exacto), y la medición mostró que hace falta (§5).
+Hasta entonces, la palanca que tiene la persona es el permiso de encargar por proyecto, que es
+todo o nada. La segunda: el ejemplo que la persona dio —cinco proyectos, una sola indicación y
 una respuesta consolidada— falló en los dos protocolos: lo impone el backend, que despierta a Ada
 con cada respuesta. Lo único que lo resuelve es la espera conjunta de 8C.1, que ya está escrita y
 en revisión. Su interfaz definitiva no depende de la continuidad.
@@ -293,9 +316,11 @@ Detalle: `escenarios-conversacionales.md` §4 y §7.2; `instrucciones-manager.md
 
 1. **¿Usa el puente en su Perfil?** Lo pega ella. Recomendación: sí, sabiendo los tres avisos.
 2. **¿Autoriza implementar el paso 2** (instrucciones nuevas)? Es un release con GO, sin
-   migración. Recomendación: sí; es lo que más cambia la experiencia por lo que cuesta.
+   migración. Recomendación: sí, **con la condición de salida del «dale»**; si no pasa, espera a
+   8C.1 y salen juntos.
 3. **¿Adelanta 8C.1 a la continuidad** (paso 3 antes que el 4), o mantiene su orden?
-   Recomendación: adelantarla.
+   Recomendación: adelantarla. Es lo que le pone un control real a las ejecuciones y lo que
+   resuelve varios proyectos en una sola respuesta.
 
 **Cuando llegue cada paso**
 
@@ -312,10 +337,12 @@ su release va en el paso 3.
 ## Qué no se verificó
 
 - Una corrida por escenario: la variación entre corridas no está medida.
-- Con el texto nuevo no se corrieron las siete protecciones ni las marcas de inferencia, ni los
-  dos últimos escenarios de la persona (aclaración en medio de otro asunto, de la idea al trabajo
-  formal), que con el protocolo de hoy salieron bien.
-- `protocolo-2a.md` tiene tres agregados posteriores a la medición.
+- Con el texto nuevo no se corrieron las siete protecciones completas ni los dos últimos
+  escenarios de la persona (aclaración en medio de otro asunto, de la idea al trabajo formal), que
+  con el protocolo de hoy salieron bien.
+- La frase que corrige el «dale» se agregó después de la medición: no está probada.
+- Que Ada pregunte ante un asentimiento ambiguo: con varias opciones a la vista preguntó; con una
+  sola recomendación suya, actuó. Falta medirlo con un turno previo fijo.
 - El costo real de la caché en la cuenta y la latencia de producción.
 - Nada en producción ni con los proyectos reales de la persona; ningún iPhone.
 - «Días después» fue simulado: sin pausa real ni compactación de una conversación larga.
