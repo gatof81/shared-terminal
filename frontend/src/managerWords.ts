@@ -8,11 +8,26 @@ import type { AgentMemoryFile } from "./api.js";
 import { managerLabel } from "./personalSpace.js";
 import { errorText } from "./ui.js";
 
-/** `couldSend`: it had «Puede encargarle trabajo» on — back on the list, it starts off (8C §4.10). */
+/** `couldSend`: it was past «Solo lee» — back on the list, it starts there (8C.1 §2.3). */
 export const REMOVED_TEXT = (name: string, couldSend = false) =>
 	`Quitaste ${name}. Desde ahora ${managerLabel()} no puede leerlo. No olvida lo que ya leyó: puede seguir en sus conversaciones y en su memoria, y aparecer en una respuesta.${
-		couldSend ? ' Si lo volvés a agregar, "Puede encargarle trabajo" empieza apagado.' : ""
+		couldSend ? ' Si lo volvés a agregar, empieza en "Solo lee".' : ""
 	}`;
+
+/**
+ * «Qué le puede encargar» (8C.1 §9.1, criterio 2383 §4): the three modes as
+ * the backend codes them. Their help promises no more than what the backend
+ * refuses (a goal and a new work under a consulta); the rest is the header's.
+ */
+export const MODE_WORDS: ReadonlyArray<[0 | 2 | 3, string]> = [
+	[0, "Solo lee"],
+	[2, "Consulta y pide propuestas"],
+	[3, "También encarga ejecución, con tu confirmación"],
+];
+export const MODE_HELP = [
+	"«Consulta y pide propuestas»: el equipo recibe el pedido como consulta: no puede abrir un objetivo ni un trabajo nuevo por él. Que no implemente por otra vía se lo pide el encabezado.",
+	"«También encarga ejecución»: además puede pedirle que haga algo, pero el pedido no sale hasta que lo autorices en la conversación.",
+] as const;
 
 export const resetContextText = () =>
 	`${managerLabel()} empieza cada conversación sin recordar lo conversado.\n\nSe conserva: tus conversaciones, su memoria y lo que anotó.`;
@@ -336,12 +351,14 @@ export const ACCESS_CAN = [
 	"Leer los proyectos que marcaste arriba: sus tareas, temas, conocimiento e historial.",
 	"Anotar en su propio espacio lo que te sirve recordar.",
 	"Recordar lo que le decís sobre cómo preferís las cosas.",
-	"Encargarle trabajo a un proyecto que marcaste con «Puede encargarle trabajo», solo cuando vos se lo pedís: ves el texto exacto que manda.",
+	"Encargarle consultas y pedidos de propuesta a un proyecto que habilitaste, solo cuando vos se lo pedís: ves el texto exacto que manda.",
+	"Pedirle que haga algo, solo en un proyecto con «También encarga ejecución» y después de que lo autorices.",
 	`Avisarte por su cuenta, solo si lo encendiste en ${ACCESS_NOTICES_LINK}`,
 ] as const;
 export const ACCESS_CANNOT = [
 	"Escribir en un proyecto, salvo el encargo que le pediste.",
 	"Encargar algo por su cuenta, ni darle a un agente una tarea, un trabajo o un archivo.",
+	"Mandar un pedido de ejecución sin tu autorización.",
 	"Leer secretos.",
 	"Leer un proyecto que no marcaste.",
 	"Cambiar sus propios permisos, su nombre o su personalidad.",

@@ -102,13 +102,15 @@ test.describe("Manager · its pages (8B.1-b §2)", () => {
 			"Leer los proyectos que marcaste arriba: sus tareas, temas, conocimiento e historial.",
 			"Anotar en su propio espacio lo que te sirve recordar.",
 			"Recordar lo que le decís sobre cómo preferís las cosas.",
-			"Encargarle trabajo a un proyecto que marcaste con «Puede encargarle trabajo», solo cuando vos se lo pedís: ves el texto exacto que manda.",
+			"Encargarle consultas y pedidos de propuesta a un proyecto que habilitaste, solo cuando vos se lo pedís: ves el texto exacto que manda.",
+			"Pedirle que haga algo, solo en un proyecto con «También encarga ejecución» y después de que lo autorices.",
 			"Avisarte por su cuenta, solo si lo encendiste en Avisos ›",
 		]);
 		const cannot = page.getByRole("region", { name: "Qué no puede hacer" });
 		await expect(cannot.getByRole("listitem")).toHaveText([
 			"Escribir en un proyecto, salvo el encargo que le pediste.",
 			"Encargar algo por su cuenta, ni darle a un agente una tarea, un trabajo o un archivo.",
+			"Mandar un pedido de ejecución sin tu autorización.",
 			"Leer secretos.",
 			"Leer un proyecto que no marcaste.",
 			"Cambiar sus propios permisos, su nombre o su personalidad.",

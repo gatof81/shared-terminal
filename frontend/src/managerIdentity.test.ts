@@ -105,7 +105,7 @@ describe("[opinión] (§4.2)", () => {
 		expect(items[1]!.textContent).toBe(
 			"opinión Si respondés #43 hoy, puede estar el viernes. — opinión de Ada, no un dato registrado",
 		);
-		expect(box.querySelector(".mgr-prov-count")?.textContent).toBe("1 fuente");
+		expect(box.querySelector(".mgr-prov-btn")?.textContent).toBe("Leyó 1 fuente ▾");
 		expect(box.querySelector(".mgr-prov-block")?.textContent).toBe("Fuentes: PR #40");
 	});
 });

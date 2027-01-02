@@ -18,12 +18,14 @@
 // failure is said inside the dialog, which stays open.
 
 import { openManagerDraft } from "./acpConversation.js";
+import { saveErrorText } from "./acpModel.js";
 import { effortRow, modelRow, onAgentSaved } from "./acpSettings.js";
 import { acpAgentsList, onAcpAgentsRead, readAcpAgents } from "./acpStatusFeed.js";
 import {
 	type AcpAgentInfo,
 	type AcpConversation,
 	type AcpManager,
+	type AcpManagerMode,
 	type AgentMemory,
 	type AgentMemoryFile,
 	acpAgentMemory,
@@ -63,6 +65,8 @@ import {
 	isStale,
 	MEMORY_GROUP_ORDER,
 	MEMORY_LEAD,
+	MODE_HELP,
+	MODE_WORDS,
 	memoryDate,
 	memoryDeleted,
 	memoryDeleteFailed,
@@ -126,6 +130,10 @@ let headerInPage = true;
 let savingProjects = false;
 let projectsError = "";
 let removed: { projectId: string; name: string; couldSend: boolean } | null = null;
+/** «Qué le puede encargar»: chosen and not saved yet, the last saved, a field's failure. */
+const modeDraft = new Map<string, AcpManagerMode>();
+let modeSaid: string | null = null;
+let modeError: { projectId: string; text: string; fresh: boolean } | null = null;
 
 /** Memoria: its native memory and what it noted, each read on its own. */
 type Load = "loading" | "ready" | "error";
@@ -175,6 +183,9 @@ export function managerPage(page: ManagerPage): HTMLElement {
 	if (changed) {
 		removed = null;
 		projectsError = "";
+		modeDraft.clear();
+		modeSaid = null;
+		modeError = null;
 		resetSaid = "";
 		// Leaving Memoria for another page sends what was waiting to be deleted.
 		if (page !== "memory") leaveMemory();
@@ -201,6 +212,9 @@ export function suspendManagerPage(): void {
 	readGen++;
 	removed = null;
 	projectsError = "";
+	modeDraft.clear();
+	modeSaid = null;
+	modeError = null;
 	resetSaid = "";
 }
 
@@ -380,20 +394,9 @@ function projectsSection(authorised: AcpManager["projects"]): HTMLElement {
 		box.addEventListener("change", () => void toggleProject(p.projectId, p.name, box.checked));
 		row.append(box, el("span", "mp-project-name", p.name));
 		list.append(row);
-		// Asking is a permission of its own (8C §4.10), only on a project it reads.
+		// What it may ask is a permission of its own (8C.1 §2.3), only on a project it reads.
 		const read = allowed.get(p.projectId);
-		if (read) {
-			const sendRow = el("label", "mp-project-send");
-			const send = el("input");
-			send.type = "checkbox";
-			send.checked = read.canSend;
-			send.disabled = savingProjects;
-			send.dataset.ctl = `send:${p.projectId}`;
-			send.setAttribute("aria-describedby", "mp-set-send-help");
-			send.addEventListener("change", () => void toggleSend(p.projectId, p.name, send.checked));
-			sendRow.append(send, el("span", undefined, "Puede encargarle trabajo"));
-			list.append(sendRow);
-		}
+		if (read) list.append(modeField(p.projectId, p.name, read.mode));
 		if (removed?.projectId === p.projectId) list.append(removedNote(removed));
 	}
 	if (live.length === 0)
@@ -401,17 +404,14 @@ function projectsSection(authorised: AcpManager["projects"]): HTMLElement {
 	const error = el("p", "acp-set-error", projectsError);
 	error.hidden = projectsError === "";
 	if (projectsError) error.setAttribute("role", "alert");
-	const sendHelp = el(
-		"p",
-		"pset-help",
-		'Con "Puede encargarle trabajo", le escribe al equipo en tu nombre. Ves el texto exacto en la conversación.',
-	);
-	sendHelp.id = "mp-set-send-help";
+	const modeHelp = el("div", "mp-mode-help");
+	modeHelp.id = "mp-set-mode-help";
+	for (const line of MODE_HELP) modeHelp.append(el("p", "pset-help", line));
 	return section(
 		"Proyectos",
 		"mp-set-projects-h",
 		el("p", "pset-help", "Lee sus tareas, temas, conocimiento e historial."),
-		sendHelp,
+		modeHelp,
 		list,
 		error,
 	);
@@ -446,11 +446,11 @@ function removedNote(r: { projectId: string; name: string; couldSend: boolean })
 async function toggleProject(projectId: string, name: string, on: boolean): Promise<void> {
 	const info = managerInfo();
 	if (!info) return;
-	const couldSend = info.projects.some((p) => p.projectId === projectId && p.canSend);
+	const couldSend = info.projects.some((p) => p.projectId === projectId && p.mode > 0);
 	await saveProjects(
 		(p) => p.projectId !== projectId,
 		on ? projectId : null,
-		null,
+		{},
 		() => {
 			if (on && removed?.projectId === projectId) removed = null;
 			if (!on) removed = { projectId, name, couldSend };
@@ -461,14 +461,80 @@ async function toggleProject(projectId: string, name: string, on: boolean): Prom
 	);
 }
 
-/** «Puede encargarle trabajo» changed: the same whole-list write, `sendProjectIds` with it or without. */
-async function toggleSend(projectId: string, name: string, on: boolean): Promise<void> {
+/**
+ * «Qué le puede encargar» under a project it reads (CMP-16): a `select` with
+ * its own «Guardar», shown only when the value changed; no confirmation —
+ * lowering it is the safe way (what was queued fails, T says so). A value
+ * chosen and not saved survives a repaint; a failure is said under the field.
+ */
+function modeField(projectId: string, name: string, mode: AcpManagerMode): HTMLElement {
+	const box = el("div", "mp-mode");
+	const id = `mp-mode-${projectId}`;
+	const label = el("label", "mp-mode-label", "Qué le puede encargar");
+	label.htmlFor = id;
+	const select = el("select", "mp-mode-select");
+	select.id = id;
+	select.dataset.ctl = `mode:${projectId}`;
+	for (const [v, text] of MODE_WORDS) select.append(new Option(text, String(v)));
+	select.value = String(modeDraft.get(projectId) ?? mode);
+	select.disabled = savingProjects;
+	const save = button("Guardar", "btn sm", () => {
+		void saveMode(projectId, name, Number(select.value) as AcpManagerMode);
+	});
+	save.dataset.ctl = `mode-save:${projectId}`;
+	save.hidden = select.value === String(mode);
+	save.disabled = savingProjects;
+	const row = el("div", "mp-mode-row");
+	row.append(select, save);
+	const said = el("p", "mp-mode-said", modeSaid === projectId ? "Guardado" : "");
+	said.setAttribute("role", "status");
+	const err = modeError?.projectId === projectId ? modeError : null;
+	const error = el("p", "acp-set-error", err?.text ?? "");
+	error.id = `${id}-error`;
+	error.hidden = !err;
+	// An alert only for the failure that just happened (CMP-16): a repaint keeps the words.
+	if (err?.fresh) {
+		error.setAttribute("role", "alert");
+		err.fresh = false;
+	}
+	select.setAttribute(
+		"aria-describedby",
+		err ? `${error.id} mp-set-mode-help` : "mp-set-mode-help",
+	);
+	select.addEventListener("change", () => {
+		const v = Number(select.value) as AcpManagerMode;
+		if (v === mode) modeDraft.delete(projectId);
+		else modeDraft.set(projectId, v);
+		save.hidden = v === mode;
+		if (modeError?.projectId === projectId) modeError = null;
+		error.hidden = true;
+		said.textContent = "";
+	});
+	box.append(label, row, said, error);
+	return box;
+}
+
+/** «Guardar» of a project's mode: the same whole-list write, with `modes` naming it. */
+async function saveMode(projectId: string, name: string, mode: AcpManagerMode): Promise<void> {
+	modeSaid = null;
+	if (modeError?.projectId === projectId) modeError = null;
 	await saveProjects(
 		() => true,
 		null,
-		{ projectId, on },
-		() => {},
-		`No se pudo cambiar el permiso de encargar a ${name}. Probá de nuevo.`,
+		{ [projectId]: mode },
+		() => {
+			modeDraft.delete(projectId);
+			modeSaid = projectId;
+		},
+		"",
+		(err) => {
+			modeDraft.delete(projectId);
+			modeError = {
+				projectId,
+				text: saveErrorText(`lo que le puede encargar a ${name}`, err),
+				fresh: true,
+			};
+		},
 	);
 }
 
@@ -480,9 +546,10 @@ async function toggleSend(projectId: string, name: string, on: boolean): Promise
 async function saveProjects(
 	keep: (p: AcpManager["projects"][number]) => boolean,
 	add: string | null,
-	send: { projectId: string; on: boolean } | null,
+	modes: Record<string, AcpManagerMode>,
 	done: () => void,
 	failed: string,
+	fieldFailed?: (err: unknown) => void,
 ): Promise<void> {
 	if (savingProjects) return;
 	const info = managerInfo();
@@ -493,20 +560,19 @@ async function saveProjects(
 	const kept = info.projects.filter((p) => live.has(p.projectId) && keep(p));
 	const next = kept.map((p) => p.projectId);
 	if (add) next.push(add);
-	const sending = kept
-		.filter((p) => (send?.projectId === p.projectId ? send.on : p.canSend))
-		.map((p) => p.projectId);
 	render();
 	try {
-		const r = await acpSetManagerProjects(next, sending);
+		const r = await acpSetManagerProjects(next, modes);
 		done();
 		patchManagerInfo({ projects: r.projects });
 	} catch (err) {
 		const e = err as { code?: string };
-		projectsError =
-			e.code === "project-not-found"
-				? "Un proyecto de la lista ya no está: se volvió a leer. No se guardó nada."
-				: failed;
+		if (fieldFailed && e.code !== "project-not-found") fieldFailed(err);
+		else
+			projectsError =
+				e.code === "project-not-found"
+					? "Un proyecto de la lista ya no está: se volvió a leer. No se guardó nada."
+					: failed;
 		if (e.code === "project-not-found")
 			window.dispatchEvent(new CustomEvent("st:projects-changed"));
 		void readManagerInfo();

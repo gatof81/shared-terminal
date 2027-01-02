@@ -198,12 +198,26 @@
   gap: var(--s-1) var(--s-3);
   margin-top: var(--s-2);
 }
+/* The answer's one foot (8C.1, criterio 2383 §2): as quiet as the time, the project in --c-text. */
 .mgr-prov-btn {
   min-height: 2rem;
-}
-.mgr-prov-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
   font-size: var(--fs-s);
   color: var(--c-muted);
+  text-align: start;
+  cursor: pointer;
+}
+.mgr-prov-btn strong {
+  font-weight: 600;
+  color: var(--c-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .mgr-prov-btn:hover {
+    color: var(--c-text-2);
+  }
 }
 /* Unfolded: a sunk block (DEC-21). */
 .mgr-prov-block {
@@ -344,8 +358,7 @@
   display: flex;
   flex-direction: column;
 }
-.mp-project,
-.mp-project-send {
+.mp-project {
   display: flex;
   align-items: center;
   gap: var(--s-2);
@@ -354,8 +367,7 @@
   color: var(--c-text);
   cursor: pointer;
 }
-.mp-project input,
-.mp-project-send input {
+.mp-project input {
   flex: none;
   width: 1.1rem;
   height: 1.1rem;
@@ -363,8 +375,7 @@
   accent-color: var(--c-accent);
 }
 @media (pointer: coarse) {
-  .mp-project,
-  .mp-project-send {
+  .mp-project {
     min-height: 44px;
   }
 }
@@ -1110,13 +1121,312 @@ p.mp-access-foot {
     min-height: 44px;
   }
 }
-/* «Puede encargarle trabajo» (8C, adenda §1): under its project, in at the name's level. */
-.mp-project-send {
-  margin-left: calc(1.1rem + var(--s-2));
+/* «Qué le puede encargar» (8C.1, criterio 2383 §4): under its project, in at the name's level (CMP-16). */
+.mp-mode {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  margin: 0 0 var(--s-2) calc(1.1rem + var(--s-2));
+}
+.mp-mode-label {
+  font-size: var(--fs-s);
+  color: var(--c-text-2);
+}
+.mp-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.mp-mode-select {
+  max-width: 100%;
+}
+.mp-mode-said {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.mp-mode-said:empty {
+  display: none;
+}
+.mp-mode-help .pset-help {
+  margin-block: 0 var(--s-1);
+}
+@media (pointer: coarse) {
+  .mp-mode-select {
+    width: 100%;
+    min-height: 44px;
+    font-size: var(--fs-base);
+  }
+  .mp-mode-row .btn {
+    min-height: 44px;
+  }
+}
+
+/* ── The turn's activity (8C.1, criterio 2383 §1) ─────────────────────────
+   One live line per person's message under its last answer: folded, a row
+   of --c-surface-2; open, a row per project (CMP-11), each opening what went
+   out. Never cut: at 320 px it takes two lines. */
+.mgr-act {
+  margin-top: var(--s-2);
+}
+/* As wide as the answer above it (acp-chat.css .acp-bubble), not the thread. */
+@media (min-width: 769px) {
+  .mgr-act,
+  .mgr-decision-box {
+    max-width: min(85%, 46rem);
+  }
+}
+.mgr-act-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: var(--c-surface-2);
+  font: inherit;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+  text-align: start;
+  cursor: pointer;
+}
+.mgr-act-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mgr-act-text .chip {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.mgr-act-text strong {
+  font-weight: 600;
+  color: var(--c-text);
+}
+.mgr-act-warn {
+  color: var(--c-warn);
+  font-weight: 600;
+}
+.mgr-act-caret {
+  flex: none;
+}
+@media (pointer: coarse) {
+  .mgr-act-row {
+    min-height: 44px;
+  }
+}
+.mgr-act-list {
+  margin-top: var(--s-1);
   font-size: var(--fs-s);
 }
-/* «Encargos:» in «Cómo llegó a esto» (8C, criterio §2). */
-.mgr-prov-encargos {
-  margin: 0 0 var(--s-2);
-  padding-left: 1.1rem;
+.mgr-act-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mgr-act-item + .mgr-act-item {
+  border-top: 1px solid var(--c-border);
+}
+.mgr-act-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+  text-align: start;
+}
+button.mgr-act-head {
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+@media (pointer: coarse) {
+  button.mgr-act-head {
+    min-height: 44px;
+  }
+}
+.mgr-act-proj {
+  font-weight: 600;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+.mgr-act-state.is-warn {
+  color: var(--c-warn);
+  font-weight: 600;
+}
+.mgr-act-time {
+  font-variant-numeric: tabular-nums;
+}
+/* A phone: the project on its line, the kind, state and time under it. */
+@media (max-width: 480px) {
+  .mgr-act-head {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .mgr-act-proj {
+    grid-column: 1 / -1;
+  }
+}
+.mgr-act-item > .mgr-act-link,
+.mgr-act-item > .acp-rs-note {
+  display: block;
+  margin: 0 10px 6px;
+}
+.mgr-act-link {
+  font-size: var(--fs-s);
+}
+@media (pointer: coarse) {
+  .mgr-act-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+.mgr-act-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding: 0 10px 10px;
+}
+.mgr-act-detail > .acp-encargo-text,
+.mgr-act-detail > .acp-nested,
+.mgr-act-detail > .acp-details {
+  align-self: stretch;
+}
+.mgr-act-label {
+  margin: 0;
+  font-weight: 600;
+  color: var(--c-text-2);
+}
+.mgr-act-muted {
+  margin: 0;
+  color: var(--c-muted);
+}
+.mgr-act-tech p {
+  margin: 0 0 var(--s-1);
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+.mgr-act-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+  padding: 6px 10px;
+  border-top: 1px solid var(--c-border);
+  color: var(--c-muted);
+}
+@media (max-width: 480px) {
+  .mgr-act-foot .btn {
+    flex-basis: 100%;
+    min-height: 44px;
+  }
+}
+@media (pointer: coarse) {
+  .mgr-act-detail .btn {
+    min-height: 44px;
+  }
+}
+
+/* ── «Decisión tuya» (8C.1, criterio 2383 §3) ───────────────────────────
+   Not a message of the Manager: a block of its own in the draft's place, a
+   2 px --c-warn frame and a round seal with the word (shape + word, COL-3). */
+.mgr-decision-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  border: 2px solid var(--c-warn);
+  border-radius: var(--radius-m);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+.mgr-decision-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.mgr-decision-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--c-warn);
+  border-radius: 50%;
+  color: var(--c-warn);
+  font-size: var(--fs-s);
+  font-weight: 700;
+}
+.mgr-decision-title {
+  font-size: var(--fs-m);
+  font-weight: 600;
+}
+.mgr-decision-sub {
+  margin: 0;
+  font-size: var(--fs-m);
+  color: var(--c-text-2);
+}
+.mgr-decision-sub strong {
+  color: var(--c-text);
+}
+.mgr-decision-terms {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-1) var(--s-3);
+  margin: 0;
+  font-size: var(--fs-s);
+}
+.mgr-decision-terms dt {
+  font-weight: 600;
+  color: var(--c-text-2);
+}
+.mgr-decision-terms dd {
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .mgr-decision-terms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mgr-decision-terms dd + dt {
+    margin-top: var(--s-1);
+  }
+}
+.mgr-decision-box > .acp-encargo-text {
+  margin-top: 0;
+}
+.mgr-decision-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+@media (pointer: coarse) {
+  .mgr-decision-acts .btn {
+    min-height: 44px;
+  }
+}
+@media (max-width: 480px) {
+  .mgr-decision-acts .btn {
+    flex: 1 1 100%;
+  }
+}
+.mgr-decision-foot {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-muted);
+}
+.mgr-decision-refused {
+  margin: 0;
+  font-size: var(--fs-s);
+  color: var(--c-err-text);
 }
