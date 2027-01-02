@@ -9,7 +9,7 @@ este criterio **reemplaza** a los de 2311/2314 (tarjetas con etiqueta en el hilo
 la adenda de experiencia ([`revision/ux-conversacion-adenda.md`](./revision/ux-conversacion-adenda.md)
 §1, §6, §7): lo que pasa entre Ada y los equipos se agrupa en un renglón y se abre a pedido.
 
-**Qué no toma.** Nada que dependa de la continuidad por asunto (paso 3 en adelante): etiqueta de
+**Qué no toma.** Nada que dependa de la continuidad por asunto (paso 4 en adelante): etiqueta de
 asunto, pista «Va a…», panel ◔, procedencias, «Privada». La espera conjunta y el borrador siguen
 naciendo de un mensaje de la persona. Todo lo que muestra un control de autorización sale del código
 o de un dato del PR #1580 ([`reconciliacion.md`](./revision/reconciliacion.md) §5.6), nunca de texto
@@ -147,7 +147,7 @@ en palabras en `--c-err-text` (`role="alert"`), pierde «Autorizar y enviar» y 
 | `chain-budget` / `manager-too-many` | «No se envió: este mensaje ya tiene demasiados pedidos en curso.» |
 
 Con espera conjunta, un borrador vivo del pedido cuenta en el renglón del §1: «· 1 sin autorizar».
-Sin contador en la barra ni en Pendientes (eso es del paso 3).
+Sin contador en la barra ni en Pendientes (eso es del paso 4).
 
 ## 4. Modos por proyecto (Ajustes de Ada → Proyectos)
 
