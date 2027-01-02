@@ -413,7 +413,10 @@ test.describe("Manager · a phone's touch targets", () => {
 	test("MOB-4 · its links and actions are 44 px tall", async ({ app, page }) => {
 		test.skip(!app.mobile, "a phone");
 		const tall = async (name: string, role: "button" | "link" = "button") => {
-			const box = await page.getByRole(role, { name, exact: true }).boundingBox();
+			const target = page.getByRole(role, { name, exact: true });
+			// boundingBox() does not wait: right after a goto the page may not be drawn yet.
+			await expect(target).toBeVisible();
+			const box = await target.boundingBox();
 			expect(box?.height ?? 0, name).toBeGreaterThanOrEqual(44);
 		};
 		await app.login("alice", "#/manager/access");

@@ -663,16 +663,29 @@ test.describe("visual", () => {
 
 	// 8C.1 (#1780, ux-8c1 §8): the turn's activity open with a project
 	// open and a team waiting for the person; «Decisión tuya» live under it.
-	test("Manager: the turn's activity open, and «Decisión tuya»", async ({ app, backend, page }) => {
+	// One shot per test: a first mismatch would hide the second one's.
+	const encargosT = async (
+		app: { login: (u: "alice", h?: string) => Promise<void> },
+		backend: MockBackend,
+	) => {
 		backend.enableManager();
 		backend.enableJoint({ awaiting: true });
 		backend.enableDraftOn();
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.encargos}`);
+	};
+	test("Manager: the turn's activity open", async ({ app, backend, page }) => {
+		await encargosT(app, backend);
 		await page.locator(".mgr-act-row").click();
 		await page.locator("button.mgr-act-head").nth(1).click();
 		await expect(page.locator(".mgr-act-detail")).toBeVisible();
 		await page.locator(".mgr-act").scrollIntoViewIfNeeded();
 		await shot(page, "manager-activity");
+	});
+	test("Manager: «Decisión tuya»", async ({ app, backend, page }) => {
+		await encargosT(app, backend);
+		await page.locator(".mgr-act-row").click();
+		await page.locator("button.mgr-act-head").nth(1).click();
+		await expect(page.locator(".mgr-act-detail")).toBeVisible();
 		await page.locator(".mgr-decision-box").scrollIntoViewIfNeeded();
 		await shot(page, "manager-decision");
 	});
