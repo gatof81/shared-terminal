@@ -33,7 +33,8 @@ Rutas: `01` = `ops/kit/bin/01-preflight.sh`, `04` = `ops/kit/bin/04-deploy.sh`, 
      [medido].
   5. La persona tiene que estar dos veces, separadas por ~1 h 40 min: el OK y la confirmación del backup.
 - **Recomendación: no reestructurar nada para esta línea.** Tres cambios chicos del kit y uno del
-  procedimiento sacan los frenos 1 a 3 sin tocar ninguna garantía de recuperación. El release seguiría
+  procedimiento sacan los frenos 1 a 3. Uno de ellos (la foto de sesiones en el deploy) cambia un detalle
+  de la recuperación y por eso va con una condición y una decisión tuya (§3, B2). El release seguiría
   durando ~1 h 55 min [estimado], pero sin que nadie tenga que parar más que esos ~21 s.
 - **Bajar de ahí exige acelerar el backup** (medir primero dónde se van los 43 min) **o aceptar una garantía
   menor** (desplegar antes de que la copia externa esté probada). Lo segundo no lo recomiendo.
@@ -88,8 +89,10 @@ Las tres migran. Todo [medido] salvo lo que diga otra cosa.
   o un proceso principal [código, `04:106-107`, `:184`], y 05 compara contra esa misma foto, incluida la
   cantidad de sesiones y la lista de agentes [código, `ops/kit/bin/05-verify.sh:63-74`, `:120-127`].
   - En R54 pasaron ~2 h 25 min entre una y otro [medido].
-  - Una negativa de 04 por esto es un FAIL, y un FAIL cierra el pedido: backup y copia al NAS se repiten
-    [inferido, de `04:106` y `docs/DEPLOYMENT.md:268-269`; @ops puede confirmarlo o negarlo con un registro].
+  - Una negativa de 04 por esto es un FAIL (`stop` sale con 1) y st-ops cierra el pedido como fallido
+    [código, `04:106-107`, `ops/lib/checks.sh:56-59`, `common.sh:26`, `ops/st-ops/lib/st-ops-lib.sh:465`].
+    Rehacerlo es proponer de nuevo: preflight, backup, copia al NAS y prueba de restauración, ~2 h de host
+    como en R54 [medido].
 - **Los rehechos.** R52: un laboratorio descartado, un pedido cancelado tras la prueba de restauración (~1 h
   40 min de host repetidos). R53: un pedido cerrado por datos incompletos y 5 h 30 min hasta re-proponer; la
   aceptación no corrió. R54: nada [medido].
@@ -149,13 +152,16 @@ modo. La separación es la de L2 §3.
 
 ## 3. Mejoras sin reestructurar
 
-Ordenadas por lo que destraban y por riesgo. Ninguna de los grupos A y B toca la recuperación.
+Ordenadas por lo que destraban y por riesgo. El grupo A no toca la recuperación; del grupo B, solo B2, y
+dice cómo.
 
 ### Grupo A · Ya decidido o ya en `main`
 
 - **A1. Copia al NAS y prueba de restauración en paralelo** (#1728, PR #1579).
-  - Gana ~19 min de ventana [estimado: la prueba deja de sumarse; los dos leen el mismo disco, puede ser
-    menos]. Hoy en serie: 73–75 min de backup OK al inicio de 03 [medido].
+  - Gana ~20 min de ventana: lo que dura la prueba de restauración, que deja de sumarse [estimado; los dos
+    leen el mismo disco, puede ser menos].
+  - Hoy en R54: del fin del backup al inicio de 03 pasaron 61,5 min (cierre de 02 5,5 + copia al NAS 56,0),
+    y la prueba de restauración corrió después, ~20 min [medido].
   - Riesgo: bajo. Falta instalar el kit y medir (#1796).
 - **A2. Compresión más rápida del backup** (#1730, PR #1574, en producción desde R54).
   - El backup nocturno bajó 15 % con la copia incluida [medido, por @qa]. El backup de R54 todavía lo hizo
@@ -173,16 +179,31 @@ Ordenadas por lo que destraban y por riesgo. Ninguna de los grupos A y B toca la
   - Gana: más de 2 h de equipos frenados por release, desde la próxima.
   - Riesgo: ninguno sobre los datos. Con agentes trabajando es más probable que 04 tenga que esperar turnos
     (ver B3).
-  - Cambia: un párrafo de `ops/README.md`.
+  - Cambia: un párrafo de `ops/README.md` **y las instrucciones del operador**, que escribió la persona y
+    no están en el repo: según @ops, dicen que durante un preflight o un deploy no le pide trabajo a otro
+    agente [dicho por @ops; no las leí]. Cambiarlas es cosa de la persona (decisión 1).
 - **B2. Tomar la foto al empezar 04, no en 01.** Mover el bloque de fotos (`01:182-214`) al principio de 04,
-  antes de ordenar la pausa; 03 compara contra una foto propia, como ya hace el rollback
-  [código, `ops/kit/bin/rollback.sh:116-137`].
+  antes de ordenar la pausa. 03 (la prueba de vuelta atrás) hoy comprueba contra la foto de 01 que su ensayo
+  no tocó ninguna sesión [código, `ops/kit/bin/03-rollback-proof.sh:70-71`]; pasaría a tomar su propia foto
+  antes y después, como ya hace `rollback.sh` [código, `ops/kit/bin/rollback.sh:116-137`].
   - Gana: desaparece la ventana de ~2 h 25 min en la que crear una sesión o abrir Claude en un panel tumba
     el release. No acorta el release.
   - Qué se conserva: la prueba de que el deploy no tocó ninguna sesión, proceso, panel ni runner (05 compara
     igual, contra una foto de segundos antes del reinicio en lugar de horas).
-  - Qué se pierde: el aviso de que algo cambió entre el preflight y el deploy. Eso no lo causa el deploy.
+  - **Qué pierde la recuperación** (hallazgo de @ops en la revisión). Hoy la foto de 01 y la negativa de 04
+    garantizan que las sesiones que hay al reiniciar son las mismas que entraron al backup, porque 02 corre
+    después de 01. Con la foto en 04, una sesión creada entre el backup y el deploy (~1 h 40 min) existe en
+    producción y no en el backup previo. Si hubiera que restaurar ese backup, esa sesión se pierde entera,
+    fila y estado, no solo lo escrito desde el backup [inferido]. Qué pasa con su carpeta en disco al
+    restaurar no lo verifiqué [sin verificar].
+    - Cuándo importa: solo si se restaura el backup previo, que es el camino de una migración destructiva o
+      incompatible; la vuelta atrás normal es solo de código y no restaura nada
+      [código, `docs/DEPLOYMENT.md:295-300`].
+    - Salida barata (propuesta por @ops): 04 lista, como información, las sesiones que no están en el
+      manifiesto del backup, y `ROLLBACK.md` dice qué pasa con ellas si se restaura.
+  - También se pierde el aviso de que algo cambió entre el preflight y el deploy. Eso no lo causa el deploy.
   - Riesgo: medio-bajo. Toca 04, el único paso que cambia producción; va con tests del kit.
+  - **Recomendación: B2 condicionada a esa salida**, no sola. Es decisión de la persona (decisión 3).
 - **B3. El preflight informa; no frena por lo que 04 vuelve a comprobar.** 01 lista mensajes en curso, execs
   y sesiones recientes sin negarse. Sigue negándose por lo que afecta al paso siguiente: un backup en curso
   o la ventana del nocturno, y una recreación sin resolver.
@@ -191,8 +212,15 @@ Ordenadas por lo que destraban y por riesgo. Ninguna de los grupos A y B toca la
   - Gana: la espera tipo R52 (1 h 58 min) antes de empezar.
   - Costo, sin suavizar: la espera se muda a 04. Bajo la pausa, los agentes no toman trabajo nuevo mientras
     terminan los turnos en curso, hasta `CLAIM_DRAIN_SECONDS` (600 en el ejemplo del repo; el valor del host
-    no lo verifiqué). Si no terminan, 04 da ocupado y se reintenta, con el backup ya hecho. Un turno largo
-    puede costar 10 min de pausa y un reintento.
+    no lo verifiqué). Si no terminan, 04 da ocupado; eso no cierra el pedido, el paso vuelve a «no corrido»
+    [código, `ops/st-ops/lib/st-ops-lib.sh:416-436`].
+  - **Peor caso real, con el procedimiento del operador** (repite el paso a los 5 min, tope de 3 por paso):
+    tres intentos de hasta 10 min de pausa cada uno, o sea **~30 min de agentes sin tomar trabajo nuevo
+    repartidos en ~45 min**. Después el release queda parado, con el backup y la copia externa ya hechos,
+    esperando [dicho por @ops, de su procedimiento; la cuenta es con el 600 del ejemplo].
+  - **Parte de B3: un drenaje más corto en 04, de 120 a 180 s.** Con 180 s el peor caso baja a ~9 min de
+    pausa repartidos en ~20 min [estimado]. El costo es que 04 dé ocupado más seguido con turnos largos. El
+    valor vive en la configuración del host, así que lo fija la persona.
   - Riesgo: bajo para los datos; medio para la previsibilidad hasta tener C1.
 - **B4. Build e inspección de la imagen antes de ordenar la pausa.**
   - Gana: la pausa baja de ~21 s a ~5–8 s [estimado].
@@ -220,8 +248,10 @@ Ordenadas por lo que destraban y por riesgo. Ninguna de los grupos A y B toca la
     no acorta la copia al NAS.
   - Riesgo: bajo si el formato y la restauración no cambian.
 - **C3. Por qué restaurar un solo workspace desde el NAS lleva ~20 min** (más que copiar todo, 12 min
-  [medido]). Puede que verifique el backup entero otra vez [sin verificar]. Solo investigación; si hay
-  trabajo repetido, son hasta ~15 min de la copia al NAS [estimado].
+  [medido]). En R54 el workspace restaurado era una parte chica del total, del orden de una trigésima, y
+  aun así tardó 20,5 min [medido, registro de 02b leído por @ops]. Por proporción, el tiempo no viene de ese
+  workspace: apunta a que se recorre el backup entero [inferido]. Solo investigación; si hay trabajo
+  repetido, son hasta ~15 min de la copia al NAS [estimado].
 - **C4. Reglas de compatibilidad de migraciones** (código viejo sobre esquema nuevo):
   1. Solo agregar: tablas, columnas con valor por defecto o que admiten nulo, índices.
   2. Ningún trigger, restricción ni `NOT NULL` nuevo que rechace lo que escribe la imagen anterior.
@@ -290,6 +320,10 @@ Garantías de recuperación actuales y qué mejora las pondría en riesgo:
    B3 y C1 cambian qué mira la puerta: por eso C1 pide laboratorio.
 7. **El deploy no toca sesiones, procesos de Claude, paneles ni runners, probado antes y después.** B2 lo
    conserva con una foto más cercana al reinicio.
+   - **Y, de la misma foto: las sesiones que hay al reiniciar son las que entraron al backup.** B2 la
+     debilita: una sesión creada entre el backup y el deploy no estaría en el backup previo y se perdería
+     entera si hubiera que restaurarlo [inferido]. Por eso B2 va solo con el listado en 04 y el texto en
+     `ROLLBACK.md`, y con decisión de la persona.
 8. **La vuelta atrás nunca es automática salvo con evidencia y un OK propio de la persona.** Nada la toca.
 9. **El laboratorio antes del OK.** Nada lo toca: cuesta ~70 min de host y operador, no frena a nadie.
 
@@ -306,14 +340,14 @@ Para un release que migra y sale limpio. Lo de hoy es [medido]; el resto, [estim
 |---|---|---|---|
 | Hoy (R53, R54) | 2 h 8 – 2 h 35 | 21 s de pausa, ~2 h 25 sin poder crear sesiones, y toda la cadena si se aplica el aviso de ventana | 2, separados ~1 h 40 |
 | + grupo A | ~1 h 50 – 1 h 55 | igual | 2, separados ~1 h 20 |
-| + grupo B | ~1 h 50 – 1 h 55 | ~21 s (5–8 s con B4); hasta 10 min de pausa si hay turnos largos | 2 |
+| + grupo B | ~1 h 50 – 1 h 55 | ~21 s (5–8 s con B4); con turnos largos, hasta ~9 min de pausa en ~20 min con drenaje de 180 s (~30 en ~45 con 600 s) | 2 |
 | + C1 | igual | ~5–8 s, siempre | 2 |
 | + C2 y C3 | ~1 h 10 – 1 h 30 | igual | 2, separados ~45–60 min |
 | + D1 (no recomendado) | ~35–60 min | igual | 2 |
 
 - El laboratorio (~70 min) va aparte y antes; no cambia.
 - La atención de la persona son dos mensajes de una línea, más el cierre cuando ya no quiera volver atrás.
-  Unificarlos es la decisión 4.
+  Unificarlos es la decisión 5.
 - Lo que más tiempo costó en R52 y R53 fueron los rehechos; A3 y B2 sacan dos de sus causas.
 
 ## 6. Validación y orden de adopción
@@ -353,19 +387,27 @@ Para un release que migra y sale limpio. Lo de hoy es [medido]; el resto, [estim
 Cada una se contesta con una línea.
 
 1. **¿Los agentes siguen trabajando durante todo el release, con solo el corte de segundos?** (B1)
-   Recomiendo **sí**.
+   Recomiendo **sí**. Implica que vos cambies las instrucciones del operador, que hoy le piden no encargar
+   trabajo durante un preflight o un deploy; el texto del repo lo cambiamos nosotros.
 2. **¿Apruebo el cambio del kit B2 + B3 + B4** (foto en 04, preflight que informa, build antes de la pausa)
-   **para implementar?** Recomiendo **sí**, en un solo cambio y medido en el release siguiente.
-3. **¿Aceptás que, hasta tener C1, un turno largo pueda dejar a los agentes hasta 10 min sin tomar trabajo
-   nuevo y obligar a reintentar el deploy?** Es el costo de B3. Recomiendo **sí**; la alternativa es seguir
-   esperando antes de empezar, como en R52.
-4. **¿Mantenemos tu confirmación del backup antes del deploy en los releases que migran?** Recomiendo
+   **para implementar?** Recomiendo **sí**, en un solo cambio y medido en el release siguiente, con las
+   condiciones de las decisiones 3 y 4.
+3. **¿Aceptás que una sesión creada entre el backup y el deploy no esté en el backup previo, y se pierda
+   entera si hubiera que restaurarlo?** Es el costo de B2. Recomiendo **sí, con la condición** de que el
+   deploy liste esas sesiones y la guía de vuelta atrás diga qué pasa con ellas. Si no, B2 no se hace y
+   sigue la regla de hoy: no crear ni parar sesiones entre el preflight y el deploy.
+4. **¿Aceptás que, hasta tener C1, los turnos largos puedan dejar a los agentes sin tomar trabajo nuevo
+   hasta ~30 min repartidos en ~45 min, y el release parado con el backup ya hecho?** Es el peor caso de B3
+   con la espera de hoy (600 s por intento, tres intentos). Recomiendo **sí, bajando la espera a 180 s**:
+   el peor caso queda en ~9 min repartidos en ~20. La alternativa es seguir esperando antes de empezar,
+   como en R52.
+5. **¿Mantenemos tu confirmación del backup antes del deploy en los releases que migran?** Recomiendo
    **sí, mantenerla**: es el único control humano sobre el backup y cuesta un mensaje, no tiempo de los
    equipos.
-5. **¿Se puede desplegar antes de que la copia externa esté bajada y restaurada?** (D1) Recomiendo **no**.
-6. **¿Investigamos el backup (C2, C3) con mediciones de solo lectura antes de proponer un cambio?**
+6. **¿Se puede desplegar antes de que la copia externa esté bajada y restaurada?** (D1) Recomiendo **no**.
+7. **¿Investigamos el backup (C2, C3) con mediciones de solo lectura antes de proponer un cambio?**
    Recomiendo **sí**. Una dependencia nueva para comprimir en paralelo sería otra decisión, con el número en
    la mano.
-7. **¿Adoptamos las cuatro reglas de migraciones como regla de revisión?** (C4) Recomiendo **sí**.
-8. **¿Qué es para vos «equipos frenados»: no poder despachar, no poder crear sesiones, o tener que estar
-   vos disponible?** Si es lo tercero, la prioridad cambia de B a la decisión 4.
+8. **¿Adoptamos las cuatro reglas de migraciones como regla de revisión?** (C4) Recomiendo **sí**.
+9. **¿Qué es para vos «equipos frenados»: no poder despachar, no poder crear sesiones, o tener que estar
+   vos disponible?** Si es lo tercero, la prioridad cambia de B a la decisión 5.
