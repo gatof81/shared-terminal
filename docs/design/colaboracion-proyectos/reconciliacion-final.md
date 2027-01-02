@@ -8,7 +8,7 @@
 > [`etapa-0/informe-etapa-0.md`](./etapa-0/informe-etapa-0.md) («E0»), con 8C y 8C.1
 > ([`spec-8c1.md`](../etapa-8/spec-8c1.md)), la revisión del Manager
 > ([`reconciliacion.md`](../etapa-8/revision/reconciliacion.md) §3: «REC») y la especificación de
-> continuidad (`../etapa-8/spec-continuidad.md`, PR #1611, todavía abierto: «CONT»).
+> continuidad ([`spec-continuidad.md`](../etapa-8/spec-continuidad.md), en `main` desde `d2b81f77`: «CONT»).
 > **Marcas:** **[C]** leído en el código de `main` en `51834bd7` (nada se corrió) · **[P]** decisión de
 > la persona · **[D]** decisión de este documento · **[S]** sin verificar. Nombres genéricos
 > («Producto A», «Marketing», «Multimedia»).
@@ -71,8 +71,8 @@ autorizó de antemano.
 | La respuesta vuelve al tema de origen | **Ya cubierta** (v68). **Cambia** una condición del trigger: la relación como segunda autorización | P §3.1 punto 4; `migrations.ts` v68, v69 **[C]** |
 | El tema de origen no se archiva con un pedido afuera | **Ya cubierta** (`request-out`) | P §3.2; `conversations.ts` **[C]** |
 | Objetivo propio de quien ejecuta (origen por mensaje y proyecto) | **Ya cubierta** (v68) | P §4; `revision-viabilidad.md` §5 |
-| Revocar o archivar hace fallar lo pendiente y avisa, en una transacción | **Vigente.** El método existe para la lista del Manager **[C]**; se generaliza a la relación, no se duplica | P §3.3; REC §3.3 |
-| Respuesta posterior a revocar: aviso fijo, no el texto | **Vigente.** En 8C, fuera de la lista la respuesta **no se escribe** y el resultado queda en el tema destino **[C]**; que quien pidió reciba un aviso en ese caso no lo comprobé **[S]**. Un solo comportamiento para las dos rutas **[D]** | DEC §3.3; E0 §8 ajuste 1 |
+| Revocar o archivar hace fallar lo pendiente y avisa | **Vigente, como lo hace 8C [C]:** la autorización se comprueba en la propia sentencia del envío, y lo que ya había llegado se hace fallar **después** de cambiar la fila, en sentencias aparte e idempotentes (`agents.ts:2280-2337`). Eso se generaliza a la relación, no se duplica. La transacción única de P §3.3 **no** se pide como requisito nuevo **[D]** | P §3.3; REC §3.3 |
+| Respuesta posterior a revocar: aviso fijo, no el texto | **Vigente, y cambia a 8C.** Hoy, tras revocar, un pedido en curso que termina bien **no le deja nada** al tema de origen: la respuesta no se escribe y el aviso de «no terminó» solo cubre lo que estaba en cola o terminó fallido, cancelado o incierto (leído por `@qa` en `main` `9b64913e`) **[C]**. Un solo comportamiento para las dos rutas, con aviso fijo: **también cambia lo que hoy ve el Manager**, y por eso va en la decisión 5 de §6 | DEC §3.3; E0 §8 ajuste 1 |
 | «Ejecución ajena»: un salto, también por el tablero y por el camino de vuelta | **Vigente**, sin construir. No puede apoyarse solo en qué sesión actúa | P §3.3, §3.4; E0 §7 |
 | Camino de vuelta (el servicio le escribe a quien pidió) | **Cambia**: fuera del primer release; se decide con el piloto (§6, decisión 3). Para el Manager sigue cerrado | P §3.1 punto 5; REC §3.4 |
 | Encabezado con el proyecto de origen; encabezados falsos neutralizados | **Vigente**; el encabezado del Manager ya lleva origen, se extiende | P §3.2, §3.3 |
@@ -117,13 +117,15 @@ Lo que no se hizo ahí:
 
 **Orden [D]:** después de que el PR B2 de continuidad esté en `main` (deja la función del tema
 derivado), y **en un release de backend propio, posterior al de continuidad**. La Etapa 1 no entra en
-ese release ni lo frena. Su migración toma el número siguiente al de continuidad (v71) y se renumera
-antes de mergear si otro PR lo tomó.
+ese release ni lo frena. **La excepción es X0:** solo cierra un camino y no tiene migración; si la
+persona lo aprueba, entra en el próximo release de backend que salga después de su respuesta (hoy
+sería el de continuidad). La migración de la Etapa 1 toma el número siguiente al de continuidad
+(v71) y se renumera antes de mergear si otro PR lo tomó.
 
 | PR | Qué agrega | Talla | Ya no incluye |
 | --- | --- | --- | --- |
 | **X0** Cierre del directo | Una condición en la ruta del envío y los 11 tests invertidos. Sin migración | S | — |
-| **X1** Autorización | Migración: tabla de relaciones con su borrado al archivar, `origin_conversation_id` con su índice único, origen en el conocimiento, `blocked_project_id`, y el trigger de respuesta con la relación como segunda autorización. Ruta de la persona para crear y quitar relaciones; quitar hace fallar lo pendiente en la misma transacción (el método de 8C, generalizado) | M | Responsable, columna de vuelta, índice de objetivo |
+| **X1** Autorización | Migración: tabla de relaciones con su borrado al archivar, `origin_conversation_id` con su índice único, origen en el conocimiento, `blocked_project_id`, y el trigger de respuesta con la relación como segunda autorización. Ruta de la persona para crear y quitar relaciones; quitar la fila y después hacer fallar lo que ya había llegado, con la relación comprobada en la propia sentencia de cada envío (el método de 8C, generalizado) | M | Responsable, columna de vuelta, índice de objetivo |
 | **X2** Pedir | `st send --project` desde un tema de un agente común: la función común con la regla «continuar el derivado de (tema de origen, proyecto)» y la relación comprobada en el propio envío. Encabezado con origen. Ejecución ajena: un salto, también por el tablero | M | Tema en el destino, vuelta de la respuesta, `request-out` |
 | **X3** Revocar y leer | Aviso fijo tras revocar; lectura por relación de los archivos del pedido; el conocimiento de origen ajeno no se ofrece solo | S–M | — |
 | **X4** Interfaz | Relaciones en Ajustes del proyecto, diciendo qué concede cada una (D1); temas derivados en el de origen; la espera a otro proyecto en el tablero | M | Selector de responsable, nota de origen, descripción |
@@ -169,10 +171,10 @@ antes de mergear si otro PR lo tomó.
 
 **Pendientes** (una línea cada una; mi recomendación en negrita):
 
-1. **¿Se cierra el mensaje directo entre proyectos (X0) ya, en el próximo release de backend que
-   salga?** **Sí.** Desde 8C hay un camino visible para llevar un pedido a otro proyecto, el Manager;
-   no hace falta un release propio. La medición de uso pendiente (#1698) pide una acción en la
-   computadora: **prescindir**.
+1. **¿Se cierra el mensaje directo entre proyectos (X0) sin correr la medición #1698, y entra en el
+   próximo release de backend?** **Sí.** Hoy ese release sería el de continuidad. Desde 8C hay un
+   camino visible para llevar un pedido a otro proyecto, el Manager; y la medición pide una acción
+   en la computadora que no cambia la recomendación.
 2. **¿Un pedido entre proyectos va solo al proyecto (su responsable), como los del Manager, o
    también a un especialista por nombre?** **Solo al proyecto en la Etapa 1.** Es un solo camino
    para las dos iniciativas y no expone la lista de agentes. Cambia la condición de D9 («no es
@@ -183,9 +185,10 @@ antes de mergear si otro PR lo tomó.
 4. **¿El defecto #1696 se acepta como riesgo residual con las condiciones del piloto, o se corrige
    antes?** **Aceptarlo con condiciones** (un solo slot en quien recibe, sin secretos ni
    credenciales de publicación o gasto) y reabrirlo antes de D4 (E0 §7).
-5. **¿Se aprueban los ajustes de la Etapa 0 en bloque?** **Sí:** aviso fijo tras revocar, el
-   conocimiento de origen ajeno no se ofrece solo, memoria por producto por regla de uso, y no
-   construir trabajos sin repositorio por ahora (E0 §12, puntos 4 a 6).
+5. **¿Se aprueban los ajustes de la Etapa 0 en bloque?** **Sí:** aviso fijo tras revocar (que
+   pasa a valer también para el Manager: hoy no recibe nada en ese caso), el conocimiento de
+   origen ajeno no se ofrece solo, memoria por producto por regla de uso, y no construir trabajos
+   sin repositorio por ahora (E0 §12, puntos 4 a 6).
 6. **¿Se autoriza la Etapa 1 con el alcance de §4 (X0 a X4), después de continuidad?** A decidir por
    la persona. Sus deploys siguen con GO propio.
 7. **¿Con qué par de proyectos y en qué sentido se hace el paso 2 del piloto?** A decidir por la
@@ -205,17 +208,15 @@ antes de mergear si otro PR lo tomó.
 | Contratos claros, operaciones existentes, y retirar lo reemplazado una vez validado lo nuevo | #15511 |
 
 **Técnicas, tomadas acá y que se informan [D]:** este documento reemplaza a la versión 3.2 de la
-propuesta; un solo comportamiento tras revocar para el Manager y para las relaciones; la Etapa 1
-tiene su migración y su release propios; la tarea de backlog de 8C sobre el responsable como destino
+propuesta; la revocación se generaliza como la hace 8C, sin transacción única; la Etapa 1
+tiene su migración y su release propios, salvo X0; la tarea de backlog de 8C sobre el responsable como destino
 de lo que llega de otros proyectos (#1761) se resuelve con la decisión 2.
 
 ## 7. Qué no se verificó
 
-- **Nada se corrió.** Lo marcado **[C]** es lectura de `main`; CONT se leyó en la rama de su PR, que
-  puede cambiar antes de mergear.
+- **Nada se corrió.** Lo marcado **[C]** es lectura de `main`; CONT se citó desde la rama de su PR y
+  `@qa` confirmó que el §14.1 de `main` dice lo mismo.
 - Qué está desplegado: este documento habla de `main`, no de producción.
-- Si hoy, en 8C, quien pidió recibe algún aviso cuando el proyecto sale de la lista con un turno en
-  curso (solo comprobé que la respuesta no se escribe).
 - Que la función común de continuidad admita la regla de esta iniciativa sin cambios: está
   especificada (CONT §14.1), no implementada. Se confirma al revisar el PR B2.
 - Que no exista una respuesta de la persona a E0 §12 fuera del tablero y del conocimiento del
