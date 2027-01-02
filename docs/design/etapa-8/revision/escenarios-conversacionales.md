@@ -946,7 +946,16 @@ Las dudas vienen de 8C.1, que sale junto con el protocolo, y no del texto 2a:
   aclaración van en tu texto final» (895563f3).
 - #1826 pide `--within` solo con `--joint`, y `st` lee `--opción=valor` (43fe889e).
 
-Lo medido es b547ec0f, sin esos arreglos. Cuando el PR #1591 se rebase sobre `main`, el runner los
+**[corrido]** Después se repitieron S2 y S3 con el head rebasado del PR #1591 (9041aa3e, que trae #1822),
+en 3 laboratorios limpios:
+- **0 tarjetas en 3 de 3.** El equipo pidió el dato en el texto: «Hoy no tengo registrado qué proveedor
+  de pagos usa la tienda… Lo marco como dato faltante».
+- La continuación de S3 arrancó al instante, sin quedar en cola.
+- El equipo cerró la recomendación sin repreguntar.
+
+Por eso #1822 queda cerrado.
+
+El resto de §10 es b547ec0f, sin esos arreglos. Cuando el PR #1591 se rebase sobre `main`, el runner los
 incluye. Su efecto con sesiones reales no está medido: una corrida corta de S2, S3 y N6 alcanzaría
 para verlo.
 
