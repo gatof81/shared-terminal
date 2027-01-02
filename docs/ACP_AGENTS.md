@@ -2404,7 +2404,7 @@ ends its turn. One live draft per root and project: a new one marks the one befo
 ### The joint wait
 
 `st send … --joint [--within 30m|2h]` (`joint: true`, `within` in minutes, 5 to 1440, default 120;
-`400 bad-within` outside it or without `--joint`): the first such send under R opens, **after** the
+`400 bad-within` outside it, `400 within-needs-joint` without `--joint`): the first such send under R opens, **after** the
 request or draft is written, one `external_waits` row of kind `encargos` — the Manager's, in T,
 `root_id` = `ref` = R, `message_id` the turn, `expires_at` the deadline; the unique open index keeps
 one per root. The next sends join it and do not move its deadline (the answer's `joint: {waitId,
@@ -2425,7 +2425,7 @@ ahora»).
   to the Manager in T under R, key `encargos:<wait>`, with `wait_id` — `chainRequests` counts it and it
   is written even with the budget spent (what that cuts is the `--again` after it) —, then
   `delivered`. A request that ended after the close goes in the block as «te llega aparte», without its
-  text, and its reply comes on its own: each result reaches the Manager once. A round cut in between is
+  text, and its reply comes on its own; one answered before the wait opened, as «ya te llegó aparte»: each result reaches the Manager once. A round cut in between is
   resumed from the closed rows with `delivery` NULL; T stays `wait-open` until then. The generic expiry
   and delivery skip the kind.
 - **The block:** «Espera conjunta de tu pedido #R: todos terminaron | venció el plazo | lo pidió la
