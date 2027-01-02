@@ -904,8 +904,7 @@ conteo:
   - la tarjeta vista y explicada;
   - conversación sin estado ni corchetes.
 - **Mismo costo total que hoy en N1–N6**, con menos herramientas.
-- **Cuesta más** donde ahora lee lo que antes no leía: S10′ y la pregunta del ranking, ≈ +60 % por
-  turno.
+- **Cuesta más** donde ahora lee lo que antes no leía: ≈ el doble en S10′ (112 k contra 54 k) y +68 % en la pregunta del ranking (84 k contra ≈ 50 k).
 - **Queda abierto:**
   - el ranking, con la mitad sin marcar;
   - N4 con un estímulo fijo, antes de decir que 2a pregunta ante un «dale»;
