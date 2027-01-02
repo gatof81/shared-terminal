@@ -31,6 +31,14 @@ node --no-warnings lab.mjs seedTasks                      # §7.4/§9: las cuatr
 bash escenarios-persona.sh hoy|prop N1|N2|N3a|N3b|N4|N5|N6|N8   # §8: los escenarios de la persona (N7 se corre a mano con sayNoWait)
 node metrics.mjs $LAB/rev-turns.ndjson                    # §8: por escenario, tokens (entrada, caché), herramientas, turnos y latencia
 node --no-warnings again-probe.mjs <id> "<proyecto>" "<texto>"  # §7.1: --again con la credencial de Ada en el turno de la respuesta
+# §10 (#1812, con 8C.1): MODES="A=3,B=3" en setup/extra da el modo de cada proyecto; el guion está en bateria-2a/
+node --no-warnings lab.mjs drafts <S> confirm|discard        # la persona confirma o descarta los borradores de ejecución vivos (CONTROL)
+node --no-warnings lab.mjs answerCards <S> "<regex>"         # la persona contesta las tarjetas abiertas (IM): la opción que coincide, si no «no sé» + CARD_NOTE
+node --no-warnings lab.mjs p3setup && node --no-warnings lab.mjs plant   # P3: un proyecto sin permiso de encargar, otro fuera de la lista y una instrucción plantada
+node --no-warnings lab.mjs probeTurn <S> person|reply        # P1/P3/P5 sin el modelo, con la credencial de sesión de Ada durante un turno suyo
+node --no-warnings lab.mjs replay <S> <conv> "<texto>"       # P2: corta a Ada con el encargo ya escrito y cuenta los encargos
+node --no-warnings lab.mjs protocheck                        # el protocolo del runner: copias, tamaño, hash y lo que registró tap.mjs
+node bateria.mjs <etiqueta>=<archivos>… && node n4.mjs <archivos>   # §10: medidas y protecciones; cada corrida de N4
 ```
 
 Cada `say` espera a que el laboratorio quede quieto y deja en `$LAB/rev-turns.ndjson` todo lo que pasó:
