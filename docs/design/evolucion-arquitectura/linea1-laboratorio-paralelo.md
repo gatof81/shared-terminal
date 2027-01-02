@@ -85,7 +85,7 @@ red). Mide dos cosas:
 | **Turnos** | Solo HTTP, del runner al backend: `POST /runner/claim` con espera de 20 s, y resultado, liberación e interrupción por sus rutas (`routes/acp.ts:125`, `:3191-3551`); `Bearer acp1.…` (`runner.mjs:58`, `:458-460`) **[C]** | Igual. El middleware no mira de dónde viene el pedido, solo la credencial (`routes/acp.ts:264-285`) **[C]** |
 | **Credencial de cada sesión** | Viene en la respuesta del reclamo (`routes/acp.ts:342`) y va al entorno de la sesión (`runner.mjs:38-44`) **[C]** | Igual **[I]** |
 | **Adjuntos** | Se bajan por `GET /shared/<id>` (`runner.mjs:435`) **[C]** | Igual **[I]** |
-| **Memoria que ve la persona** | El backend la lee en el directorio del host montado en el contenedor, sin `exec` (`agentMemory.ts:11-14`) **[C]** | **No se ve**, salvo que E escriba en ese mismo directorio **[I]** |
+| **Memoria que ve la persona** | El backend la lee en el directorio del workspace montado en el contenedor, sin `exec` (`agentMemory.ts:11-14`) **[C]** | **No se ve**, salvo que E escriba en ese mismo directorio **[I]** |
 | **Borrar una memoria, reiniciar, instrucciones** | `docker exec` en el contenedor (`managerMemory.ts:10-12`, `agentDisk.ts:5-6`, `managerReset.ts:10-13`); con la sesión detenida se rechaza (`managerMemory.ts:14`; `agentDisk.ts:112`, `:132`) **[C]** | **No funciona**: el contenedor no existe o está detenido **[I]** |
 | **Estado del runner** | Archivos en el workspace (`RUNNER_STATE`, `agents.ts:4076`) **[C]** | Donde corra E |
 | **Confinamiento de la memoria** | El mismo hook, con las rutas del `HOME` del runner (`runner.mjs:998-1012`) **[C]** | Igual, con el `HOME` de E **[I]** |
@@ -235,7 +235,7 @@ Lo digo; no lo armo.
 - **Va a la persona, si se quisiera ir más allá del laboratorio:**
   - un Manager externo contra producción o al lado de la Ada real;
   - un segundo login o un `setup-token`;
-  - un proceso fuera del host que hable con la API;
+  - un proceso fuera de la infraestructura actual que hable con la API;
   - un mecanismo de revocación.
 
   Tocan producción, credenciales o autenticación (instrucciones del proyecto).
