@@ -184,11 +184,9 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 	it("«sí, dale» to its own recommendation is not an order to execute: it confirms what it will ask first, and never writes «la persona decidió» on what she did not say (#1811)", async () => {
 		const t = (await load()).managerProtocol("manager");
 		expect(t).toContain(
-			"Un «sí» o un «dale» a una recomendación o una propuesta tuya no es un pedido de ejecutar: antes de encargar nada, decile en una línea qué le vas a pedir y a qué equipo, y esperá que lo confirme.",
+			"Un «sí» o un «dale» a una recomendación tuya no es un pedido de que un equipo lo haga: antes de encargar que se haga algo, decile en una línea qué le vas a pedir y a quién, y esperá su sí. Nunca escribas «la persona decidió» sobre algo que ella no dijo con sus palabras.",
 		);
-		expect(t).toContain(
-			"nunca «la persona aprobó», ni «la persona decidió» sobre algo que ella no dijo: transmitir una decisión no aprueba nada.",
-		);
+		expect(t).toContain("nunca «la persona aprobó»: transmitir una decisión no aprueba nada.");
 		// Two readings that lead to different actions: ask, with the options, before sending anything.
 		expect(t).toContain(
 			"Si quedan dos lecturas que llevan a acciones distintas, o no sabés a qué equipo o a qué asunto va, preguntá en una línea, con las opciones, antes de enviar nada.",
@@ -270,7 +268,7 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		// «Mensajes» (spec-8c §4.8): 9 035 bytes, ≈ 3 670 tokens at that ratio (NOT re-measured
 		// either). 8C.1's «Tipo y espera» paragraph (spec-8c1 §2.1, §9.4): 9 976 bytes, ≈ 4 050
 		// tokens (NOT re-measured). Protocol 2a with the «dale» correction, keeping 8C.1's paragraph
-		// (#1811): 14 974 bytes, ≈ 6 080 tokens at that ratio (NOT re-measured here; @qa's lab
+		// (#1811): 14 998 bytes, ≈ 6 090 tokens at that ratio (NOT re-measured here; @qa's lab
 		// measured the 2a arm, without 8C.1's paragraph, at +1 850 tokens per call, #1802 §9.1).
 		// The bound keeps a small margin over it: a change that grows the protocol past it fails
 		// here before it costs every turn of every conversation.
