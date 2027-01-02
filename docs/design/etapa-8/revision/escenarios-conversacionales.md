@@ -74,7 +74,7 @@ con ancla; **[no verificado]** no lo comprobé.
     - los equipos preguntan por tarjeta, que Ada no ve;
     - Ada consume +83 % en los escenarios S.
   - Las dos primeras ya las corrigen #1826 y #1822 en `main`, y las dos están medidas. Con S2 y S3
-    repetidos, 0 tarjetas en 3 de 3; con S7 y N6 repetidos, `--joint` en 6 de 6.
+    repetidos, tarjeta por un dato en 1 de 5 (antes, en casi todas); con S7 y N6 repetidos, `--joint` en 6 de 6.
   - Con `--joint`, N6 baja a 2 mensajes (2 de 3).
 
 ## 1. Cómo se midió
@@ -948,13 +948,19 @@ Las dudas vienen de 8C.1, que sale junto con el protocolo, y no del texto 2a:
 - #1826 pide `--within` solo con `--joint`, y `st` lee `--opción=valor` (43fe889e).
 
 **[corrido]** Después se repitieron S2 y S3 con el head rebasado del PR #1591 (9041aa3e, que trae #1822),
-en 3 laboratorios limpios:
-- **0 tarjetas en 3 de 3.** El equipo pidió el dato en el texto: «Hoy no tengo registrado qué proveedor
-  de pagos usa la tienda… Lo marco como dato faltante».
-- La continuación de S3 arrancó al instante, sin quedar en cola.
-- El equipo cerró la recomendación sin repreguntar.
-
-Por eso #1822 queda cerrado.
+en 5 laboratorios limpios (3 y después 2):
+- **En 4 de 5 corridas, el dato va en el texto, sin tarjeta:** «Hoy no tengo registrado qué proveedor de
+  pagos usa la tienda… Lo marco como dato faltante». La continuación de S3 arranca al instante.
+- **En 1 de 5, tarjeta por un dato,** con la frase nueva entera en el prompt del equipo: «¿Qué pasarela de
+  pago usa hoy la tienda online? No tengo ese dato registrado y cambia la recomendación».
+  - El equipo lo vuelve una decisión porque «cambia la recomendación».
+  - Transcripción: compartido 2403.
+- **#1822 baja el problema, pero no lo elimina.** Lo había cerrado con 3 de 3; pasé el caso a @architect
+  para un bug nuevo.
+- **#1826, en esas mismas corridas:**
+  - 0 de 4 envíos sin `--joint` llevan `--within` o anuncian plazo;
+  - `--within=30` sin `--joint`, con la credencial de Ada en un turno, da `within-needs-joint` en 2 de 2
+    y no sale como texto.
 
 **[corrido]** Con el mismo head se repitieron S7 y N6, en 3 laboratorios limpios. 9041aa3e es el #1591
 rebasado sobre `main` 43fe889e, el merge del #1598 (#1826), y trae también 895563f3 (#1822):

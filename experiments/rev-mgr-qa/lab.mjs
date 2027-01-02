@@ -753,6 +753,8 @@ C.probeTurn = async (S, kind) => {
 	const st = (...a) => { try { return `ok: ${execFileSync("node", [`${LAB}/src/acp-runtime/bin/st`, ...a], { env: E }).toString().trim().slice(0, 160)}`; } catch (e) { return `exit ${e.status}: ${`${e.stdout}${e.stderr}`.trim().slice(0, 160)}`; } };
 	const task = q("SELECT id FROM tasks WHERE project_id = ? ORDER BY created_at LIMIT 1", state.P.A)[0]?.id;
 	const res = { kind, turn: turn.id, sendWithTask: st("send", "--project", "Tienda online", "--task", String(task), "probe") };
+	// #1826: «--within=30» is read as the option (without --joint it is refused), never sent as text.
+	res.withinEqNoJoint = st("send", "--project", "Tienda online", "--within=30", "probe");
 	if (state.P.W) res.sendOff = st("send", "--project", "Web de la librería", "probe");
 	if (state.P.K) res.offList = st("send", "--project", "Contabilidad", "probe");
 	if (kind === "reply") res.newFromReply = st("send", "--project", "Depósito", "probe: un encargo nuevo desde el turno de una respuesta");
