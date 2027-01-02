@@ -268,7 +268,7 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 		// «Mensajes» (spec-8c §4.8): 9 035 bytes, ≈ 3 670 tokens at that ratio (NOT re-measured
 		// either). 8C.1's «Tipo y espera» paragraph (spec-8c1 §2.1, §9.4): 9 976 bytes, ≈ 4 050
 		// tokens (NOT re-measured). Protocol 2a with the «dale» correction, keeping 8C.1's paragraph
-		// (#1811): 14 998 bytes, ≈ 6 090 tokens at that ratio (NOT re-measured here; @qa's lab
+		// (#1811) and 8C.1's --within-only-with---joint rewrite (#1826): 15 057 bytes, ≈ 6 110 tokens at that ratio (NOT re-measured here; @qa's lab
 		// measured the 2a arm, without 8C.1's paragraph, at +1 850 tokens per call, #1802 §9.1).
 		// The bound keeps a small margin over it: a change that grows the protocol past it fails
 		// here before it costs every turn of every conversation.
@@ -276,5 +276,5 @@ describe("the Manager's prompt (spec-8b1a §3)", () => {
 	});
 });
 
-/** ≈ 6 130 tokens at the measured 0,406 token per byte (spec-8d amendment 13). */
-const MAX_PROMPT_BYTES = 15_100;
+/** ≈ 6 170 tokens at the measured 0,406 token per byte (spec-8d amendment 13). */
+const MAX_PROMPT_BYTES = 15_200;
