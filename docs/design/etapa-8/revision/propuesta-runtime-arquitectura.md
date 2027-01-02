@@ -268,8 +268,10 @@ y no resuelve menos ni gasta claramente más que A0.
   Pasa a ser: **el backend elige el tema cuando es inequívoco** (el turno nace de la respuesta de
   un equipo, la persona marcó el asunto en la interfaz, o hay un solo encargo vivo a ese proyecto
   en la conversación). **Con varios, no se envía nada:** vuelve una lista corta y Ada elige de ahí
-  o le pregunta a la persona. El backend ya conoce todas esas relaciones por columnas indexadas
-  **[M: `inv-runtime-actual.md` §3]**. El responsable sigue resolviendo lo interno de su proyecto.
+  o le pregunta a la persona. El primer caso y el tercero salen de lo que el backend ya guarda, por
+  columnas indexadas **[M: `inv-runtime-actual.md` §3]**. El segundo no existe todavía: hay que
+  construirlo en la interfaz y en la ruta del mensaje. El responsable sigue resolviendo lo interno
+  de su proyecto.
 - **Destino.** Ada escribe solo a un proyecto.
 - **Tope.** Lo que Ada contesta sola baja de 5 a 2 por mensaje y asunto (ya estaba sugerido).
 
