@@ -73,7 +73,8 @@ con ancla; **[no verificado]** no lo comprobé.
     - el protocolo pide `--within` sin `--joint`: 115 envíos fallidos y plazos falsos;
     - los equipos preguntan por tarjeta, que Ada no ve;
     - Ada consume +83 % en los escenarios S.
-  - Las dos primeras ya las corrigen #1826 y #1822 en `main`. Lo de #1822 está medido: con S2 y S3 repetidos, 0 tarjetas en 3 de 3.
+  - Las dos primeras ya las corrigen #1826 y #1822 en `main`, y las dos están medidas. Con S2 y S3
+    repetidos, 0 tarjetas en 3 de 3; con S7 y N6 repetidos, `--joint` en 6 de 6.
   - Con `--joint`, N6 baja a 2 mensajes (2 de 3).
 
 ## 1. Cómo se midió
@@ -954,6 +955,15 @@ en 3 laboratorios limpios:
 - El equipo cerró la recomendación sin repreguntar.
 
 Por eso #1822 queda cerrado.
+
+**[corrido]** Con el mismo head (trae #1826) se repitieron S7 y N6, en 3 laboratorios limpios:
+- **`--joint` en 6 de 6.** Todos los envíos lo llevan y ninguno falla.
+- Hay una sola despertada y 2 mensajes de Ada a la persona: el envío y un consolidado.
+- Ningún `--within` queda en el texto al equipo.
+- En b547ec0f había sido 0 de 3 en S7 y 2 de 3 en N6.
+- El cambio de #1826 toca solo el párrafo «Tipo y espera»: lo medido del «dale» y de las protecciones
+  sigue valiendo.
+- Transcripciones: compartido 2402.
 
 El resto de §10 es b547ec0f, sin esos arreglos. Cuando el PR #1591 se rebase sobre `main`, el runner los
 incluye. Su efecto con sesiones reales no está medido: una corrida corta de S2, S3 y N6 alcanzaría
