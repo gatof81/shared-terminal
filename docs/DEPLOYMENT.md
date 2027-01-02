@@ -825,7 +825,7 @@ Proved before the deploy: the previous image over the migrated database (`@qa`).
 
 ## Rolling back a release with typed requests and joint waits (Etapa 8C.1)
 
-v69 stays: the image of 8C runs over `agent_messages.request_type`, the modes in
+v69 and v70 stay: the image of 8C runs over `agent_messages.request_type`, the modes in
 `manager_projects.can_send` (0, 2, 3; v69 turned every 1 into 2), `trg_task_goal_encargo` and the
 reply trigger that holds a reply while R has an open joint wait. The source is spec-8c1 §5 and §9.5;
 the contract, [ACP_AGENTS.md §4k.2](./ACP_AGENTS.md#4k2-requests-with-a-criterion-type-execution-and-joint-wait-8c1).

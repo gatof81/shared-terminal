@@ -2730,21 +2730,33 @@ export class AcpAgents {
 	 * 8C.1 §2.3: the type that keeps an execution under root R from opening a
 	 * goal or a work in `projectId` — the Manager's requests there are all
 	 * consultas or propuestas (a notice enables nothing) —, or null when it may.
-	 * v69's goal trigger holds the same rule. By idx_agent_messages_root.
+	 * An execution counts only while it stands: not cancelled and not failed
+	 * before it started (v70). v70's goal trigger holds the same rule. By
+	 * idx_agent_messages_root.
 	 */
 	async encargoRestriction(
 		ownerUserId: string,
 		rootId: number,
 		projectId: string,
 	): Promise<"consulta" | "propuesta" | null> {
-		const r = await dbQuery<{ request_type: EncargoType | null; notice: number }>(
-			`SELECT m.request_type, m.notice FROM agent_messages m INDEXED BY idx_agent_messages_root
+		const r = await dbQuery<
+			Pick<MessageRow, "notice" | "state" | "started_at" | "cancelled_at"> & {
+				request_type: EncargoType | null;
+			}
+		>(
+			`SELECT m.request_type, m.notice, m.state, m.started_at, m.cancelled_at FROM agent_messages m INDEXED BY idx_agent_messages_root
 			 WHERE m.owner_user_id = ? AND m.root_id = ? AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL
 			 AND m.project_id = ? ORDER BY m.id`,
 			[ownerUserId, rootId, projectId],
 		);
 		if (!r.results.length) return null;
-		if (r.results.some((m) => m.notice === 0 && (m.request_type ?? "ejecucion") === "ejecucion"))
+		const stands = (m: (typeof r.results)[number]) =>
+			m.cancelled_at === null && !(m.state === "failed" && m.started_at === null);
+		if (
+			r.results.some(
+				(m) => m.notice === 0 && (m.request_type ?? "ejecucion") === "ejecucion" && stands(m),
+			)
+		)
 			return null;
 		return r.results.some((m) => m.request_type === "propuesta") ? "propuesta" : "consulta";
 	}

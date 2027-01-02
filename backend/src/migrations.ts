@@ -1380,6 +1380,15 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of ENCARGOS_8C1_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// 8C.1 (#1823): the goal trigger counts only an execution that still
+		// stands — see ENCARGO_GOAL_V70_DDL.
+		version: 70,
+		description: "8C.1: the goal trigger counts only an execution that still stands (#1823)",
+		apply: async () => {
+			for (const sql of ENCARGO_GOAL_V70_DDL) await dbQuery(sql);
+		},
+	},
 ];
 
 /**
@@ -1435,6 +1444,30 @@ const ENCARGOS_8C1_DDL: readonly string[] = [
 			MAX(NEW.depth - 1, 0), NEW.from_context, NEW.root_id,
 			COALESCE(NEW.reply_conversation_id, NEW.conversation_id),
 			CASE WHEN NEW.reply_conversation_id IS NULL THEN NEW.task_id END);
+	END`,
+];
+
+/**
+ * v70 (#1823). v69's `trg_task_goal_encargo` with one more condition on the
+ * request that lets the goal through: it still stands — not cancelled
+ * (`cancelled_at` NULL) and not failed before anyone started it (`failed`
+ * with `started_at` NULL: cancelled, revoked or taken out of mode 3 while
+ * queued). Such a row never reached the agent, so it authorises nothing.
+ * `AcpAgents.encargoRestriction` holds the same rule for the work.
+ */
+const ENCARGO_GOAL_V70_DDL: readonly string[] = [
+	"DROP TRIGGER IF EXISTS trg_task_goal_encargo",
+	`CREATE TRIGGER IF NOT EXISTS trg_task_goal_encargo
+	BEFORE INSERT ON tasks
+	WHEN NEW.origin_message_id IS NOT NULL AND NEW.created_by IS NOT 'owner'
+		AND EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = NEW.owner_user_id AND m.root_id = NEW.origin_message_id
+			AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL AND m.project_id = NEW.project_id)
+		AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = NEW.owner_user_id AND m.root_id = NEW.origin_message_id
+			AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL AND m.project_id = NEW.project_id
+			AND m.notice = 0 AND (m.request_type IS NULL OR m.request_type = 'ejecucion')
+			AND m.cancelled_at IS NULL AND NOT (m.state = 'failed' AND m.started_at IS NULL))
+	BEGIN
+		SELECT RAISE(ABORT, 'encargo-no-implementation');
 	END`,
 ];
 
