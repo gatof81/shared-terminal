@@ -58,6 +58,13 @@ export function localNow(tz, now = new Date()) {
 	}
 }
 
+const ASK_OWNER = " Si necesitás una decisión de la persona, preguntásela (llega enseguida); no la dejes en tu texto final.";
+const ENCARGO_HEAD = {
+	true: " · encargo del Manager por un pedido de la persona: respondé con tu texto final, no le podés escribir",
+	consulta: ` · consulta del Manager por un pedido de la persona: respondé con lo que sabés o podés leer. No implementes ni abras tareas o trabajos.${ASK_OWNER}`,
+	propuesta: ` · pedido de propuesta del Manager por un pedido de la persona: investigá y respondé con una propuesta (alcance, riesgos, tamaño). No implementes: lo decide la persona.${ASK_OWNER}`,
+	ejecucion: ` · encargo de ejecución del Manager, con el texto confirmado por la persona: seguí el circuito del proyecto; el alcance lo aprueba la persona, como siempre.${ASK_OWNER}`,
+};
 const ENCARGO_STATE = { pending: "en cola", running: "trabajando", done: "respondió", failed: "falló", uncertain: "incierto", cancelled: "cancelado" };
 
 export function marker(msg, cwdOf, now = new Date()) {
@@ -110,7 +117,10 @@ export function marker(msg, cwdOf, now = new Date()) {
 	// 8C §4.2: a request the Manager sent for a message of the person. Its reply
 	// goes back to her conversation with the Manager by itself; the recipient
 	// cannot write to the Manager (manager-owner-only).
-	const encargo = msg.encargo ? " · encargo del Manager por un pedido de la persona: respondé con tu texto final, no le podés escribir" : "";
+	// 8C.1 §2.2: its type says what is asked (a backend of 8C sends `true`).
+	// §9.3: a decision of the person goes as a question, which reaches her at
+	// once; left in the final text it waits on the card until the joint wait closes.
+	const encargo = msg.encargo ? (ENCARGO_HEAD[msg.encargo] ?? ENCARGO_HEAD[true]) : "";
 	const files = msg.files?.length
 		? ` · adjuntos: ${msg.files.map((f) => f.file ?? `«${f.name}» no se pudo bajar (st shared get ${f.id})`).join(", ")}`
 		: "";

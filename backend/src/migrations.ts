@@ -1362,6 +1362,80 @@ export const MIGRATIONS: readonly Migration[] = [
 			for (const sql of ACP_MANAGER_REQUESTS_DDL) await dbQuery(sql);
 		},
 	},
+	{
+		// Etapa 8C.1 (#1779): the request's type, the modes, the goal's refusal
+		// and the joint wait's hold — see ENCARGOS_8C1_DDL.
+		version: 69,
+		description:
+			"8C.1: agent_messages.request_type, can_send modes 0/2/3, no goal under a consulta, the reply held by a joint wait (#1779)",
+		// The 1 → 2 recoding of the modes, on purpose (spec-8c1 §9.5).
+		changes: [{ table: "manager_projects", column: "can_send" }],
+		apply: async () => {
+			await addColumnIfMissing("agent_messages", "request_type TEXT");
+			// 8C's «puede encargarle trabajo» becomes «Consulta y pide propuestas».
+			// 8C's code asks only where can_send = 1, so after a rollback to it the
+			// values 2 and 3 read as off: it never gains execution without the
+			// person's confirmation (spec-8c1 §9.5). 8C.1 never writes 1.
+			await dbQuery("UPDATE manager_projects SET can_send = 2 WHERE can_send = 1");
+			for (const sql of ENCARGOS_8C1_DDL) await dbQuery(sql);
+		},
+	},
+];
+
+/**
+ * v69 (Etapa 8C.1, #1779; spec-8c1 §2.3, §3.3, §9.5).
+ *
+ * `trg_task_goal_encargo`: an agent's goal for a person's message (R) is
+ * refused when, toward that project, R has requests of the Manager and none
+ * may implement — a `consulta` or a `propuesta`, or a notice, which enables
+ * nothing. A request of 8C (no type) or of `ejecucion` lets it through. In the
+ * data, not the route, so a consulta still queued when the image is rolled back
+ * to 8C cannot open a goal there either (its code surfaces the abort as an
+ * error, not the 409). The person's own goal (`created_by = 'owner'`: POST
+ * /tasks with the request in X as its originMessageId, which resolves to R)
+ * is hers to open — the refusal is the agents' (spec-8c1 §2.3).
+ *
+ * `trg_agent_message_reply`: v68's with one more condition — no reply is
+ * written while R has an open joint wait (`encargos`) of the Manager: the
+ * result stays on the request, where the card reads it, and the wait's own
+ * pass wakes the Manager once (acp/encargoWaits.ts). By the wait's unique open
+ * index (owner, agent, kind, ref). Without an open wait it is v68's.
+ */
+const ENCARGO_WAIT_OPEN = (m: string) => `EXISTS (SELECT 1 FROM external_waits w
+			WHERE w.owner_user_id = ${m}.owner_user_id AND w.state = 'open' AND w.kind = 'encargos'
+			AND w.agent_id = (SELECT a.agent_id FROM acp_agents a WHERE a.owner_user_id = ${m}.owner_user_id AND a.name = ${m}.from_id)
+			AND w.ref = CAST(${m}.root_id AS TEXT))`;
+const ENCARGOS_8C1_DDL: readonly string[] = [
+	`CREATE TRIGGER IF NOT EXISTS trg_task_goal_encargo
+	BEFORE INSERT ON tasks
+	WHEN NEW.origin_message_id IS NOT NULL AND NEW.created_by IS NOT 'owner'
+		AND EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = NEW.owner_user_id AND m.root_id = NEW.origin_message_id
+			AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL AND m.project_id = NEW.project_id)
+		AND NOT EXISTS (SELECT 1 FROM agent_messages m WHERE m.owner_user_id = NEW.owner_user_id AND m.root_id = NEW.origin_message_id
+			AND m.kind = 'request' AND m.reply_conversation_id IS NOT NULL AND m.project_id = NEW.project_id
+			AND m.notice = 0 AND (m.request_type IS NULL OR m.request_type = 'ejecucion'))
+	BEGIN
+		SELECT RAISE(ABORT, 'encargo-no-implementation');
+	END`,
+	"DROP TRIGGER IF EXISTS trg_agent_message_reply",
+	`CREATE TRIGGER IF NOT EXISTS trg_agent_message_reply
+	AFTER UPDATE OF state ON agent_messages
+	WHEN OLD.state = 'running' AND NEW.state = 'done' AND NEW.kind = 'request' AND NEW.notice = 0
+		AND EXISTS (SELECT 1 FROM acp_agents WHERE owner_user_id = NEW.owner_user_id AND name = NEW.from_id)
+		AND (NEW.reply_conversation_id IS NULL OR (EXISTS (SELECT 1 FROM manager_projects
+			WHERE owner_user_id = NEW.owner_user_id AND project_id = NEW.project_id)
+			AND NOT ${ENCARGO_WAIT_OPEN("NEW")}))
+	BEGIN
+		INSERT INTO agent_messages (owner_user_id, from_id, to_id, kind, reply_to, body, state, project_id, depth, context, root_id, conversation_id, task_id)
+		VALUES (NEW.owner_user_id, NEW.to_id, NEW.from_id, 'reply', NEW.id,
+			'Respuesta de @' || NEW.to_id || ' a tu mensaje #' || NEW.id || ':' || char(10) || char(10) || COALESCE(NEW.result_text, '(sin texto)'),
+			'pending',
+			CASE WHEN NEW.reply_conversation_id IS NULL THEN NEW.project_id
+				ELSE (SELECT project_id FROM conversations WHERE id = NEW.reply_conversation_id AND owner_user_id = NEW.owner_user_id) END,
+			MAX(NEW.depth - 1, 0), NEW.from_context, NEW.root_id,
+			COALESCE(NEW.reply_conversation_id, NEW.conversation_id),
+			CASE WHEN NEW.reply_conversation_id IS NULL THEN NEW.task_id END);
+	END`,
 ];
 
 /**

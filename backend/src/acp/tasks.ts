@@ -40,7 +40,13 @@
  */
 
 import { dbQuery } from "../db.js";
-import type { AcpAgents, AgentRow, BudgetError, MessageRow } from "./agents.js";
+import {
+	type AcpAgents,
+	type AgentRow,
+	type BudgetError,
+	encargoNoImplementation,
+	type MessageRow,
+} from "./agents.js";
 import { budgetWarn, budgetWarnSql, spendOf } from "./budgets.js";
 import type { ContextFacts } from "./contextBlock.js";
 import {
@@ -915,7 +921,14 @@ export class AcpTasks {
 				by,
 				by,
 			],
-		);
+		).catch(async (err: Error) => {
+			// v69's trigger (8C.1 §2.3): the Manager asked this project only a
+			// consulta or a propuesta for this request — no goal, so no scope.
+			if (!origin || !/encargo-no-implementation/.test(err.message)) throw err;
+			const why = await this.acp.encargoRestriction(ownerUserId, origin.messageId, projectId);
+			const { error: code, ...detail } = encargoNoImplementation(why ?? "consulta");
+			throw new TaskError(409, code, detail);
+		});
 		const created = r.results[0];
 		if (created) {
 			this.publish(created);

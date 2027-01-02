@@ -724,6 +724,8 @@ export class ManagerChanges {
 						id: p.projectId,
 						name: p.name,
 						canSend: p.canSend,
+						// 8C.1: 0 «Solo lee», 2 consulta y propuesta, 3 también ejecución (con confirmación).
+						mode: p.mode,
 						lead,
 						pending,
 						unseenTopics,

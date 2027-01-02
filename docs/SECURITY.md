@@ -574,6 +574,17 @@ person authorised. Every limit on it belongs to one of three classes, and only t
   conversation only while the project is on the list; removing it fails what was queued and the reply
   not yet delivered. The text is the model's: the person sees it exactly, on its card — that is the
   control, not a prevention ([ACP_AGENTS §4k.1](./ACP_AGENTS.md#4k1-the-manager-asks-the-projects-8c)).
+- **What a request asks is bounded, and said as exactly what is enforced (8C.1)**: a project's mode
+  is «Solo lee», «Consulta y pide propuestas» or «También encarga ejecución, con tu confirmación» — no
+  execution without it. Under a consulta or a propuesta the recipient **cannot open a goal nor a new
+  work** for that request (the goal's refusal is a trigger in the data, so it also holds under a
+  rollback; the work's is in the route); that it does not implement by another way — a work that
+  existed, a task under an existing epic, its main checkout — is asked by its header, not enforced.
+  Nothing says «solo lectura» or «no puede implementar». An execution request is a draft the person
+  confirms with its exact text, a route only her browser session reaches (the Manager and any agent:
+  403), every condition checked again at that moment. Modes are stored so the image of 8C reads 2
+  and 3 as off: a rollback never widens what the Manager may send ([ACP_AGENTS
+  §4k.2](./ACP_AGENTS.md#4k2-requests-with-a-criterion-type-execution-and-joint-wait-8c1)).
 - **Secrets are closed**: refused by profile before any other check, in a space that admits none.
 - **Writes stay in its space**: reading a project gives no write in it.
 - **Its profile is the person's**: `GET`/`PUT /manager/profile` take only the person's browser session;

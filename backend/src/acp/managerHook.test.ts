@@ -79,6 +79,10 @@ describe("the Manager's hook: Bash only for the listed st subcommands (B1, B2)",
 		'st send @architect-a --notice "Ya no hace falta"',
 		"st encargos",
 		'st encargos --abiertos --project "Proyecto A"',
+		// 8C.1: the request's type and the joint wait, and the pilot's counts
+		'st send --project "Proyecto A" --type propuesta --joint --within 2h "Proponé cómo seguir"',
+		'st send @architect-a --type ejecucion "Implementá X"',
+		"st encargos --stats --since 2027-01-01",
 	])("lets through: %s", async (c) => expect(await bash(c)).toBe(0));
 
 	it.each([

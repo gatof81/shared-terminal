@@ -823,6 +823,45 @@ source is spec-8c §5):
 
 Proved before the deploy: the previous image over the migrated database (`@qa`).
 
+## Rolling back a release with typed requests and joint waits (Etapa 8C.1)
+
+v69 stays: the image of 8C runs over `agent_messages.request_type`, the modes in
+`manager_projects.can_send` (0, 2, 3; v69 turned every 1 into 2), `trg_task_goal_encargo` and the
+reply trigger that holds a reply while R has an open joint wait. The source is spec-8c1 §5 and §9.5;
+the contract, [ACP_AGENTS.md §4k.2](./ACP_AGENTS.md#4k2-requests-with-a-criterion-type-execution-and-joint-wait-8c1).
+
+**The delegation is off by the data, with no manual step**: 8C's code asks only where `can_send` is 1,
+so every send of the Manager is `manager-send-off` until 8C.1 is back. What is in flight:
+
+- **A consulta or propuesta queued or running** is delivered with 8C's header (no «no implementes»).
+  It still cannot open a goal (the trigger; 8C shows it as an error, not the 409); it could open a work.
+- **A confirmed execution, queued or running**, goes on.
+- **A draft not confirmed** is an inert line in T: the confirm route does not exist. It never goes.
+- **An open joint wait**: the results stay on the cards and wake nobody; at its deadline 8C's expiry
+  closes it `suppressed` (the personal space's mode is `off`) and what ends later comes back one by one.
+- **Under 8C, every save of the Manager's list** (from any interface, even only its reading list) **and
+  every project archive** runs 8C's revocation, which fails the queued requests of every project whose
+  `can_send` is not 1 — all of them in modes 2 or 3, confirmed executions included — with a notice in T.
+  It never widens; accepted (#1789).
+
+**Procedure for `@ops`:**
+
+1. *Planned, before going back:* ask the person to «Consolidar ahora» the open joint waits and to send
+   or discard the drafts; so that no queued consulta is delivered without its header, put the projects
+   in «Solo lee» (what is queued fails and tells T).
+2. *While on 8C:* do not touch Ajustes del Manager nor archive projects (the revocation above).
+3. *Emergency:* no step before. The delegation is off by the data; the table above is accepted.
+4. *Back on 8C.1:* the modes are as they were **only if the person did not save Ajustes del Manager
+   under 8C** — 8C reads 2 and 3 as off and, on a save, writes them 0 (the safe side). A project she
+   turned on under 8C (a 1) reads as «Consulta y pide propuestas». After coming back, `@ops` asks the
+   person to review the modes.
+
+Proved before the deploy (R1, `@qa`): the image of 8C over the database in v69 with projects in 2 and 3 —
+every send `manager-send-off`; a queued consulta delivered and unable to open its goal; a draft that
+produces no message; an open wait that expires without error while the round goes on; a PUT of the
+Manager's list with a consulta and a confirmed execution queued fails both with a notice in T and
+changes no mode.
+
 ## Web Push (optional)
 
 Notifications (a question waiting, an interrupted run, a finished goal, a session's bell) need a VAPID

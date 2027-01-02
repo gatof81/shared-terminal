@@ -265,6 +265,8 @@ function valueFor(t: Target, seg: string, param: string, alt?: string): string |
 			"message-templates": "999999",
 			// The isolated browsers (#576): no browser is open in this harness.
 			browsers: "999999",
+			// 8C.1: a draft of the Manager's execution request (the person's routes).
+			encargos: "999999",
 			...t.ids,
 		};
 		return byResource[seg];
@@ -1974,7 +1976,9 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 		try {
 			const r = await setList([PA]);
 			expect(r).toMatchObject({ status: 200 });
-			expect(r.json.projects).toEqual([{ projectId: PA, name: `Proyecto ${PA}`, canSend: false }]);
+			expect(r.json.projects).toEqual([
+				{ projectId: PA, name: `Proyecto ${PA}`, mode: 0, canSend: false },
+			]);
 		} finally {
 			off();
 		}
@@ -1987,7 +1991,7 @@ describe("8B · authorized reads, marker and revocation [#1082]", () => {
 			hue: 341,
 			sessionId: expect.any(String),
 			spaceId: SPACE,
-			projects: [{ projectId: PA, name: `Proyecto ${PA}`, canSend: false }],
+			projects: [{ projectId: PA, name: `Proyecto ${PA}`, mode: 0, canSend: false }],
 			contextEpoch: 0,
 			nativeMemory: true,
 		});

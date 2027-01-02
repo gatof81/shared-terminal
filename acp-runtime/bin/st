@@ -228,7 +228,7 @@ function fail(res, text) {
 				`st: ya encargado: #${detail.id} a @${detail.to} (${detail.state}) por este pedido de la persona: no se mandó otro. Para ver cómo quedó: st encargos; para insistir a propósito, repetí con --again (manager-already-sent)`,
 			);
 		// A refusal that already says why and what to do instead (#335): one line, as is.
-		else if (["access-unavailable", "task-running-elsewhere", "manager-send-off", "manager-no-request", "manager-not-person-turn", "manager-too-many", "manager-plain-send", "no-lead"].includes(error) && typeof detail.message === "string")
+		else if (["access-unavailable", "task-running-elsewhere", "manager-send-off", "manager-execution-off", "manager-no-request", "manager-not-person-turn", "manager-too-many", "manager-plain-send", "no-lead", "encargo-no-implementation", "joint-wait"].includes(error) && typeof detail.message === "string")
 			console.error(`st: ${detail.message} (${error})`);
 		// Done with a dependency still open (#396): which ones, and the two ways out.
 		else if (error === "open-dependencies" && Array.isArray(detail.dependencies)) {
@@ -272,7 +272,9 @@ function usage(asked = false) {
   st send @agente [--work <id>] [--task <id>] [--notice] "texto"     un pedido (o un aviso, --notice) a otro agente
   st send @agente [--work <id>] [--task <id>] [--notice] -f archivo  el texto desde un archivo
   st send --project "<proyecto>" [--notice] [--again] "texto"        (el Manager) un encargo al responsable del proyecto
-  st encargos [--abiertos|--hechos|--fallidos|--cancelados] [--project <p>]
+                  [--type consulta|propuesta|ejecucion] (por defecto consulta; ejecucion queda como borrador que confirma la persona)
+                  [--joint [--within 30m|2h]] una sola respuesta con todos los encargos del pedido (plazo por defecto 2 h, de 5 min a 24 h)
+  st encargos [--abiertos|--hechos|--fallidos|--cancelados] [--project <p>]   st encargos --stats [--since <fecha>]
                                                   (el Manager) lo que encargaste y cómo quedó
                   repetir el mismo envío en la misma ejecución no manda otro (dice «ya enviado»); --again lo manda igual
   st cancel <id>                                  cancelar un pedido tuyo que todavía no empezó
@@ -351,7 +353,13 @@ if (cmd === "send") {
 	const again = rest1.includes("--again");
 	// --project (8C, the Manager): to that project's lead, not to a name.
 	const [project, rest2] = option(rest1, "--project");
-	const rest = rest2.filter((a) => a !== "--notice" && a !== "--again");
+	// 8C.1 (the Manager): what the request asks, and one wake-up for all of a
+	// request of the person (--joint; --within 30m|2h|90, in minutes).
+	const [type, rest3] = option(rest2, "--type");
+	const [within, rest4] = option(rest3, "--within");
+	const joint = rest4.includes("--joint");
+	const minutes = within === null ? null : /^(\d+)\s*(m|min|h)?$/.exec(within);
+	const rest = rest4.filter((a) => a !== "--notice" && a !== "--again" && a !== "--joint");
 	const at = project === null ? 1 : 0;
 	if (rest.length < at + 1) usage();
 	const body = rest[at] === "-f" ? readFileSync(rest[at + 1], "utf8") : rest.slice(at).join(" ");
@@ -361,6 +369,10 @@ if (cmd === "send") {
 		...(work ? { work } : {}),
 		...(taskId !== null ? { task: taskId } : {}),
 		...(notice ? { notice: true } : {}),
+		...(type !== null ? { type } : {}),
+		...(joint ? { joint: true } : {}),
+		// An unreadable --within goes as it is: the backend says the range (bad-within).
+		...(within !== null ? { within: minutes ? Number(minutes[1]) * (minutes[2] === "h" ? 60 : 1) : within } : {}),
 	};
 	// The send's key (#509): what it sends, hashed — the backend scopes it to the
 	// running execution. The model repeating the command after a network error
@@ -376,8 +388,15 @@ if (cmd === "send") {
 		);
 		process.exit(0);
 	}
+	const jointLine = (j) =>
+		j ? ` · espera conjunta #${j.waitId} ${j.opened ? "abierta" : "(ya abierta: rige su plazo)"} hasta ${j.expiresAt}` : "";
+	// 8C.1: an execution request is a draft the person confirms; nothing went out.
+	if (m.draft) {
+		console.log(`borrador #${m.draft.id} de encargo de ejecución para @${m.draft.to} («${m.draft.projectName}»): espera la confirmación de la persona, no salió${jointLine(m.joint)}`);
+		process.exit(0);
+	}
 	console.log(
-		`${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id}${m.context ? ` en el trabajo ${m.context}` : ""}: ${m.state} (persistido${m.project_id ? ", en el proyecto" : ", directo"}${m.notice ? "; no se espera respuesta" : ""})`,
+		`${m.notice ? "aviso" : "mensaje"} #${m.id} para @${m.to_id}${m.context ? ` en el trabajo ${m.context}` : ""}: ${m.state} (persistido${m.project_id ? ", en el proyecto" : ", directo"}${m.notice ? "; no se espera respuesta" : ""}${m.request_type ? `; ${m.request_type}` : ""})${jointLine(m.joint)}`,
 	);
 } else if (cmd === "work" && args[0] === "new") {
 	const [base, rest] = option(args.slice(1), "--base");
@@ -422,7 +441,7 @@ if (cmd === "send") {
 	const projects = process.env.ST_PROFILE === "manager" ? ((await maybe("/changes"))?.projects ?? []) : [];
 	const of = (a) => {
 		const p = projects.find((x) => x.id === a.projectId);
-		return p ? ` · ${p.name}${p.lead === a.name ? " (responsable)" : ""} · puede encargar: ${p.canSend ? "sí" : "no"}` : "";
+		return p ? ` · ${p.name}${p.lead === a.name ? " (responsable)" : ""} · puede encargar: ${sendMode(p)}` : "";
 	};
 	for (const a of all)
 		console.log(
@@ -930,13 +949,17 @@ async function overview() {
 	for (const p of r.projects) {
 		const blocked = p.blocked;
 		console.log(
-			`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, blocked.total)} · puede encargar: ${p.canSend ? "sí" : "no"}${p.lead ? ` · responsable @${p.lead}` : ""}`,
+			`${p.name} · último cambio ${p.lastEventAt ? utc(p.lastEventAt) : "ninguno"} · ${pendingText(p.pending, p.unseenTopics, blocked.total)} · puede encargar: ${sendMode(p)}${p.lead ? ` · responsable @${p.lead}` : ""}`,
 		);
 		// Named with their reason, which says whether it waits for the person (#1432).
 		for (const t of blocked.tasks) console.log(`  bloqueada #${t.id} «${t.title}»${t.assignee ? ` (@${t.assignee})` : ""}: ${t.reason}`);
 		const more = blocked.total - blocked.tasks.length;
 		if (more > 0) console.log(`  … ${more} bloqueadas más: st task tree --project ${p.id}`);
 	}
+}
+// What the Manager may ask a project (8C.1 §2.3: its mode; a backend of 8C says only canSend).
+function sendMode(p) {
+	return p.mode === 3 ? "consulta, propuesta y ejecución con confirmación de la persona" : p.canSend ? "consulta y propuesta" : "no";
 }
 // `st encargos` (8C §4.7): what the Manager asked the projects and how it
 // ended, read from the backend — it survives a context reset and a new
@@ -945,6 +968,20 @@ async function overview() {
 async function encargos(list) {
 	const ENCARGO_STATES = { "--abiertos": "open", "--hechos": "done", "--fallidos": "failed", "--cancelados": "cancelled" };
 	const ENCARGO_WORDS = { pending: "en cola", running: "trabajando", done: "respondió", failed: "falló", uncertain: "incierto" };
+	// 8C.1 §9.2: the pilot's counts (no text), since a date (default: 30 days).
+	if (list[0] === "--stats") {
+		const [since, more] = option(list.slice(1), "--since");
+		if (more.length) usage();
+		const from = since ?? new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+		const s = await call("GET", `/manager/encargos/stats?since=${encodeURIComponent(from)}`);
+		const d = s.drafts;
+		console.log(`desde ${from}:`);
+		console.log(`  encargos por tipo: ${Object.entries(s.encargos).map(([k, v]) => `${k} ${v}`).join(", ") || "ninguno"}`);
+		console.log(`  borradores: ${d.confirmed} confirmados${d.confirmSecondsMedian !== null ? ` (mediana ${Math.round(d.confirmSecondsMedian / 60)} min)` : ""}, ${d.discarded} descartados, ${d.replaced} reemplazados, ${d.expired} vencidos, ${d.live} vivos`);
+		console.log(`  esperas conjuntas: ${s.waits.all} todos terminaron, ${s.waits.deadline} venció el plazo, ${s.waits.owner} la persona consolidó, ${s.waits.cancelled} canceladas, ${s.waits.open} abiertas`);
+		console.log(`  resultados agrupados ${s.held}, llegaron aparte ${s.apart}, despertares ${s.woke}: despertares evitados ${s.avoided}`);
+		return;
+	}
 	const [project, rest] = option(list, "--project");
 	const flags = rest.filter((a) => a in ENCARGO_STATES);
 	if (flags.length > 1 || rest.length !== flags.length) usage();
@@ -952,13 +989,20 @@ async function encargos(list) {
 	if (flags[0]) q.set("state", ENCARGO_STATES[flags[0]]);
 	if (project !== null) q.set("project", project);
 	const rows = [];
+	let first = null;
 	for (let before = null; ; ) {
 		if (before !== null) q.set("before", String(before));
 		const page = await call("GET", `/manager/encargos?${q}`);
+		first ??= page;
 		rows.push(...page.encargos);
 		if (!page.more || !page.encargos.length) break;
 		before = page.encargos.at(-1).id;
 	}
+	// 8C.1: what waits for the person (a draft) and what holds the replies (a joint wait).
+	for (const d of first?.drafts ?? [])
+		console.log(`borrador #${d.id} de ejecución a @${d.to} · ${d.projectName} · espera la confirmación de la persona hasta ${utc(d.expiresAt)} · pedido #${d.rootId}`);
+	for (const w of first?.waits ?? [])
+		console.log(`espera conjunta #${w.id} del pedido #${w.rootId}: abierta hasta ${utc(w.expiresAt)}; te despierta una vez, con todos los resultados`);
 	if (!rows.length) {
 		console.log("no hay encargos con ese filtro");
 		return;
@@ -966,7 +1010,8 @@ async function encargos(list) {
 	for (const e of rows) {
 		const state = e.cancelledAt ? "cancelado" : (ENCARGO_WORDS[e.state] ?? e.state);
 		const origin = `pedido de la persona #${e.rootId}${e.origin.title ? ` en «${e.origin.title}»` : ""}${e.origin.at ? ` (${utc(e.origin.at)})` : ""}`;
-		console.log(`#${e.id} ${e.notice ? "aviso" : "encargo"} a @${e.to} · ${e.projectName ?? e.projectId} · ${state} · ${origin}`);
+		const kind = e.notice ? "aviso" : e.type ? `encargo (${e.type === "ejecucion" ? "ejecución" : e.type})` : "encargo";
+		console.log(`#${e.id} ${kind} a @${e.to} · ${e.projectName ?? e.projectId} · ${state}${e.awaitingOwner ? " · espera una decisión de la persona" : ""} · ${origin}`);
 		if (e.body === null) console.log("  (el proyecto ya no está en tu lista: sin texto ni resultado)");
 		else {
 			console.log(`  texto: ${e.body.replace(/\s+/g, " ").slice(0, 200)}`);

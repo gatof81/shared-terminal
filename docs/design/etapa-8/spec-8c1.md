@@ -61,7 +61,8 @@ persona que originó los encargos).
 
 - `agent_messages.request_type`: `consulta`, `propuesta` o `ejecucion`. Vacío en todo lo que no es
   un encargo del Manager, en un aviso (`--notice`) y en los encargos de 8C ya enviados, que quedan
-  como estaban (sin restricción).
+  como estaban (sin restricción). Que un aviso vaya sin tipo no lo hace «de 8C»: nunca habilita
+  objetivo ni trabajo (§2.3).
 - Lo elige el Manager al enviar: `st send … --type consulta|propuesta|ejecucion`. **Sin la opción
   es `consulta`.** El protocolo le dice: ejecución solo si la persona pidió, en ese mensaje, que
   se haga; ante la duda, consulta o propuesta.
@@ -83,7 +84,10 @@ anterior muestra la de 8C):
 ### 2.3 Qué impone el backend
 
 **Consulta y propuesta no abren trabajo [D].** Cuando un agente, en una ejecución cuya raíz tiene
-encargos del Manager hacia su proyecto y **ninguno es de ejecución** (ni de 8C, sin tipo):
+encargos del Manager hacia su proyecto y **ninguno habilita**: habilita solo un encargo que no es
+aviso (`notice = 0`) y es de ejecución o de 8C, sin tipo. Un aviso cuenta como encargo del Manager
+bajo esa raíz, pero nunca habilita, aunque vaya sin tipo; un aviso de 8C en vuelo, solo, queda
+rechazado (del lado seguro). El rechazo es de los agentes: el objetivo que crea la persona pasa.
 
 | Intenta | Respuesta |
 | --- | --- |

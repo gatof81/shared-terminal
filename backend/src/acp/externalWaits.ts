@@ -77,6 +77,7 @@ const CONTINUATION_LOOP = 3;
 import type { AutomationPage, ExternalWait, ProjectAutomationView } from "../wire.js";
 import { continuationDestination } from "./continuationEngine.js";
 import { Digests } from "./digest.js";
+import { EncargoWaits } from "./encargoWaits.js";
 import { externalText } from "./externalText.js";
 import { ProjectSecrets } from "./projectSecrets.js";
 import { AcpRefusal } from "./refusal.js";
@@ -195,7 +196,10 @@ const LOOP_FAILURES = 3;
 type ReadState = "ok" | "unreadable" | "retrying";
 type ReadReason = "no-repo" | "no-token" | "rejected" | "quota" | "network";
 
-const REF_RE: Record<Exclude<WaitKind, "task-deps" | "continuation" | "digest" | "at">, RegExp> = {
+const REF_RE: Record<
+	Exclude<WaitKind, "task-deps" | "continuation" | "digest" | "at" | "encargos">,
+	RegExp
+> = {
 	"pr-checks": /^[1-9]\d{0,8}$/,
 	"pr-merged": /^[1-9]\d{0,8}$/,
 	run: /^[1-9]\d{0,19}$/,
@@ -299,6 +303,7 @@ export class ExternalWaits {
 			kind === "continuation" ||
 			kind === "digest" ||
 			kind === "at" ||
+			kind === "encargos" ||
 			!REF_RE[kind].test(ref)
 		)
 			throw new WaitError(400, "bad-wait-ref", { kind });
@@ -573,7 +578,10 @@ export class ExternalWaits {
 		const mine = by === "owner" ? "" : "AND agent_id = ?";
 		const r = await dbQuery<WaitRow>(
 			`UPDATE external_waits SET state = 'cancelled', reason = ?, closed_at = ${NOW}
-			 WHERE id = ? AND owner_user_id = ? AND state = 'open' ${mine} RETURNING *`,
+			 WHERE id = ? AND owner_user_id = ? AND state = 'open' ${mine}
+			 -- 8C.1: a joint wait holds results that only its close delivers; the
+			 -- person ends it with «Consolidar ahora», never a silent cancel.
+			 AND kind <> 'encargos' RETURNING *`,
 			[
 				by === "owner" ? "cancelled-by-owner" : "cancelled-by-agent",
 				id,
@@ -590,6 +598,11 @@ export class ExternalWaits {
 			[id, ownerUserId, ...(by === "owner" ? [] : [by.agentId])],
 		);
 		if (!now.results[0]) throw new WaitError(404, "wait-not-found");
+		if (now.results[0].kind === "encargos" && now.results[0].state === "open")
+			throw new WaitError(409, "joint-wait", {
+				message:
+					"la espera conjunta de un pedido no se cancela: la persona la cierra con «Consolidar ahora» o cierra sola",
+			});
 		throw new WaitError(409, "wait-not-open", { state: now.results[0].state });
 	}
 
@@ -1843,6 +1856,7 @@ export class WaitReader {
 	private readonly deployRead = new Set<number>();
 	private readonly reminders: Reminders;
 	private readonly digests: Digests;
+	private readonly encargos: EncargoWaits;
 
 	constructor(
 		private readonly acp: AcpAgents,
@@ -1852,6 +1866,7 @@ export class WaitReader {
 	) {
 		this.reminders = new Reminders(acp, now);
 		this.digests = new Digests(acp, now);
+		this.encargos = new EncargoWaits(acp);
 	}
 
 	start(): void {
@@ -1886,6 +1901,12 @@ export class WaitReader {
 				await this.digests.round();
 			} catch (err) {
 				logger.warn(`[digest] round failed: ${(err as Error).message}`);
+			}
+			// 8C.1: the joint waits of the Manager's requests (acp/encargoWaits.ts).
+			try {
+				await this.encargos.round();
+			} catch (err) {
+				logger.warn(`[encargos] round failed: ${(err as Error).message}`);
 			}
 			const projects = await dbQuery<ProjectRow>(
 				`SELECT ${PROJECT_COLS.split(", ")
@@ -1929,7 +1950,8 @@ export class WaitReader {
 			 -- 8D: a reminder or a digest is not expired by this backend — a late
 			 -- one is delivered, marked late (acp/reminders.ts). Their +7 days are
 			 -- for a backend of before 8D, which does expire them (spec-8d §3).
-			 AND kind NOT IN ('at', 'digest')
+			 -- 8C.1: a joint wait's deadline is its own pass's (acp/encargoWaits.ts).
+			 AND kind NOT IN ('at', 'digest', 'encargos')
 			 AND expires_at <= ${NOW} RETURNING *`,
 			[this.config.buildSha],
 		);
@@ -2364,7 +2386,8 @@ export class WaitReader {
 		const r = await dbQuery<WaitRow & { p_repo: string | null }>(
 			`SELECT w.*, p.repo AS p_repo FROM external_waits w INDEXED BY idx_external_waits_undelivered
 			 LEFT JOIN projects p ON p.project_id = w.project_id
-			 WHERE w.delivery IS NULL AND w.state IN ('met', 'expired') ORDER BY w.id LIMIT 100`,
+			 -- A joint wait (8C.1) wakes the Manager by its own pass.
+			 WHERE w.delivery IS NULL AND w.state IN ('met', 'expired') AND w.kind <> 'encargos' ORDER BY w.id LIMIT 100`,
 		);
 		for (const w of r.results) {
 			try {
