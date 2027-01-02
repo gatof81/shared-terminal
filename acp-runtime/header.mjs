@@ -58,7 +58,7 @@ export function localNow(tz, now = new Date()) {
 	}
 }
 
-const ASK_OWNER = " Si necesitás que la persona decida o autorice algo, preguntáselo (llega enseguida); no lo dejes en tu texto final. Un dato que te falta o una aclaración van en tu texto final: le llegan por el Manager.";
+const ASK_OWNER = " Si necesitás que la persona decida o autorice algo, preguntáselo (llega enseguida); no lo dejes en tu texto final. Un dato que te falta (qué usa, cuánto, cuándo) o una aclaración no son decisiones, aunque cambien tu recomendación: van en tu texto final con el supuesto que tomaste; le llegan por el Manager.";
 const ENCARGO_HEAD = {
 	true: " · encargo del Manager por un pedido de la persona: respondé con tu texto final, no le podés escribir",
 	consulta: ` · consulta del Manager por un pedido de la persona: respondé con lo que sabés o podés leer. No implementes ni abras tareas o trabajos.${ASK_OWNER}`,
