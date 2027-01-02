@@ -2358,8 +2358,9 @@ for one of 8C, so a runner of 8C still shows its line) and the header says it:
 - **ejecución**: « · encargo de ejecución del Manager, con el texto confirmado por la persona: seguí el
   circuito del proyecto; el alcance lo aprueba la persona, como siempre.»
 
-Each adds «Si necesitás una decisión de la persona, preguntásela (llega enseguida); no la dejes en tu
-texto final.»
+Each adds «Si necesitás que la persona decida o autorice algo, preguntáselo (llega enseguida); no lo
+dejes en tu texto final. Un dato que te falta o una aclaración van en tu texto final: le llegan por el
+Manager.»
 
 **What the backend enforces, and only that.** In an execution whose root R has requests of the
 Manager toward the agent's project and **none may implement** (all `consulta`/`propuesta`, or only a

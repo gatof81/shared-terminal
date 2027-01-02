@@ -169,7 +169,7 @@ describe("the Manager's header (8B.1-a, amendment R1)", () => {
 	it("8C.1: the type's line — consulta, propuesta, ejecución — each asking a decision of the person as a question", async () => {
 		const { marker } = await load();
 		const ask =
-			" Si necesitás una decisión de la persona, preguntásela (llega enseguida); no la dejes en tu texto final.";
+			" Si necesitás que la persona decida o autorice algo, preguntáselo (llega enseguida); no lo dejes en tu texto final. Un dato que te falta o una aclaración van en tu texto final: le llegan por el Manager.";
 		const lines = {
 			consulta:
 				" · consulta del Manager por un pedido de la persona: respondé con lo que sabés o podés leer. No implementes ni abras tareas o trabajos.",

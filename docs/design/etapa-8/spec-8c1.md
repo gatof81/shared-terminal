@@ -430,8 +430,11 @@ aviso, hasta el cierre.
 
 **Qué se hace, chico [D]:**
 
-- El encabezado de los tres tipos suma: «Si necesitás una decisión de la persona, preguntásela
-  (llega enseguida); no la dejes en tu texto final».
+- El encabezado de los tres tipos suma: «Si necesitás que la persona decida o autorice algo,
+  preguntáselo (llega enseguida); no lo dejes en tu texto final. Un dato que te falta o una
+  aclaración van en tu texto final: le llegan por el Manager». Solo decisiones y autorizaciones:
+  un dato pedido por tarjeta dejaba el encargo siguiente del Manager en cola detrás de ella
+  hasta que la persona iba a Pendientes (#1822, medido en #1812).
 - La lectura de encargos (8C §4.7) suma `awaitingOwner` por encargo: hay una pregunta abierta en
   un mensaje de R en ese proyecto (por los índices de raíz y de pregunta por mensaje). La tarjeta
   dice **«Espera una decisión tuya en ‹proyecto›»** con el enlace al tema. Sin modelo; se
