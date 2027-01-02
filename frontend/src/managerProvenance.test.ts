@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	footCount,
-	lineLook,
-	parseLabel,
-	provenanceBlock,
-	shortDate,
-} from "./managerProvenance.js";
+import { lineLook, parseLabel, provenanceBlock, shortDate } from "./managerProvenance.js";
 
 describe("parseLabel", () => {
 	it("reads each label only as a literal prefix", () => {
@@ -65,7 +59,7 @@ describe("provenanceBlock", () => {
 		const block = box.querySelector<HTMLElement>(".mgr-prov-block")!;
 		expect(btn.getAttribute("aria-expanded")).toBe("false");
 		expect(block.hidden).toBe(true);
-		expect(box.querySelector(".mgr-prov-count")?.textContent).toBe("1 fuente");
+		expect(btn.textContent).toBe("Leyó 1 fuente ▾");
 		btn.click();
 		expect(btn.getAttribute("aria-expanded")).toBe("true");
 		expect(block.hidden).toBe(false);
@@ -79,24 +73,23 @@ describe("provenanceBlock", () => {
 		expect(provenanceBlock("- uno\n- dos").querySelector(".mgr-prov-foot")).toBeNull();
 	});
 
-	it("«Cómo llegó a esto ▾» with the requests it sent (8C): the foot even without labels", () => {
-		const box = provenanceBlock("Le pedí a Proyecto A que lo destrabe.", [
-			{ id: 7, where: "Proyecto A › Exportador", who: "@arq", word: "respondió", route: null },
-		]);
-		expect(box.querySelector(".mgr-prov-btn")?.textContent).toBe("Cómo llegó a esto ▾");
-		expect(box.querySelector(".mgr-prov-count")?.textContent).toBe("1 encargo");
+	it("one foot (8C.1): «Le escribió a …» with the requests it answered, even without labels; their list inside", () => {
+		const e = { createdAt: "2026-11-01T10:04:00.000Z", projectName: "Proyecto A" };
+		const box = provenanceBlock("Le pedí a Proyecto A que lo destrabe.", {
+			encargos: [e as never],
+			list: () => {
+				const ul = document.createElement("ul");
+				ul.textContent = "la lista";
+				return ul;
+			},
+		});
+		const btn = box.querySelector<HTMLButtonElement>(".mgr-prov-btn")!;
+		expect(btn.textContent).toMatch(/^Le escribió a Proyecto A · \d\d:\d\d ▾$/);
+		expect(btn.querySelector("strong")?.textContent).toBe("Proyecto A");
 		const block = box.querySelector<HTMLElement>(".mgr-prov-block")!;
-		expect(block.textContent).toBe("Encargos:Proyecto A › Exportador · @arq · respondió");
+		expect(block.hidden).toBe(true);
+		btn.click();
+		expect(block.textContent).toBe("la lista");
 		expect(box.querySelector(".mgr-prov-sources")).toBeNull();
-	});
-});
-
-describe("footCount", () => {
-	it("is an inventory of requests and sources, nothing with neither", () => {
-		expect(footCount(1, 4, true)).toBe("1 encargo · 4 fuentes");
-		expect(footCount(2, 0, false)).toBe("2 encargos");
-		expect(footCount(0, 3, true)).toBe("3 fuentes");
-		expect(footCount(0, 1, true)).toBe("1 fuente");
-		expect(footCount(0, 0, false)).toBe("");
 	});
 });

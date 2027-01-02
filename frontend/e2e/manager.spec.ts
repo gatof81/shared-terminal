@@ -178,9 +178,8 @@ test.describe("Manager · procedencia", () => {
 		await expect(lines.first()).toHaveText(/^Se mergeó el PR #41/);
 		// Closed by default: no provenance at the end of the lines.
 		await expect(answer.locator(".mgr-prov").first()).toBeHidden();
-		const btn = answer.getByRole("button", { name: "Cómo llegó a esto ▾" });
+		const btn = answer.getByRole("button", { name: "Leyó 4 fuentes ▾" });
 		await expect(btn).toHaveAttribute("aria-expanded", "false");
-		await expect(answer.locator(".mgr-prov-count")).toHaveText("4 fuentes");
 		if (SHOTS)
 			await page.screenshot({ path: `${SHOTS}/${info.project.name}-manager-prov-closed.png` });
 		await btn.click();

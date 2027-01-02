@@ -35,7 +35,7 @@ test.describe("Manager · identity", () => {
 			"placeholder",
 			"Escribile a Ada…",
 		);
-		await page.getByRole("button", { name: "Cómo llegó a esto ▾" }).click();
+		await page.getByRole("button", { name: /^(Leyó \d+ fuentes?|Sin fuentes) ▾$/ }).click();
 		const answer = page.locator(`${THREAD} .acp-result .mgr-answer`);
 		await expect(answer.locator(".mgr-prov", { hasText: "deducido" })).toHaveText(
 			" — deducido por Ada",

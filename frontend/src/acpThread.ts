@@ -57,6 +57,8 @@ import {
 	type AcpAgentInfo,
 	type AcpConversation,
 	type AcpEncargo,
+	type AcpEncargoDraft,
+	type AcpEncargoWait,
 	type AcpFeed,
 	type AcpMessage,
 	type AcpNotPending,
@@ -64,8 +66,11 @@ import {
 	type AcpQuestion,
 	type AcpSharedFile,
 	acpCancel,
+	acpConfirmDraft,
+	acpConsolidate,
 	acpConversationFeed,
 	acpConversationFeedAt,
+	acpDiscardDraft,
 	acpEncargos,
 	acpFeed,
 	acpPost,
@@ -112,6 +117,22 @@ import {
 } from "./continuationModel.js";
 import { openKnowledgeForm } from "./knowledgeForm.js";
 import { messageSourceLine, titleFromText } from "./knowledgeModel.js";
+import {
+	type ActivityFoot,
+	type ActivityPlan,
+	activityPlan,
+	DECISION_SUB,
+	DECISION_TITLE,
+	decisionFoot,
+	decisionNot,
+	decisionWhat,
+	draftLine,
+	type RootActivity,
+	refusalText,
+	rowWords,
+	TYPE_WORD,
+	untilText,
+} from "./managerActivity.js";
 import { isManagerAgent, managerLabel, managerRef } from "./personalSpace.js";
 import { projectName } from "./projectDirectory.js";
 import { navigateProject, type ProjectRoute, projectRouteHash } from "./router.js";
@@ -528,7 +549,7 @@ export class AcpThread {
 	 */
 	fixedRecipient: { name: string } | null = null;
 	/** What an answer's body is drawn as (null: its Markdown). The Manager's marks its provenance. */
-	resultBody: ((m: AcpMessage, encargos: EncargoLine[]) => HTMLElement) | null = null;
+	resultBody: ((m: AcpMessage, foot: ActivityFoot | null) => HTMLElement) | null = null;
 	/** What an empty topic shows instead of the line about mentioning an agent. */
 	emptyContent: (() => HTMLElement | null) | null = null;
 	/**
@@ -538,14 +559,28 @@ export class AcpThread {
 	 */
 	decor: ThreadDecor | null = null;
 	/**
-	 * The Manager's topics (8C §4.7, §4.9): the requests it sent from this
-	 * topic to the projects' agents. They live in each project's topic (X), so
-	 * they are read apart (`GET …/encargos`) and drawn here as cards, in time
-	 * order; the team's answer is nested in its card. Set by the page before `open`.
+	 * The Manager's topics (8C §4.7, 8C.1 ux-8c1): the requests it sent
+	 * from this topic to the projects' agents. They live in each project's
+	 * topic (X), so they are read apart (`GET …/encargos`, with R's drafts and
+	 * joint waits) and never drawn as rows: a person's message R gets one live
+	 * line while they go on, then the answer's foot (managerActivity.ts). Set
+	 * by the page before `open`.
 	 */
 	readsEncargos = false;
 	private readonly encargos = new Map<number, { e: AcpEncargo; m: AcpMessage }>();
+	private readonly encDrafts = new Map<number, AcpEncargoDraft>();
+	private encargoWaits: AcpEncargoWait[] = [];
 	private encargosGen = 0;
+	/** This render's grouping of the requests (activityPlan). */
+	private plan: ActivityPlan = { live: new Map(), feet: new Map() };
+	/** Open lines and feet (`live:<R>`, `foot:<answer>`) and open project rows and technical details. */
+	private readonly actOpen = new Set<string>();
+	private readonly encOpen = new Set<number>();
+	/** «Consolidar ahora» in flight, by R. */
+	private readonly consolidating = new Set<number>();
+	/** «Autorizar y enviar» / «Descartar» in flight, and why a draft was not sent. */
+	private readonly draftBusy = new Map<number, "confirm" | "discard">();
+	private readonly draftRefused = new Map<number, string>();
 
 	/**
 	 * A line over the field that says why an answer will wait (the Manager
@@ -1076,6 +1111,11 @@ export class AcpThread {
 			this.items.clear();
 			this.menus.clear();
 			this.encargos.clear();
+			this.encDrafts.clear();
+			this.encargoWaits = [];
+			this.actOpen.clear();
+			this.encOpen.clear();
+			this.draftRefused.clear();
 			this.encargosGen++;
 			this.liveRows.clear();
 			this.liveQuestions.clear();
@@ -1525,11 +1565,28 @@ export class AcpThread {
 				if (this.messages.length && ev.message.id < this.messages[0]!.id && this.hasEarlier) return;
 				if (this.pastWindow(ev.message.id)) return;
 				this.messages = upsert(this.messages, ev.message);
+				// A draft written or moved on, or a joint wait that woke the Manager: read R's again.
+				if (this.readsEncargos && ev.message.from_id === "system") {
+					const k = waitKind(ev.message);
+					if (k === "encargo-draft" || k === "encargos") void this.loadEncargos();
+				}
 				this.refreshAgentsSoon();
 				this.changed();
 				return;
 			case "question": {
 				const q = ev.question;
+				// A team asking the person in X, while a request of here is open (8C.1 §9.3: «espera tu decisión»).
+				if (
+					this.readsEncargos &&
+					q.message_id !== null &&
+					!this.messages.some((m) => m.id === q.message_id) &&
+					[...this.encargos.values()].some(
+						({ e }) => e.state === "pending" || e.state === "running",
+					)
+				) {
+					void this.loadEncargos();
+					return;
+				}
 				if (q.message_id === null || !this.messages.some((m) => m.id === q.message_id)) return;
 				this.noteLive({ q });
 				this.questions.set(q.id, q);
@@ -1667,6 +1724,9 @@ export class AcpThread {
 				: null;
 		// A recipient's row is rebuilt with every event of its agent: its focus goes to the new one.
 		const actsRow = focused && t.contains(focused) ? (focused.dataset.acts ?? null) : null;
+		// The turn's activity (its line, a project's row, «Consolidar ahora», a
+		// decision's buttons) is rebuilt by what it toggles: its focus goes to the new one.
+		const focusKey = focused && t.contains(focused) ? (focused.dataset.focus ?? null) : null;
 		const atBottom = this.atBottom;
 		const prevTop = t.scrollTop;
 		// A reader further up keeps the row they are looking at where it is,
@@ -1695,15 +1755,29 @@ export class AcpThread {
 		let dividerPlaced = this.dividerAt === undefined;
 		let afterDivider = false;
 		const decor = this.decor;
-		const timeline = topicTimeline([...this.messages, ...this.encargosShown()]).filter(
+		this.plan = this.readsEncargos
+			? activityPlan(
+					[...this.encargos.values()].map((x) => x.e),
+					this.encargoWaits,
+					[...this.encDrafts.values()],
+					// A draft's row carries its text as a result: it is no answer of the Manager.
+					this.messages.filter((m) => waitKind(m) !== "encargo-draft"),
+					isManagerAgent,
+				)
+			: { live: new Map(), feet: new Map() };
+		const timeline = topicTimeline(this.messages).filter(
 			(it) =>
 				!(decor && it.kind === "system" && decor.hidesSystem(it.message)) &&
-				// A request's answer (or its «no terminó») is in its card.
+				// A request's answer (or its «no terminó») is in the turn's activity.
 				!(
 					it.kind === "reply" &&
 					it.message.reply_to !== null &&
 					this.encargos.has(it.message.reply_to)
-				),
+				) &&
+				// The joint wait's wake-up is the Manager's prompt: its answer is what shows.
+				!(it.kind === "system" && this.readsEncargos && waitKind(it.message) === "encargos") &&
+				// A draft is «Decisión tuya», in its system row: its stored text is no answer.
+				!(it.kind === "result" && waitKind(it.message) === "encargo-draft"),
 		);
 		const own = lastOwnPost(timeline);
 		this.own = own && { key: own.key, ms: own.messages };
@@ -1715,7 +1789,6 @@ export class AcpThread {
 			// The person's post is never news by itself: its answers are, where they land.
 			news:
 				it.kind !== "post" &&
-				!this.encargos.has(it.message.id) &&
 				!this.isCancelNotice(it.message) &&
 				isUnread(it.message, this.dividerAt ?? null),
 			result: it.kind === "result" ? it.message.id : null,
@@ -1786,6 +1859,8 @@ export class AcpThread {
 		if (menuRow !== null && document.activeElement !== focused) this.focusMenuOf(menuRow);
 		if (actsRow !== null && !focused?.isConnected)
 			t.querySelector<HTMLElement>(`[data-acts="${actsRow}"]`)?.focus({ preventScroll: true });
+		if (focusKey !== null && !focused?.isConnected)
+			t.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`)?.focus({ preventScroll: true });
 		this.editing?.sync();
 		const end = atBottom || this.toBottom;
 		const placed = !end && keep !== null && this.putRow(keep);
@@ -2189,7 +2264,6 @@ export class AcpThread {
 				// The reference row (#418) changes when the board or the repo arrives.
 				betweenAgents(m) ? [this.refsSig(m), this.firstLevelOf(m)] : null,
 				m.team ?? null,
-				this.encargos.has(m.id) ? this.encargoWhere(this.encargos.get(m.id)!.e) : null,
 				m.created_at,
 				m.finished_at,
 				m.recovery_of ?? null,
@@ -2207,7 +2281,7 @@ export class AcpThread {
 				? it.consult && [it.consult.id, it.consult.state, it.consult.cancelled_at ?? null]
 				: null,
 			it.kind === "post" || it.kind === "consult" || it.kind === "result" ? this.menuSig(it) : null,
-			it.kind === "result" && this.encargos.size ? this.encargoLines(it.message) : null,
+			this.readsEncargos ? this.activitySig(it) : null,
 			this.decor && (it.kind === "system" || it.kind === "result")
 				? this.decor.sig(it.message)
 				: null,
@@ -2217,12 +2291,21 @@ export class AcpThread {
 	}
 
 	private topicItemEl(it: TopicItem): HTMLElement {
+		const art = this.topicItemBody(it);
+		const live = this.plan.live.get(it.key);
+		if (live) art.append(this.activityEl(live));
+		return art;
+	}
+
+	private topicItemBody(it: TopicItem): HTMLElement {
 		switch (it.kind) {
 			case "post":
 				return this.postEl(it.messages, it.key);
 			case "consult":
 				return this.consultEl(it.message, it.key);
 			case "system": {
+				const draft = this.readsEncargos ? this.encDrafts.get(it.message.id) : undefined;
+				if (draft) return this.decisionEl(draft, it.message);
 				const own = this.decor?.system(it.message);
 				if (own) return own;
 				// The variant is chosen by the structured field, never by the text (5C B2).
@@ -2390,8 +2473,6 @@ export class AcpThread {
 
 	/** «@a consulta a @b», its answer nested in it (`reply_to`). */
 	private consultEl(m: AcpMessage, key: string): HTMLElement {
-		const enc = this.encargos.get(m.id);
-		if (enc) return this.encargoEl(m, enc.e);
 		const art = el("article", "acp-msg acp-consult acp-topic-consult");
 		nameArticle(art, who_(m.from_id), m.created_at);
 		art.dataset.state = m.state;
@@ -2412,8 +2493,20 @@ export class AcpThread {
 		head.append(timeEl([m]), ...savedMark(this.savedOf([m])), ...this.menuBtn([m], key));
 		// Cancelled, or failed with its note: read whole, it is short history (#406).
 		const stopped = isCancelled(m) || (m.state === "failed" && !!m.note);
+		said.append(head);
+		// X is level 4: there the kind is data (ux-8c1 §5).
+		if (encargo && m.request_type) {
+			// «Propuesta del Manager · pedida por vos desde «…»» (ux-8c1 §5): the
+			// origin's title only when this page knows it.
+			const kind = el("p", "acp-encargo-kind");
+			const from = m.reply_conversation_id ? this.titleOf(m.reply_conversation_id) : null;
+			kind.append(
+				el("strong", undefined, TYPE_WORD[m.request_type]),
+				` del Manager${from ? ` · pedida por vos desde «${from}»` : ""}`,
+			);
+			said.append(kind);
+		}
 		said.append(
-			head,
 			stopped || !fold
 				? agentText(m.body)
 				: this.agentFold(`b${m.id}`, agentText(m.body), m, m.body),
@@ -2461,62 +2554,6 @@ export class AcpThread {
 
 	// ── The Manager's requests, in its topic (8C §4.9) ─────────────────
 
-	/** The requests of the pages read: none past either end of the window. */
-	private encargosShown(): AcpMessage[] {
-		const first = this.messages[0]?.created_at;
-		const last = this.messages.at(-1)?.created_at;
-		const out: AcpMessage[] = [];
-		for (const { m } of this.encargos.values()) {
-			if (this.hasEarlier && first && m.created_at < first) continue;
-			if (this.hasLater && last && m.created_at > last) continue;
-			out.push(m);
-		}
-		return out;
-	}
-
-	/**
-	 * The requests under answer `m`'s «Cómo llegó a esto» (criterio 8C §2):
-	 * each goes to the first answer of the Manager under its root that
-	 * finished after it went out — so none is in two feet.
-	 */
-	private encargoLines(m: AcpMessage): EncargoLine[] {
-		if (!this.encargos.size || !m.result_text || !isManagerAgent(m.to_id)) return [];
-		const out: EncargoLine[] = [];
-		for (const { e, m: x } of this.encargos.values()) {
-			if (e.rootId === null) continue;
-			const owner = this.messages
-				.filter(
-					(a) =>
-						a.result_text &&
-						isManagerAgent(a.to_id) &&
-						(a.root_id ?? a.id) === e.rootId &&
-						(a.finished_at ?? "") >= e.createdAt,
-				)
-				.sort((a, b) => (a.finished_at ?? "").localeCompare(b.finished_at ?? ""))[0];
-			if (owner?.id !== m.id) continue;
-			out.push({
-				id: e.id,
-				where: [e.projectName ?? "un proyecto", e.conversationTitle].filter(Boolean).join(" › "),
-				who: `@${e.to}`,
-				word: this.rowState(x).label,
-				route:
-					e.projectId && e.conversationId
-						? {
-								projectId: e.projectId,
-								page: "conversation",
-								conversationId: e.conversationId,
-								messageId: e.id,
-							}
-						: null,
-			});
-		}
-		return out;
-	}
-
-	private encargoWhere(e: AcpEncargo): [string, string] {
-		return [e.projectName ?? "", e.conversationTitle ?? ""];
-	}
-
 	/** Its requests, read again whole (≤ 200): on each load and on one not known yet. */
 	private async loadEncargos(): Promise<void> {
 		const src = this.source;
@@ -2524,10 +2561,14 @@ export class AcpThread {
 		const gen = this.gen;
 		const my = ++this.encargosGen;
 		try {
-			const { encargos } = await acpEncargos(src.conversationId);
+			const { encargos, drafts, waits } = await acpEncargos(src.conversationId);
 			if (gen !== this.gen || my !== this.encargosGen) return;
 			this.encargos.clear();
 			for (const e of encargos) this.encargos.set(e.id, { e, m: encargoMessage(e) });
+			this.encDrafts.clear();
+			// A backend of 8C sends neither (spec-8c1 §9.6 V7): no line nor block to draw.
+			for (const d of drafts ?? []) this.encDrafts.set(d.id, d);
+			this.encargoWaits = waits ?? [];
 			this.changed();
 		} catch {
 			// Kept as last read: the next load or event tries again.
@@ -2556,64 +2597,207 @@ export class AcpThread {
 		return true;
 	}
 
+	/** What an item's live line and foot depend on: part of its signature. */
+	private activitySig(it: TopicItem): unknown {
+		const live = this.plan.live.get(it.key);
+		const foot = it.kind === "result" ? this.plan.feet.get(it.message.id) : undefined;
+		const draft = it.kind === "system" ? this.encDrafts.get(it.message.id) : undefined;
+		if (!live && !foot && !draft) return null;
+		const enc = (e: AcpEncargo) => [
+			e.id,
+			e.state,
+			e.note,
+			e.cancelledAt,
+			e.finishedAt,
+			e.resultText,
+			e.awaitingOwner,
+			this.rowState(this.encargos.get(e.id)?.m ?? encargoMessage(e)).label,
+			this.encOpen.has(e.id),
+			this.cancelling.has(e.id),
+		];
+		return [
+			live && [
+				live.live.map(enc),
+				live.wait,
+				live.liveDrafts,
+				this.actOpen.has(`live:${live.rootId}`),
+				this.consolidating.has(live.rootId),
+				// The line says «hasta las 18:30» / «mañana»: the day it is read matters.
+				new Date().toDateString(),
+			],
+			foot?.map(enc),
+			draft && [
+				draft.state,
+				draft.confirmedId,
+				this.draftBusy.get(draft.id) ?? null,
+				this.draftRefused.get(draft.id) ?? null,
+				draft.confirmedId ? (this.encargos.get(draft.confirmedId)?.e.createdAt ?? null) : null,
+			],
+		];
+	}
+
+	/** Answer `m`'s foot: the requests it answered (activityPlan), their list built on demand. */
+	private footOf(m: AcpMessage): ActivityFoot | null {
+		const encargos = this.plan.feet.get(m.id);
+		if (!encargos?.length) return null;
+		return { encargos, list: () => this.activityListEl(encargos, null, `foot:${m.id}`) };
+	}
+
 	/**
-	 * A request's card in T (criterio 8C §1): «encargo a @x», the project and
-	 * its topic, the exact text that went out — whole, in a sunk box —, its
-	 * recipient's state with «Cancelar» while it waits, «Abrir en el proyecto ›»
-	 * and the team's answer nested, folded.
+	 * R's live line (ux-8c1 §1): one button, folded by default —
+	 * «Esperando a Plataforma web · 1 de 3 · hasta las 18:30» — that opens the
+	 * list of its projects. The count and the decision in a polite live region;
+	 * never news (the Manager's answer is).
 	 */
-	private encargoEl(m: AcpMessage, e: AcpEncargo): HTMLElement {
-		const art = el("article", "acp-msg acp-consult acp-topic-consult acp-encargo");
-		nameArticle(art, who_(m.from_id), m.created_at);
-		art.dataset.state = m.state;
-		art.dataset.encargo = String(m.id);
-		const said = el("div", "acp-bubble acp-in acp-between");
-		agentVoice(said, m.from_id);
-		const head = el("div", "acp-msg-head");
-		head.append(
-			agentId(m.from_id),
-			el("span", "acp-msg-to", `${e.notice ? "aviso a" : "encargo a"} @${m.to_id}`),
-			timeEl([m]),
-			this.encargoMenu(m, e),
+	private activityEl(a: RootActivity): HTMLElement {
+		const key = `live:${a.rootId}`;
+		const open = this.actOpen.has(key);
+		const w = rowWords(a, Date.now());
+		const box = el("div", "mgr-act");
+		box.dataset.root = String(a.rootId);
+		const btn = el("button", "mgr-act-row");
+		btn.type = "button";
+		btn.dataset.focus = key;
+		btn.setAttribute("aria-expanded", String(open));
+		const id = `mgr-act-${a.rootId}`;
+		btn.setAttribute("aria-controls", id);
+		// Its name is what it shows, after a hidden «Actividad:» (A11Y-5; axe's
+		// label-content-name-mismatch): no aria-label that says it otherwise.
+		const text = el("span", "mgr-act-text");
+		text.append(
+			el("span", "visually-hidden", "Actividad: "),
+			el("span", `chip bare tone-${w.tone}`),
+			w.lead,
+			el("strong", undefined, w.who),
 		);
+		if (w.rest) text.append(el("span", "mgr-act-rest", w.rest));
+		if (w.warn) text.append(el("span", "mgr-act-warn", w.warn));
+		const caret = el("span", "mgr-act-caret", open ? "▴" : "▾");
+		caret.setAttribute("aria-hidden", "true");
+		btn.append(text, caret);
+		btn.addEventListener("click", () => {
+			if (this.actOpen.has(key)) this.actOpen.delete(key);
+			else this.actOpen.add(key);
+			this.changed();
+		});
+		const said = el("span", "visually-hidden", w.live);
+		said.setAttribute("aria-live", "polite");
+		box.append(btn, said);
+		if (open) {
+			const list = this.activityListEl(a.live, a.wait, key);
+			list.id = id;
+			box.append(list);
+		}
+		return box;
+	}
+
+	/**
+	 * The projects of a line or a foot (CMP-11): project · kind · state · time,
+	 * each opening what went out. With one, it opens at once (@architect #15316).
+	 * Under an open joint wait, «Espera hasta …» and «Consolidar ahora».
+	 */
+	private activityListEl(
+		encargos: readonly AcpEncargo[],
+		wait: AcpEncargoWait | null,
+		key: string,
+	): HTMLElement {
+		const box = el("div", "mgr-act-list");
+		const ul = el("ul", "mgr-act-items");
+		const single = encargos.length === 1;
+		for (const e of encargos) ul.append(this.encargoItemEl(e, single, key));
+		box.append(ul);
+		if (wait) {
+			const root = wait.rootId;
+			const foot = el("div", "mgr-act-foot");
+			const busy = this.consolidating.has(root);
+			const now = el("button", "btn sm", "Consolidar ahora");
+			now.type = "button";
+			now.dataset.focus = `${key}:wake`;
+			now.disabled = busy;
+			if (busy) now.setAttribute("aria-busy", "true");
+			now.addEventListener("click", () => void this.consolidate(root));
+			foot.append(
+				el("span", "mgr-act-until", `Espera ${untilText(wait.expiresAt, Date.now())}`),
+				now,
+			);
+			box.append(foot);
+		}
+		return box;
+	}
+
+	/** One project of the list; open: the exact text, the team's answer, «Cancelar», the technical detail. */
+	private encargoItemEl(e: AcpEncargo, single: boolean, key: string): HTMLElement {
+		const m = this.encargos.get(e.id)?.m ?? encargoMessage(e);
 		const project = e.projectName ?? "un proyecto";
-		const where = el("p", "acp-encargo-where");
-		where.append(el("span", "acp-encargo-project", project));
-		if (e.conversationTitle)
-			where.append(" › ", el("span", "acp-encargo-topic", e.conversationTitle));
-		const text = el("div", "acp-encargo-text");
-		text.append(agentText(m.body));
-		said.append(head, where, text);
-		const answered = !!m.result_text && !e.notice;
-		// Answered, its row is the nested answer (as a consult's).
-		const status = answered ? null : this.statusEl([m]);
-		if (status && m.state === "pending" && !isCancelled(m)) {
-			const b = el("button", "btn sm acp-encargo-cancel", "Cancelar");
-			b.type = "button";
-			b.disabled = this.cancelling.has(m.id);
-			b.setAttribute("aria-label", `Cancelar el encargo a @${m.to_id}`);
-			b.addEventListener("click", () => void this.cancelEncargo(m, project));
-			(status.querySelector("li.acp-rs") ?? status).append(b);
-		}
-		if (status) said.append(status);
-		if (e.projectId && e.conversationId) {
-			const go = el("a", "acp-link acp-encargo-open", "Abrir en el proyecto ›");
-			const route = {
-				projectId: e.projectId,
-				page: "conversation" as const,
-				conversationId: e.conversationId,
-				messageId: m.id,
-			};
-			go.href = projectRouteHash(route);
-			go.setAttribute("aria-label", `Abrir el encargo en ${project}`);
-			go.addEventListener("click", (ev) => {
-				if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
-				ev.preventDefault();
-				navigateProject(route);
+		const li = el("li", "mgr-act-item");
+		li.dataset.encargo = String(e.id);
+		const open = single || this.encOpen.has(e.id);
+		const st = this.rowState(m);
+		const stateWord = e.awaitingOwner ? "espera tu decisión" : st.label;
+		// Its name is what it shows (A11Y-5): the spaces between the cells give
+		// the words apart; a grid draws no whitespace-only run.
+		const cells: Array<Node | string> = [
+			el("span", "mgr-act-proj", project),
+			" ",
+			el("span", "mgr-act-type", e.type ? TYPE_WORD[e.type] : ""),
+			" ",
+			el("span", e.awaitingOwner ? "mgr-act-state is-warn" : "mgr-act-state", stateWord),
+			" ",
+			el("span", "mgr-act-time", time(e.finishedAt ?? e.createdAt)),
+		];
+		const detailId = `mgr-act-d-${key.replace(/\W/g, "")}-${e.id}`;
+		if (single) {
+			// One project: the line (or the foot) already names it (ux-8c1 §1):
+			// «Consulta · en cola · 10:23», running text.
+			const row = el("p", "mgr-act-head is-single");
+			const parts = [
+				e.type ? el("span", "mgr-act-type", TYPE_WORD[e.type]) : null,
+				el("span", e.awaitingOwner ? "mgr-act-state is-warn" : "mgr-act-state", stateWord),
+				el("span", "mgr-act-time", time(e.finishedAt ?? e.createdAt)),
+			].filter((x) => x !== null);
+			for (const [i, x] of parts.entries()) row.append(...(i ? [" · ", x] : [x]));
+			li.append(row);
+		} else {
+			const row = el("button", "mgr-act-head");
+			row.type = "button";
+			row.dataset.focus = `${key}:${e.id}`;
+			row.setAttribute("aria-expanded", String(open));
+			row.setAttribute("aria-controls", detailId);
+
+			const caret = el("span", "mgr-act-caret", open ? "▴" : "▾");
+			caret.setAttribute("aria-hidden", "true");
+			row.append(...cells, caret);
+			row.addEventListener("click", () => {
+				if (this.encOpen.has(e.id)) this.encOpen.delete(e.id);
+				else this.encOpen.add(e.id);
+				this.changed();
 			});
-			said.append(go);
+			li.append(row);
 		}
-		if (answered && m.result_text) {
+		const route =
+			e.projectId && e.conversationId
+				? {
+						projectId: e.projectId,
+						page: "conversation" as const,
+						conversationId: e.conversationId,
+						messageId: e.id,
+					}
+				: null;
+		if (e.awaitingOwner && route) li.append(this.routeLink(`Responder en ${project} ›`, route));
+		if (m.state === "failed" && m.note) li.append(el("p", "acp-rs-note", noteWords(m)));
+		if (!open) return li;
+		const detail = el("div", "mgr-act-detail");
+		detail.id = detailId;
+		detail.append(el("p", "mgr-act-label", `Lo que le escribió ${managerLabel()}`));
+		if (e.body !== null) {
+			const text = el("div", "acp-encargo-text");
+			text.append(agentText(e.body));
+			detail.append(text);
+		} else
+			detail.append(
+				el("p", "mgr-act-muted", "Ya no lee este proyecto: el texto no se muestra acá."),
+			);
+		if (m.result_text && !e.notice) {
 			const nested = el("div", "acp-nested acp-voice");
 			nested.style.setProperty("--acp-hue", String(agentHue(m.to_id)));
 			nested.dataset.answer = String(m.id);
@@ -2625,44 +2809,177 @@ export class AcpThread {
 				el("span", "acp-msg-time", time(m.finished_at ?? m.created_at)),
 			);
 			nested.append(h, this.agentFold(`r${m.id}`, agentText(m.result_text), m, m.result_text));
-			said.append(nested);
+			detail.append(nested);
 		}
-		art.append(said);
+		if (m.state === "pending" && !isCancelled(m)) {
+			const b = el("button", "btn sm mgr-act-cancel", "Cancelar");
+			b.type = "button";
+			b.dataset.focus = `${key}:${e.id}:cancel`;
+			b.disabled = this.cancelling.has(m.id);
+			b.setAttribute("aria-label", `Cancelar el encargo a @${m.to_id}`);
+			b.addEventListener("click", () => void this.cancelEncargo(m, project));
+			detail.append(b);
+		}
+		const tech = el("div", "mgr-act-tech");
+		tech.append(
+			el(
+				"p",
+				undefined,
+				`@${e.to}${e.conversationTitle ? ` · tema «${e.conversationTitle}»` : ""}`,
+			),
+			el("p", undefined, `Mensaje #${e.id}`),
+		);
+		if (route)
+			tech.append(
+				this.routeLink("Abrir en el proyecto ›", route, `Abrir el encargo en ${project}`),
+			);
+		detail.append(this.collapsible(`tech${e.id}`, "Detalle técnico", tech));
+		li.append(detail);
+		return li;
+	}
+
+	/** A link to a project's page, opened in place (a modified click keeps the browser's way). */
+	private routeLink(text: string, route: ProjectRoute, label?: string): HTMLElement {
+		const a = el("a", "acp-link mgr-act-link", text);
+		a.href = projectRouteHash(route);
+		if (label) a.setAttribute("aria-label", label);
+		a.addEventListener("click", (ev) => {
+			if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+			ev.preventDefault();
+			navigateProject(route);
+		});
+		return a;
+	}
+
+	/** «Consolidar ahora»: no dialog (it loses nothing), busy while it goes; twice is one wake-up. */
+	private async consolidate(rootId: number): Promise<void> {
+		const src = this.source;
+		if (src?.kind !== "conversation" || this.consolidating.has(rootId)) return;
+		const gen = this.gen;
+		this.consolidating.add(rootId);
+		this.changed();
+		try {
+			const { wait } = await acpConsolidate(src.conversationId, rootId);
+			if (gen !== this.gen) return;
+			this.encargoWaits = [...this.encargoWaits.filter((w) => w.id !== wait.id), wait];
+		} catch {
+			if (gen === this.gen) showToast("No se pudo consolidar. Probá de nuevo.", true);
+		} finally {
+			this.consolidating.delete(rootId);
+			if (gen === this.gen) await this.loadEncargos();
+			this.changed();
+		}
+	}
+
+	/**
+	 * «Decisión tuya · Autorizar una ejecución» (ux-8c1 §3), in the
+	 * draft's place: every word is the code's or the draft's. Past its time it
+	 * is one system line with «Ver texto»; refused when sent, the block stays
+	 * without its buttons and says why.
+	 */
+	private decisionEl(d: AcpEncargoDraft, m: AcpMessage): HTMLElement {
+		const refused = this.draftRefused.get(d.id) ?? null;
+		const confirmedAt = d.confirmedId
+			? (this.encargos.get(d.confirmedId)?.e.createdAt ?? null)
+			: null;
+		// Refused when sent, it stays a block until it is discarded (ux-8c1 §3), even past its time.
+		const line = refused && d.state === "expired" ? null : draftLine(d, confirmedAt);
+		if (line !== null) {
+			const art = el("article", "acp-msg acp-system acp-topic-note mgr-decision-done");
+			nameArticle(art, "Shared Terminal", m.created_at);
+			const row = el("div", "acp-note-line");
+			row.append(el("span", undefined, line));
+			const text = el("div", "acp-encargo-text");
+			text.append(agentText(d.body));
+			art.append(row, this.collapsible(`b${m.id}`, "Ver texto", text));
+			return art;
+		}
+		const art = el("article", "acp-msg mgr-decision");
+		nameArticle(art, DECISION_TITLE, m.created_at);
+		art.dataset.draft = String(d.id);
+		const region = el("section", "mgr-decision-box");
+		region.setAttribute("role", "region");
+		region.setAttribute(
+			"aria-label",
+			`${DECISION_TITLE}: autorizar una ejecución en ${d.projectName}`,
+		);
+		const head = el("div", "mgr-decision-head");
+		const seal = el("span", "mgr-decision-seal", "✓");
+		seal.setAttribute("aria-hidden", "true");
+		head.append(seal, el("strong", "mgr-decision-title", DECISION_TITLE));
+		const sub = el("p", "mgr-decision-sub");
+		sub.append(DECISION_SUB, el("strong", undefined, d.projectName));
+		const what = el("dl", "mgr-decision-terms");
+		what.append(
+			el("dt", undefined, "Qué autorizás"),
+			el("dd", undefined, decisionWhat(d.projectName)),
+			el("dt", undefined, "No incluye"),
+			el("dd", undefined, decisionNot(d.projectName)),
+		);
+		const text = el("div", "acp-encargo-text");
+		text.append(agentText(d.body));
+		region.append(head, sub, what, text);
+		// Refused: the reason, no «Autorizar y enviar», «Descartar» kept (ux-8c1 §3).
+		if (refused) {
+			const why = el("p", "mgr-decision-refused", refused);
+			why.setAttribute("role", "alert");
+			region.append(why);
+		}
+		const busy = this.draftBusy.get(d.id) ?? null;
+		const acts = el("div", "mgr-decision-acts");
+		const no = el("button", "btn", "Descartar");
+		no.type = "button";
+		no.dataset.focus = `draft:${d.id}:no`;
+		no.disabled = busy !== null || this.readOnly;
+		if (busy === "discard") no.setAttribute("aria-busy", "true");
+		no.addEventListener("click", () => void this.decideDraft(d, "discard"));
+		if (!refused) {
+			const ok = el("button", "btn primary", "Autorizar y enviar");
+			ok.type = "button";
+			ok.dataset.focus = `draft:${d.id}:ok`;
+			ok.disabled = no.disabled;
+			if (busy === "confirm") ok.setAttribute("aria-busy", "true");
+			ok.addEventListener("click", () => void this.decideDraft(d, "confirm"));
+			acts.append(ok);
+		}
+		acts.append(no);
+		region.append(acts);
+		if (!refused)
+			region.append(el("p", "mgr-decision-foot", decisionFoot(d.expiresAt, Date.now())));
+		art.append(region);
 		return art;
 	}
 
-	/** A request card's ⋯: its text and the link to it in its project's topic. */
-	private encargoMenu(m: AcpMessage, e: AcpEncargo): HTMLElement {
-		const b = el("button", "acp-msg-menu is-quiet", "⋯");
-		b.type = "button";
-		b.setAttribute("aria-haspopup", "menu");
-		b.setAttribute("aria-label", "Acciones del encargo");
-		b.title = "Acciones del encargo";
-		const x =
-			e.projectId && e.conversationId
-				? {
-						kind: "conversation" as const,
-						projectId: e.projectId,
-						conversationId: e.conversationId,
-					}
-				: null;
-		b.addEventListener("click", () =>
-			openActionMenu({
-				title: "Encargo",
-				opener: b,
-				anchor: b,
-				anchorAlign: "end",
-				items: [
-					{ id: "text", label: "Copiar texto" },
-					...(x ? [{ id: "link", label: "Copiar enlace" }] : []),
-				],
-				onPick: (id) => {
-					if (id === "text") void this.copyBody(m.body, b);
-					else if (id === "link" && x) void this.copyLink(x, m.id, b);
-				},
-			}),
-		);
-		return b;
+	/** «Autorizar y enviar» or «Descartar»: never optimistic — the drafts are read again after. */
+	private async decideDraft(d: AcpEncargoDraft, verb: "confirm" | "discard"): Promise<void> {
+		if (this.draftBusy.has(d.id)) return;
+		const gen = this.gen;
+		this.draftBusy.set(d.id, verb);
+		this.changed();
+		try {
+			if (verb === "confirm") await acpConfirmDraft(d.id);
+			else {
+				const r = await acpDiscardDraft(d.id);
+				if (gen === this.gen) this.encDrafts.set(d.id, r.draft);
+			}
+		} catch (err) {
+			if (gen !== this.gen) return;
+			const code = (err as { code?: string }).code;
+			const said = verb === "confirm" ? refusalText(code, d.projectName, managerLabel()) : null;
+			if (said) this.draftRefused.set(d.id, said);
+			// 409 draft-not-live and anything unknown: the drafts as they are now say it.
+			else if (code !== "draft-not-live")
+				showToast(
+					verb === "confirm"
+						? "No se pudo confirmar si salió. Mirá la conversación."
+						: "No se pudo descartar. Probá de nuevo.",
+					true,
+				);
+		} finally {
+			this.draftBusy.delete(d.id);
+			if (gen === this.gen) await this.loadEncargos();
+			this.changed();
+		}
 	}
 
 	/** «Cancelar» on a request still in its queue (CMP-14): never optimistic, the server says. */
@@ -2927,9 +3244,7 @@ export class AcpThread {
 		);
 		const res = el("div", "acp-msg-result");
 		res.append(
-			this.resultBody
-				? this.resultBody(m, this.encargoLines(m))
-				: markdownBlock(m.result_text ?? ""),
+			this.resultBody ? this.resultBody(m, this.footOf(m)) : markdownBlock(m.result_text ?? ""),
 		);
 		said.append(
 			head,
@@ -4924,8 +5239,9 @@ function betweenAgents(m: AcpMessage): boolean {
 function noteWords(m: AcpMessage): string {
 	const project = m.project_id ? (projectName(m.project_id) ?? "el proyecto") : "el proyecto";
 	if (m.note === "manager-revoked") return `No se entregó: quitaste ${project} del Manager.`;
-	if (m.note === "manager-send-off")
-		return `No se entregó: apagaste "Puede encargarle trabajo" para ${project}.`;
+	if (m.note === "manager-send-off") return `No se entregó: pusiste ${project} en "Solo lee".`;
+	if (m.note === "manager-execution-off")
+		return `No se entregó: sacaste la ejecución de ${project}.`;
 	return m.note ?? "";
 }
 
@@ -5008,15 +5324,14 @@ function extLink(href: string, text: string, label: string): HTMLAnchorElement {
 	return a;
 }
 
-/** A request of the Manager, as an answer's «Cómo llegó a esto» lists it (8C). */
-export interface EncargoLine {
-	id: number;
-	/** «Proyecto A › Destrabar el exportador». */
-	where: string;
-	who: string;
-	/** Its card's state word. */
-	word: string;
-	route: ProjectRoute | null;
+/** `wait_json.kind` of a row, if any: how the backend marks a draft and a wake-up (8C.1). */
+function waitKind(m: AcpMessage): string | null {
+	if (!m.wait_json) return null;
+	try {
+		return (JSON.parse(m.wait_json) as { kind?: string }).kind ?? null;
+	} catch {
+		return null;
+	}
 }
 
 /** What a topic's owner page adds to its messages from data of its own (the Manager's, 8D). */

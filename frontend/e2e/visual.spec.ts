@@ -652,20 +652,49 @@ test.describe("visual", () => {
 		await shot(page, "manager-thread");
 	});
 
-	test("Manager: «Cómo llegó a esto» open", async ({ app, backend, page }) => {
+	test("Manager: its answer's foot open", async ({ app, backend, page }) => {
 		backend.enableManager();
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
-		await page.getByRole("button", { name: "Cómo llegó a esto ▾" }).click();
+		await page.getByRole("button", { name: /^(Leyó \d+ fuentes?|Sin fuentes) ▾$/ }).click();
 		await expect(page.locator(".mgr-prov-block")).toBeVisible();
 		await page.locator(".mgr-prov-block").scrollIntoViewIfNeeded();
 		await shot(page, "manager-provenance");
+	});
+
+	// 8C.1 (#1780, ux-8c1 §8): the turn's activity open with a project
+	// open and a team waiting for the person; «Decisión tuya» live under it.
+	// One shot per test: a first mismatch would hide the second one's.
+	const encargosT = async (
+		app: { login: (u: "alice", h?: string) => Promise<void> },
+		backend: MockBackend,
+	) => {
+		backend.enableManager();
+		backend.enableJoint({ awaiting: true });
+		backend.enableDraftOn();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.encargos}`);
+	};
+	test("Manager: the turn's activity open", async ({ app, backend, page }) => {
+		await encargosT(app, backend);
+		await page.locator(".mgr-act-row").click();
+		await page.locator("button.mgr-act-head").nth(1).click();
+		await expect(page.locator(".mgr-act-detail")).toBeVisible();
+		await page.locator(".mgr-act").scrollIntoViewIfNeeded();
+		await shot(page, "manager-activity");
+	});
+	test("Manager: «Decisión tuya»", async ({ app, backend, page }) => {
+		await encargosT(app, backend);
+		await page.locator(".mgr-act-row").click();
+		await page.locator("button.mgr-act-head").nth(1).click();
+		await expect(page.locator(".mgr-act-detail")).toBeVisible();
+		await page.locator(".mgr-decision-box").scrollIntoViewIfNeeded();
+		await shot(page, "manager-decision");
 	});
 
 	// 8B.1-a (#1355): the name and colour the person gave it, and «Mi lectura» marked as opinion.
 	test("Manager: its name and colour, «Mi lectura» unfolded", async ({ app, backend, page }) => {
 		backend.enableManager({ displayName: "Ada", hue: 265 });
 		await app.login("alice", `#/manager/c/${MANAGER_IDS.changes}`);
-		await page.getByRole("button", { name: "Cómo llegó a esto ▾" }).click();
+		await page.getByRole("button", { name: /^(Leyó \d+ fuentes?|Sin fuentes) ▾$/ }).click();
 		const opinion = page.locator(".mgr-answer li.mgr-line").last();
 		await expect(opinion.locator(".mgr-prov")).toHaveText(
 			" — opinión de Ada, no un dato registrado",

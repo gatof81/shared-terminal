@@ -92,11 +92,14 @@ const CAN: Record<(typeof ACCESS_CAN)[number], { st: string[]; tools: string[] }
 	},
 	// 8C: a request to a project; the backend decides whether it may go (list, asking on,
 	// the person's own message) — manager8c.sqlite.test.ts.
-	"Encargarle trabajo a un proyecto que marcaste con «Puede encargarle trabajo», solo cuando vos se lo pedís: ves el texto exacto que manda.":
+	"Encargarle consultas y pedidos de propuesta a un proyecto que habilitaste, solo cuando vos se lo pedís: ves el texto exacto que manda.":
 		{
 			st: ["send", "encargos"],
 			tools: ["Bash"],
 		},
+	// The same `st send --type ejecucion`: the server makes it a draft (8C.1 T5).
+	"Pedirle que haga algo, solo en un proyecto con «También encarga ejecución» y después de que lo autorices.":
+		{ st: [], tools: ["Bash"] },
 	"Avisarte por su cuenta, solo si lo encendiste en Avisos ›": {
 		st: ["wait at", "wait list", "wait cancel"],
 		tools: ["Bash"],
@@ -144,6 +147,9 @@ describe("Acceso says what the Manager's profile allows (8B.1-b §2, §7)", () =
 					hook.bashRefusal('st send @developer --work w1 "hola"'),
 					hook.bashRefusal("st send @developer -f nota.md"),
 				],
+			// Server only: an ejecución is a draft in T and only the person's
+			// credential confirms it — manager8c.sqlite.test.ts T4–T7.
+			"Mandar un pedido de ejecución sin tu autorización.": () => [],
 			// Server: N1 (secret names or values → 404 by profile).
 			"Leer secretos.": () => [
 				hook.bashRefusal("st secret list"),

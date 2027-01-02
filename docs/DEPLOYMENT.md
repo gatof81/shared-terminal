@@ -814,8 +814,8 @@ source is spec-8c §5):
   X, a session scoped to that project. Nothing is lost or leaks — the reply itself comes back right —
   it is a notice in the wrong place, for one release. The kit has **no gate** for it (an emergency
   rollback must not be held by this). So:
-  - **A planned rollback** to the image before 8C: first the person turns «Puede encargarle trabajo»
-    off in every project (what is queued fails and tells T, §4k.1 Revoking); `@ops` reminds it in the
+  - **A planned rollback** to the image before 8C: first the person puts «Qué le puede encargar»
+    in «Solo lee» in every project (what is queued fails and tells T, §4k.1 Revoking); `@ops` reminds it in the
     rollback request.
   - **An emergency or automatic rollback**: the effect is accepted.
 - **Two goals of different projects under one root** (one per project since v68): the old code's

@@ -6,18 +6,18 @@
 // lectura», 8B.1-a: always marked, never a source nor a fact). The label is recognised ONLY as a
 // literal prefix of a list item's text — the text is never interpreted —
 // and drawn one of two ways: what needs care gets a mark with its word at
-// the start of the line; the rest shows nothing until «Cómo llegó a esto ▾»
-// is opened, which adds each line's provenance at its end and, under the
-// answer, the requests it sent to the projects (8C) and the sources. Closed
-// by default and per message; not kept.
+// the start of the line; the rest shows nothing until the answer's one foot
+// — «Le escribió a Plataforma web · 12:04 ▾», «Leyó 3 fuentes ▾» (8C.1,
+// ux-8c1 §2) — is opened, which adds each line's provenance at its
+// end and, under the answer, the requests it answered (the live line's list)
+// and the sources. Closed by default and per message; not kept.
 //
 // The text is the agent's (untrusted): it is rendered by markdown.ts
 // (textContent only) and only its first text node is trimmed here.
 
-import type { EncargoLine } from "./acpThread.js";
 import { markdownBlock } from "./chatMarkdown.js";
+import { type ActivityFoot, footWords } from "./managerActivity.js";
 import { managerLabel } from "./personalSpace.js";
-import { navigateProject, projectRouteHash } from "./router.js";
 import { el } from "./ui.js";
 
 export type ProvenanceKind =
@@ -105,21 +105,11 @@ function leadingText(node: Node): Text | null {
 
 let seq = 0;
 
-/** «1 encargo · 4 fuentes»: an inventory, not a signal (STA-11); '' with neither. */
-export function footCount(encargos: number, sources: number, labelled: boolean): string {
-	return [
-		encargos ? `${encargos} ${encargos === 1 ? "encargo" : "encargos"}` : "",
-		labelled ? `${sources} ${sources === 1 ? "fuente" : "fuentes"}` : "",
-	]
-		.filter(Boolean)
-		.join(" · ");
-}
-
 /**
- * The Manager's answer: its Markdown, its marks, and «Cómo llegó a esto ▾»
- * when it has labels or sent requests (`encargos`, the thread's).
+ * The Manager's answer: its Markdown, its marks, and its foot when it has
+ * labels or answered requests (`foot`, the thread's).
  */
-export function provenanceBlock(text: string, encargos: readonly EncargoLine[] = []): HTMLElement {
+export function provenanceBlock(text: string, foot: ActivityFoot | null = null): HTMLElement {
 	const box = el("div", "mgr-answer");
 	const md = markdownBlock(text);
 	box.append(md);
@@ -150,45 +140,23 @@ export function provenanceBlock(text: string, encargos: readonly EncargoLine[] =
 		}
 		li.append(el("span", "mgr-prov", ` — ${look.prov}`));
 	}
+	const encargos = foot?.encargos ?? [];
 	if (labelled === 0 && encargos.length === 0) return box;
 	const id = `mgr-prov-${++seq}`;
-	const foot = el("div", "mgr-prov-foot");
-	const btn = el("button", "acp-link mgr-prov-btn", "Cómo llegó a esto ▾");
+	const row = el("div", "mgr-prov-foot");
+	const w = footWords(encargos, sources.size, labelled > 0);
+	const btn = el("button", "mgr-prov-btn");
 	btn.type = "button";
 	btn.setAttribute("aria-expanded", "false");
 	btn.setAttribute("aria-controls", id);
-	// An inventory in --c-muted, not a signal (STA-11).
-	const count = el(
-		"span",
-		"mgr-prov-count",
-		footCount(encargos.length, sources.size, labelled > 0),
-	);
-	foot.append(btn, count);
+	btn.append(w.lead);
+	if (w.who) btn.append(el("strong", undefined, w.who));
+	btn.append(`${w.rest} ▾`);
+	row.append(btn);
 	const block = el("div", "mgr-prov-block");
 	block.id = id;
 	block.hidden = true;
-	if (encargos.length) {
-		block.append(el("p", "mgr-prov-head", "Encargos:"));
-		const ul = el("ul", "mgr-prov-encargos");
-		for (const e of encargos) {
-			const li = el("li");
-			li.append(`${e.where} · ${e.who} · ${e.word}`);
-			const r = e.route;
-			if (r) {
-				const go = el("a", "acp-link", "Abrir ›");
-				go.href = projectRouteHash(r);
-				go.setAttribute("aria-label", `Abrir el encargo en ${e.where}`);
-				go.addEventListener("click", (ev) => {
-					if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
-					ev.preventDefault();
-					navigateProject(r);
-				});
-				li.append(" ", go);
-			}
-			ul.append(li);
-		}
-		block.append(ul);
-	}
+	if (foot && encargos.length) block.append(foot.list());
 	if (labelled > 0) {
 		const list = el("p", "mgr-prov-sources");
 		list.append(el("span", "mgr-prov-head", "Fuentes: "));
@@ -201,6 +169,6 @@ export function provenanceBlock(text: string, encargos: readonly EncargoLine[] =
 		block.hidden = !open;
 		box.classList.toggle("is-prov-open", open);
 	});
-	box.append(foot, block);
+	box.append(row, block);
 	return box;
 }

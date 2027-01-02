@@ -1904,20 +1904,10 @@ h3.acp-inbox-proj {
 	margin: 0 0 12px;
 }
 
-/* ── The Manager's requests (8C, criterio #1750 §1, §3) ──────────────────
-   In T, a request is the card between agents with what the person reads at
-   --fs-s or more: the project › topic line, the exact text that went out —
-   whole, in the main colour, in a sunk box (DEC-21) —, the recipient's row
-   and «Abrir en el proyecto ›». In X, the Manager's request is never folded. */
-.acp-encargo-where {
-	margin: 2px 0 0;
-	font-size: var(--fs-s);
-	color: var(--c-muted);
-	overflow-wrap: anywhere;
-}
-.acp-encargo-project {
-	color: var(--c-text);
-}
+/* ── The Manager's requests (8C, 8C.1 ux-8c1) ─────────────────────
+   What went out is read whole, in the main colour, in a sunk box (DEC-21):
+   in T inside the turn's activity and «Decisión tuya» (manager.css), in X
+   the Manager's request never folded, its kind as the first words. */
 .acp-encargo-text {
 	margin-top: 6px;
 	padding: 8px 10px;
@@ -1930,39 +1920,14 @@ h3.acp-inbox-proj {
 	font-size: var(--fs-base);
 	color: var(--c-text);
 }
-.acp-encargo .acp-rs {
+.acp-encargo-kind {
+	margin: 2px 0 0;
 	font-size: var(--fs-s);
+	color: var(--c-muted);
 }
-.acp-encargo .acp-rs-note {
-	font-size: var(--fs-s);
-}
-.acp-rs .acp-encargo-cancel {
-	align-self: center;
-}
-@media (pointer: fine) {
-	.acp-rs .acp-encargo-cancel {
-		min-height: 28px;
-	}
-}
-/* A phone: «Cancelar» on its own line when it does not fit beside the state (#907 M1). */
-@media (max-width: 480px) {
-	.acp-rs .acp-encargo-cancel {
-		grid-column: 2 / -1;
-		justify-self: start;
-	}
-}
-.acp-encargo-open {
-	display: inline-block;
-	margin-top: 6px;
-	font-size: var(--fs-s);
-}
-@media (pointer: coarse) {
-	.acp-encargo-open {
-		display: inline-flex;
-		align-items: center;
-		min-height: 44px;
-		margin-block: -4px;
-	}
+.acp-encargo-kind strong {
+	font-weight: 600;
+	color: var(--c-text);
 }
 /* X: «Shared Terminal · El Manager abrió este tema por un pedido tuyo». */
 .acp-origin-note .acp-note-line {

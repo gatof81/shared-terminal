@@ -3557,8 +3557,11 @@ export interface AcpManager {
 	hue: number;
 	sessionId: string;
 	spaceId: string;
-	/** The projects it may read; `canSend`: it may also ask them for work (8C §4.10, off by default). */
-	projects: Array<{ projectId: string; name: string; canSend: boolean }>;
+	/**
+	 * The projects it may read; `mode` (8C.1 §2.3): 0 «Solo lee» (by default),
+	 * 2 «Consulta y pide propuestas», 3 «También encarga ejecución».
+	 */
+	projects: Array<{ projectId: string; name: string; mode: AcpManagerMode }>;
 	contextEpoch: number;
 	nativeMemory: boolean;
 }
@@ -3655,10 +3658,19 @@ export const acpRunDigest = (clientId: string, messageId?: number) =>
  * Replaces the projects it may read (§9.3) and, of those, the ones it may ask
  * for work (`sendProjectIds`, 8C §4.10): 404 `project-not-found` writes nothing.
  */
-export const acpSetManagerProjects = (projectIds: string[], sendProjectIds: string[]) =>
+export type AcpManagerMode = 0 | 2 | 3;
+/**
+ * The list it reads, by difference; `modes` sets those it names (8C.1). No
+ * `sendProjectIds`: absent, nobody's mode moves but by `modes`, and one that
+ * enters starts in «Solo lee».
+ */
+export const acpSetManagerProjects = (
+	projectIds: string[],
+	modes: Record<string, AcpManagerMode> = {},
+) =>
 	acpJson<{ projects: AcpManager["projects"] }>("/manager/projects", {
 		method: "PUT",
-		body: JSON.stringify({ projectIds, sendProjectIds }),
+		body: JSON.stringify({ projectIds, modes }),
 	});
 /**
  * A request the Manager sent to a project's agent from one of the person's
@@ -3682,10 +3694,58 @@ export interface AcpEncargo {
 	createdAt: string;
 	finishedAt: string | null;
 	resultText: string | null;
+	/** 8C.1: what it asks; null = a notice or a request of 8C. */
+	type: AcpEncargoType | null;
+	/** 8C.1 §9.3: the team asked the person something in X and waits for her. */
+	awaitingOwner: boolean;
 }
-/** The requests sent from conversation `id` of the personal space, oldest first. */
+export type AcpEncargoType = "consulta" | "propuesta" | "ejecucion";
+/**
+ * An execution request the Manager wrote (8C.1 §2.3): it went nowhere until
+ * the person authorises it. Its row in T is a message of `system` (same id).
+ */
+export interface AcpEncargoDraft {
+	id: number;
+	rootId: number;
+	conversationId: string | null;
+	to: string;
+	projectId: string;
+	projectName: string;
+	type: "ejecucion";
+	body: string;
+	joint: boolean;
+	state: "live" | "confirmed" | "discarded" | "replaced" | "expired";
+	/** The request its authorisation wrote. */
+	confirmedId: number | null;
+	createdAt: string;
+	expiresAt: string;
+}
+/** The joint wait of a person's request (8C.1 §3): its answers wake the Manager once. */
+export interface AcpEncargoWait {
+	id: number;
+	rootId: number;
+	state: "open" | "met" | "expired" | "cancelled";
+	reason: string | null;
+	expiresAt: string;
+	closedAt: string | null;
+	deliveredMessageId: number | null;
+}
+/** The requests sent from conversation `id` of the personal space, oldest first, its drafts and waits. */
 export const acpEncargos = (id: string) =>
-	acpJson<{ encargos: AcpEncargo[] }>(`/conversations/${encodeURIComponent(id)}/encargos`);
+	acpJson<{ encargos: AcpEncargo[]; drafts: AcpEncargoDraft[]; waits: AcpEncargoWait[] }>(
+		`/conversations/${encodeURIComponent(id)}/encargos`,
+	);
+/** «Autorizar y enviar»: the draft's exact text goes out (201, 200 replayed); 403/409 say why not. */
+export const acpConfirmDraft = (id: number) =>
+	acpJson<AcpMessage>(`/encargos/${id}/confirm`, { method: "POST" });
+export const acpDiscardDraft = (id: number) =>
+	acpJson<{ draft: AcpEncargoDraft }>(`/encargos/${id}/discard`, { method: "POST" });
+/** «Consolidar ahora»: closes request `rootId`'s joint wait and wakes the Manager with what there is. */
+export const acpConsolidate = (conversationId: string, rootId: number) =>
+	acpJson<{ wait: AcpEncargoWait }>(
+		`/conversations/${encodeURIComponent(conversationId)}/encargos/wake`,
+		{ method: "POST", body: JSON.stringify({ rootId }) },
+	);
 /** The two resets (spec-8b-ajustes §6, §9.3). */
 export interface AcpManagerReset {
 	scope: "context" | "memory";

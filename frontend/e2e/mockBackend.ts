@@ -198,6 +198,35 @@ export interface MockAcpMessage {
 	/** 5C: a `system` delivery of this wait, and its structured result. */
 	wait_id?: number | null;
 	wait_json?: string | null;
+	/** v69 (8C.1): a Manager's request's kind. */
+	request_type?: "consulta" | "propuesta" | "ejecucion" | null;
+}
+
+/** 8C.1: a draft of an execution request (`DraftView`); its row in T is a `system` message of the same id. */
+export interface MockEncargoDraft {
+	id: number;
+	rootId: number;
+	conversationId: string;
+	to: string;
+	projectId: string;
+	projectName: string;
+	type: "ejecucion";
+	body: string;
+	joint: boolean;
+	state: "live" | "confirmed" | "discarded" | "replaced" | "expired";
+	confirmedId: number | null;
+	createdAt: string;
+	expiresAt: string;
+}
+/** 8C.1: a person's request's joint wait (`encargoWaitView`). */
+export interface MockEncargoWait {
+	id: number;
+	rootId: number;
+	state: "open" | "met" | "expired" | "cancelled";
+	reason: string | null;
+	expiresAt: string;
+	closedAt: string | null;
+	deliveredMessageId: number | null;
 }
 
 /** A topic of a project (v27, docs/ACP_AGENTS.md §4b). */
@@ -303,6 +332,19 @@ export const MANAGER_IDS = {
 };
 
 /** 8C (`enableEncargos()`): the exact text the Manager sent to @arq. */
+/** 8C.1 (`enableJoint`): the two other projects of the request. */
+export const JOINT_PROJECTS = {
+	app: "6b1f2c3d-0000-4000-8000-0000000000c1",
+	pagos: "6b1f2c3d-0000-4000-8000-0000000000c2",
+	/** `enableDraftOn`: the project of the execution draft. */
+	billing: "6b1f2c3d-0000-4000-8000-0000000000c3",
+};
+/** The joint wait's end (today 18:30 of the page's clock, UTC) and the draft's (tomorrow 18:30). */
+export const JOINT_UNTIL = "2026-10-31T18:30:00.000Z";
+export const DRAFT_UNTIL = "2026-11-01T18:30:00.000Z";
+export const DRAFT_TEXT =
+	"Corregí el formato de fecha del exportador de pagos y agregá un test que lo cubra. Abrí un PR.";
+
 export const ENCARGO_TEXT =
 	"Destrabá el exportador antes del viernes: el cliente necesita el CSV de pagos.";
 
@@ -2745,7 +2787,7 @@ export class MockBackend {
 		return this.managerProjects.map((id) => ({
 			projectId: id,
 			name: this.projects.find((p) => p.projectId === id)?.name ?? "",
-			canSend: this.managerSend.has(id),
+			mode: this.managerModes.get(id) ?? 0,
 		}));
 	}
 
@@ -2773,6 +2815,8 @@ export class MockBackend {
 					finishedAt: m.finished_at,
 					resultText: m.result_text,
 					origin: { conversationId, title: null, at: root?.created_at ?? null },
+					type: m.notice === 1 ? null : (m.request_type ?? null),
+					awaitingOwner: this.encargoAwaiting.has(m.id),
 				};
 			});
 	}
@@ -2989,7 +3033,73 @@ export class MockBackend {
 				await json(404, { error: "conversation-not-found" });
 				return true;
 			}
-			await json(200, { encargos: this.encargosOf(t.id) });
+			await json(200, {
+				encargos: this.encargosOf(t.id),
+				drafts: this.encargoDrafts.filter((d) => d.conversationId === t.id),
+				waits: this.encargoWaits,
+			});
+			return true;
+		}
+		// 8C.1: «Autorizar y enviar» / «Descartar» on a draft.
+		const decide = /^\/acp\/encargos\/(\d+)\/(confirm|discard)$/.exec(path);
+		if (decide && method === "POST") {
+			const id = Number(decide[1]);
+			const verb = decide[2]!;
+			this.encargoCalls.push([verb, id]);
+			const d = this.encargoDrafts.find((x) => x.id === id);
+			if (!d) {
+				await json(404, { error: "draft-not-found" });
+				return true;
+			}
+			if (verb === "discard") {
+				if (d.state !== "live") {
+					await json(409, { error: "draft-not-live", state: d.state });
+					return true;
+				}
+				d.state = "discarded";
+				this.updateAcpMessage(id, { note: "discarded" });
+				await json(200, { draft: d });
+				return true;
+			}
+			const refused = this.draftRefusal;
+			if (refused) {
+				this.draftRefusal = null;
+				await json(refused.endsWith("-off") ? 403 : 409, { error: refused });
+				return true;
+			}
+			const x = this.acpConversations.find((c) => c.projectId === d.projectId);
+			const m = this.addAcpMessage({
+				from_id: "manager",
+				to_id: d.to,
+				body: d.body,
+				project_id: d.projectId,
+				conversation_id: x?.id ?? null,
+				reply_conversation_id: d.conversationId,
+				root_id: d.rootId,
+				depth: 1,
+				client_id: `draft:${d.id}`,
+				request_type: "ejecucion",
+				created_at: iso(1750),
+			});
+			d.state = "confirmed";
+			d.confirmedId = m.id;
+			this.pushAcp({ type: "message", message: { ...m } });
+			await json(201, { ...m, replayed: false });
+			return true;
+		}
+		// 8C.1: «Consolidar ahora» — R's joint wait closes now.
+		const wake = /^\/acp\/conversations\/([^/]+)\/encargos\/wake$/.exec(path);
+		if (wake && method === "POST") {
+			const rootId = (req.postDataJSON() as { rootId?: number }).rootId;
+			const w = this.encargoWaits.find((x) => x.rootId === rootId);
+			this.encargoCalls.push(["wake", rootId ?? 0]);
+			if (!w) {
+				await json(404, { error: "wait-not-found" });
+				return true;
+			}
+			if (w.state === "open")
+				Object.assign(w, { state: "met", reason: "owner", closedAt: new Date().toISOString() });
+			await json(200, { wait: w });
 			return true;
 		}
 		const one =
@@ -3609,9 +3719,18 @@ export class MockBackend {
 	managerContextEpoch = 0;
 	managerNativeMemory = true;
 	managerProjectWrites: string[][] = [];
-	/** 8C §4.10: the projects it may ask for work, and each PUT's `sendProjectIds` (null: absent). */
-	managerSend = new Set<string>();
-	managerSendWrites: Array<string[] | null> = [];
+	/** 8C.1 §2.3: each read project's mode (absent: 0, «Solo lee»), and each PUT's `modes`. */
+	managerModes = new Map<string, 0 | 2 | 3>();
+	managerModeWrites: Array<Record<string, number>> = [];
+	/** The status the next PUT of the list answers instead (a field's failure), once. */
+	managerProjectsFailure: number | null = null;
+	/** 8C.1: T's drafts and joint waits, the requests a team asks the person about, the calls seen. */
+	encargoDrafts: MockEncargoDraft[] = [];
+	encargoWaits: MockEncargoWait[] = [];
+	encargoAwaiting = new Set<number>();
+	/** The error code the next confirm answers instead (403 for *-off, else 409), once. */
+	draftRefusal: string | null = null;
+	encargoCalls: Array<[string, number]> = [];
 	managerResets: Array<"context" | "memory"> = [];
 	/** The error code `POST /acp/manager/reset` answers instead (null: it resets). */
 	managerResetFailure: "busy" | "session-stopped" | null = null;
@@ -3806,7 +3925,7 @@ export class MockBackend {
 	 * `updateAcpMessage` / `answerEncargo`.
 	 */
 	enableEncargos(): number {
-		this.managerSend.add(PROJECT_IDS.web);
+		this.managerModes.set(PROJECT_IDS.web, 2);
 		this.acpConversations.push(
 			{
 				id: MANAGER_IDS.encargos,
@@ -3850,8 +3969,151 @@ export class MockBackend {
 			root_id: post.id,
 			depth: 1,
 			created_at: iso(1410),
+			request_type: "consulta",
 		});
 		return e.id;
+	}
+
+	/**
+	 * 8C.1 on top of enableEncargos: in T («Exportador de pagos») the
+	 * person's request went to three projects — Plataforma web (in the
+	 * queue), App móvil (answered) and Pagos (working) — under a joint wait
+	 * until 18:30 of the page's day. `awaiting`: Pagos asks the person
+	 * something in X. The requests' ids are returned, by project.
+	 */
+	enableJoint(opts: { awaiting?: boolean } = {}): { web: number; app: number; pagos: number } {
+		const web = this.enableEncargos();
+		const post = this.acpMessages.find(
+			(m) => m.id === this.acpMessages.find((x) => x.id === web)!.root_id,
+		)!;
+		const more = [
+			{ id: JOINT_PROJECTS.app, name: "App móvil", topic: "c0000000-0000-4000-8000-0000000000b2" },
+			{ id: JOINT_PROJECTS.pagos, name: "Pagos", topic: "c0000000-0000-4000-8000-0000000000b3" },
+		];
+		const ids: number[] = [];
+		for (const [i, p] of more.entries()) {
+			this.projects.push({
+				projectId: p.id,
+				ownerUserId: "u-alice",
+				name: p.name,
+				createdAt: iso(-7000),
+			});
+			this.managerProjects.push(p.id);
+			this.managerModes.set(p.id, 2);
+			this.acpConversations.push({
+				id: p.topic,
+				projectId: p.id,
+				title: "Estado del exportador",
+				createdAt: iso(1411 + i),
+				archivedAt: null,
+				readAt: iso(1411 + i),
+				recipients: { agents: ["arq"] },
+				originRootId: post.id,
+			});
+			const e = this.addAcpMessage({
+				from_id: "manager",
+				to_id: i === 0 ? "ana" : "lucas",
+				body:
+					i === 0
+						? "¿La app lee el CSV de pagos que genera el exportador, o tiene su propio formato?"
+						: "Proponé cómo validar los montos del CSV antes de mandarlo al cliente.",
+				project_id: p.id,
+				conversation_id: p.topic,
+				reply_conversation_id: MANAGER_IDS.encargos,
+				root_id: post.id,
+				depth: 1,
+				created_at: iso(1411 + i),
+				request_type: i === 0 ? "consulta" : "propuesta",
+				...(i === 0
+					? {
+							state: "done",
+							started_at: iso(1450),
+							finished_at: iso(1480),
+							result_text: "Lee el mismo CSV: cualquier cambio de formato la rompe.",
+						}
+					: { state: "running", started_at: iso(1460) }),
+			});
+			ids.push(e.id);
+		}
+		if (opts.awaiting) this.encargoAwaiting.add(ids[1]!);
+		this.encargoWaits.push({
+			id: 1,
+			rootId: post.id,
+			state: "open",
+			reason: null,
+			expiresAt: JOINT_UNTIL,
+			closedAt: null,
+			deliveredMessageId: null,
+		});
+		return { web, app: ids[0]!, pagos: ids[1]! };
+	}
+
+	/**
+	 * 8C.1 on top of enableEncargos: the Manager wrote an execution request
+	 * for Facturación (mode 3) that waits for the person in T: its row (a
+	 * `system` message) and its draft. The draft's id is returned.
+	 */
+	enableDraft(): number {
+		this.enableEncargos();
+		return this.enableDraftOn();
+	}
+
+	/** The draft of `enableDraft` on a T already seeded (`enableEncargos` or `enableJoint`). */
+	enableDraftOn(): number {
+		// Another project than the requests already sent: the backend allows
+		// one request per root and project (@designer, #15403).
+		this.projects.push({
+			projectId: JOINT_PROJECTS.billing,
+			ownerUserId: "u-alice",
+			name: "Facturación",
+			createdAt: iso(-6900),
+		});
+		this.managerProjects.push(JOINT_PROJECTS.billing);
+		this.managerModes.set(JOINT_PROJECTS.billing, 3);
+		this.acpConversations.push({
+			id: "c0000000-0000-4000-8000-0000000000b4",
+			projectId: JOINT_PROJECTS.billing,
+			title: "Formato de fecha del exportador",
+			createdAt: iso(1426),
+			archivedAt: null,
+			readAt: iso(1426),
+			recipients: { agents: ["eva"] },
+		});
+		const web = this.acpMessages.find(
+			(m) => m.reply_conversation_id === MANAGER_IDS.encargos && m.project_id === PROJECT_IDS.web,
+		)!;
+		const rootId = web.root_id!;
+		const row = this.addAcpMessage({
+			from_id: "system",
+			to_id: "manager",
+			body: "Borrador de encargo",
+			state: "done",
+			project_id: MANAGER_IDS.space,
+			conversation_id: MANAGER_IDS.encargos,
+			root_id: rootId,
+			client_id: `draft-of:${rootId}`,
+			created_at: iso(1425),
+			started_at: iso(1425),
+			finished_at: iso(1425),
+			result_text: `Encargo de ejecución para «Facturación» (@eva), espera tu confirmación:\n\n${DRAFT_TEXT}`,
+			wait_json: JSON.stringify({ kind: "encargo-draft" }),
+		});
+		this.encargoDrafts.push({
+			id: row.id,
+			rootId,
+			conversationId: MANAGER_IDS.encargos,
+			to: "eva",
+			projectId: JOINT_PROJECTS.billing,
+			projectName: "Facturación",
+			type: "ejecucion",
+			body: DRAFT_TEXT,
+			joint: false,
+			state: "live",
+			confirmedId: null,
+			createdAt: iso(1425),
+			expiresAt: DRAFT_UNTIL,
+		});
+		return row.id;
 	}
 
 	/**
@@ -5237,9 +5499,9 @@ export class MockBackend {
 			return true;
 		}
 		if (path === "/acp/manager/projects" && method === "PUT") {
-			const body = req.postDataJSON() as { projectIds?: unknown; sendProjectIds?: unknown };
+			const body = req.postDataJSON() as { projectIds?: unknown; modes?: unknown };
 			const ids = body.projectIds;
-			const send = body.sendProjectIds;
+			const modes = (body.modes ?? {}) as Record<string, unknown>;
 			if (!this.manager) {
 				await json(404, { error: "no-manager" });
 				return true;
@@ -5261,22 +5523,27 @@ export class MockBackend {
 				await json(404, { error: "project-not-found" });
 				return true;
 			}
-			// 8C §4.10: a subset of the list; absent, nobody gains or loses it.
+			// 8C.1 §2.3: {projectId: 0|2|3}, only of the list.
 			if (
-				send !== undefined &&
-				(!Array.isArray(send) || send.some((x) => !(ids as unknown[]).includes(x)))
+				Object.entries(modes).some(
+					([k, v]) => !(ids as unknown[]).includes(k) || ![0, 2, 3].includes(v as number),
+				)
 			) {
-				await json(400, { error: "bad-projects" });
+				await json(400, { error: "bad-projects", modes: [0, 2, 3] });
+				return true;
+			}
+			const failure = this.managerProjectsFailure;
+			if (failure !== null) {
+				this.managerProjectsFailure = null;
+				await json(failure, { error: "failed" });
 				return true;
 			}
 			this.managerProjectWrites.push([...(ids as string[])]);
-			this.managerSendWrites.push(send === undefined ? null : [...(send as string[])]);
+			this.managerModeWrites.push({ ...(modes as Record<string, number>) });
 			const next = new Set(ids as string[]);
-			this.managerSend = new Set(
-				send === undefined
-					? [...this.managerSend].filter((id) => next.has(id))
-					: (send as string[]),
-			);
+			for (const id of [...this.managerModes.keys()])
+				if (!next.has(id)) this.managerModes.delete(id);
+			for (const [k, v] of Object.entries(modes)) this.managerModes.set(k, v as 0 | 2 | 3);
 			this.managerProjects = [...next];
 			this.pushAcp({ type: "agents" });
 			await json(200, { projects: this.managerProjectsView() });

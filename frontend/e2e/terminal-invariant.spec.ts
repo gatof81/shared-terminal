@@ -207,7 +207,7 @@ test.describe("terminal invariant", () => {
 		await app.openSidebar();
 		await page.locator("#session-list a.manager-row").click();
 		await page.locator(".rail-convs a.rail-conv", { hasText: "Qué cambió" }).click();
-		await page.getByRole("button", { name: "Cómo llegó a esto ▾" }).click();
+		await page.getByRole("button", { name: /^(Leyó \d+ fuentes?|Sin fuentes) ▾$/ }).click();
 		// A phone's stack: the list is the previous screen.
 		if (app.mobile) await page.locator(".ps-back").click();
 		await page.locator(".rail-convs a.rail-conv", { hasText: "Cómo prefiero" }).click();

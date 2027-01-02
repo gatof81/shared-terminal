@@ -2,7 +2,14 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures.js";
-import { CONV_IDS, PROJECT_IDS, PROJECT_SESSION_IDS, SESSION_IDS, USERS } from "./mockBackend.js";
+import {
+	CONV_IDS,
+	MANAGER_IDS,
+	PROJECT_IDS,
+	PROJECT_SESSION_IDS,
+	SESSION_IDS,
+	USERS,
+} from "./mockBackend.js";
 
 /**
  * Accessibility sweep (UX audit A1–A4): axe-core over the main views, in
@@ -45,6 +52,21 @@ async function expectClean(page: Page, view: string, include?: string[]): Promis
 }
 
 test.describe("accessibility — axe on the main views", () => {
+	test("the Manager's T: the turn's activity open, a project open, and «Decisión tuya» (8C.1)", async ({
+		app,
+		backend,
+		page,
+	}) => {
+		backend.enableManager();
+		backend.enableJoint({ awaiting: true });
+		const draft = backend.enableDraftOn();
+		await app.login("alice", `#/manager/c/${MANAGER_IDS.encargos}`);
+		await page.locator(".mgr-act-row").click();
+		await page.locator(".mgr-act-item button.mgr-act-head").first().click();
+		await expect(page.locator(`[data-draft="${draft}"] .mgr-decision-box`)).toBeVisible();
+		await expectClean(page, "T with its activity", [".ps-topic .acp-chat-thread"]);
+	});
+
 	test("session views: Terminal, Files, Git", async ({ app, page }) => {
 		await app.login("alice");
 		await app.openSession("my-project");
