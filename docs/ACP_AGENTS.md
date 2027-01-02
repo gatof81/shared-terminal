@@ -2342,7 +2342,7 @@ a reply (partial or the last one).
 
 ## 4k.2 Requests with a criterion: type, execution and joint wait (8C.1)
 
-Design and decisions: `docs/design/etapa-8/spec-8c1.md` (its §9 addendum included). Base: v69.
+Design and decisions: `docs/design/etapa-8/spec-8c1.md` (its §9 addendum included). Base: v69 and v70.
 
 ### The type
 
@@ -2365,7 +2365,7 @@ Manager.»
 **What the backend enforces, and only that.** In an execution whose root R has requests of the
 Manager toward the agent's project and **none may implement** (all `consulta`/`propuesta`, or only a
 notice — a notice enables nothing; one of 8C without a type or an `ejecucion` does), the agent **cannot
-open the request's goal** (`st task goal`: v69's trigger `trg_task_goal_encargo`, in the data) **nor a
+open the request's goal** (`st task goal`: the trigger `trg_task_goal_encargo`, v69's as replaced in v70, in the data) **nor a
 new work** (`st work new`: in the route) — `409 encargo-no-implementation {type}`. The refusal is the
 agents': the person's own goal (POST /tasks with the request in X as `originMessageId`) passes. Without a goal
 there is no scope to approve. It can still use a work that existed, create a task under an epic that

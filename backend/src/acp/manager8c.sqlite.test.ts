@@ -1475,6 +1475,38 @@ describe("8C.1 · el tipo de encargo", () => {
 		).toMatchObject({ status: 201, json: { originKey: `m:${turn.root}` } });
 	});
 
+	it("T2c an execution of the same root and project that no longer stands — cancelled, or failed in the queue when the mode dropped — enables nothing: the consulta's goal and work are refused", async () => {
+		for (const variant of ["cancelled", "mode-off"] as const) {
+			drain();
+			await setModes({ [PA]: 3 });
+			const turn = await managerTurn();
+			const exec = await sendExecution(turn, { to: "dev-a", body: "hacelo" });
+			if (variant === "cancelled")
+				expect((await call("POST", `/api/acp/messages/${exec.json.id}/cancel`)).status).toBe(200);
+			else await setModes({ [PA]: 2 });
+			expect(row(exec.json.id), variant).toMatchObject({ state: "failed", started_at: null });
+			// The same root and project: the one request there no longer holds the place.
+			const q = await turn.send({ to: "arq-a", body: "¿cómo va?", again: true });
+			expect(q.status, q.text).toBe(201);
+			await turn.end();
+			const a = (await claim("arq-a")) as Claimed;
+			expect(a.encargo).toBe("consulta");
+			const [t0, w0] = [tasksN(), worksN()];
+			expect(await goalOf(a), variant).toMatchObject({
+				status: 409,
+				error: "encargo-no-implementation",
+				json: { type: "consulta" },
+			});
+			expect(await workOf(a, `w-t2c-${variant}`), variant).toMatchObject({
+				status: 409,
+				error: "encargo-no-implementation",
+				json: { type: "consulta" },
+			});
+			expect([tasksN(), worksN()]).toEqual([t0, w0]);
+			await settle("arq-a", a);
+		}
+	});
+
 	it("T3 under an execution request, and under one of 8C without a type, the goal and the work pass as today", async () => {
 		await setModes({ [PA]: 3 });
 		const turn = await managerTurn();
