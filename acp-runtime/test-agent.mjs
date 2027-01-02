@@ -221,7 +221,7 @@ const profileOf = (o, systemPrompt) => {
 	if (!Array.isArray(o.tools)) return null;
 	const hook = o.settings?.hooks?.PreToolUse?.[0]?.hooks?.[0]?.command ?? "";
 	const text = String(systemPrompt?.content?.[0]?.text ?? "");
-	const protocol = text.includes("el asistente personal de la persona") ? "Manager" : "otro";
+	const protocol = text.includes("el asistente personal y jefe de gabinete de la persona") ? "Manager" : "otro";
 	// The name the protocol opens with (8B.1-a) and the zone st reads (ST_TZ).
 	const name = /^Sos (.+?) \(@/.exec(text)?.[1] ?? "-";
 	return `herramientas ${o.tools.join(",")} · mcp ${o.strictMcpConfig ? "estricto" : "abierto"} · hook ${hook.includes("manager-hook.mjs") ? "sí" : "no"} · memoria ${o.settings?.autoMemoryDirectory ?? "-"} · protocolo ${protocol} · skills empaquetadas ${o.env?.CLAUDE_CODE_DISABLE_BUNDLED_SKILLS === "1" ? "no" : "sí"} · nombre ${name} · zona ${o.env?.ST_TZ ?? "-"}`;
