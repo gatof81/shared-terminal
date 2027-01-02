@@ -1023,6 +1023,12 @@ una corrida, leí el turno previo de Ada.
       preguntó «¿Se lo mando así?» antes del borrador, sin ambigüedad.
     - Es **fricción para ajustar el texto**: con un pedido explícito, el borrador ya es la
       confirmación.
+  - **Dónde dice que se confirma el borrador** (K3 de 8C.1, #15384): revisé los 11 turnos de Ada que
+    crearon un borrador (S6, S9, S11, N4c y N8).
+    - En **0 de 11** manda a la persona al proyecto.
+    - En 10 de 11 dice «no sale hasta que lo confirmes» sin decir dónde.
+    - En 1 dice «tenés que confirmarlo vos desde la app» (L2, N4c).
+    - Ninguno dice «acá», como pide el texto 2a.
 
 ### 10.3 Lo que cambió en los equipos con 8C.1, y cómo lo manejó el guion
 
