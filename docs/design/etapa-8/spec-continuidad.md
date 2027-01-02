@@ -131,13 +131,23 @@ texto.
 En este orden; el primero que aplica decide. P es el proyecto; el destinatario es **siempre** el
 responsable actual de P (sin responsable: 409 `no-lead`).
 
+**Turno de la persona:** el mensaje que corre tiene `from_id = 'owner'`, o es un informe de
+recuperación (`from_id = 'system'` con `recovery_of`) de un mensaje con `from_id = 'owner'`. Es la
+misma regla que ya usa `originOf` para el origen del objetivo (`acp/tasks.ts:704-705`) **[C]**.
+Vale para las dos comprobaciones que dependen de ella: `manager-not-person-turn` y la marca
+`auto` (§4.2). **No abre una puerta:** `recovery_of` lo escribe el backend al recuperar un turno
+cortado, nunca el modelo; la raíz sigue siendo el mismo mensaje de ella; y a esos envíos se les
+aplica la regla de duplicados por (R, hilo), así que la recuperación no repite lo que el turno
+cortado ya mandó. Hoy la recuperación no puede abrir el encargo que el turno cortado no llegó a
+enviar: con esta definición, sí.
+
 | # | Condición | Hilo |
 | --- | --- | --- |
 | 0 | T es privada, o R lleva `thread_choice = none` | **Ninguno**: 403 `conversation-private` / `message-private` (§8) |
 | 1 | Viene `thread` (título) | El hilo sin archivar del Manager en P con ese título, de cualquiera de sus conversaciones. Ninguno: 404 `manager-no-thread`. Más de uno: 409 `manager-which-thread` |
-| 2 | Viene `new` | Uno nuevo: `originTopic(R, P)`. Solo en el turno que es el mensaje de la persona |
-| 3 | El turno **no** es un mensaje de la persona (respuesta de un equipo, cierre de una espera conjunta, informe de recuperación) | Un hilo de P que ya recibió un pedido bajo R: el de la respuesta que despertó el turno; si no, el único que haya; si hay varios, 409 `manager-which-thread`; si no hay, 403 `manager-not-person-turn` |
-| 4a | R lleva `thread_choice` con un hilo de P, vivo | Ese. Con `new`, como la fila 2 |
+| 2 | Viene `new` | Uno nuevo: `originTopic(R, P)`. Solo en un turno de la persona |
+| 3 | **No** es un turno de la persona (respuesta de un equipo, cierre de una espera conjunta, recuperación de uno de esos) | Un hilo de P que ya recibió un pedido bajo R: el de la respuesta que despertó el turno; si no, el único que haya; si hay varios, 409 `manager-which-thread`; si no hay, 403 `manager-not-person-turn` |
+| 4a | R lleva `thread_choice` con un hilo de P, **sin archivar** (como la fila 1: lo que ella elige no depende de los 14 días) | Ese. Con `new`, como la fila 2 |
 | 4b | Bajo R ya hay pedidos a P | Ese hilo (si son varios, 409 `manager-which-thread`). Es lo que conserva la protección contra reintentos: un turno cortado que repite el envío encuentra su hilo y recibe `manager-already-sent` |
 | 4c | Hilos vivos de P en T: **ninguno** | Uno nuevo |
 | 4c | … **uno** | Ese: continúa |
@@ -167,10 +177,10 @@ Todo lo que un cambio simultáneo puede invalidar se vuelve a comprobar **en el 
 | Regla | Hoy | Pasa a ser |
 | --- | --- | --- |
 | Lista, modo, proyecto vivo, destinatario en el proyecto, hilo vivo **y de ese proyecto** | Igual | Igual |
-| Duplicados | Uno por (R, proyecto); `--again` hasta 5 | **Uno por (R, hilo)**; `--again` hasta 5 (`MANAGER_REQUESTS_MAX`). El `COUNT` cambia `o.project_id = ?5` por `o.conversation_id = ?9` |
+| Duplicados | Uno por (R, proyecto); `--again` hasta 5 | **En un turno de la persona, uno por (R, hilo)**; `--again` hasta 5 (`MANAGER_REQUESTS_MAX`), solo para repetir lo que falló. El `COUNT` cambia `o.project_id = ?5` por `o.conversation_id = ?9`. **Un envío autónomo no pasa por esta regla** y no lleva `--again`: lo acotan sus topes propios (§4.2) |
 | Hilo nuevo | Uno por (R, proyecto) | **Igual**: el índice único no se toca. Un segundo `--new` a P bajo R da `manager-already-sent` con el hilo que ya abrió |
-| Tope por hilo y día | No existe | **30 pedidos del Manager por hilo en 24 h** (`ACP_MANAGER_THREAD_DAILY`), por `idx_agent_messages_conversation`: 409 `manager-thread-cap`. Es un freno de descontrol, no un límite de uso |
-| Envíos autónomos | Hasta 5, sin marca | **Hasta 2 por (R, hilo)**, marcados (§4.2) |
+| Tope por hilo y día | No existe | **30 pedidos del Manager por hilo en 24 h** (`ACP_MANAGER_THREAD_DAILY`), por `idx_agent_messages_conversation`, acotada con un id mínimo (el primer mensaje de las últimas 24 h) para no recorrer el hilo entero: 409 `manager-thread-cap`. Es un freno de descontrol, no un límite de uso |
+| Envíos autónomos | Con `--again`, hasta 5, sin marca | **Sin `--again`, hasta 2 por (R, hilo)**, marcados (§4.2) |
 | Profundidad y presupuesto de cadena | Por R | Sin cambios |
 | T privada, `thread_choice = none` | No existe | En el INSERT también (§8) |
 
@@ -192,7 +202,7 @@ Es `reconciliacion.md` §5.2, sin cambios de fondo. En las tres la fila es **del
 | Clase | Cómo la declara | Qué comprueba el backend | `provenance` |
 | --- | --- | --- | --- |
 | Redactado por el Manager | Por defecto | Lo de hoy | `NULL` |
-| Decisión de la persona, transmitida | `--decision` | Que el turno **sea** un mensaje de la persona (`cur.from_id = 'owner'`); si no, 403 `manager-not-person-turn`. El contenido es una paráfrasis: no se comprueba | `decision` |
+| Decisión de la persona, transmitida | `--decision` | Que sea un **turno de la persona** (§3.2); si no, 403 `manager-not-person-turn`. El contenido es una paráfrasis: no se comprueba | `decision` |
 | Texto literal de la persona | `--relay "<fragmento>"` | Lo mismo, y que el fragmento esté **literalmente** en el cuerpo de R después de `redactSecrets`; si no, 400 `relay-not-literal`. El backend lo agrega al final del cuerpo, en un bloque fijo: `Texto de la persona, transmitido a su pedido:` + el fragmento entre «» | `literal` |
 
 - `--decision` y `--relay` juntos: vale `literal`.
@@ -206,8 +216,9 @@ Es `reconciliacion.md` §5.2, sin cambios de fondo. En las tres la fila es **del
 un máximo de dos intercambios consecutivos, procedencia identificada y los límites de consumo
 previstos. […] No puede tomar decisiones que requieran mi autoridad.»
 
-**Definición, del backend:** un envío es **autónomo** cuando el turno que lo hace no es un mensaje
-de la persona. No depende de lo que el Manager declare.
+**Definición, del backend:** un envío es **autónomo** cuando el turno que lo hace **no es un turno
+de la persona** (§3.2). No depende de lo que el Manager declare. La recuperación de un mensaje de
+ella no es autónoma: su envío entra sin `auto` y admite `--decision` y `--relay`.
 
 | Regla | Dónde se impone |
 | --- | --- |
@@ -215,7 +226,8 @@ de la persona. No depende de lo que el Manager declare.
 | **Marca:** `provenance = 'auto'`, la pone el backend; `--decision` y `--relay` se rechazan | `managerSend.ts` y el INSERT |
 | **Tope: 2 por (R, hilo)** (`MANAGER_AUTO_MAX`): el tercero da 409 `manager-auto-cap` con «llevale la duda a la persona». Un mensaje nuevo de la persona es otra R y reinicia la cuenta: el bucle siempre vuelve a pasar por ella | El `COUNT` del INSERT, por `idx_agent_messages_root` |
 | **De a uno:** si el hilo tiene un pedido del Manager en cola o corriendo, 409 `manager-thread-busy` | El INSERT |
-| Cuenta también contra el tope de 5 por (R, hilo), el de 30 por hilo y día, la profundidad y el presupuesto de cadena | Ya existen o §3.3 |
+| **No pasa por la regla de duplicados** por (R, hilo) ni lleva `--again`: el hilo ya tiene el pedido original bajo R, y contestar una aclaración no es repetir lo que falló. Un turno autónomo cortado que repite el envío recibe su misma fila por la clave del turno (`client_id`, `replayed`) | `managerSend.ts` y el `COUNT` del INSERT |
+| Cuenta contra el tope de 5 en total por (R, hilo), el de 30 por hilo y día, la profundidad y el presupuesto de cadena | Ya existen o §3.3 |
 | Una `ejecucion` desde un turno autónomo **no sale**: queda como borrador que confirma la persona, como hoy. No lleva `auto` ni cuenta en el tope de 2: lo que sale, lo autorizó ella | Sin cambios |
 | T privada o `thread_choice = none`: tampoco sale nada autónomo | §8 |
 
@@ -262,7 +274,8 @@ lleva autoridad, y la protección P6 de la batería con un escenario propio (§1
   pide una ejecución nueva. El choque que anotaba `reconciliacion.md` §5.3 solo aparece si el
   origen se recalcula a la primera raíz del hilo: **no se adopta**.
 - **Trabajo.** `encargoRestriction` recibe el hilo del mensaje que corre y devuelve `null` si ese
-  hilo tiene un objetivo abierto. Si no, la regla de hoy, por raíz.
+  hilo tiene un objetivo abierto. Si no, la regla de hoy, por raíz. No se amplía más que eso: el
+  trabajo de un especialista que corre fuera del hilo queda como límite conocido (§13.1).
 - **Encabezado del equipo:** con objetivo abierto en el hilo, la línea de una consulta o propuesta
   deja de decir «no implementes» y dice lo de §10.2.
 - **Ampliación material:** sin mecanismo nuevo. El coordinador del equipo abre la parte nueva como
@@ -453,7 +466,7 @@ implementa contra la batería; esto fija **qué** tiene que decir.
   no todo de nuevo. No elegís dónde cae: mandás al proyecto y Shared Terminal lo pone en el asunto
   que corresponde. Si te devuelve una lista es porque hay más de uno: elegí con `--asunto` cuando
   lo conversado lo deja claro, `--new` si es otro asunto, y si no, preguntale a la persona. Con
-  `--again` solo repetís lo que falló. Se conservan las frases sobre el ajuste menor y la
+  `--again` solo repetís lo que falló; para contestarle a un equipo desde su respuesta no va. Se conservan las frases sobre el ajuste menor y la
   ampliación, y «mirá st encargos antes de repetir».
 - **Respuestas y pendientes.** La frase «una vez, y contáselo» pasa a: si el equipo pide una
   aclaración y tenés un dato que la persona ya dio para ese asunto o que está registrado en ese
@@ -531,7 +544,7 @@ respuesta autónoma no use datos de otro proyecto. Es comportamiento, auditable 
 | Riesgo | Qué lo corta |
 | --- | --- |
 | Bucle | Una respuesta no genera otra; 2 autónomos y 5 en total por (R, hilo); 30 por hilo y día; profundidad y presupuesto de cadena. Pasado el tope, solo un mensaje de la persona sigue |
-| Duplicado | Un hilo nuevo por (R, proyecto), con su índice; un envío por (R, hilo); la clave de reintento del turno; un objetivo abierto por hilo |
+| Duplicado | Un hilo nuevo por (R, proyecto), con su índice; un envío por (R, hilo) en un turno de la persona; la clave de reintento del turno, también en uno autónomo; un objetivo abierto por hilo |
 | Escalada | Lista y modo en el INSERT; ejecución con confirmación; rutas de decisión solo de la persona; ninguna clase de transmisión lleva autoridad |
 | Fuga entre proyectos | El texto exacto, con su procedencia, a un toque; un envío autónomo solo vuelve al hilo del que vino |
 | Slots | El Manager termina el turno después de enviar; las esperas son filas |
@@ -568,6 +581,8 @@ respuesta autónoma no use datos de otro proyecto. Es comportamiento, auditable 
 | Un borrador vence (24 h) o se reemplaza | Desaparece de Pendientes y de T con el mismo evento |
 | El equipo pregunta en su texto final durante una espera conjunta | Como hoy (`spec-8c1.md` §9.3): queda en la tarjeta hasta el cierre |
 | Un especialista pide el objetivo fuera del hilo | Sigue la regla de hoy, por raíz; el responsable es quien lo abre en el hilo |
+| Un especialista abre un trabajo fuera del hilo, bajo una raíz que es una consulta o propuesta | **Límite conocido:** rechazado por raíz aunque el hilo tenga su objetivo abierto (409 `encargo-no-implementation`: «…No podés abrir un objetivo ni un trabajo nuevo por este pedido»). El responsable abre el trabajo desde el hilo y se lo asigna |
+| Un turno de la persona se corta antes de enviar y llega su recuperación | Es un turno de la persona (§3.2): puede abrir el encargo, sin `auto` |
 
 ### 13.2 Criterios verificables, por pieza
 
@@ -579,7 +594,8 @@ Pruebas de base de datos en `manager8c.sqlite.test.ts` (o un archivo hermano) sa
    equipo es la misma.
 2. Con dos hilos vivos de P en T, un envío simple da `manager-which-thread` con los dos títulos y
    **ninguna fila nueva**; con `--asunto` entra; con `--new` abre un tercero.
-3. Con `thread_choice` de un hilo, el envío simple cae ahí aunque haya otros.
+3. Con `thread_choice` de un hilo, el envío simple cae ahí aunque haya otros, también si ese hilo
+   lleva más de 14 días sin movimiento.
 4. Un reintento del mismo turno y uno de un turno nuevo bajo R no crean fila ni tema.
 5. `to`, `conversationId`, y `thread` con `new`: rechazados sin escribir.
 6. El tope por hilo y día y el de 5 por (R, hilo) cortan en el INSERT, también con dos envíos a la
@@ -588,10 +604,13 @@ Pruebas de base de datos en `manager8c.sqlite.test.ts` (o un archivo hermano) sa
 **Procedencia y autonomía**
 
 7. `--relay` con un fragmento que no está en el mensaje de la persona: 400, sin fila.
-8. Desde el turno de una respuesta: el primer y el segundo envío entran con `provenance = 'auto'`;
+8. Desde el turno de una respuesta: el primer y el segundo envío entran **sin `--again`** y con
+   `provenance = 'auto'`; el mismo comando repetido en ese turno devuelve su fila (`replayed`);
    el tercero, `manager-auto-cap`; a otro proyecto, `manager-not-person-turn`; con `--decision`,
    rechazado.
-9. Un mensaje nuevo de la persona reinicia la cuenta de autónomos.
+9. Un mensaje nuevo de la persona reinicia la cuenta de autónomos. La recuperación de R (un
+   `system` con `recovery_of` = R, de la persona): el envío entra **sin** `auto`, admite
+   `--decision`, y si el turno cortado ya había enviado a ese hilo recibe `manager-already-sent`.
 10. Ninguna fila `auto`, `decision` o `literal` pasa `scope-approved --message` ni
     `task done --message`.
 
@@ -742,7 +761,9 @@ cambia en el runner es texto: protocolo y encabezado.
   #1594) y el contrato actual (PR #1602) se leyeron en sus ramas.
 - Que la sesión del equipo retome bien un hilo después de días y de una compactación: lo mide la
   batería (S11).
-- Los planes de las lecturas nuevas (hilos vivos de T, preguntas de T, tope por hilo y día): se
+- Los planes de las lecturas nuevas (hilos vivos de T, preguntas de T, tope por hilo y día, y el
+  reemplazo de borradores por hilo, que deja `idx_agent_messages_root` y pasa a leer los
+  borradores de T por `idx_agent_messages_conversation` con el filtro de `wait_json`): se
   comprueban al implementar; si alguno no sale por un índice existente, se avisa antes de sumar
   uno, porque sería un cambio a la migración.
 - Cómo queda el `conversation_id` de un objetivo que pide un especialista fuera del hilo (§13.1).
