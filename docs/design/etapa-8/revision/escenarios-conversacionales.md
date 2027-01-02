@@ -73,7 +73,7 @@ con ancla; **[no verificado]** no lo comprobé.
     - el protocolo pide `--within` sin `--joint`: 115 envíos fallidos y plazos falsos;
     - los equipos preguntan por tarjeta, que Ada no ve;
     - Ada consume +83 % en los escenarios S.
-  - Las dos primeras ya las corrigen #1826 y #1822 en `main`, sin medir todavía.
+  - Las dos primeras ya las corrigen #1826 y #1822 en `main`. Lo de #1822 está medido: con S2 y S3 repetidos, 0 tarjetas en 3 de 3.
   - Con `--joint`, N6 baja a 2 mensajes (2 de 3).
 
 ## 1. Cómo se midió
